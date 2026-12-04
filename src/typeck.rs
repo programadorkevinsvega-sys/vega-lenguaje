@@ -714,7 +714,12 @@ impl Tc {
                     self.traits.entry(t.name.clone()).or_default();
                 }
                 Item::Extern(ex) => {
-                    self.modules.insert(ex.module.clone());
+                    if !self.modules.contains(&ex.module) {
+                        self.err(format!(
+                            "el módulo externo `{}` debe importarse antes de declarar sus contratos",
+                            ex.module
+                        ));
+                    }
                     for external_type in &ex.types {
                         let full_name = format!("{}.{}", ex.module, external_type.name);
                         if !self.external_types.insert(full_name.clone()) {

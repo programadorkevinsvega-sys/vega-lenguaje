@@ -31,7 +31,8 @@ fn get_user(conn: mut db.Conn, id: Int) -> Result[User, Error]:
     return Ok(User(row.id, row.name, row.email))
 
 async fn handle_get(req: http.Request, conn: mut db.Conn) -> Result[http.Response, Error]:
-    id = req.param("id").to_int()?
+    id_text = req.param("id")?
+    id = id_text.to_int()?
     match get_user(mut conn, id):
         Ok(user)  -> Ok(http.json(200, user))
         Err(e)    -> Err(e)

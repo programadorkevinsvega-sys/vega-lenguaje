@@ -299,6 +299,10 @@ struct Tc {
     /// nombre de variante -> enums que la definen
     variants: HashMap<String, Vec<String>>,
     fns: HashMap<String, FnInfo>,
+    /// module -> function -> firma externa declarada.
+    external_fns: HashMap<(String, String), FnInfo>,
+    /// Tipos externos que solo pueden nombrarse si tienen declaración.
+    external_types: HashSet<String>,
     /// trait -> método -> (firma, tiene cuerpo por defecto)
     traits: HashMap<String, HashMap<String, (FnInfo, bool)>>,
     /// tipo -> método -> firma (impls propios y de traits)
@@ -327,6 +331,8 @@ impl Tc {
             enums: HashMap::new(),
             variants: HashMap::new(),
             fns: HashMap::new(),
+            external_fns: HashMap::new(),
+            external_types: HashSet::new(),
             traits: HashMap::new(),
             methods: HashMap::new(),
             trait_impls: HashSet::new(),
@@ -556,6 +562,9 @@ impl Tc {
                     }
                     return VarKind::Owned;
                 }
+                if self.external_types.contains(&n) {
+                    return VarKind::Owned;
+                }
                 if n.contains('.') {
                     return VarKind::Unknown;
                 }
@@ -625,8 +634,12 @@ impl Tc {
         }
         if t.name.contains('.') {
             let head = t.name.split('.').next().unwrap_or("").to_string();
-            if !self.modules.contains(&head) {
-                self.err(format!("tipo desconocido `{}`", t.name));
+            if !self.modules.contains(&head) || !self.external_types.contains(&t.name) {
+                self.err(format!(
+                    "tipo externo `{}` sin declaración verificable en un bloque `extern`",
+                    t.name
+                ));
+                return Type::Dyn;
             }
             return Type::Con(t.name.clone(), args);
         }
@@ -699,6 +712,16 @@ impl Tc {
                 }
                 Item::Trait(t) => {
                     self.traits.entry(t.name.clone()).or_default();
+                }
+                Item::Extern(ex) => {
+                    self.modules.insert(ex.module.clone());
+                    for external_type in &ex.types {
+                        let full_name = format!("{}.{}", ex.module, external_type.name);
+                        if !self.external_types.insert(full_name.clone()) {
+                            self.err(format!("tipo externo duplicado `{}`", full_name));
+                        }
+                        self.type_names.insert(full_name);
+                    }
                 }
                 _ => {}
             }
@@ -789,6 +812,50 @@ impl Tc {
                             .insert(f.name.clone(), info);
                     }
                 }
+                Item::Extern(ex) => {
+                    for external_type in &ex.types {
+                        let full_name = format!("{}.{}", ex.module, external_type.name);
+                        let mut fields = Vec::new();
+                        for field in &external_type.fields {
+                            let ty = self.lower(&field.ty, &[]);
+                            fields.push((field.name.clone(), ty));
+                        }
+                        self.structs.insert(
+                            full_name,
+                            StructInfo {
+                                generics: Vec::new(),
+                                fields,
+                            },
+                        );
+                    }
+                    for f in &ex.functions {
+                        let info = self.fn_info(f);
+                        if let Some(receiver) = f.params.iter().find(|p| p.name == "self") {
+                            let receiver_ty = receiver.ty.as_ref().expect("parser exige tipo de self");
+                            let self_ty = self.lower(receiver_ty, &[]);
+                            if let Type::Con(head, _) = self_ty {
+                                self.methods
+                                    .entry(head)
+                                    .or_default()
+                                    .insert(f.name.clone(), info);
+                            } else {
+                                self.err(format!(
+                                    "receptor no válido en el contrato externo `{}::{}`",
+                                    ex.module, f.name
+                                ));
+                            }
+                        } else if self
+                            .external_fns
+                            .insert((ex.module.clone(), f.name.clone()), info)
+                            .is_some()
+                        {
+                            self.err(format!(
+                                "función externa duplicada `{}::{}`",
+                                ex.module, f.name
+                            ));
+                        }
+                    }
+                }
                 Item::Import(_) => {}
             }
         }
@@ -846,6 +913,7 @@ impl Tc {
                         }
                     }
                 }
+                Item::Extern(_) => {}
                 _ => {}
             }
         }
@@ -1664,6 +1732,9 @@ impl Tc {
                     };
                 }
                 if self.modules.contains(o) {
+                    if let Some(info) = self.external_fns.get(&(o.clone(), name.to_string())).cloned() {
+                        return self.call_fn(name, &info, args);
+                    }
                     if let Some((ps, ret)) = std_module_fn(o, name) {
                         return self.apply(name, &ps, ret, args);
                     }

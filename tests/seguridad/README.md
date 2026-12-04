@@ -24,6 +24,7 @@ de compilar el compilador. El runner:
 | Movimiento de valores propietarios | uso de valores vivos, retorno y transferencia válida | `uso_despues_de_mover`, `movimiento_condicional`, `mover_prestamo` | fixtures y tests Rust |
 | Mutabilidad | reasignación de `var`, parámetro `mut` | `inmutable`, `alias_mutable` | fixtures y tests Rust |
 | Exclusividad en llamadas | lecturas compartidas repetidas; campos disjuntos | raíz/campo solapados, mismo campo, mut+read | tests Rust y generador |
+| Movimiento parcial de campos | mover un campo y usar hermanos; reinicializar el campo; campos `Copy` y anidados | leer el campo movido; mover la raíz parcialmente movida; índice dinámico | tests Rust + fixtures ASan/UBSan |
 | Préstamos persistentes | lectura y liberación tras último uso | escritura mientras el préstamo sigue vivo | tests Rust de checker |
 | Flujo de control | rama que termina, estado válido tras merge | movimiento condicional, movimiento en bucle | tests Rust |
 | Bucles | estado estable sin movimiento | movimiento posible en iteración | punto fijo + tests Rust |
@@ -70,7 +71,7 @@ La suite aumenta cobertura, pero ASan/UBSan solo observan caminos ejecutados.
 La revisión actual tampoco debe interpretarse como un borrow checker completo.
 Siguen requiriendo implementación y pruebas dedicadas:
 
-- movimientos parciales de campos y estado parcial de structs/enums;
+- movimientos parciales de campos de enum/variantes y transferencia física zero-copy;
 - prueba completa de que cada vista retornada deriva del parámetro indicado por
   `from`, incluidos campos, índices, reasignaciones y caminos de error;
 - contratos de ownership de métodos externos, funciones externas y APIs opacas;

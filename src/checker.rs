@@ -1036,12 +1036,47 @@ impl Checker {
                         return Callee::Unknown;
                     }
 
-                    // Solo los módulos estándar con firmas y modos definidos
-                    // explícitamente tienen contrato implícito de confianza.
+                    // Los módulos estándar solo se aceptan con firmas y modos
+                    // explícitos. Los módulos externos siguen siendo opacos.
                     if !env.vars.contains_key(o) {
                         return Self::builtin_module_signature(o, name)
                             .map(Callee::Func)
                             .unwrap_or(Callee::Unknown);
+                    }
+
+                    if o == "self" {
+                        if let Some((trait_name, _)) = self.cur_fn.split_once('.') {
+                            if let Some(sig) = self
+                                .methods_by_type
+                                .get(&(trait_name.to_string(), name.clone()))
+                            {
+                                return Callee::Method(sig.clone());
+                            }
+                        }
+                    }
+                }
+
+                // Resolver también métodos sobre campos, no solo sobre nombres
+                // simples. El tipo proviene de la definición del campo, nunca
+                // del nombre del método por sí solo.
+                if let Some(head) = self.field_head(obj, env) {
+                    if let Some(sig) = self
+                        .methods_by_type
+                        .get(&(head.clone(), name.clone()))
+                    {
+                        return Callee::Method(sig.clone());
+                    }
+                    if !head.contains('.') {
+                        if let Some(sig) = Self::builtin_method_signature(&head, name) {
+                            return Callee::Method(sig);
+                        }
+                        // Los parámetros genéricos con cotas pueden resolver
+                        // métodos declarados en traits del programa.
+                        if let Some(candidates) = self.methods.get(name) {
+                            if candidates.len() == 1 {
+                                return Callee::Method(candidates[0].clone());
+                            }
+                        }
                     }
                 }
 
@@ -1051,45 +1086,6 @@ impl Checker {
                         .unwrap_or(Callee::Unknown);
                 }
 
-                // Los métodos se resuelven por el tipo estático del receptor.
-                // No se infiere una firma usando solo el nombre del método:
-                // eso podría aplicar a un tipo externo una firma de otro tipo.
-                if let Expr::Name(receiver) = &**obj {
-                    if env.vars.contains_key(receiver) {
-                        if receiver == "self" {
-                            if let Some((trait_name, _)) = self.cur_fn.split_once('.') {
-                                if let Some(sig) = self
-                                    .methods_by_type
-                                    .get(&(trait_name.to_string(), name.clone()))
-                                {
-                                    return Callee::Method(sig.clone());
-                                }
-                            }
-                        }
-                        if let Some(head) = self.head_of_var(receiver) {
-                            if let Some(sig) = self
-                                .methods_by_type
-                                .get(&(head.clone(), name.clone()))
-                            {
-                                return Callee::Method(sig.clone());
-                            }
-                            if !head.contains('.') {
-                                if let Some(sig) =
-                                    Self::builtin_method_signature(&head, name)
-                                {
-                                    return Callee::Method(sig);
-                                }
-                                // Los genéricos con cotas pueden resolver un
-                                // método definido una sola vez en el programa.
-                                if let Some(candidates) = self.methods.get(name) {
-                                    if candidates.len() == 1 {
-                                        return Callee::Method(candidates[0].clone());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
                 Callee::Unknown
             }
             _ => Callee::Unknown,

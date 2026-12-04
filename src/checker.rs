@@ -890,7 +890,7 @@ impl Checker {
             }
             Expr::Index { obj, index } => {
                 if ctx == Ctx::Move {
-                    self.err("no se puede mover un elemento por índice desconocido");
+                    self.err("no se puede mover un elemento por índice desconocido".to_string());
                     self.eval_place_base(obj, env);
                     self.eval(index, Ctx::Read, env);
                 } else {
@@ -976,7 +976,7 @@ impl Checker {
         let path = match place_path(expr) {
             Some(path) if !path.projections.is_empty() => path,
             _ => {
-                self.err("no se puede demostrar el origen del campo que se intenta mover");
+                self.err("no se puede demostrar el origen del campo que se intenta mover".to_string());
                 return;
             }
         };
@@ -991,18 +991,18 @@ impl Checker {
             }
             Ty::Owned => {}
             Ty::View => {
-                self.err("no se puede mover una vista almacenada en un campo");
+                self.err("no se puede mover una vista almacenada en un campo".to_string());
                 return;
             }
             Ty::Unknown => {
-                self.err("no se puede demostrar el tipo del campo que se intenta mover");
+                self.err("no se puede demostrar el tipo del campo que se intenta mover".to_string());
                 return;
             }
         }
         let root = match env.vars.get(&path.root) {
             Some(var) => var.clone(),
             None => {
-                self.err("no se puede mover un campo cuyo propietario no es una variable local verificable");
+                self.err("no se puede mover un campo cuyo propietario no es una variable local verificable".to_string());
                 return;
             }
         };
@@ -1733,6 +1733,7 @@ mod tests {
                 holder: Some("vista".into()),
             }],
             callables: HashMap::new(),
+            places: HashMap::new(),
         };
         checker.check_active_loan_access(&Expr::Name("data".into()), Access::Mut, &env);
         assert!(checker.errors.iter().any(|e| e.msg.contains("préstamo compartido")), "{:?}", checker.errors);

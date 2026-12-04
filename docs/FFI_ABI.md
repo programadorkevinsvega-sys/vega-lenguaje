@@ -178,17 +178,31 @@ Una actualización del toolchain, del target, de opciones que afecten a la ABI o
 
 En el backend Rust inicial, el programa Vega se compila como un binario Rust y las dependencias se compilan dentro de la misma invocación de Cargo. No hay frontera C a través de la que un panic deba convertirse o atravesar un thunk. Se conserva el comportamiento normal de panic del binario Rust; la traducción a errores Vega, la interoperabilidad mixta C/Rust y la personalización de `panic=abort` no forman parte de esta etapa.
 
-### 6.4 Implementación inicial del backend Rust nativo
+### 6.4 Backend Rust nativo: tipos, préstamos y errores
 
-El AST conserva el ABI seleccionado por cada `ExternDecl`. `extern "Rust"` selecciona Rust nativo; `extern "C"` y la sintaxis histórica `extern modulo:` seleccionan C. El backend C rechaza explícitamente los bloques Rust. El backend Rust genera llamadas Rust normales a paths públicos declarados y no crea wrappers `extern "C"`.
+El AST conserva el ABI seleccionado por cada `ExternDecl`. `extern "Rust"` selecciona Rust nativo; `extern "C"` y la sintaxis histórica `extern modulo:` seleccionan C. El backend C rechaza explícitamente los bloques Rust. El backend Rust emite llamadas Rust ordinarias a paths públicos de los crates Cargo. No declara símbolos Rust desde C, no genera thunks `extern "C"` y no intenta enlazar nombres mangled de bibliotecas precompiladas.
 
-El comando `vega --rust-toolchain` identifica `rustc` y Cargo. `vega --emit-rust programa.lang` muestra el fuente Rust generado. `vega --build --cargo-manifest ruta/Cargo.toml -o ejecutable programa.lang` genera un target binario dentro del paquete Cargo indicado, valida el grafo mediante `cargo metadata --locked` y compila con `cargo build --locked`. Si no se especifica manifiesto, Vega busca `Cargo.toml` desde el directorio del programa hacia sus directorios padres.
+El comando `vega --rust-toolchain` identifica `rustc` y Cargo. `vega --emit-rust programa.lang` muestra el fuente Rust generado. `vega --build --cargo-manifest ruta/Cargo.toml -o ejecutable programa.lang` valida el grafo con `cargo metadata --locked` y compila el caller generado junto con sus dependencias mediante `cargo build --locked --target <host-de-rustc>`. Si no se especifica manifiesto, Vega busca `Cargo.toml` desde el directorio del programa hacia sus directorios padres. Requiere un paquete Cargo compilable (no solo workspace virtual), `Cargo.lock` existente y target binario automático habilitado; la primera etapa compila en el host detectado y perfil `dev`.
 
-El manifiesto Rust generado registra el paquete Cargo; hashes de `Cargo.toml`, `Cargo.lock`, metadata y fuente Rust; identidad de `rustc`, host y versión de Cargo; dependencia que corresponde a cada módulo extern; package id, versión y features activas; firmas y modos `read`/`mut`/`own`; y un fingerprint SHA-256. Se guarda en `target/vega/rust-manifests/`. Esta etapa requiere un paquete Cargo compilable (no solo un workspace virtual), un `Cargo.lock` existente y targets binarios automáticos habilitados. Compila solo para el host actual y perfil dev.
+**Representación de strings:**
 
-El subconjunto probado admite funciones Rust síncronas libres y métodos sobre tipos externos opacos, escalares compatibles y transferencia de handles. `read` se genera como préstamo compartido Rust, `mut` como préstamo mutable exclusivo y `own` como movimiento. Las llamadas y tipos reales son verificados por rustc; el `Drop` de los handles se ejecuta mediante las reglas nativas de Rust. CI contiene una biblioteca Rust local y verifica escalares, préstamo compartido, préstamo mutable, movimiento y destrucción exactamente una vez.
+- `String` es propietario. Un retorno `String` se recibe como un valor Rust propietario; su liberación ocurre mediante `Drop` normal. No hay conversión a `char *` ni asignador compartido con C.
+- Parámetro `String` en `read` se llama como `&str`, sin transferir propiedad ni copiar el buffer. El literal Vega también se crea como `String` cuando el contexto requiere propiedad.
+- Parámetro `String` en `mut` se llama como `&mut String`; debe existir exclusividad durante toda la llamada.
+- Parámetro `String` en `own` mueve el `String` completo al crate Rust. El uso posterior del binding queda rechazado por el checker común.
+- `str` es una vista no propietaria y solo se admite como `read`. Una función Rust que retorna `&str` se declara con `-> str from nombre_param` o `-> str from self`; el origen debe ser un parámetro/receptor `read`. Vega conserva el préstamo hasta el último uso de la vista. Si se intenta mutar o mover el origen antes de ese punto, el checker lo rechaza. Rust recibe y devuelve referencias reales, y `rustc` comprueba que la referencia devuelta no exceda el lifetime inferido de la firma llamada.
+- No se permite almacenar una vista en un campo/contenedor propietario, moverla con `own`, pasarla como `mut`, ni devolverla sin `from`. Una vista solo puede escapar de la llamada cuando el origen esté expresado en el contrato y el análisis de préstamos pueda conservarlo.
 
-Límites expresos: no admite bloques extern C y Rust mezclados en un mismo binario; funciones Vega auxiliares, structs/enums/traits Vega; firmas Rust genéricas o async; layouts externos; Strings/str en firmas FFI; colecciones, closures, campos de handles, retornos prestados/lifetimes explícitos ni traducción de panic a errores Vega. Las firmas fuera del subconjunto se rechazan. No se declara estabilidad del ABI Rust entre versiones de rustc, targets o perfiles.
+**Result y propagación de errores:**
+
+- `Result[T, E]` se emite como `Result<T, E>` con ambos tipos comprobados recursivamente. Las vistas no se admiten anidadas en `Result` ni en otros contenedores propietarios.
+- El operador `?` del backend Rust solo admite `Result[T, E]` y requiere que el programa Vega declare `fn main() -> Result[Unit, E]`. Se genera el operador Rust nativo; no se transforma en un retorno C ni se pierde el error.
+- Cuando el error de origen y el error de destino son tipos externos opacos declarados en bloques `extern "Rust"`, el typechecker deja la prueba de conversión a `rustc`. Cargo debe compilar el `? ` real y, por tanto, verificar un `From<ErrorOrigen> for ErrorDestino` válido. Para otros tipos continúa exigiéndose la conversión `From` demostrada por Vega. No se acepta una conversión por el mero hecho de que las firmas declaren dos tipos.
+- El tipo de error de `main` debe satisfacer los requisitos de Rust para `Termination` (incluido `Debug`); esta compatibilidad se comprueba con `rustc`. Los panics mantienen el comportamiento nativo de Rust; aún no se traducen a errores Vega ni se capturan de forma automática.
+
+Los handles externos siguen siendo opacos: `read` se genera como préstamo compartido, `mut` como préstamo mutable exclusivo y `own` como movimiento. El tipo concreto se conserva en el código generado y su `Drop` se ejecuta en Rust. CI usa una biblioteca Rust real para verificar strings prestados, modificación y transferencia de `String`, `Result`, conversión `From`, propagación de error y rechazo de mutación del origen mientras una vista sigue viva.
+
+**Compatibilidad del ABI:** el ABI nativo `extern "Rust"` no es estable entre versiones de `rustc`, targets, perfiles o configuraciones. Vega no asume que un `.rlib`, dylib o símbolo generado por una versión pueda enlazarse de forma compatible con otra. En esta arquitectura el programa Vega se compila como fuente Rust dentro del mismo paquete Cargo y en la misma invocación que sus dependencias, con el mismo toolchain. El manifiesto liga la interfaz a la versión/commit de `rustc`, host, Cargo, lockfile, metadata, features, archivos de configuración y variables de compilación registradas. Cualquier cambio de esas entradas cambia el fingerprint y obliga a regenerar/compilar. No es una promesa de estabilidad binaria: es una compilación de fuente controlada por toolchain.
 
 ## 7. Requisitos específicos del ABI C++
 
@@ -290,22 +304,24 @@ El parser AST rechaza la verificación automática de funciones externas genéri
 
 ### 9.3 Manifiesto de ABI Rust nativo
 
-El manifiesto Rust se genera desde el AST Vega y el metadata real de Cargo; no reutiliza el esquema C ABI v2. Su esquema inicial es `vega.rust-abi-manifest`, versión 1. Se guarda en `target/vega/rust-manifests/<fingerprint>.json` e incluye:
+El manifiesto Rust se genera desde el AST Vega y el metadata real de Cargo; no reutiliza el esquema C ABI v2. Su esquema es `vega.rust-abi-manifest`, versión 1. Se guarda en `target/vega/rust-manifests/<fingerprint>.json` e incluye:
 
-- identidad del paquete Cargo y rutas de manifiesto/workspace;
+- identidad y edición del paquete Cargo, rutas de manifiesto/workspace;
 - SHA-256 de `Cargo.toml`, `Cargo.lock`, salida de `cargo metadata` y unidad Rust generada;
-- versión y commit de `rustc`, target host y versión de Cargo;
-- dependencia normal que corresponde a cada módulo `extern "Rust"`, package id, versión, fuente y features activas;
-- tipos externos opacos, firmas, retorno y modos de parámetros/receptor;
+- archivos `.cargo/config`/`.cargo/config.toml` encontrados en los ancestros relevantes y Cargo home;
+- huellas de variables de compilación relevantes (`RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `RUSTC`, wrappers, panic profile, target y target dir);
+- versión y commit de `rustc`, target host fijado explícitamente y versión de Cargo;
+- dependencia normal de cada módulo `extern "Rust"`, package id, versión, fuente y features activas;
+- tipos externos opacos, parámetros y retornos recursivos (incluidos argumentos de `Result`), modos `read`/`mut`/`own`, receptores, `from` y genéricos;
 - fingerprint SHA-256 sobre el documento tipado sin ese campo.
 
-`cargo metadata --locked` y `cargo build --locked` exigen que la resolución sea coherente con el lockfile existente. El fingerprint detecta cambios en los metadatos recogidos; no autentica al proveedor ni demuestra la seguridad semántica de una biblioteca. La primera etapa compila para el host y perfil dev; aún no registra todas las opciones de `RUSTFLAGS`, configuración global de Cargo, flags efectivos de panic ni target cruzado.
+`cargo metadata --locked` y `cargo build --locked --target <host>` requieren que la resolución respete el lockfile y compilan para el target que devolvió `rustc -vV`. El fingerprint detecta cambios en las entradas recogidas; no autentica al proveedor ni demuestra la seguridad semántica de una biblioteca. No promete que artefactos Rust precompilados sean compatibles entre toolchains: el caller y sus crates se vuelven a compilar juntos con el toolchain registrado.
 
 La dependencia Cargo debe ser una dependencia normal (no solo dev/build) bajo el alias coincidente con el primer segmento del módulo. Para `extern "Rust" rust_math:`, la unidad generada resuelve `rust_math::...`; Cargo.toml debe declarar ese alias, incluso cuando el package se renombre mediante `package = "..." `.
 
 ## 10. Pruebas y condiciones de aceptación
 
-El backend C activo tiene pruebas positivas y negativas ejecutadas con el toolchain C real. Para Rust, CI compila y ejecuta un crate real con llamadas nativas directas, escalares, handles opacos, `read`/`mut`/`own` y comprobación de `Drop`. C++ continúa siendo una suite futura separada.
+El backend C activo tiene pruebas positivas y negativas ejecutadas con el toolchain C real. Para Rust, CI compila y ejecuta un crate real con llamadas nativas directas, escalares, handles opacos, strings propietarios, vistas `str` con `from`, `Result`, conversión `From`, propagación de `?`, `read`/`mut`/`own`, `Drop` y pruebas negativas de mutación con préstamos activos. C++ continúa siendo una suite futura separada.
 
 1. Pruebas de parser, resolución, firmas, modos, tipos, movimientos y aliasing.
 2. Pruebas negativas de ABI/target/toolchain incompatible y metadatos incompletos.
@@ -322,10 +338,10 @@ El backend C activo tiene pruebas positivas y negativas ejecutadas con el toolch
 
 - **C:** implementado mediante ABI C v2. Su representación y límites actuales están en [FFI_C_ABI.md](FFI_C_ABI.md).
 - **Manifiesto ABI C:** esquema JSON, parser estricto, fingerprint SHA-256, derivación de interfaz desde AST y comparación con toolchains GCC/Clang reales.
-- **Rust:** existe un backend nativo inicial. Genera un target Rust dentro de un paquete Cargo y llama rutas/funciones/métodos Rust directamente; no genera thunk `extern "C"`. `cargo metadata --locked` resuelve dependencias, `Cargo.lock` queda exigido y un manifiesto registra paquete, dependencias/features, toolchain, interfaz y fingerprint. CI prueba una biblioteca real con escalares, handles opacos, `read`, `mut`, `own` y un `Drop` exactamente una vez.
-- **Límites del backend Rust:** solo programas cuyo punto de entrada es `main`, funciones externas síncronas no genéricas y métodos sobre handles opacos; acepta escalares del subconjunto y handles declarados. No admite mezclas C/Rust, layouts externos, Strings/str en firmas FFI, funciones async/genéricas, funciones Vega auxiliares, structs/enums/traits Vega, colecciones, lifetimes explícitos de retorno ni conversión de panic a Error Vega. Compila en host actual, perfil dev. No afirma estabilidad del ABI Rust entre versiones/toolchains.
+- **Rust:** backend nativo inicial con llamadas directas compiladas por Cargo/rustc; no genera thunks `extern "C"`. El manifiesto SHA-256 registra la interfaz con tipos genéricos completos, `from`, modos, toolchain, target host, lockfile, features, configuración Cargo y variables de compilación. CI verifica escalares y handles opacos, `String` propietario, `read String`/`&str`, retorno prestado `str from`, `mut String`, `own String`, `Result`, `From`, `?`, vida del préstamo y `Drop`.
+- **Límites del backend Rust:** solo programas cuyo punto de entrada es `main`, funciones externas síncronas no genéricas y métodos sobre handles opacos; acepta escalares, `String`, `str` bajo las reglas anteriores, `Result` sin vistas anidadas y handles declarados. No admite mezclas C/Rust, layouts externos, funciones async/genéricas, funciones Vega auxiliares, structs/enums/traits Vega, colecciones, closures, retornos prestados sin `from`, retornos prestados dentro de contenedores ni captura de panic a Error Vega. Compila al host actual, perfil dev, recompilando caller y dependencias en el mismo Cargo build. No afirma estabilidad del ABI Rust entre versiones/toolchains ni compatibilidad de bibliotecas precompiladas entre toolchains.
 - **C++:** continúa solo como diseño. No existe selector/parser, resolver, puente, backend ni pruebas de integración.
 
-El siguiente endurecimiento debe ampliar de forma controlada los tipos y construcciones soportados; verificar lifetimes explícitos y resultados/errores; calcular el fingerprint de configuración efectiva (RUSTFLAGS, configuración Cargo, perfil, panic y target); habilitar programas mixtos C/Rust solo si se define una frontera ABI explícita; y ampliar pruebas negativas de aliasing, movimientos, rutas de error y destrucción. C++ seguirá pendiente.
+Los siguientes avances deben ampliar las firmas con métodos que retornan vistas `from self`, errores con tipos Vega propios y políticas explícitas de panic, manteniendo las referencias limitadas a la vida inferida por Rust. Los builds mixtos C/Rust requieren una frontera explícita y separada; no se introducirán wrappers C para APIs Rust. C++ seguirá pendiente.
 
 **Regla final:** tres backends no significan tres modelos de memoria. Vega conserva un único modelo de seguridad y cada ABI debe demostrar cómo lo representa. Una capacidad imposible de verificar se rechaza; nunca se relajan las garantías para obtener compatibilidad.

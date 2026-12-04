@@ -125,14 +125,14 @@ Si falta cualquiera de estos contratos, esa capacidad debe rechazarse explícita
 - Los cambios de layout, prototipos, representación de ownership, convención de nombres o reglas de destrucción deben tratarse como cambios del ABI.
 - El formato común de manifiesto tiene su propia versión de esquema, independiente de la versión ABI de cada lenguaje. La versión inicial implementada es 1; el ABI C implementado es 2.
 - Toda importación nativa debe declarar un manifiesto estricto con lenguaje/perfil ABI, target, host, toolchain, interfaz, ownership, destructores y requisitos de enlace. Los campos desconocidos o ausentes se rechazan.
-- El verificador compara contra una interfaz esperada independiente (símbolos, firmas, parámetros, modos, retornos, tipos, layouts declarados y destructores) y un contexto esperado explícito: target, host del compilador, identificador y versión exacta del toolchain, perfil, versión ABI C, edición/panic de Rust, estándar/biblioteca estándar C++ y opciones relevantes. Una diferencia bloquea la compatibilidad.
+- El verificador deriva una interfaz esperada directamente del AST Vega (símbolos, firmas, parámetros, modos, retornos, tipos, layouts declarados y destructores) y resuelve el contexto real del compilador C: target, host, identificador, versión, perfil, versión ABI C y opciones relevantes. Una diferencia bloquea la compatibilidad. Solo GCC y Clang están habilitados actualmente.
 - El fingerprint SHA-256 detecta cambios en los metadatos tipados. No es una firma digital, no autentica una biblioteca ni demuestra que el binario corresponde al manifiesto.
 - Los argumentos de enlace del manifiesto son metadatos y nunca se ejecutan automáticamente durante la validación.
 - Todo cambio incompatible debe incrementar la versión del ABI correspondiente o invalidar/recrear el manifiesto y actualizar cabeceras, documentación, fixtures y diagnósticos.
 - No cambiar silenciosamente un layout usado por adaptadores ya compilados.
 - El compilador debe detectar una versión incompatible cuando sea posible y fallar con un diagnóstico claro, en vez de continuar con comportamiento indefinido.
 - Mantener ejemplos de integración ejecutables para cada backend habilitado; una prueba que solo inspecciona texto generado no sustituye compilar y ejecutar el ABI.
-- La sintaxis JSON, el sellado y la comparación de compatibilidad están definidos en [FFI_ABI.md](FFI_ABI.md). El comando CLI actual recibe explícitamente los valores esperados; el futuro resolver de toolchains debe obtenerlos del compilador real.
+- La sintaxis JSON, la derivación AST y los comandos están definidos en [FFI_ABI.md](FFI_ABI.md). `--seal-ffi-manifest` y `--check-ffi-manifest` reciben el programa Vega como argumento posicional y resuelven el toolchain C real desde `CC`/`--cc`; no aceptan target o versiones introducidas manualmente. `VEGA_C_ABI_OPTIONS` declara el perfil de opciones ABI.
 
 
 ## 8. Pruebas y condiciones de aceptación

@@ -1,0 +1,63 @@
+#include "../../../include/vega_ffi.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+VEGA_DECLARE_OPAQUE(store, Buffer);
+
+typedef struct lg_store_Row {
+    int64_t f_id;
+    lg_str f_name;
+} lg_store_Row;
+
+typedef struct {
+    int64_t value;
+} native_buffer;
+
+static int64_t released_buffers = 0;
+
+void vega_store_Buffer_drop(void *raw) {
+    if (raw != NULL) {
+        free(raw);
+        released_buffers += 1;
+    }
+}
+
+lg_store_Buffer vega_store_create(int64_t value) {
+    native_buffer *raw = (native_buffer *)malloc(sizeof(*raw));
+    if (raw == NULL) abort();
+    raw->value = value;
+    return (lg_store_Buffer){ .ptr = raw };
+}
+
+int64_t vega_store_Buffer_read(const lg_store_Buffer self) {
+    const native_buffer *raw = (const native_buffer *)self.ptr;
+    return raw == NULL ? -1 : raw->value;
+}
+
+lg_unit vega_store_Buffer_bump(lg_store_Buffer *self, int64_t by) {
+    native_buffer *raw = (native_buffer *)self->ptr;
+    if (raw != NULL) raw->value += by;
+    return 0;
+}
+
+lg_unit vega_store_consume(lg_store_Buffer value) {
+    vega_store_Buffer_drop(value.ptr);
+    return 0;
+}
+
+int64_t vega_store_drop_count(void) {
+    return released_buffers;
+}
+
+lg_store_Row vega_store_row(void) {
+    static const char name[] = "row-from-ffi";
+    size_t len = sizeof(name) - 1;
+    char *owned = (char *)malloc(len + 1);
+    if (owned == NULL) abort();
+    memcpy(owned, name, len + 1);
+    return (lg_store_Row){
+        .f_id = 42,
+        .f_name = VEGA_OWNED_STRING(owned, len)
+    };
+}

@@ -100,3 +100,15 @@ impl TextSource {
 pub fn count_chars(text: &str) -> i64 {
     text.chars().count() as i64
 }
+
+pub fn make_text() -> String {
+    "Rust-owned".to_string()
+}
+
+pub fn checked_text(text: &str) -> Result<String, Failure> {
+    if text.is_empty() {
+        Err(Failure::EmptyInput)
+    } else {
+        Ok(text.to_uppercase())
+    }
+}

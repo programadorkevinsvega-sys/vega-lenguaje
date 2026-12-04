@@ -1142,6 +1142,15 @@ mod tests {
     }
 
     #[test]
+    fn manifiesto_c_rechaza_bloque_extern_rust() {
+        let source = "import mathkit\\n\\nextern \\"Rust\\" mathkit:\\n    fn add(a: Int, b: Int) -> Int\\n";
+        let tokens = crate::lexer::Lexer::new(source).tokenize().unwrap();
+        let program = crate::parser::Parser::new(tokens).parse_program().unwrap();
+        let error = interface_from_program(&program, "mathkit").unwrap_err();
+        assert!(error.contains("manifiesto C v2 no puede sellar"));
+    }
+
+    #[test]
     fn deriva_interfaz_c_directamente_del_ast() {
         let source = r#"
 import mathkit

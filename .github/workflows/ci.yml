@@ -134,7 +134,7 @@ jobs:
 
           "$compiler" --build --cargo-manifest "$cargo_manifest" -o "$executable" "$source"
           actual="$("$executable")"
-          expected="$(printf '42\n50\n50\n1\nhola\n5\n4\nview\n4\nnew')"
+          expected="$(printf '42\n50\n50\n1\nhola\n5\n4\nview\n4\nnew\nRust-owned\nHOLA')"
           if [[ "$actual" != "$expected" ]]; then
             echo "::error::Resultado inesperado en la integración Rust nativa"
             printf 'Esperado:\n%s\nObtenido:\n%s\n' "$expected" "$actual"

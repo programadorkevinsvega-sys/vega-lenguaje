@@ -35,6 +35,27 @@ de compilar el compilador. El runner:
 | C generado / runtime | caminos ejecutados instrumentados | panic controlado, ASan/UBSan | runner |
 | Concurrencia | detector TSan en escenario C sincronizado | carrera C intencional detectada | solo valida herramienta TSan |
 
+## Fuzzing diferencial del frontend
+
+`fuzz_differential.py` se ejecuta en el mismo runner obligatorio y usa semilla
+fija `0xF022`. Cubre cuatro fases con oráculos independientes acotados:
+
+- **Lexer:** genera secuencias de identificadores, números y operadores; compara
+  la cantidad de tokens con un scanner de referencia y prueba entradas inválidas.
+- **Parser:** genera funciones válidas desde una gramática pequeña y mutaciones
+  sintácticas que deben rechazarse.
+- **Typeck:** contrasta programas aritméticos válidos y retornos con tipos
+  incompatibles.
+- **Checker:** contrasta movimientos parciales seguros de campos hermanos y
+  lecturas de campos ya movidos.
+
+Antes de atribuir un rechazo a typeck/checker, verifica que el parser acepte el
+programa. Cada invocación tiene timeout; panics, señales y fallos de sanitizer
+son fallos de la suite. Ante una divergencia, aplica reducción por eliminación
+de tokens o líneas e imprime el caso mínimo reproducible. El corpus y los
+oráculos se amplían con cada regresión encontrada; no constituyen todavía una
+prueba formal ni sustituyen fuzzing prolongado con corpus externo.
+
 ## Pruebas generativas
 
 `generative_ownership.py` usa una semilla fija y solo la biblioteca estándar de

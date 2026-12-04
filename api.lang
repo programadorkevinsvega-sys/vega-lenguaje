@@ -1,0 +1,25 @@
+import http
+import json
+import db
+
+@derive(Json, Eq, Clone)
+struct User:
+    id: Int
+    name: String
+    email: String
+
+fn get_user(conn: db.Conn, id: Int) -> Result[User, Error]:
+    row = conn.query_one("SELECT * FROM users WHERE id = $1", id)?
+    return Ok(User(row.id, row.name, row.email))
+
+async fn handle_get(req: http.Request, conn: db.Conn) -> Result[http.Response, Error]:
+    id = req.param("id").to_int()?
+    match get_user(conn, id):
+        Ok(user)  -> Ok(http.json(200, user))
+        Err(e)    -> Err(e)
+
+async fn main() -> Result[Unit, Error]:
+    conn = db.connect(env("DATABASE_URL"))?
+    app = http.Server()
+    app.get("/users/:id", handle_get)
+    await app.listen(8080)

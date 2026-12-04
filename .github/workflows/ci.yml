@@ -42,6 +42,37 @@ jobs:
       - name: Compilar compilador Vega
         run: cargo build --verbose
 
+      - name: Verificar manifiestos FFI multi-ABI
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler="./target/debug/lenguaje"
+          sealed="/tmp/vega-ffi-manifest-c-v2.json"
+
+          "$compiler" --seal-ffi-manifest tests/fixtures/ffi-manifest-c-v2.json > "$sealed"
+          "$compiler" --check-ffi-manifest "$sealed" \\
+            --ffi-target x86_64-unknown-linux-gnu \\
+            --ffi-host x86_64-unknown-linux-gnu \\
+            --ffi-toolchain gcc \\
+            --ffi-toolchain-version 13.2.0 \\
+            --ffi-profile vega-c \\
+            --ffi-abi-version 2 \\
+            --ffi-toolchain-option -O2
+
+          if "$compiler" --check-ffi-manifest "$sealed" \\
+            --ffi-target aarch64-unknown-linux-gnu \\
+            --ffi-host x86_64-unknown-linux-gnu \\
+            --ffi-toolchain gcc \\
+            --ffi-toolchain-version 13.2.0 \\
+            --ffi-profile vega-c \\
+            --ffi-abi-version 2 \\
+            --ffi-toolchain-option -O2; then
+            echo "::error::Se aceptó incorrectamente un manifiesto para otro target"
+            exit 1
+          fi
+
+          echo "Manifiesto C v2 sellado, compatible y rechazado al cambiar el target."
+
       - name: Validar y compilar todos los ejemplos Vega
         shell: bash
         run: |

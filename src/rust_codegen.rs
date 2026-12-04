@@ -187,12 +187,18 @@ impl<'a> Generator<'a> {
             Expr::Unary { expr, .. } => self.expr_type(expr),
             Expr::Binary { lhs, .. } => self.expr_type(lhs),
             Expr::Call { callee, .. } => match callee.as_ref() {
-                Expr::Field { obj, name } => match obj.as_ref() {
-                    Expr::Name(module) => self.external_function(module, name).and_then(|function| function.ret.clone()),
-                    _ => self.expr_type(obj).and_then(|receiver| {
-                        self.external_method(&receiver, name).and_then(|function| function.ret.clone())
-                    }),
-                },
+                Expr::Field { obj, name } => {
+                    let module_function = if let Expr::Name(module) = obj.as_ref() {
+                        self.external_function(module, name).and_then(|function| function.ret.clone())
+                    } else {
+                        None
+                    };
+                    module_function.or_else(|| {
+                        self.expr_type(obj).and_then(|receiver| {
+                            self.external_method(&receiver, name).and_then(|function| function.ret.clone())
+                        })
+                    })
+                }
                 Expr::Name(name) if name == "print" => Some(plain_type("Unit")),
                 _ => None,
             },

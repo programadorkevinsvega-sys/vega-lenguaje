@@ -108,14 +108,16 @@ Para retornar una vista se permite indicar su origen: una función puede devolve
 ### 4.4 Análisis de flujo
 
 El verificador de ownership debe analizar cada función mediante un grafo de flujo (CFG):
+
 1. Representar secuencias, ramas, match y bucles.
-2. Mantener estado por variable: viva, movida (con origen del movimiento) o posiblemente movida.
-3. Rechazar lecturas de valores movidos o posiblemente movidos.
-4. Permitir reasignar una variable movida para inicializarla de nuevo, respetando la regla de mutabilidad.
-5. Liberar al salir del alcance solo valores inicializados que pertenezcan al alcance.
-6. Unir los estados de todas las ramas; si solo algunas mueven una variable, queda posiblemente movida.
-7. Analizar bucles hasta estabilizar el estado. No permitir mover en un bucle un valor externo que se necesite en otra iteración, salvo reinicialización correcta.
-8. En cada llamada, comprobar aliasing y exclusividad entre todos los argumentos.
+2. Mantener estado por variable y por proyección de campo: viva, movida o posiblemente movida. Mover `p.a` no mueve `p.b`; leer el struct completo después de un movimiento parcial se rechaza.
+3. Rechazar lecturas del campo movido, de sus subcampos y del struct completo mientras quede algún campo movido. Los campos hermanos no afectados siguen disponibles.
+4. Permitir reinicializar un campo movido mediante asignación, solo si el binding es mutable y ningún campo contenedor fue movido. La reinicialización restaura únicamente ese campo y sus subcampos.
+5. No permitir extraer/mover campos no-Copy de un parámetro prestado; se requiere propiedad `own` o una clonación explícita.
+6. Liberar al salir del alcance solo valores y campos inicializados que pertenezcan al alcance. El backend debe neutralizar el almacenamiento del campo transferido para que el destructor del struct no lo libere una segunda vez.
+7. Unir los estados de cada campo entre ramas; si solo algunas ramas mueven un campo, ese campo queda posiblemente movido, sin invalidar campos hermanos.
+8. Analizar bucles hasta estabilizar el estado. No permitir mover en un bucle un campo externo que se necesite en otra iteración, salvo reinicialización correcta.
+9. En cada llamada, comprobar aliasing y exclusividad entre todos los argumentos.
 
 No aceptar programas inseguros solo porque un caso todavía no esté cubierto por el checker.
 

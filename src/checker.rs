@@ -1040,6 +1040,46 @@ mod tests {
     const CONSUMIR: &str = "fn consumir(b: own Buffer):\n    return\n\n";
 
     #[test]
+    fn rutas_de_lugares_respetan_campos_y_prefijos() {
+        let root = PlacePath { root: "p".into(), projections: vec![] };
+        let a = PlacePath { root: "p".into(), projections: vec![Projection::Field("a".into())] };
+        let b = PlacePath { root: "p".into(), projections: vec![Projection::Field("b".into())] };
+        assert!(places_overlap(&root, &a));
+        assert!(places_overlap(&a, &root));
+        assert!(!places_overlap(&a, &b));
+    }
+
+    #[test]
+    fn indices_desconocidos_se_consideran_potencialmente_aliasados() {
+        let a = PlacePath { root: "xs".into(), projections: vec![Projection::IndexUnknown] };
+        let b = a.clone();
+        assert!(places_overlap(&a, &b));
+        let campo = PlacePath { root: "xs".into(), projections: vec![Projection::Field("items".into())] };
+        assert!(!places_overlap(&a, &campo));
+    }
+
+    #[test]
+    fn varios_prestamos_de_lectura_en_una_llamada_son_validos() {
+        let src = "fn leer(a: Buffer, b: Buffer):\n    return\n\nfn f():\n    x = Buffer(1)\n    leer(x, x)\n";
+        let e = errores(src);
+        assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn campos_disjuntos_admiten_prestamos_mutables_simultaneos() {
+        let src = "struct Par:\n    a: Buffer\n    b: Buffer\n\nfn intercambiar(a: mut Buffer, b: mut Buffer):\n    return\n\nfn f():\n    var p = Par(Buffer(1), Buffer(2))\n    intercambiar(mut p.a, mut p.b)\n";
+        let e = errores(src);
+        assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn raiz_y_campo_no_admiten_prestamos_mutables_simultaneos() {
+        let src = "struct Caja:\n    valor: Buffer\n\nfn usar(a: mut Caja, b: Buffer):\n    return\n\nfn f():\n    var c = Caja(Buffer(1))\n    usar(mut c, c.valor)\n";
+        let e = errores(src);
+        assert!(contiene(&e, "varias veces"), "{:?}", e);
+    }
+
+    #[test]
     fn uso_despues_de_mover() {
         let e = errores("fn f():\n    a = Buffer(8)\n    b = a\n    print(a)\n");
         assert!(contiene(&e, "`a` se usa después de haberse movido"), "{:?}", e);

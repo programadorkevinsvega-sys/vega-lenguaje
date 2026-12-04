@@ -35,7 +35,7 @@ use crate::typeck::{builtin_param_modes, builtin_self_mode, TypeFacts, VarKind};
 
 const COPY_BUILTINS: [&str; 16] = [
     "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
-    "Float", "Float32", "Float64", "Bool", "Char", "str",
+    "Float", "Float32", "Float64", "Bool", "Char",
 ];
 
 const MUTATING_METHODS: [&str; 11] = [
@@ -70,6 +70,7 @@ impl std::error::Error for CheckError {}
 enum Ty {
     Copy,
     Owned,
+    View,
     Unknown,
 }
 
@@ -97,8 +98,10 @@ struct Env {
 #[derive(Clone, Debug)]
 struct FnSig {
     params: Vec<Mode>,
+    param_names: Vec<String>,
     self_mode: Option<Mode>,
     ret: Ty,
+    from: Option<usize>,
 }
 
 enum Callee {
@@ -243,26 +246,18 @@ impl Checker {
     }
 
     fn ty_of(&self, t: &TypeRef) -> Ty {
-        if self.copy_types.contains(&t.name) {
-            Ty::Copy
-        } else {
-            Ty::Owned
-        }
+        if t.name == "str" || t.name == "Slice" { Ty::View }
+        else if self.copy_types.contains(&t.name) { Ty::Copy }
+        else { Ty::Owned }
     }
 
     fn sig_of(&self, f: &FnDecl) -> FnSig {
         FnSig {
-            params: f
-                .params
-                .iter()
-                .filter(|p| p.name != "self")
-                .map(|p| p.mode)
-                .collect(),
+            params: f.params.iter().filter(|p| p.name != "self").map(|p| p.mode).collect(),
+            param_names: f.params.iter().filter(|p| p.name != "self").map(|p| p.name.clone()).collect(),
             self_mode: f.params.iter().find(|p| p.name == "self").map(|p| p.mode),
-            ret: match &f.ret {
-                Some(t) => self.ty_of(t),
-                None => Ty::Copy,
-            },
+            ret: match &f.ret { Some(t) => self.ty_of(t), None => Ty::Copy },
+            from: f.from.as_ref().and_then(|name| f.params.iter().filter(|p| p.name != "self").position(|p| &p.name == name)),
         }
     }
 
@@ -342,6 +337,7 @@ impl Checker {
 
     /// Clase de la variable según `typeck`, si la conoce.
     fn fact_ty(&self, name: &str) -> Option<Ty> {
+        if self.facts.heads.get(&(self.cur_fn.clone(), name.to_string())).is_some_and(|h| h == "str" || h == "Slice") { return Some(Ty::View); }
         match self
             .facts
             .kinds
@@ -437,15 +433,16 @@ impl Checker {
                     Some(t) => self.ty_of(t),
                     None => self.infer(value, env),
                 };
-                env.vars.insert(
-                    name.clone(),
-                    Var {
-                        mutable: *mutable,
-                        ty: self.fact_ty(name).unwrap_or(t),
-                        borrowed: false,
-                        state: State::Live,
-                    },
-                );
+                let inferred = self.fact_ty(name).unwrap_or(t);
+                env.vars.insert(name.clone(), Var { mutable: *mutable, ty: inferred, borrowed: inferred == Ty::View, state: State::Live });
+                if inferred == Ty::View {
+                    if let Some(place) = self.view_source(value, env) {
+                        env.loans.retain(|loan| loan.holder.as_deref() != Some(name.as_str()));
+                        env.loans.push(Loan { place, kind: LoanKind::Shared, holder: Some(name.clone()) });
+                    } else {
+                        self.err(format!("no se puede demostrar el origen de la vista `{}`", name));
+                    }
+                }
                 false
             }
             StmtKind::Assign { target, value } => {
@@ -738,6 +735,10 @@ impl Checker {
             }
             State::Live => {}
         }
+        if ctx == Ctx::Move && var.ty == Ty::View {
+            self.err(format!("no se puede mover ni almacenar la vista `{}`; su vida está ligada al origen", n));
+            return;
+        }
         if ctx == Ctx::Move && var.ty == Ty::Owned {
             self.check_active_loan_access(&Expr::Name(n.to_string()), Access::Own, env);
             if var.borrowed {
@@ -756,6 +757,9 @@ impl Checker {
 
     fn call(&mut self, callee: &Expr, args: &[Arg], env: &mut Env) {
         let resolved = self.resolve(callee, env);
+        if matches!(callee, Expr::Name(n) if env.vars.contains_key(n)) {
+            self.err("no se puede verificar una llamada indirecta sin una firma de ownership conocida".to_string());
+        }
         let mut uses: Vec<ArgUse> = Vec::new();
 
         // Receptor del método
@@ -958,6 +962,19 @@ impl Checker {
                 Callee::Unknown
             }
             _ => Callee::Unknown,
+        }
+    }
+
+    fn view_source(&self, e: &Expr, env: &Env) -> Option<PlacePath> {
+        match e {
+            Expr::Call { callee, args } => {
+                let sig = match self.resolve(callee, env) { Callee::Func(sig) | Callee::Method(sig) => sig, _ => return None };
+                let index = sig.from?;
+                place_path(&args.get(index)?.value)
+            }
+            Expr::Name(n) => env.loans.iter().find(|loan| loan.holder.as_deref() == Some(n.as_str())).map(|loan| loan.place.clone()),
+            Expr::Field { .. } | Expr::Index { .. } => place_path(e),
+            _ => None,
         }
     }
 
@@ -1501,6 +1518,27 @@ mod tests {
         let src = "fn f():\n    var xs: List[String] = []\n    s = \"a\" + \"b\"\n    xs.push(s)\n    print(s)\n";
         let e = errores(src);
         assert!(contiene(&e, "`s` se usa después de haberse movido"), "{:?}", e);
+    }
+
+    #[test]
+    fn vista_from_congela_origen_hasta_ultimo_uso() {
+        let src = "fn vista(s: String) -> str from s:\n    return s\n\nfn f():\n    var texto = \"hola\"\n    v = vista(texto)\n    texto.push(\"!\")\n    print(v)\n";
+        let e = errores(src);
+        assert!(contiene(&e, "préstamo compartido"), "{:?}", e);
+    }
+
+    #[test]
+    fn vista_from_permite_mutar_origen_despues_del_ultimo_uso() {
+        let src = "fn vista(s: String) -> str from s:\n    return s\n\nfn f():\n    var texto = \"hola\"\n    v = vista(texto)\n    print(v)\n    texto.push(\"!\")\n";
+        let e = errores(src);
+        assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn llamada_indirecta_sin_firma_de_ownership_se_rechaza() {
+        let src = "fn f(g: Fn):\n    g()\n";
+        let e = errores(src);
+        assert!(contiene(&e, "llamada indirecta"), "{:?}", e);
     }
 
     #[test]

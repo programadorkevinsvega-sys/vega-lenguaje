@@ -84,6 +84,7 @@ struct Env {
     vars: HashMap<String, Var>,
     loans: Vec<Loan>,
     callables: HashMap<String, FnSig>,
+    places: HashMap<PlacePath, State>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -123,14 +124,14 @@ struct ArgUse<'a> {
 
 /// Proyección de un lugar de memoria. Los índices no se consideran disjuntos
 /// hasta que el checker pueda demostrarlo.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Projection {
     Field(String),
     IndexUnknown,
 }
 
 /// Identidad estructural de un lugar prestable: raíz más sus proyecciones.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct PlacePath {
     root: String,
     projections: Vec<Projection>,
@@ -543,6 +544,7 @@ impl Checker {
         }
         env.vars.retain(|k, _| before.contains(k));
         env.callables.retain(|k, _| before.contains(k));
+        env.places.retain(|place, _| before.contains(&place.root));
         env.loans.retain(|loan| loan.holder.as_ref().is_none_or(|holder| before.contains(holder)));
         diverged
     }
@@ -563,6 +565,7 @@ impl Checker {
                 };
                 let inferred = if t == Ty::View { Ty::View } else { self.fact_ty(name).unwrap_or(t) };
                 env.vars.insert(name.clone(), Var { mutable: *mutable, ty: inferred, borrowed: inferred == Ty::View, state: State::Live });
+                env.places.retain(|place, _| place.root != *name);
                 env.callables.remove(name);
                 if let Expr::Name(function) = value {
                     if let Some(sig) = self.fns.get(function).cloned() { env.callables.insert(name.clone(), sig); }
@@ -595,6 +598,7 @@ impl Checker {
                                 if let Some(v) = env.vars.get_mut(n) {
                                     v.state = State::Live;
                                 }
+                                env.places.retain(|place, _| place.root != *n);
                             }
                             None => {
                                 let t = self.infer(value, env);
@@ -610,13 +614,34 @@ impl Checker {
                             }
                         }
                     }
+                    Expr::Field { .. } => {
+                        if let Some(path) = place_path(target) {
+                            self.eval_place_base(target, env);
+                            let mutable = env.vars.get(&path.root).map(|v| v.mutable);
+                            if mutable == Some(false) {
+                                self.err(format!(
+                                    "no puedes modificar {}: no es mutable (usa var o un parámetro mut)",
+                                    path.root
+                                ));
+                            }
+                            self.check_frozen(&path.root);
+                            if self.place_ancestors_live(&path, env) {
+                                env.places.retain(|candidate, _| {
+                                    !(candidate.root == path.root
+                                        && candidate.projections.starts_with(&path.projections))
+                                });
+                            }
+                        } else {
+                            self.err("no se puede demostrar el lugar del campo reasignado");
+                        }
+                    }
                     other => {
                         self.eval(other, Ctx::Read, env);
                         if let Some(root) = root_name(other) {
                             let mutable = env.vars.get(&root).map(|v| v.mutable);
                             if mutable == Some(false) {
                                 self.err(format!(
-                                    "no puedes modificar `{}`: no es mutable (usa `var` o un parámetro `mut`)",
+                                    "no puedes modificar {}: no es mutable (usa var o un parámetro mut)",
                                     root
                                 ));
                             }
@@ -830,16 +855,39 @@ impl Checker {
     fn eval(&mut self, e: &Expr, ctx: Ctx, env: &mut Env) {
         match e {
             Expr::Lit(_) => {}
-            Expr::Name(n) => self.use_name(n, ctx, env),
+            Expr::Name(n) => {
+                let path = PlacePath { root: n.clone(), projections: Vec::new() };
+                if self.place_available(&path, env) {
+                    self.use_name(n, ctx, env);
+                }
+            },
             Expr::Unary { expr, .. } => self.eval(expr, Ctx::Read, env),
             Expr::Binary { lhs, rhs, .. } => {
                 self.eval(lhs, Ctx::Read, env);
                 self.eval(rhs, Ctx::Read, env);
             }
-            Expr::Field { obj, .. } => self.eval(obj, Ctx::Read, env),
+            Expr::Field { obj, .. } => {
+                if ctx == Ctx::Move {
+                    self.move_place(e, env);
+                } else if let Some(path) = place_path(e) {
+                    self.place_available(&path, env);
+                    self.eval_place_base(obj, env);
+                } else {
+                    self.eval(obj, Ctx::Read, env);
+                }
+            }
             Expr::Index { obj, index } => {
-                self.eval(obj, Ctx::Read, env);
-                self.eval(index, Ctx::Read, env);
+                if ctx == Ctx::Move {
+                    self.err("no se puede mover un elemento por índice desconocido");
+                    self.eval_place_base(obj, env);
+                    self.eval(index, Ctx::Read, env);
+                } else {
+                    if let Some(path) = place_path(e) {
+                        self.place_available(&path, env);
+                    }
+                    self.eval_place_base(obj, env);
+                    self.eval(index, Ctx::Read, env);
+                }
             }
             Expr::Try(inner) | Expr::Await(inner) => self.eval(inner, ctx, env),
             Expr::Lambda { params, body } => {
@@ -869,6 +917,93 @@ impl Checker {
                 }
             }
             Expr::Call { callee, args } => self.call(callee, args, env),
+        }
+    }
+
+    fn place_available(&mut self, path: &PlacePath, env: &Env) -> bool {
+        let conflict = env.places.iter().find(|(candidate, state)| {
+            **state != State::Live
+                && candidate.root == path.root
+                && (path.projections.starts_with(&candidate.projections)
+                    || candidate.projections.starts_with(&path.projections))
+        });
+        if let Some((candidate, state)) = conflict {
+            let place = format_place(candidate);
+            let message = if **state == State::Moved {
+                format!("el campo {} se usa después de haberse movido", place)
+            } else {
+                format!("el campo {} pudo haberse movido en una rama o iteración", place)
+            };
+            self.err(message);
+            false
+        } else {
+            true
+        }
+    }
+
+    fn place_ancestors_live(&mut self, path: &PlacePath, env: &Env) -> bool {
+        let conflict = env.places.iter().find(|(candidate, state)| {
+            **state != State::Live
+                && candidate.root == path.root
+                && candidate.projections.len() < path.projections.len()
+                && path.projections.starts_with(&candidate.projections)
+        });
+        if let Some((candidate, _)) = conflict {
+            self.err(format!(
+                "no se puede reinicializar {} porque su campo contenedor {} está movido",
+                format_place(path),
+                format_place(candidate)
+            ));
+            false
+        } else {
+            true
+        }
+    }
+
+    fn move_place(&mut self, expr: &Expr, env: &mut Env) {
+        let path = match place_path(expr) {
+            Some(path) if !path.projections.is_empty() => path,
+            _ => {
+                self.err("no se puede demostrar el origen del campo que se intenta mover");
+                return;
+            }
+        };
+        if path.projections.iter().any(|p| matches!(p, Projection::IndexUnknown)) {
+            self.err("no se puede mover un elemento por índice desconocido");
+            return;
+        }
+        let root = match env.vars.get(&path.root) {
+            Some(var) => var.clone(),
+            None => {
+                self.err("no se puede mover un campo cuyo propietario no es una variable local verificable");
+                return;
+            }
+        };
+        self.use_name(&path.root, Ctx::Read, env);
+        if root.borrowed {
+            self.err(format!(
+                "no se puede mover el campo {} a través de un préstamo",
+                format_place(&path)
+            ));
+            return;
+        }
+        if !self.place_available(&path, env) {
+            return;
+        }
+        self.check_active_loan_access(expr, Access::Own, env);
+        self.check_frozen(&path.root);
+        env.places.insert(path, State::Moved);
+    }
+
+    fn eval_place_base(&mut self, expr: &Expr, env: &mut Env) {
+        match expr {
+            Expr::Name(name) => self.use_name(name, Ctx::Read, env),
+            Expr::Field { obj, .. } => self.eval_place_base(obj, env),
+            Expr::Index { obj, index } => {
+                self.eval_place_base(obj, env);
+                self.eval(index, Ctx::Read, env);
+            }
+            other => self.eval(other, Ctx::Read, env),
         }
     }
 
@@ -1347,6 +1482,27 @@ fn merge(base: &Env, envs: &[Env]) -> Env {
             }
         }
     }
+    out.places.clear();
+    let mut place_keys = HashSet::new();
+    for env in envs {
+        place_keys.extend(env.places.keys().cloned());
+    }
+    for place in place_keys {
+        let states: Vec<State> = envs
+            .iter()
+            .map(|env| env.places.get(&place).copied().unwrap_or(State::Live))
+            .collect();
+        let state = if states.iter().all(|state| *state == State::Moved) {
+            State::Moved
+        } else if states.iter().all(|state| *state == State::Live) {
+            State::Live
+        } else {
+            State::MaybeMoved
+        };
+        if state != State::Live {
+            out.places.insert(place, state);
+        }
+    }
     for (name, var) in out.vars.iter_mut() {
         let mut live = false;
         let mut moved = false;
@@ -1391,6 +1547,17 @@ fn root_name(e: &Expr) -> Option<String> {
 
 /// Descompone un lugar en raíz y proyecciones. Los índices se consideran
 /// potencialmente aliasados hasta disponer de una prueba de disjunción.
+fn format_place(place: &PlacePath) -> String {
+    let mut value = place.root.clone();
+    for projection in &place.projections {
+        match projection {
+            Projection::Field(field) => value.push_str(&format!(".{}", field)),
+            Projection::IndexUnknown => value.push_str("[_]"),
+        }
+    }
+    value
+}
+
 fn place_path(e: &Expr) -> Option<PlacePath> {
     match e {
         Expr::Name(n) => Some(PlacePath {

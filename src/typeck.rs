@@ -159,7 +159,12 @@ pub fn builtin_self_mode(head: &str, name: &str) -> Option<Mode> {
         | ("String", "is_empty")
         | ("String", "trim")
         | ("String", "to_int")
-        | ("String", "clone") => Some(Mode::Read),
+        | ("String", "clone")
+        | ("str", "len")
+        | ("str", "is_empty")
+        | ("str", "trim")
+        | ("str", "to_int")
+        | ("str", "clone") => Some(Mode::Read),
         ("Option", "is_some") | ("Option", "is_none") | ("Option", "unwrap") => {
             Some(Mode::Read)
         }

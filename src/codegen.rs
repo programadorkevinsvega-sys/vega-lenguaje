@@ -182,7 +182,7 @@ pub fn generate_ffi_header(program: &Program) -> Result<String, Vec<CodegenError
 
     let mut header = String::new();
     header.push_str("/* Cabecera generada por Vega. No editar a mano. */\n");
-    header.push_str("#ifndef VEGA_GENERATED_FFI_H\n#define VEGA_GENERATED_FFI_H\n#define VEGA_FFI_ABI_VERSION 1\n");
+    header.push_str("#ifndef VEGA_GENERATED_FFI_H\n#define VEGA_GENERATED_FFI_H\n#define VEGA_FFI_ABI_VERSION 2\n");
     header.push_str(RUNTIME);
     header.push('\n');
     header.push_str(&g.type_defs);

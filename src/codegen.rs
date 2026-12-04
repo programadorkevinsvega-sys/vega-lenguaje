@@ -963,7 +963,7 @@ impl Gen {
                         }
                     }
                 }
-                Item::Trait(_) => {}
+                Item::Trait(_) | Item::Extern(_) => {}
             }
         }
 

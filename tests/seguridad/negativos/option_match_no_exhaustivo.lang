@@ -1,0 +1,4 @@
+fn main():
+    valor: Option[Int] = None
+    match valor:
+        Some(n) -> print(to_string(n))

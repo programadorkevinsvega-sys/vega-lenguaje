@@ -26,7 +26,7 @@
 //!   campos fuera de un préstamo.
 //! - Los mensajes no llevan línea: el AST aún no guarda posiciones.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::ast::*;
@@ -750,23 +750,25 @@ impl Checker {
             });
         }
 
-        // Exclusividad dentro de la misma llamada
-        let mut seen: BTreeMap<String, (usize, bool)> = BTreeMap::new();
-        for u in &uses {
-            if let Some(root) = root_name(u.expr) {
-                let entry = seen.entry(root).or_insert((0, false));
-                entry.0 += 1;
-                if u.access != Access::Read {
-                    entry.1 = true;
+        // Exclusividad dentro de la misma llamada. Dos campos distintos de
+        // un mismo struct no se solapan (p. ej. Par(p.a, p.b)); el mismo
+        // campo, el valor completo y cualquiera de sus campos sí se solapan.
+        let mut conflicts = HashSet::new();
+        for i in 0..uses.len() {
+            for j in (i + 1)..uses.len() {
+                if uses[i].access == Access::Read && uses[j].access == Access::Read {
+                    continue;
                 }
-            }
-        }
-        for (root, (count, exclusive)) in &seen {
-            if *count > 1 && *exclusive {
-                self.err(format!(
-                    "`{}` aparece varias veces en la misma llamada y al menos una vez como `mut` o `own`",
-                    root
-                ));
+                if let (Some(a), Some(b)) =
+                    (place_path(uses[i].expr), place_path(uses[j].expr))
+                {
+                    if places_overlap(&a, &b) && conflicts.insert(a.0.clone()) {
+                        self.err(format!(
+                            "`{}` aparece varias veces en la misma llamada y al menos una vez como `mut` o `own`",
+                            a.0
+                        ));
+                    }
+                }
             }
         }
 
@@ -925,6 +927,40 @@ fn root_name(e: &Expr) -> Option<String> {
     }
 }
 
+/// Descompone un lugar en variable raíz y proyecciones. Los índices se
+/// consideran conservadoramente iguales porque el checker no prueba que dos
+/// expresiones de índice sean distintas.
+fn place_path(e: &Expr) -> Option<(String, Vec<String>)> {
+    match e {
+        Expr::Name(n) => Some((n.clone(), Vec::new())),
+        Expr::Field { obj, name } => {
+            let (root, mut path) = place_path(obj)?;
+            path.push(format!("field:{}", name));
+            Some((root, path))
+        }
+        Expr::Index { obj, .. } => {
+            let (root, mut path) = place_path(obj)?;
+            path.push("index:*".to_string());
+            Some((root, path))
+        }
+        _ => None,
+    }
+}
+
+/// Dos lugares se solapan si comparten raíz y una proyección es prefijo de la
+/// otra. Los campos distintos son disjuntos; los índices se tratan como alias.
+fn places_overlap(a: &(String, Vec<String>), b: &(String, Vec<String>)) -> bool {
+    if a.0 != b.0 {
+        return false;
+    }
+    for (left, right) in a.1.iter().zip(&b.1) {
+        if left != right {
+            return false;
+        }
+    }
+    true
+}
+
 /// Nombres que introduce un patrón (los nombres con mayúscula inicial se
 /// consideran variantes sin datos, no variables).
 fn pattern_names(p: &Pattern, out: &mut Vec<String>) {
@@ -979,6 +1015,20 @@ mod tests {
     #[test]
     fn mut_y_lectura_en_la_misma_llamada() {
         let e = errores("fn f():\n    var x = Buffer(1)\n    g(mut x, x)\n");
+        assert!(contiene(&e, "varias veces"), "{:?}", e);
+    }
+
+    #[test]
+    fn campos_distintos_no_se_consideran_alias_mutable() {
+        let src = "struct Par:\n    a: Buffer\n    b: Buffer\n\nfn crear(p: Par) -> Par:\n    return Par(p.a, p.b)\n";
+        let e = errores(src);
+        assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn el_mismo_campo_sigue_siendo_alias_mutable() {
+        let src = "struct Par:\n    a: Buffer\n\nfn usar(a: mut Buffer, b: Buffer):\n    return\n\nfn f():\n    var p = Par(Buffer(1))\n    usar(mut p.a, p.a)\n";
+        let e = errores(src);
         assert!(contiene(&e, "varias veces"), "{:?}", e);
     }
 

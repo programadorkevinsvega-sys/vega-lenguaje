@@ -60,29 +60,106 @@ jobs:
 
           echo "Manifiesto C v2 derivado del AST, sellado con el toolchain real y rechazado ante firma incompatible."
 
-      - name: Verificar fundamento del ABI Rust y límites del backend
+      - name: Verificar llamadas Rust nativas, Cargo y ownership real
         shell: bash
         run: |
           set -euo pipefail
           compiler="./target/debug/lenguaje"
-          source="tests/fixtures/ffi-rust-syntax.lang"
-          error_file="/tmp/vega-rust-abi-backend-error.txt"
+          source="tests/fixtures/rust-native/main.lang"
+          cargo_manifest="tests/fixtures/rust-native/Cargo.toml"
+          executable="/tmp/vega-rust-native"
 
           "$compiler" --rust-toolchain
           "$compiler" "$source"
+          "$compiler" --emit-rust "$source" > /tmp/vega-rust-native.generated.rs
 
-          if "$compiler" --emit-c "$source" > /dev/null 2> "$error_file"; then
-            echo "::error::El backend C aceptó un bloque extern Rust sin puente Rust"
+          if grep -Fq 'extern "C"' /tmp/vega-rust-native.generated.rs; then
+            echo "::error::Las llamadas a Rust no deben degradarse a wrappers C"
             exit 1
           fi
 
-          if ! grep -Fq "puente Rust administrado por Vega" "$error_file"; then
-            echo "::error::El backend no explicó claramente que el puente Rust está pendiente"
-            cat "$error_file"
+          grep -Fq 'rust_math::add(40, 2)' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'rust_math::Counter::value(&(counter))' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'rust_math::Counter::increment(&mut (counter), 8)' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'rust_math::Counter::into_value(counter)' /tmp/vega-rust-native.generated.rs
+
+          "$compiler" --build --cargo-manifest "$cargo_manifest" -o "$executable" "$source"
+          actual="$("$executable")"
+          expected=
+      - name: Validar y compilar todos los ejemplos Vega
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler="./target/debug/lenguaje"
+          count=0
+
+          for source in ejemplos/*.lang; do
+            if [[ ! -f "$source" ]]; then
+              echo "::error::No se encontraron ejemplos .lang en ejemplos/"
+              exit 1
+            fi
+
+            name="$(basename "$source" .lang)"
+            output="/tmp/vega-example-$name"
+            echo "::group::Validando $source"
+            case "$name" in
+              api)
+                # API declara contratos extern. El frontend verifica tipos y ownership;
+                # async/callback aún no tienen codegen C.
+                "$compiler" "$source"
+                echo "Contratos externos verificados (frontend): $source"
+                ;;
+              *)
+                "$compiler" --build -o "$output" "$source"
+                ;;
+            esac
+            echo "::endgroup::"
+            count=$((count + 1))
+          done
+
+          if [[ "$count" -eq 0 ]]; then
+            echo "::error::No se compiló ningún ejemplo Vega"
             exit 1
           fi
 
-          echo "Selector ABI Rust y detección de rustc/Cargo verificados; backend C rechaza Rust sin puente."
+          echo "Se compilaron $count ejemplos Vega."
+
+      - name: Ejecutar ejemplos Vega finitos
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Estos ejemplos son servidores o aplicaciones que esperan servicios
+          # externos; se compilan en el paso anterior, pero no se ejecutan aquí.
+          for name in archivos genericos hola listas mapas memoria; do
+            binary="/tmp/vega-example-$name"
+            if [[ ! -x "$binary" ]]; then
+              echo "::error::No existe el ejecutable del ejemplo $name"
+              exit 1
+            fi
+
+            echo "::group::Ejecutando ejemplos/$name.lang"
+            timeout 15s "$binary"
+            echo "::endgroup::"
+          done
+
+      - name: Pruebas obligatorias de seguridad Vega
+        shell: bash
+        run: bash tests/seguridad/run-security.sh
+42\n50\n50\n1'
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::Resultado inesperado en la integración Rust nativa"
+            printf 'Esperado:\n%s\nObtenido:\n%s\n' "$expected" "$actual"
+            exit 1
+          fi
+
+          manifests=(tests/fixtures/rust-native/target/vega/rust-manifests/*.json)
+          if [[ ! -s "${manifests[0]}" ]]; then
+            echo "::error::No se generó el manifiesto Rust sellado"
+            exit 1
+          fi
+
+          echo "ABI Rust nativo: escalares, préstamos read/mut, movimiento own y Drop comprobados."
 
       - name: Validar y compilar todos los ejemplos Vega
         shell: bash

@@ -297,6 +297,12 @@ impl Checker {
                 Item::Fn(f) => {
                     let sig = c.sig_of(f);
                     c.fns.insert(f.name.clone(), sig);
+                    for generic in &f.generics {
+                        c.generic_traits.insert(
+                            (f.name.clone(), generic.name.clone()),
+                            generic.bounds.iter().map(|bound| bound.name.clone()).collect(),
+                        );
+                    }
                 }
                 Item::Impl(i) => {
                     let head = i.for_type.as_ref().unwrap_or(&i.target).name.clone();
@@ -310,14 +316,6 @@ impl Checker {
                     for f in &t.fns {
                         c.trait_methods
                             .insert((t.name.clone(), f.name.clone()), c.sig_of(f));
-                    }
-                }
-                Item::Fn(f) => {
-                    for generic in &f.generics {
-                        c.generic_traits.insert(
-                            (f.name.clone(), generic.name.clone()),
-                            generic.bounds.iter().map(|bound| bound.name.clone()).collect(),
-                        );
                     }
                 }
                 _ => {}

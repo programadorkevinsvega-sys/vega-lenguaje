@@ -1098,6 +1098,14 @@ impl Gen {
                     self.enums.insert(e.name.clone(), variants);
                 }
                 Item::Extern(ex) => {
+                    if ex.abi == ExternAbi::Rust {
+                        self.cur_fn = format!("extern \\"Rust\\" {}", ex.module);
+                        self.report(format!(
+                            "ABI Rust para el módulo `{}` no puede generar C todavía: falta implementar el puente Rust administrado por Vega",
+                            ex.module
+                        ));
+                        continue;
+                    }
                     for external_type in &ex.types {
                         if external_type.fields.is_empty() {
                             continue;

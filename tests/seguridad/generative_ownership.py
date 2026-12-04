@@ -37,6 +37,7 @@ def compile_case(source: str, should_accept: bool, label: str, work: Path) -> No
     if accepted != should_accept:
         expectation = "aceptado" if should_accept else "rechazado"
         print(f"ERROR: {label}: debía ser {expectation}")
+        print("Programa generado:\\n" + source)
         print(result.stdout)
         print(result.stderr)
         raise SystemExit(1)
@@ -69,6 +70,17 @@ def main() -> None:
                     + f"    target({', '.join(args)})\n"
                 )
                 compile_case(source, False, f"alias-mut-{arity}-{left}-{right}", work)
+                generated += 1
+
+                indirect = (
+                    function(params)
+                    + "fn main():\\n"
+                    + "    var shared = Buffer(1)\\n"
+                    + "".join(f"    var v{i} = Buffer({i + 2})\\n" for i in range(arity))
+                    + "    g = target\\n"
+                    + f"    g({', '.join(args)})\\n"
+                )
+                compile_case(indirect, False, f"alias-mut-indirect-{arity}-{left}-{right}", work)
                 generated += 1
 
         # Los préstamos de lectura simultáneos no crean alias mutable.

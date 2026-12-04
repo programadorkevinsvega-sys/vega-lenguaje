@@ -1,7 +1,7 @@
 struct Caja[T]:
     valor: T
 
-fn identidad[T](x: T) -> T:
+fn identidad[T](x: own T) -> T:
     return x
 
 fn main():

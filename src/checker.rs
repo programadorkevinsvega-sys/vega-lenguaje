@@ -437,7 +437,7 @@ impl Checker {
                     Some(t) => self.ty_of(t),
                     None => self.infer(value, env),
                 };
-                let inferred = self.fact_ty(name).unwrap_or(t);
+                let inferred = if t == Ty::View { Ty::View } else { self.fact_ty(name).unwrap_or(t) };
                 env.vars.insert(name.clone(), Var { mutable: *mutable, ty: inferred, borrowed: inferred == Ty::View, state: State::Live });
                 if inferred == Ty::View {
                     if let Some(place) = self.view_source(value, env) {
@@ -493,6 +493,16 @@ impl Checker {
                                 ));
                             }
                             self.check_frozen(&root);
+                        }
+                    }
+                }
+                if let Expr::Name(n) = target {
+                    if env.vars.get(n).is_some_and(|var| var.ty == Ty::View) {
+                        env.loans.retain(|loan| loan.holder.as_deref() != Some(n.as_str()));
+                        if let Some(place) = self.view_source(value, env) {
+                            env.loans.push(Loan { place, kind: LoanKind::Shared, holder: Some(n.clone()) });
+                        } else {
+                            self.err(format!("no se puede demostrar el nuevo origen de la vista `{}`", n));
                         }
                     }
                 }

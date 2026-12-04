@@ -128,11 +128,21 @@ pub fn builtin_param_modes(head: &str, name: &str) -> Option<Vec<Mode>> {
 /// conoce. Provisional: crecerá con la stdlib tipada.
 pub fn builtin_self_mode(head: &str, name: &str) -> Option<Mode> {
     match (head, name) {
-        ("List", "push") | ("List", "pop") | ("List", "clear") => Some(Mode::Mut),
+        ("List", "push")
+        | ("List", "pop")
+        | ("List", "clear")
+        | ("List", "insert")
+        | ("List", "remove")
+        | ("List", "append")
+        | ("List", "extend")
+        | ("List", "sort")
+        | ("List", "reverse")
+        | ("List", "truncate") => Some(Mode::Mut),
         ("List", "len")
         | ("List", "is_empty")
         | ("List", "contains")
-        | ("List", "get") => Some(Mode::Read),
+        | ("List", "get")
+        | ("List", "iter") => Some(Mode::Read),
         ("Map", "insert") | ("Map", "remove") | ("Map", "clear") => Some(Mode::Mut),
         ("Map", "get")
         | ("Map", "len")
@@ -140,15 +150,24 @@ pub fn builtin_self_mode(head: &str, name: &str) -> Option<Mode> {
         | ("Map", "keys")
         | ("Map", "values")
         | ("Map", "is_empty") => Some(Mode::Read),
-        ("String", "len") | ("String", "is_empty") | ("String", "to_int") => Some(Mode::Read),
+        ("String", "push")
+        | ("String", "push_str")
+        | ("String", "clear")
+        | ("String", "insert")
+        | ("String", "truncate") => Some(Mode::Mut),
+        ("String", "len")
+        | ("String", "is_empty")
+        | ("String", "trim")
+        | ("String", "to_int")
+        | ("String", "clone") => Some(Mode::Read),
         ("Option", "is_some") | ("Option", "is_none") | ("Option", "unwrap") => {
             Some(Mode::Read)
         }
         ("Result", "is_ok") | ("Result", "is_err") | ("Result", "unwrap") => Some(Mode::Read),
         ("Listener", "accept") => Some(Mode::Read),
-        ("Conn", "read_request") | ("Conn", "respond") | ("Conn", "respond_with") => {
-            Some(Mode::Mut)
-        }
+        ("Conn", "read_request")
+        | ("Conn", "respond")
+        | ("Conn", "respond_with") => Some(Mode::Mut),
         ("Request", "header") => Some(Mode::Read),
         (_, "clone") => Some(Mode::Read),
         _ => None,

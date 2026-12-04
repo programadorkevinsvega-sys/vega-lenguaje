@@ -20,6 +20,8 @@
 #include <arpa/inet.h>
 
 typedef struct lg_str { const char *ptr; int64_t len; uint8_t heap; } lg_str;
+/* Vista FFI no propietaria: no expone heap ni una operación de liberación. */
+typedef struct lg_str_view { const char *ptr; int64_t len; } lg_str_view;
 typedef uint8_t lg_unit;
 typedef struct lg_Error { lg_str msg; } lg_Error;
 

@@ -632,7 +632,7 @@ impl Checker {
                             let mutable = env.vars.get(&path.root).map(|v| v.mutable);
                             if mutable == Some(false) {
                                 self.err(format!(
-                                    "no puedes modificar `{}: no es mutable (usa var o un parámetro mut)",
+                                    "no puedes modificar `{}`: no es mutable (usa var o un parámetro mut)",
                                     path.root
                                 ));
                             }

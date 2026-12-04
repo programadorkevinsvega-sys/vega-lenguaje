@@ -131,11 +131,11 @@ fn main() {
     match estado {
         Ok(s) if s.success() => println!("compilado: {} (C en {})", exe, cfile),
         Ok(_) => {
-            eprintln!("`cc` devolvió un error; revisa {}", cfile);
+            eprintln!("\`cc\` devolvió un error; revisa {}", cfile);
             process::exit(1);
         }
         Err(e) => {
-            eprintln!("no pude ejecutar `cc` ({}); el C está en {}", e, cfile);
+            eprintln!("no pude ejecutar \`cc\` ({}); el C está en {}", e, cfile);
             process::exit(1);
         }
     }

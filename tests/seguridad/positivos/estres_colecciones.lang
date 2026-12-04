@@ -1,0 +1,38 @@
+fn main():
+    var xs: List[Int] = []
+    var i = 0
+    while i < 50000:
+        xs.push(i)
+        i = i + 1
+    if xs.len() != 50000:
+        print("ERROR: longitud de lista")
+    else:
+        print("lista: 50000")
+    match xs.get(0):
+        Some(n) -> print(to_string(n))
+        None -> print("ERROR: primer elemento")
+    match xs.get(49999):
+        Some(n) -> print(to_string(n))
+        None -> print("ERROR: ultimo elemento")
+
+    var m: Map[Int, Int] = {}
+    var j = 0
+    while j < 20000:
+        m.insert(j, j * 3)
+        j = j + 1
+    if m.len() != 20000:
+        print("ERROR: longitud de mapa")
+    else:
+        print("mapa: 20000")
+    if not m.contains_key(19999):
+        print("ERROR: clave final")
+    else:
+        print("clave final correcta")
+    match m.get(10000):
+        Some(n) -> print(to_string(n))
+        None -> print("ERROR: valor ausente")
+    m.clear()
+    if m.len() != 0:
+        print("ERROR: clear")
+    else:
+        print("limpieza correcta")

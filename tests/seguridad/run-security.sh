@@ -135,6 +135,19 @@ echo "::group::Concurrencia C bajo ThreadSanitizer (preparación para hilos Vega
 cc -std=c11 -Wall -Wextra -Werror -fsanitize=thread -fno-omit-frame-pointer -g \
   -pthread tests/seguridad/concurrencia/tsan.c -o "$work/tsan-runtime"
 timeout 30s "$work/tsan-runtime"
+
+cc -std=c11 -Wall -Wextra -Werror -fsanitize=thread -fno-omit-frame-pointer -g \
+  -pthread tests/seguridad/concurrencia/tsan_race.c -o "$work/tsan-race"
+set +e
+TSAN_OPTIONS="halt_on_error=1:exitcode=66" timeout 30s "$work/tsan-race" >"$work/tsan-race.out" 2>"$work/tsan-race.err"
+race_status=$?
+set -e
+if [[ "$race_status" -ne 66 ]] || ! grep -q "ThreadSanitizer: data race" "$work/tsan-race.err"; then
+  echo "::error::ThreadSanitizer no detectó la carrera intencional; status=$race_status"
+  cat "$work/tsan-race.err"
+  exit 1
+fi
+echo "TSan detectó correctamente la carrera intencional."
 echo "::endgroup::"
 
 echo "Suite de seguridad completada."

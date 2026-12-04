@@ -60,18 +60,10 @@ jobs:
             echo "::group::Validando $source"
             case "$name" in
               api)
-                # Los imports externos aún no declaran contratos verificables.
-                # El frontend debe rechazarlos en ownership, nunca asumir lectura.
-                if "$compiler" "$source" > /tmp/vega-api.out 2> /tmp/vega-api.err; then
-                  echo "::error::El ejemplo API fue aceptado sin contratos externos"
-                  exit 1
-                fi
-                if ! grep -Fq "sin contrato verificable" /tmp/vega-api.err; then
-                  echo "::error::El ejemplo API falló por una causa distinta a la falta de contratos"
-                  cat /tmp/vega-api.err
-                  exit 1
-                fi
-                echo "API rechazada correctamente hasta declarar contratos externos."
+                # API debe validar tipos y ownership usando contratos extern
+                # declarados en el propio archivo; no se aceptan excepciones.
+                "$compiler" "$source"
+                echo "API aceptada con contratos externos verificables."
                 ;;
               *)
                 "$compiler" --build -o "$output" "$source"

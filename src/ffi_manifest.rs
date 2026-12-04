@@ -150,7 +150,7 @@ pub struct ToolchainDescriptor {
     pub options: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InterfaceDescriptor {
     /// El orden de declaraciones forma parte del fingerprint.
@@ -158,7 +158,7 @@ pub struct InterfaceDescriptor {
     pub types: Vec<TypeDescriptor>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SymbolDescriptor {
     pub name: String,
@@ -169,7 +169,7 @@ pub struct SymbolDescriptor {
     pub return_ownership: ReturnOwnership,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ParameterDescriptor {
     pub name: String,
@@ -177,7 +177,7 @@ pub struct ParameterDescriptor {
     pub mode: ParameterMode,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TypeDescriptor {
     pub name: String,
@@ -188,7 +188,7 @@ pub struct TypeDescriptor {
     pub fields: Vec<FieldDescriptor>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FieldDescriptor {
     pub name: String,
@@ -410,6 +410,30 @@ impl FfiManifest {
         }
 
         Ok(())
+    }
+
+    pub fn verify_interface(&self, expected: &InterfaceDescriptor) -> Result<(), String> {
+        self.validate()?;
+        validate_interface(expected)?;
+        if self.interface.symbols != expected.symbols {
+            return Err(
+                "interfaz FFI incompatible: símbolos, firmas, parámetros, ownership o retornos distintos"
+                    .to_string(),
+            );
+        }
+        if self.interface.types != expected.types {
+            return Err(
+                "interfaz FFI incompatible: tipos, representaciones, campos o destructores distintos"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    pub fn verify_interface_json(&self, json: &str) -> Result<(), String> {
+        let expected: InterfaceDescriptor = serde_json::from_str(json)
+            .map_err(|err| format!("JSON de interfaz FFI inválido: {err}"))?;
+        self.verify_interface(&expected)
     }
 
     pub fn verify_compatibility(
@@ -1120,5 +1144,39 @@ mod tests {
         });
         manifest.refresh_fingerprint().unwrap();
         assert!(manifest.validate().is_ok());
+    }
+
+    #[test]
+    fn verifica_contrato_de_interfaz_exactamente() {
+        let manifest = c_manifest();
+        let json = serde_json::to_string(&manifest.interface).unwrap();
+        assert!(manifest.verify_interface_json(&json).is_ok());
+
+        let mut expected = manifest.interface.clone();
+        expected.symbols[0].parameters[0].mode = ParameterMode::Own;
+        assert!(manifest
+            .verify_interface(&expected)
+            .unwrap_err()
+            .contains("firmas"));
+    }
+
+    #[test]
+    fn rechaza_tipos_y_destructores_distintos_en_interfaz() {
+        let mut manifest = c_manifest();
+        manifest.interface.types.push(TypeDescriptor {
+            name: "Session".into(),
+            representation: TypeRepresentation::Opaque,
+            ownership: ResourceOwnership::Owned,
+            destructor: Some("session_drop".into()),
+            fields: vec![],
+        });
+        manifest.refresh_fingerprint().unwrap();
+
+        let mut expected = manifest.interface.clone();
+        expected.types[0].destructor = Some("other_drop".into());
+        assert!(manifest
+            .verify_interface(&expected)
+            .unwrap_err()
+            .contains("destructores"));
     }
 }

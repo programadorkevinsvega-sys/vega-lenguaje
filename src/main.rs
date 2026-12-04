@@ -135,7 +135,7 @@ fn main() {
             process::exit(1);
         }
         Err(e) => {
-            eprintln!("no pude ejecutar `cc` ({ }); el C está en {}", e, cfile);
+            eprintln!("no pude ejecutar `cc` ({}); el C está en {}", e, cfile);
             process::exit(1);
         }
     }

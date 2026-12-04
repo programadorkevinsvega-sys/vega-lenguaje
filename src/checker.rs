@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::ast::*;
-use crate::typeck::{builtin_param_modes, builtin_self_mode, TypeFacts, VarKind};
+use crate::typeck::{TypeFacts, VarKind};
 
 const COPY_BUILTINS: [&str; 15] = [
     "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
@@ -218,7 +218,6 @@ pub fn check_program(program: &Program) -> Vec<CheckError> {
 
 struct Checker {
     fns: HashMap<String, FnSig>,
-    methods: HashMap<String, Vec<FnSig>>,
     methods_by_type: HashMap<(String, String), FnSig>,
     copy_types: HashSet<String>,
     errors: Vec<CheckError>,
@@ -248,7 +247,6 @@ impl Checker {
         }
         let mut c = Checker {
             fns: HashMap::new(),
-            methods: HashMap::new(),
             methods_by_type: HashMap::new(),
             copy_types,
             errors: Vec::new(),
@@ -272,7 +270,6 @@ impl Checker {
                         let sig = c.sig_of(f);
                         c.methods_by_type
                             .insert((head.clone(), f.name.clone()), sig.clone());
-                        c.methods.entry(f.name.clone()).or_default().push(sig);
                     }
                 }
                 _ => {}
@@ -1600,8 +1597,35 @@ mod tests {
     }
 
     #[test]
-    fn el_ejemplo_de_la_api_no_da_errores() {
+    fn api_opaca_sin_contratos_se_rechaza() {
         let src = include_str!("../ejemplos/api.lang");
+        let e = errores(src);
+        assert!(contiene(&e, "sin contrato verificable"), "{:?}", e);
+    }
+
+    #[test]
+    fn llamada_a_funcion_externa_desconocida_se_rechaza() {
+        let e = errores("fn f():\\n    guardar_en_bd(1)\\n");
+        assert!(contiene(&e, "sin contrato verificable"), "{:?}", e);
+    }
+
+    #[test]
+    fn metodo_desconocido_no_se_infiere_por_su_nombre() {
+        let src = "struct Caja:\\n    valor: Int\\n\\nfn f(c: Caja):\\n    c.clear()\\n";
+        let e = errores(src);
+        assert!(contiene(&e, "sin contrato verificable"), "{:?}", e);
+    }
+
+    #[test]
+    fn metodo_de_otro_tipo_no_se_hereda_por_nombre() {
+        let src = "struct A:\\n    x: Int\\n\\nstruct B:\\n    x: Int\\n\\nimpl A:\\n    fn cerrar(own self):\\n        return\\n\\nfn f(b: B):\\n    b.cerrar()\\n";
+        let e = errores(src);
+        assert!(contiene(&e, "sin contrato verificable"), "{:?}", e);
+    }
+
+    #[test]
+    fn metodos_intrinsecos_con_contrato_explicito_siguen_funcionando() {
+        let src = "fn f():\\n    var xs: List[String] = []\\n    s = \\"texto\\"\\n    xs.push(s)\\n    print(xs.len())\\n";
         let e = errores(src);
         assert!(e.is_empty(), "{:?}", e);
     }

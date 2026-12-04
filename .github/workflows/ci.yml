@@ -42,6 +42,24 @@ jobs:
       - name: Compilar compilador Vega
         run: cargo build --verbose
 
+      - name: Verificar manifiesto ABI C desde AST y toolchain real
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler="./target/debug/lenguaje"
+          sealed="/tmp/vega-ffi-manifest-c-v2.json"
+          source="tests/fixtures/ffi-manifest-mathkit.lang"
+
+          "$compiler" --seal-ffi-manifest tests/fixtures/ffi-manifest-c-v2.json "$source" > "$sealed"
+          "$compiler" --check-ffi-manifest "$sealed" "$source"
+
+          if "$compiler" --check-ffi-manifest "$sealed" tests/fixtures/ffi-manifest-mathkit-mismatch.lang; then
+            echo "::error::Se aceptó incorrectamente una firma distinta a la declarada en el manifiesto"
+            exit 1
+          fi
+
+          echo "Manifiesto C v2 derivado del AST, sellado con el toolchain real y rechazado ante firma incompatible."
+
       - name: Validar y compilar todos los ejemplos Vega
         shell: bash
         run: |
@@ -60,18 +78,10 @@ jobs:
             echo "::group::Validando $source"
             case "$name" in
               api)
-                # Las APIs importadas aún no tienen contratos de ownership.
-                # El comportamiento correcto es rechazarlas, no asumir lectura.
-                if "$compiler" "$source" > /tmp/vega-api.out 2> /tmp/vega-api.err; then
-                  echo "::error::El ejemplo API opaco fue aceptado sin contratos verificables"
-                  exit 1
-                fi
-                if ! grep -q "sin contrato verificable" /tmp/vega-api.err; then
-                  echo "::error::El ejemplo API falló por una razón distinta a la falta de contrato"
-                  cat /tmp/vega-api.err
-                  exit 1
-                fi
-                echo "API externa rechazada correctamente por falta de contratos."
+                # API declara contratos extern. El frontend verifica tipos y ownership;
+                # async/callback aún no tienen codegen C.
+                "$compiler" "$source"
+                echo "Contratos externos verificados (frontend): $source"
                 ;;
               *)
                 "$compiler" --build -o "$output" "$source"

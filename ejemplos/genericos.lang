@@ -21,7 +21,7 @@ impl Describible for Persona:
 fn primero[T](xs: List[T]) -> Option[T]:
     return xs.get(0)
 
-fn intercambiar[T](p: Par[T]) -> Par[T]:
+fn intercambiar[T](p: own Par[T]) -> Par[T]:
     return Par(p.b, p.a)
 
 fn mostrar[T: Describible](x: T) -> String:

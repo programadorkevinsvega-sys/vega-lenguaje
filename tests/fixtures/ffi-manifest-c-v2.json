@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "library": {
+    "name": "mathkit",
+    "module": "mathkit",
+    "version": "1.4.0",
+    "kind": "static",
+    "artifact": "libmathkit.a"
+  },
+  "abi": {
+    "language": "c",
+    "profile": "vega-c",
+    "version": 2
+  },
+  "target": {
+    "triple": "x86_64-unknown-linux-gnu"
+  },
+  "toolchain": {
+    "compiler": "gcc",
+    "version": "13.2.0",
+    "host": "x86_64-unknown-linux-gnu",
+    "options": [
+      "-O2"
+    ]
+  },
+  "interface": {
+    "symbols": [
+      {
+        "name": "mathkit_add",
+        "kind": "function",
+        "receiver": null,
+        "parameters": [
+          {
+            "name": "a",
+            "ty": "Int",
+            "mode": "read"
+          },
+          {
+            "name": "b",
+            "ty": "Int",
+            "mode": "read"
+          }
+        ],
+        "return_type": "Int",
+        "return_ownership": "trivial"
+      }
+    ],
+    "types": []
+  },
+  "link": {
+    "libraries": [
+      "mathkit"
+    ],
+    "search_paths": [],
+    "arguments": [
+      "-lm"
+    ]
+  }
+}

@@ -14,6 +14,23 @@ pub enum Item {
     Enum(EnumDecl),
     Trait(TraitDecl),
     Impl(ImplDecl),
+    /// Contratos verificados para un módulo FFI/importado.
+    Extern(ExternDecl),
+}
+
+/// Declaraciones que describen de forma verificable una API externa.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExternDecl {
+    pub module: String,
+    pub types: Vec<ExternType>,
+    pub functions: Vec<FnDecl>,
+}
+
+/// Tipo externo opaco, opcionalmente con campos conocidos por el frontend.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExternType {
+    pub name: String,
+    pub fields: Vec<Field>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,7 +60,8 @@ pub enum Mode {
     Own,
 }
 
-/// Parámetro de función. Para `self`, `name == "self"` y `ty == None`.
+/// Parámetro de función. En métodos propios `self` no tiene tipo;
+/// en contratos externos, `self` lleva el tipo receptor explícito.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Param {
     pub name: String,

@@ -33,6 +33,7 @@ de compilar el compilador. El runner:
 | Option / Result | casos válidos y exhaustividad | unwrap inválido y match no exhaustivo | fixtures + typeck |
 | Colecciones | índices y claves válidas; crecimiento | límites y claves inexistentes | fixtures + runtime |
 | C generado / runtime | caminos ejecutados instrumentados | panic controlado, ASan/UBSan | runner |
+| FFI C ABI v2 | vistas `lg_str_view`, handles opacos, `read/mut/own`, destructores y manifiesto derivado del AST | préstamos de registros con recursos, `mut String`, manifiestos/firma incompatibles | adaptador C ASan/UBSan + CI |
 | Concurrencia | detector TSan en escenario C sincronizado | carrera C intencional detectada | solo valida herramienta TSan |
 
 ## Fuzzing diferencial del frontend
@@ -95,7 +96,7 @@ Siguen requiriendo implementación y pruebas dedicadas:
 - movimientos parciales de campos de enum/variantes y transferencia física zero-copy;
 - prueba completa de que cada vista retornada deriva del parámetro indicado por
   `from`, incluidos campos, índices, reasignaciones y caminos de error;
-- contratos de ownership de métodos externos, funciones externas y APIs opacas;
+- autenticidad y cumplimiento del contrato por parte del binario externo (la declaración `extern` sigue siendo una frontera de confianza);
 - cierre de todos los caminos de escape de vistas (almacenamiento, retorno,
   async/capturas y futuras APIs de hilos);
 - destrucción/liberación exactamente una vez para todos los tipos y caminos de
@@ -114,3 +115,12 @@ El workflow `.github/workflows/ci.yml` ejecuta esta suite dentro del job
 `quality` en cada PR hacia `main`. El ruleset de `main` debe exigir el check
 `Formato, Rust y ejemplos Vega`, sin bypass. Ningún resultado local o parcial
 sustituye el estado real de GitHub Actions.
+
+
+## Interoperabilidad FFI C ABI v2
+
+El compilador acepta bloques `extern modulo:` que declaran tipos opacos, registros externos y firmas con modos explícitos `read`, `mut` y `own`. El checker de ownership usa los mismos contratos que el type checker y conserva el análisis de préstamos persistentes, aliasing por proyección, movimientos parciales y liberación al último uso que ya existe en `main`.
+
+El backend C implementa ABI v2: handles opacos con destructor obligatorio, transferencia única de propiedad, receptor `own self`, y `read String` mediante `lg_str_view` (puntero constante y longitud, sin bandera de heap). Los préstamos `read/mut` de registros con recursos embebidos y `mut String` se rechazan mientras no exista una vista ABI recursiva segura. CI compila el adaptador C bajo ASan/UBSan y prueba el manifiesto derivado del AST contra una firma incompatible.
+
+La declaración externa sigue siendo una frontera de confianza: Vega verifica el lado llamador, pero no puede demostrar que cualquier biblioteca binaria obedezca el contrato ni que no retenga una vista. Rust y C++ continúan siendo diseño/documentación; el único backend FFI implementado aquí es C ABI v2. Los contratos externos asíncronos, callbacks y métodos externos genéricos aún no tienen codegen; `ejemplos/api.lang` verifica el frontend, no genera un ejecutable.

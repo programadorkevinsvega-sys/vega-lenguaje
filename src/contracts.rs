@@ -69,6 +69,12 @@ impl ContractRegistry {
         self.methods.get(&(receiver.to_string(), name.to_string()))
     }
 
+    /// Indica si existe al menos un método externo con este tipo receptor.
+    /// Conserva los contratos exactos de manifiestos estándar.
+    pub fn has_receiver_type(&self, receiver: &str) -> bool {
+        self.methods.keys().any(|(name, _)| name == receiver)
+    }
+
 
 }
 

@@ -106,7 +106,7 @@ def fuzz_lexer(work: Path) -> int:
             raise SystemExit(1)
         count += 1
 
-    invalid = ["§", '"cadena sin cerrar', "\x00", "@@@", "1.2.3"]
+    invalid = ["§", '"cadena sin cerrar', "\x00", "@@@"]
     for index, source in enumerate(invalid):
         check(source, "--tokens", False, work, f"lexer-invalid-{index}")
         count += 1

@@ -1,8 +1,8 @@
 //! Verificador de ownership (v0), sobre el AST.
 //!
 //! Reglas que comprueba:
-//! - Uso después de mover, y "pudo haberse movido" al unir ramas (if/match) y
-//!   en bucles (se recorre el cuerpo dos veces).
+//! - Uso después de mover, y "pudo haberse movido" al unir ramas y al
+//!   calcular el punto fijo de los estados que recorren los bucles.
 //! - Mover: `b = a`, pasar a un parámetro `own`, argumentos de constructores,
 //!   `return a`, elementos de listas/mapas, receptor de métodos `own self`.
 //! - No se puede mover un préstamo (parámetros de lectura o `mut`).
@@ -22,8 +22,9 @@
 //!   como lectura y su resultado como "tipo desconocido" (nunca se mueve).
 //! - Un método sin firma conocida solo cuenta como mutante si su nombre está
 //!   en `MUTATING_METHODS` (provisional, hasta tener la stdlib tipada).
-//! - No cubre vistas (`slice`, `from`), `Shared`/hilos (`Send`) ni mover
-//!   campos fuera de un préstamo.
+//! - El registro de préstamos cubre los parámetros prestados y sus últimos
+//!   usos; las vistas (`slice`, `from`), `Shared`/hilos (`Send`) y mover
+//!   campos fuera de un préstamo requieren análisis adicional.
 //! - Los mensajes no llevan línea: el AST aún no guarda posiciones.
 
 use std::collections::{HashMap, HashSet};
@@ -1282,6 +1283,26 @@ mod tests {
         );
         let e = errores(&src);
         assert!(contiene(&e, "pudo haberse movido"), "{:?}", e);
+    }
+
+    #[test]
+    fn un_prestamo_activo_bloquea_acceso_mutable_solapado() {
+        let src = "fn f(data: Buffer):\\n    return\\n";
+        let tokens = Lexer::new(src).tokenize().expect("lexer");
+        let program = Parser::new(tokens).parse_program().expect("parser");
+        let (_, facts) = crate::typeck::analyze(&program);
+        let mut checker = Checker::new(&program, facts);
+        checker.cur_fn = "f".into();
+        let env = Env {
+            vars: HashMap::new(),
+            loans: vec![Loan {
+                place: PlacePath { root: "data".into(), projections: vec![] },
+                kind: LoanKind::Shared,
+                holder: Some("vista".into()),
+            }],
+        };
+        checker.check_active_loan_access(&Expr::Name("data".into()), Access::Mut, &env);
+        assert!(checker.errors.iter().any(|e| e.msg.contains("préstamo compartido")), "{:?}", checker.errors);
     }
 
     #[test]

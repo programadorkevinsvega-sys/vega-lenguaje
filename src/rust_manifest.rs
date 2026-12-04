@@ -5,6 +5,8 @@
 //! generado. El backend se compila dentro del paquete Cargo para que rustc
 //! resuelva llamadas y tipos Rust directamente, sin un ABI C intermedio.
 
+use std::collections::BTreeSet;
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,7 +14,7 @@ use std::process::Command;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::ast::{ExternDecl, ExternAbi, Mode, Program};
+use crate::ast::{ExternDecl, ExternAbi, Mode, Program, TypeRef};
 use crate::rust_toolchain::ResolvedRustToolchain;
 
 pub struct RustBuildResult {
@@ -74,6 +76,8 @@ pub fn build_native(
 
     let workspace_root = metadata.get("workspace_root").and_then(Value::as_str)
         .ok_or_else(|| "cargo metadata no devolvió workspace_root".to_string())?;
+    let cargo_configuration = cargo_configuration_inputs(manifest_dir, Path::new(workspace_root));
+    let build_environment = build_environment_fingerprint();
     let lock_path = Path::new(workspace_root).join("Cargo.lock");
     let lock_bytes = fs::read(&lock_path).map_err(|error| {
         format!("se requiere el Cargo.lock existente en {}: {}", lock_path.display(), error)
@@ -178,9 +182,12 @@ pub fn build_native(
             "lockfile_path": lock_path.display().to_string(),
             "lockfile_sha256": sha256_hex(&lock_bytes),
             "metadata_sha256": sha256_hex(&metadata_output),
+            "configuration_files": cargo_configuration,
+            "build_environment": build_environment,
             "locked_resolution": true,
             "generated_source_sha256": sha256_hex(rust_source.as_bytes()),
             "profile": "dev",
+            "target": toolchain.host,
         },
         "toolchain": {
             "rustc_release": toolchain.release,
@@ -217,6 +224,8 @@ pub fn build_native(
         .arg("--locked")
         .arg("--manifest-path")
         .arg(&cargo_manifest)
+        .arg("--target")
+        .arg(&toolchain.host)
         .arg("--bin")
         .arg(&binary_name);
 
@@ -235,7 +244,7 @@ pub fn build_native(
         ));
     }
 
-    let mut built_executable = target_directory.join("debug").join(&binary_name);
+    let mut built_executable = target_directory.join(&toolchain.host).join("debug").join(&binary_name);
     if cfg!(windows) {
         built_executable.set_extension("exe");
     }
@@ -300,23 +309,36 @@ fn find_dependency<'a>(package: &'a Value, alias: &str) -> Option<&'a Value> {
     })
 }
 
+fn type_descriptor(ty: &TypeRef) -> Value {
+    json!({
+        "name": ty.name,
+        "arguments": ty.args.iter().map(type_descriptor).collect::<Vec<_>>(),
+    })
+}
+
 fn interface_descriptor(external: &ExternDecl) -> Value {
     let types = external.types.iter().map(|ty| json!({
         "name": ty.name,
         "opaque": ty.fields.is_empty(),
+        "fields": ty.fields.iter().map(|field| json!({
+            "name": field.name,
+            "type": type_descriptor(&field.ty),
+        })).collect::<Vec<_>>(),
     })).collect::<Vec<_>>();
     let functions = external.functions.iter().map(|function| {
         let params = function.params.iter().map(|param| json!({
             "name": param.name,
-            "type": param.ty.as_ref().map(|ty| &ty.name),
+            "type": param.ty.as_ref().map(type_descriptor),
             "mode": mode_name(param.mode),
             "receiver": param.name == "self",
         })).collect::<Vec<_>>();
         json!({
             "name": function.name,
             "parameters": params,
-            "return_type": function.ret.as_ref().map(|ty| &ty.name),
+            "return_type": function.ret.as_ref().map(type_descriptor),
+            "from": function.from,
             "async": function.is_async,
+            "generics": function.generics.iter().map(|generic| generic.name.clone()).collect::<Vec<_>>(),
         })
     }).collect::<Vec<_>>();
     json!({
@@ -324,6 +346,50 @@ fn interface_descriptor(external: &ExternDecl) -> Value {
         "types": types,
         "functions": functions,
     })
+}
+
+fn cargo_configuration_inputs(manifest_dir: &Path, workspace_root: &Path) -> Vec<Value> {
+    let mut directories = BTreeSet::new();
+    for start in [manifest_dir, workspace_root] {
+        for directory in start.ancestors() {
+            directories.insert(directory.join(".cargo").join("config"));
+            directories.insert(directory.join(".cargo").join("config.toml"));
+        }
+    }
+    if let Some(cargo_home) = env::var_os("CARGO_HOME") {
+        let home = PathBuf::from(cargo_home);
+        directories.insert(home.join("config"));
+        directories.insert(home.join("config.toml"));
+    }
+    directories.into_iter().filter_map(|path| {
+        fs::read(&path).ok().map(|contents| json!({
+            "path": path.display().to_string(),
+            "sha256": sha256_hex(&contents),
+        }))
+    }).collect()
+}
+
+fn build_environment_fingerprint() -> Value {
+    const VARIABLES: &[&str] = &[
+        "RUSTFLAGS",
+        "CARGO_ENCODED_RUSTFLAGS",
+        "RUSTC",
+        "RUSTC_WRAPPER",
+        "RUSTC_WORKSPACE_WRAPPER",
+        "CARGO_PROFILE_DEV_PANIC",
+        "CARGO_BUILD_TARGET",
+        "CARGO_TARGET_DIR",
+    ];
+    let values = VARIABLES.iter().map(|name| {
+        let value = env::var(name).ok();
+        (name.to_string(), value.map(|value| {
+            json!({
+                "sha256": sha256_hex(value.as_bytes()),
+                "set": true,
+            })
+        }).unwrap_or_else(|| json!({"set": false})))
+    }).collect::<serde_json::Map<String, Value>>();
+    Value::Object(values)
 }
 
 fn mode_name(mode: Mode) -> &'static str {

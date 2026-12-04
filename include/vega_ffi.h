@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define VEGA_FFI_ABI_VERSION 1
+
 /* Tipos base compartidos entre el C generado por Vega y el adaptador nativo.
  * heap == 1 significa que el propietario debe liberar ptr con lg_drop_str;
  * heap == 0 significa vista (no liberar). */
@@ -19,6 +21,18 @@ typedef uint8_t lg_unit;
 typedef struct lg_Error {
     lg_str msg;
 } lg_Error;
+
+/* Úselas al consumir parámetros own String/Error desde C. Los valores read
+ * nunca deben liberarse; los valores own pasan a pertenecer al adaptador. */
+static inline void vega_drop_string(lg_str *value) {
+    if (value == NULL) return;
+    if (value->heap != 0) free((void *)value->ptr);
+    *value = (lg_str){0};
+}
+
+static inline void vega_drop_error(lg_Error *value) {
+    if (value != NULL) vega_drop_string(&value->msg);
+}
 
 /* Declare la representación del wrapper de un tipo opaco de Vega:
  *   extern store:

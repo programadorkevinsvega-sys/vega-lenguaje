@@ -263,7 +263,7 @@ Un manifiesto nuevo puede omitir fingerprint. Se sella y valida estructuralmente
 vega --seal-ffi-manifest mathkit.draft.json programa.lang > mathkit.ffi.json
 ~~~
 
-El comando no sobrescribe el archivo de entrada: imprime el JSON validado y sellado por stdout. Rechaza versiones de esquema, perfiles, campos, firmas o contratos de recursos inválidos.
+El comando no sobrescribe el borrador: imprime el JSON sellado por stdout. Deriva automáticamente interface desde el bloque extern del programa Vega, identifica el módulo mediante library.module (o library.name), detecta el toolchain C y rellena target, host, compilador, versión y opciones ABI antes de calcular el fingerprint. Rechaza firmas, campos o contratos de recursos inválidos.
 
 El mismo programa Vega es la fuente de verdad al comprobarlo:
 
@@ -279,14 +279,14 @@ El parser AST rechaza la verificación automática de funciones externas genéri
 
 ## 10. Pruebas y condiciones de aceptación
 
-Cada backend debe tener pruebas positivas y negativas en su propio toolchain. La aceptación de Rust o C++ no queda cubierta por la suite C.
+El backend C activo debe tener pruebas positivas y negativas ejecutadas con el toolchain C real. Las futuras suites Rust y C++ serán independientes y no forman parte del CI habilitado en esta etapa.
 
 1. Pruebas de parser, resolución, firmas, modos, tipos, movimientos y aliasing.
 2. Pruebas negativas de ABI/target/toolchain incompatible y metadatos incompletos.
-3. Compilación y ejecución de una biblioteca real y su puente generado por Vega.
+3. Compilación y ejecución de una biblioteca C real con su adaptador y cabecera generada; los puentes Rust/C++ quedan fuera del alcance actual.
 4. Pruebas de ownership para recursos opacos, transferencias, destrucción exacta y rutas de error.
 5. Pruebas de préstamo para demostrar que el puente no retiene ni libera valores prestados.
-6. Pruebas de panic Rust o excepciones C++ con las políticas permitidas.
+6. Las pruebas de panic Rust o excepciones C++ solo se añadirán cuando esos backends sean objeto de una implementación futura.
 7. ASan/UBSan y TSan cuando apliquen; estas herramientas solo cubren caminos ejecutados.
 8. Fuzzing de declaraciones/manifiestos y pruebas diferenciales cuando se cambie el parser o el lowering.
 9. Pruebas reproducibles de enlace, runtime, compatibilidad y rendimiento.

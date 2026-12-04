@@ -83,6 +83,17 @@ jobs:
           grep -Fq 'rust_math::Counter::increment(&mut (counter), 8)' /tmp/vega-rust-native.generated.rs
           grep -Fq 'rust_math::Counter::into_value(counter)' /tmp/vega-rust-native.generated.rs
 
+          bad_source="tests/fixtures/rust-native/use-after-own.lang"
+          if "$compiler" "$bad_source" > /dev/null 2> /tmp/vega-rust-use-after-own.txt; then
+            echo "::error::El checker aceptó el uso de un handle después de transferir own"
+            exit 1
+          fi
+          if ! grep -Fq "se usa después de haberse movido" /tmp/vega-rust-use-after-own.txt; then
+            echo "::error::La regresión negativa no produjo el diagnóstico de movimiento esperado"
+            cat /tmp/vega-rust-use-after-own.txt
+            exit 1
+          fi
+
           "$compiler" --build --cargo-manifest "$cargo_manifest" -o "$executable" "$source"
           actual="$("$executable")"
           expected=

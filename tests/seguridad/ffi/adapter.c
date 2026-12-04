@@ -63,3 +63,10 @@ lg_store_Row vega_store_row(void) {
         .f_name = (lg_str){ .ptr = owned, .len = (int64_t)len, .heap = 1 }
     };
 }
+
+/* El prototipo generado recibe solo ptr + len: no existe campo heap que C
+ * pueda liberar o confundir con una transferencia de propiedad. */
+int64_t vega_store_view_len(const lg_str_view value) {
+    if (value.len < 0 || (value.ptr == NULL && value.len != 0)) return -1;
+    return value.len;
+}

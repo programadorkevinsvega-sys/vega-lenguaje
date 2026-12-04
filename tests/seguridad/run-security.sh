@@ -114,18 +114,13 @@ for source in ejemplos/*.lang; do
   }
   name="$(basename "$source" .lang)"
   if [[ "$name" == "api" ]]; then
-    # Los módulos externos no tienen contratos verificables todavía: el
-    # checker debe rechazar sus llamadas en lugar de asumir préstamos de lectura.
-    if "$compiler" "$source" >"$work/api.out" 2>"$work/api.err"; then
-      echo "::error::El ejemplo API fue aceptado sin contratos externos"
+    # El ejemplo API no tiene backend C, pero sí debe pasar los verificadores
+    # de tipos y ownership usando sus declaraciones extern.
+    if ! "$compiler" "$source"; then
+      echo "::error::El ejemplo API debe pasar con contratos externos verificables"
       exit 1
     fi
-    if ! grep -Fq "sin contrato verificable" "$work/api.err"; then
-      echo "::error::El ejemplo API falló por una causa distinta a la falta de contratos"
-      cat "$work/api.err"
-      exit 1
-    fi
-    echo "Rechazo correcto por falta de contratos externos: $source"
+    echo "Contratos externos verificados: $source"
     continue
   fi
 

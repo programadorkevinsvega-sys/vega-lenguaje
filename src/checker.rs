@@ -1768,7 +1768,7 @@ mod tests {
 
     #[test]
     fn contrato_externo_verifica_tipos_y_mueve_argumento_own() {
-        let src = "import db\\n\\nstruct Caja:\\n    valor: Int\\n\\nfn f(conn: db.Conn, caja: Caja):\\n    conn.consume(caja)\\n    print(caja.valor)\\n";
+        let src = "import db\n\nstruct Caja:\n    valor: Int\n\nfn f(conn: db.Conn, caja: Caja):\n    conn.consume(caja)\n    print(caja.valor)\n";
         let tokens = Lexer::new(src).tokenize().expect("lexer");
         let program = Parser::new(tokens).parse_program().expect("parser");
         let contracts = ContractRegistry::parse(
@@ -1783,11 +1783,11 @@ mod tests {
 
     #[test]
     fn contrato_externo_de_vista_congela_receptor_hasta_ultimo_uso() {
-        let src = "import db\\n\\nfn f(req: db.Request):\\n    v = req.param(\\"id\\")\\n    req.touch()\\n    print(v)\\n";
+        let src = "import db\n\nfn f(req: db.Request):\n    v = req.param(\"id\")\n    req.touch()\n    print(v)\n";
         let tokens = Lexer::new(src).tokenize().expect("lexer");
         let program = Parser::new(tokens).parse_program().expect("parser");
         let contracts = ContractRegistry::parse(
-            "method db.Request.param(String) -> str ; self=read ; modes=read ; from=self\\nmethod db.Request.touch() -> Unit ; self=mut ; modes=",
+            "method db.Request.param(String) -> str ; self=read ; modes=read ; from=self\nmethod db.Request.touch() -> Unit ; self=mut ; modes=",
         ).expect("contratos");
         let (type_errors, facts) =
             crate::typeck::analyze_with_contracts(&program, contracts);
@@ -1798,11 +1798,11 @@ mod tests {
 
     #[test]
     fn contrato_externo_de_vista_libera_receptor_despues_del_ultimo_uso() {
-        let src = "import db\\n\\nfn f(req: db.Request):\\n    v = req.param(\\"id\\")\\n    print(v)\\n    req.touch()\\n";
+        let src = "import db\n\nfn f(req: db.Request):\n    v = req.param(\"id\")\n    print(v)\n    req.touch()\n";
         let tokens = Lexer::new(src).tokenize().expect("lexer");
         let program = Parser::new(tokens).parse_program().expect("parser");
         let contracts = ContractRegistry::parse(
-            "method db.Request.param(String) -> str ; self=read ; modes=read ; from=self\\nmethod db.Request.touch() -> Unit ; self=mut ; modes=",
+            "method db.Request.param(String) -> str ; self=read ; modes=read ; from=self\nmethod db.Request.touch() -> Unit ; self=mut ; modes=",
         ).expect("contratos");
         let (type_errors, facts) =
             crate::typeck::analyze_with_contracts(&program, contracts);

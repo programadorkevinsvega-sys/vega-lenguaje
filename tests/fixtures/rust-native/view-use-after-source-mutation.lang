@@ -1,0 +1,11 @@
+import rust_math
+
+extern "Rust" rust_math:
+    fn prefix(text: read String) -> str from text
+    fn append_exclamation(text: mut String) -> Unit
+
+fn main():
+    var text = "hola"
+    view = rust_math.prefix(text)
+    rust_math.append_exclamation(mut text)
+    print(view)

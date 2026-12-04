@@ -3702,7 +3702,7 @@ mod tests {
 
     #[test]
     fn movimiento_parcial_de_campos_no_duplica_liberaciones() {
-        let src = "struct Par:\n    a: String\n    b: String\n\nfn main():\n    var p = Par(\"primero\", \"segundo\")\n    tomar(p.a)\n    print(p.b)\n    p.a = \"reiniciado\"\n    tomar(p.a)\n\nfn tomar(own texto: String):\n    print(texto)\n";
+        let src = "struct Par:\n    a: String\n    b: String\n\nfn main():\n    var p = Par(\"primero\", \"segundo\")\n    tomar(p.a)\n    print(p.b)\n    p.a = \"reiniciado\"\n    tomar(p.a)\n\nfn tomar(texto: own String):\n    print(texto)\n";
         if let Some((stdout, stderr, ok)) =
             construye_y_ejecuta(src, "movimiento_parcial_campos", true)
         {

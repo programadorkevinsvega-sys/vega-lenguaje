@@ -1913,6 +1913,20 @@ mod tests {
     }
 
     #[test]
+    fn send_se_calcula_estructuralmente_para_tipos_propietarios() {
+        let src = "struct Wrapper:\\n    value: String\\n\\nfn exigir_send[T: Send](value: T):\\n    return\\n\\nfn f(value: Wrapper, xs: List[String]):\\n    exigir_send(value)\\n    exigir_send(xs)\\n";
+        let errs = tipos(src);
+        assert!(errs.is_empty(), "{:?}", errs);
+    }
+
+    #[test]
+    fn tipos_externos_opacos_no_son_send_sin_contrato() {
+        let src = "import db\\n\\nfn exigir_send[T: Send](value: T):\\n    return\\n\\nfn f(conn: db.Conn):\\n    exigir_send(conn)\\n";
+        let errs = tipos(src);
+        assert!(contiene(&errs, "no implementa Send"), "{:?}", errs);
+    }
+
+    #[test]
     fn rechaza_parametros_y_retornos_de_vista_en_async() {
         let src = "async fn tarea(texto: str) -> str:\n    return texto\n";
         let errs = tipos(src);

@@ -1267,6 +1267,14 @@ mod tests {
             c.items.last(),
             Some(Item::Extern(ex)) if ex.abi == ExternAbi::C && ex.module == "mathkit"
         ));
+
+        let explicit_c = parse(
+            "import mathkit\n\nextern \"C\" mathkit:\n    fn add(a: Int, b: Int) -> Int\n",
+        );
+        assert!(matches!(
+            explicit_c.items.last(),
+            Some(Item::Extern(ex)) if ex.abi == ExternAbi::C && ex.module == "mathkit"
+        ));
     }
 
     #[test]

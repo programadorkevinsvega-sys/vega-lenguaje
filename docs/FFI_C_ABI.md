@@ -60,10 +60,10 @@ Los modos del contrato frontend se convierten directamente a la firma C:
 | Vega | C | Efecto |
 |---|---|---|
 | lectura (sin marcador) | valor por valor, calificado `const` en el prototipo | préstamo; no guardar ni liberar el valor o sus recursos |
-| `mut` | puntero al valor | préstamo mutable; no consume ni libera el valor |
+| `mut` | puntero al valor | préstamo mutable exclusivo durante la llamada; puede modificar el valor, pero la propiedad permanece en Vega y el valor debe seguir siendo válido al retornar |
 | `own` | valor por valor | transfiere la propiedad a la función C |
 
-El receptor `self` sigue exactamente la misma regla. En modo `own`, Vega apaga su indicador de dueño antes de ejecutar la llamada. La biblioteca debe conservar o liberar el recurso recibido exactamente una vez. En modo `read` y `mut`, la biblioteca no puede liberar ni retener el recurso después de retornar. El backend nunca clona un handle opaco; cualquier intento de duplicarlo es rechazado o cae en un panic defensivo del runtime.
+El receptor `self` sigue exactamente la misma regla. En modo `own`, Vega apaga su indicador de dueño antes de ejecutar la llamada. La biblioteca debe conservar o liberar el recurso recibido exactamente una vez. En modo `read` y `mut`, la biblioteca no puede retener el préstamo después de retornar; cualquier sustitución interna debe dejar una representación válida con exactamente un propietario. El backend nunca clona un handle opaco; cualquier intento de duplicarlo es rechazado o cae en un panic defensivo del runtime.
 
 Cuando C devuelve un handle opaco, la propiedad pasa a Vega y el destructor del módulo será llamado al terminar el alcance, al reemplazar el valor o al transferirlo a otro dueño. Para registros por valor, el backend genera destructores de campos usando sus tipos declarados.
 

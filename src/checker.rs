@@ -670,12 +670,12 @@ impl Checker {
                         _ => Access::Read,
                     };
                     uses.push(ArgUse {
-                        expr: &**obj,
+                        expr: obj,
                         access,
                     });
                 }
                 Callee::Unknown => {
-                    let known_var = root_name(obj).map_or(false, |r| env.vars.contains_key(&r));
+                    let known_var = root_name(obj).is_some_and(|r| env.vars.contains_key(&r));
                     let recv_head = match &**obj {
                         Expr::Name(r) => self.head_of_var(r),
                         _ => None,
@@ -689,7 +689,7 @@ impl Checker {
                     };
                     if known_var && mutating {
                         uses.push(ArgUse {
-                            expr: &**obj,
+                            expr: obj,
                             access: Access::Mut,
                         });
                     } else {
@@ -906,7 +906,7 @@ fn merge(base: &Env, envs: &[Env]) -> Env {
 }
 
 fn is_upper(s: &str) -> bool {
-    s.chars().next().map_or(false, |c| c.is_uppercase())
+    s.chars().next().is_some_and(|c| c.is_uppercase())
 }
 
 fn derives_copy(attrs: &[Attr]) -> bool {

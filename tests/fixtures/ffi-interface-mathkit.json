@@ -1,0 +1,24 @@
+{
+  "symbols": [
+    {
+      "name": "mathkit_add",
+      "kind": "function",
+      "receiver": null,
+      "parameters": [
+        {
+          "name": "a",
+          "ty": "Int",
+          "mode": "read"
+        },
+        {
+          "name": "b",
+          "ty": "Int",
+          "mode": "read"
+        }
+      ],
+      "return_type": "Int",
+      "return_ownership": "trivial"
+    }
+  ],
+  "types": []
+}

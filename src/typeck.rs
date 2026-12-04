@@ -682,13 +682,17 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
             }
             (true, Some(origin)) => {
                 let source = f.params.iter().find(|param| param.name == origin);
+                let requires_text_source = f.ret.as_ref().is_some_and(|ret| ret.name == "str");
                 if !source.is_some_and(|param| {
                     param.mode == Mode::Read
-                        && param.ty.as_ref().is_some_and(|ty| ty.name == "String" || ty.name == "str")
+                        && param.ty.as_ref().is_some_and(|ty| {
+                            !requires_text_source || ty.name == "String" || ty.name == "str"
+                        })
                 }) {
+                    let expected = if requires_text_source { "read String o read str" } else { "un parámetro read" };
                     self.err(format!(
-                        "el origen `from {}` debe ser un parámetro `read String` o `read str`",
-                        origin
+                        "el origen `from {}` debe ser {}",
+                        origin, expected
                     ));
                 }
             }

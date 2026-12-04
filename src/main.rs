@@ -137,10 +137,6 @@ fn main() {
                 process::exit(1);
             }
         };
-        if manifest.abi.language != ffi_manifest::AbiLanguage::C {
-            eprintln!("por ahora solo se verifica ABI C v2; Rust y C++ quedan para una etapa futura");
-            process::exit(1);
-        }
         let module = manifest
             .library
             .module
@@ -164,12 +160,6 @@ fn main() {
             profile: "vega-c",
             abi_version: Some(ffi_manifest::SUPPORTED_C_ABI_VERSION),
             host: &toolchain.host,
-            commit: None,
-            rust_edition: None,
-            panic_strategy: None,
-            cpp_standard: None,
-            standard_library: None,
-            standard_library_version: None,
             options: toolchain.compatibility_options(),
         };
         if let Err(err) = manifest.verify_compatibility(expected) {

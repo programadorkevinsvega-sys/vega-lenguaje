@@ -559,7 +559,11 @@ impl Tc {
 
     // ---------- declaraciones ----------
 
-    fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
+    fn type_ref_contains_view(ty: &TypeRef) -> bool {
+    ty.name == "str" || ty.name == "Slice" || ty.args.iter().any(type_ref_contains_view)
+}
+
+fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
         let args: Vec<Type> = t.args.iter().map(|a| self.lower(a, generics)).collect();
         if args.is_empty() && generics.contains(&t.name) {
             return con0(&t.name);
@@ -585,6 +589,14 @@ impl Tc {
 
     fn fn_info(&mut self, f: &FnDecl) -> FnInfo {
         self.cur_fn = f.name.clone();
+        if f.is_async
+            && (f.ret.as_ref().is_some_and(type_ref_contains_view)
+                || f.params.iter().any(|param| {
+                    param.ty.as_ref().is_some_and(type_ref_contains_view)
+                }))
+        {
+            self.err("una función async no puede recibir ni retornar vistas".to_string());
+        }
         let generics = names_of(&f.generics);
         let mut bounds = Vec::new();
         for g in &f.generics {
@@ -640,6 +652,38 @@ impl Tc {
                 }
                 Item::Trait(t) => {
                     self.traits.entry(t.name.clone()).or_default();
+                }
+                _ => {}
+            }
+        }
+
+        // Las vistas son de segunda clase: no se almacenan en campos de
+        // structs/enums, ni directa ni indirectamente en tipos propietarios.
+        for item in &program.items {
+            match item {
+                Item::Struct(structure) => {
+                    for field in &structure.fields {
+                        if type_ref_contains_view(&field.ty) {
+                            self.errors.push(TypeError {
+                                func: structure.name.clone(),
+                                line: 0,
+                                msg: format!("el campo {} no puede almacenar una vista", field.name),
+                            });
+                        }
+                    }
+                }
+                Item::Enum(enumeration) => {
+                    for variant in &enumeration.variants {
+                        for field in &variant.fields {
+                            if type_ref_contains_view(&field.ty) {
+                                self.errors.push(TypeError {
+                                    func: enumeration.name.clone(),
+                                    line: 0,
+                                    msg: format!("la variante {} no puede almacenar vistas", variant.name),
+                                });
+                            }
+                        }
+                    }
                 }
                 _ => {}
             }

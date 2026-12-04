@@ -1,0 +1,4 @@
+fn main():
+    var m: Map[String, Int] = {}
+    m.insert("uno", 1)
+    print(to_string(m["inexistente"]))

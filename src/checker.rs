@@ -162,6 +162,20 @@ fn builtin_fn_sig(name: &str) -> Option<FnSig> {
     Some(FnSig { params, self_mode: None, ret, from: None })
 }
 
+
+/// Contratos de funciones de módulos estándar que el typeck ya tipa.
+/// Los módulos externos o símbolos no enumerados siguen siendo opacos.
+fn builtin_module_fn_sig(module: &str, name: &str) -> Option<FnSig> {
+    let (params, ret) = match (module, name) {
+        ("fs", "read_to_string") => (vec![Mode::Read], Ty::Owned),
+        ("fs", "write") => (vec![Mode::Read, Mode::Read], Ty::Owned),
+        ("fs", "exists") => (vec![Mode::Read], Ty::Copy),
+        ("net", "listen") => (vec![Mode::Read, Mode::Read], Ty::Owned),
+        _ => return None,
+    };
+    Some(FnSig { params, self_mode: None, ret, from: None })
+}
+
 /// Contratos intrínsecos completos de métodos de colecciones y String.
 /// Un método que no figure aquí necesita una firma declarada o contrato externo.
 fn builtin_method_sig(head: &str, name: &str) -> Option<FnSig> {
@@ -169,15 +183,18 @@ fn builtin_method_sig(head: &str, name: &str) -> Option<FnSig> {
         ("List", "push") => (Mode::Mut, vec![Mode::Own], Ty::Copy),
         ("List", "contains") => (Mode::Read, vec![Mode::Read], Ty::Copy),
         ("List", "get") => (Mode::Read, vec![Mode::Read], Ty::Owned),
-        ("List", "len") | ("List", "is_empty") | ("List", "iter") =>
-            (Mode::Read, vec![], Ty::Unknown),
-        ("List", "pop") | ("List", "clear") =>
-            (Mode::Mut, vec![], Ty::Unknown),
+        ("List", "len") | ("List", "is_empty") =>
+            (Mode::Read, vec![], Ty::Copy),
+        ("List", "pop") => (Mode::Mut, vec![], Ty::Owned),
+        ("List", "clear") => (Mode::Mut, vec![], Ty::Copy),
+        ("List", "clone") => (Mode::Read, vec![], Ty::Owned),
         ("Map", "insert") => (Mode::Mut, vec![Mode::Own, Mode::Own], Ty::Copy),
         ("Map", "get") | ("Map", "contains_key") =>
             (Mode::Read, vec![Mode::Read], Ty::Unknown),
-        ("Map", "remove") => (Mode::Mut, vec![Mode::Read], Ty::Unknown),
-        ("Map", "len") => (Mode::Read, vec![], Ty::Copy),
+        ("Map", "remove") => (Mode::Mut, vec![Mode::Read], Ty::Owned),
+        ("Map", "keys") | ("Map", "values") | ("Map", "clone") =>
+            (Mode::Read, vec![], Ty::Owned),
+        ("Map", "len") | ("Map", "is_empty") => (Mode::Read, vec![], Ty::Copy),
         ("Map", "clear") => (Mode::Mut, vec![], Ty::Copy),
         ("String", "push") | ("String", "push_str") =>
             (Mode::Mut, vec![Mode::Read], Ty::Copy),
@@ -186,7 +203,20 @@ fn builtin_method_sig(head: &str, name: &str) -> Option<FnSig> {
         ("String", "truncate") => (Mode::Mut, vec![Mode::Read], Ty::Copy),
         ("String", "len") | ("String", "is_empty") =>
             (Mode::Read, vec![], Ty::Copy),
+        ("String", "to_int") => (Mode::Read, vec![], Ty::Owned),
         ("String", "clone") => (Mode::Read, vec![], Ty::Owned),
+        ("Option", "is_some") | ("Option", "is_none") =>
+            (Mode::Read, vec![], Ty::Copy),
+        ("Option", "unwrap") => (Mode::Own, vec![], Ty::Owned),
+        ("Result", "is_ok") | ("Result", "is_err") =>
+            (Mode::Read, vec![], Ty::Copy),
+        ("Result", "unwrap") => (Mode::Own, vec![], Ty::Owned),
+        ("Listener", "accept") => (Mode::Mut, vec![], Ty::Owned),
+        ("Conn", "read_request") => (Mode::Mut, vec![], Ty::Owned),
+        ("Conn", "respond") => (Mode::Mut, vec![Mode::Read, Mode::Read], Ty::Owned),
+        ("Conn", "respond_with") =>
+            (Mode::Mut, vec![Mode::Read, Mode::Read, Mode::Read], Ty::Owned),
+        ("Request", "header") => (Mode::Read, vec![Mode::Read], Ty::Owned),
         _ => return None,
     };
     Some(FnSig { params, self_mode: Some(self_mode), ret, from: None })
@@ -219,6 +249,8 @@ pub fn check_program(program: &Program) -> Vec<CheckError> {
 struct Checker {
     fns: HashMap<String, FnSig>,
     methods_by_type: HashMap<(String, String), FnSig>,
+    trait_methods: HashMap<(String, String), FnSig>,
+    generic_traits: HashMap<(String, String), Vec<String>>,
     copy_types: HashSet<String>,
     errors: Vec<CheckError>,
     cur_fn: String,
@@ -248,6 +280,8 @@ impl Checker {
         let mut c = Checker {
             fns: HashMap::new(),
             methods_by_type: HashMap::new(),
+            trait_methods: HashMap::new(),
+            generic_traits: HashMap::new(),
             copy_types,
             errors: Vec::new(),
             cur_fn: String::new(),
@@ -269,7 +303,21 @@ impl Checker {
                     for f in &i.fns {
                         let sig = c.sig_of(f);
                         c.methods_by_type
-                            .insert((head.clone(), f.name.clone()), sig.clone());
+                            .insert((head.clone(), f.name.clone()), sig);
+                    }
+                }
+                Item::Trait(t) => {
+                    for f in &t.fns {
+                        c.trait_methods
+                            .insert((t.name.clone(), f.name.clone()), c.sig_of(f));
+                    }
+                }
+                Item::Fn(f) => {
+                    for generic in &f.generics {
+                        c.generic_traits.insert(
+                            (f.name.clone(), generic.name.clone()),
+                            generic.bounds.iter().map(|bound| bound.name.clone()).collect(),
+                        );
                     }
                 }
                 _ => {}
@@ -966,6 +1014,9 @@ impl Checker {
             }
             Expr::Field { obj, name } => {
                 if let Expr::Name(module_or_type) = &**obj {
+                    if let Some(sig) = builtin_module_fn_sig(module_or_type, name) {
+                        return Callee::Func(sig);
+                    }
                     if is_upper(module_or_type) {
                         if is_upper(name) {
                             return Callee::Ctor(name.clone());
@@ -985,6 +1036,29 @@ impl Checker {
                                 }
                                 if let Some(sig) = builtin_method_sig(&head, name) {
                                     return Callee::Method(sig);
+                                }
+                                if let Some(traits) =
+                                    self.generic_traits.get(&(self.cur_fn.clone(), head))
+                                {
+                                    for trait_name in traits {
+                                        if let Some(sig) = self
+                                            .trait_methods
+                                            .get(&(trait_name.clone(), name.clone()))
+                                        {
+                                            return Callee::Method(sig.clone());
+                                        }
+                                    }
+                                }
+                            } else if let Expr::Name(receiver) = &**obj {
+                                if receiver == "self" {
+                                    if let Some((trait_name, _)) = self.cur_fn.split_once('.') {
+                                        if let Some(sig) = self
+                                            .trait_methods
+                                            .get(&(trait_name.to_string(), name.clone()))
+                                        {
+                                            return Callee::Method(sig.clone());
+                                        }
+                                    }
                                 }
                             }
                         }

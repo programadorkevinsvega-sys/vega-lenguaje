@@ -33,21 +33,40 @@ __attribute__((noreturn)) static inline void lg_panic(const char *m) {
     exit(101);
 }
 
+#ifdef LG_TEST_MEMORY_ACCOUNTING
+static size_t lg_test_allocations = 0;
+static size_t lg_test_frees = 0;
+#define LG_TEST_ALLOC_HIT() (++lg_test_allocations)
+#define LG_TEST_FREE_HIT() (++lg_test_frees)
+#else
+#define LG_TEST_ALLOC_HIT() ((void)0)
+#define LG_TEST_FREE_HIT() ((void)0)
+#endif
+
 static inline void *lg_alloc(size_t n) {
     void *p = malloc(n ? n : 1);
     if (!p) lg_panic("sin memoria");
+    LG_TEST_ALLOC_HIT();
     return p;
 }
 
 static inline void *lg_realloc(void *p, size_t n) {
     void *q = realloc(p, n ? n : 1);
     if (!q) lg_panic("sin memoria");
+    if (!p) LG_TEST_ALLOC_HIT();
     return q;
+}
+
+static inline void lg_free(void *p) {
+    if (p) {
+        LG_TEST_FREE_HIT();
+        free(p);
+    }
 }
 
 static inline void lg_drop_str(lg_str *s) {
     if (s->heap) {
-        free((void *)s->ptr);
+        lg_free((void *)s->ptr);
         s->heap = 0;
     }
 }

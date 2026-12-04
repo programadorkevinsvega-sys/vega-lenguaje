@@ -28,10 +28,10 @@ use std::fmt;
 
 use crate::ast::*;
 
-const BUILTIN_TYPES: [&str; 25] = [
+const BUILTIN_TYPES: [&str; 26] = [
     "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
     "Float", "Float32", "Float64", "Bool", "Char", "String", "str", "Unit", "List", "Map",
-    "Option", "Result", "Shared", "Weak", "Mutex",
+    "Option", "Result", "Shared", "Weak", "Mutex", "Slice",
 ];
 
 const COPY_NAMES: [&str; 17] = [

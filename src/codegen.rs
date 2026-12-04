@@ -1101,7 +1101,7 @@ impl Gen {
                     if ex.abi == ExternAbi::Rust {
                         self.cur_fn = format!("extern \"Rust\" {}", ex.module);
                         self.report(format!(
-                            "ABI Rust para el módulo `{}` no puede generar C todavía: falta implementar el puente Rust administrado por Vega",
+                            "ABI Rust para el módulo `{}` no puede emitirse como C: usa --build para compilar llamadas Rust nativas mediante Cargo",
                             ex.module
                         ));
                         continue;

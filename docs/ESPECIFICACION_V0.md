@@ -132,7 +132,35 @@ Toda llamada debe resolverse a una firma declarada en el programa o a un contrat
 - Los contratos integrados de la biblioteca estándar son una lista explícita y revisable del compilador. Un método que no figure en ella no hereda el contrato de otro método por compartir nombre.
 - Los imports externos y los tipos opacos no adquieren un contrato por estar importados ni porque el type checker represente su tipo como `dyn`. Deben aportar declaraciones externas con firma y modos de ownership antes de poder llamarse.
 
-La sintaxis y el mecanismo declarativo para contratos externos se implementarán como una función separada. Mientras no exista, el comportamiento seguro es rechazar la llamada; no se deben incorporar firmas supuestas para hacer pasar ejemplos.
+### 4.6 Contratos de módulos externos
+
+La sintaxis `extern modulo:` declara el contrato confiable de un módulo que también debe aparecer mediante `import modulo`.
+
+```vega
+import db
+
+extern db:
+    type Conn
+    type Row:
+        id: Int
+        name: String
+    fn connect(url: String) -> Result[db.Conn, Error]
+    fn query(self: mut db.Conn, sql: String) -> Result[db.Row, Error]
+```
+
+Reglas obligatorias:
+
+- Cada tipo externo usado en una firma o en el programa debe declararse en el bloque del módulo. Se escribe cualificado, por ejemplo `db.Conn`.
+- `type Nombre` declara un tipo opaco con propiedad única administrada por la frontera externa. `type Nombre:` declara además los campos cuyo tipo conoce el frontend; no convierte el tipo en construible por el programa.
+- Cada función externa lleva parámetros tipados y un tipo de retorno explícito con `->`. No tiene cuerpo.
+- Un método externo declara su receptor como primer parámetro tipado: `self: db.Conn`, `self: mut db.Conn` o `self: own db.Conn`. El receptor debe ser un tipo declarado por ese mismo módulo.
+- Los demás parámetros usan la sintaxis habitual: `valor: Tipo`, `valor: mut Tipo` o `valor: own Tipo`. Omitir el modo significa préstamo de solo lectura.
+- Se rechazan receptores duplicados, receptores que no sean el primer parámetro, funciones duplicadas y llamadas a funciones/métodos no declarados. No hay sobrecarga externa por nombre.
+- El type checker usa las mismas firmas para aridad, tipos, genéricos y retorno. El checker de ownership usa sus modos de parámetros y receptor; no mantiene una segunda tabla de firmas supuestas.
+- Una declaración `extern` es una frontera de confianza: el compilador verifica el cumplimiento del llamador, pero no puede demostrar que la biblioteca binaria respete lo declarado. El autor del contrato debe auditar que la implementación externa no retenga préstamos, no libere valores prestados y respete los modos `mut`/`own`.
+- Los contratos habilitan la validación frontend. El backend C todavía no genera enlaces ni llamadas para módulos externos; `api.lang` se valida con lexer, parser, tipos y ownership, pero no se compila ni ejecuta como binario.
+
+No se permite inferir contratos a partir del nombre de una función, de un import o del tipo dinámico de una expresión.
 
 ## 5. Compartición y concurrencia
 
@@ -166,7 +194,7 @@ La EBNF inicial incluida abajo no expresa inequívocamente cómo declarar una va
 NEWLINE, INDENT y DEDENT los genera el lexer.
 
     programa   = { item } ;
-    item       = import | fn | struct | enum | trait | impl ;
+    item       = import | extern | fn | struct | enum | trait | impl ;
 
     import     = "import" ruta NEWLINE ;
     ruta       = IDENT { "." IDENT } ;
@@ -193,6 +221,15 @@ NEWLINE, INDENT y DEDENT los genera el lexer.
 
     impl       = "impl" tipo [ "for" tipo ] ":"
                  NEWLINE INDENT { fn } DEDENT ;
+
+    extern     = "extern" ruta ":" NEWLINE INDENT { extern_item } DEDENT ;
+    extern_item= extern_type | extern_fn ;
+    extern_type= "type" IDENT [ ":" NEWLINE INDENT { campo } DEDENT ] NEWLINE ;
+    extern_fn  = [ "async" ] "fn" IDENT [ generics ]
+                 "(" [ extern_params ] ")" "->" tipo NEWLINE ;
+    extern_params = extern_param { "," extern_param } ;
+    extern_param  = "self" ":" [ "mut" | "own" ] tipo
+                  | IDENT ":" [ "mut" | "own" ] tipo ;
 
     attr       = "@" IDENT [ "(" IDENT { "," IDENT } ")" ] NEWLINE ;
     generics   = "[" gparam { "," gparam } "]" ;
@@ -250,7 +287,7 @@ NEWLINE, INDENT y DEDENT los genera el lexer.
 
 ## 9. Fuera de alcance de v0
 
-Se dejan fuera deliberadamente: closures con bloques, unsafe, extern/FFI, módulos anidados y visibilidad pub. Se incorporarán después de estabilizar y probar el núcleo.
+Se dejan fuera deliberadamente: closures con bloques, unsafe, enlace/ejecución de FFI en el backend C, módulos anidados y visibilidad pub. El frontend sí admite contratos `extern` declarativos y los verifica en tipos y ownership; la ejecución externa real requiere completar el backend.
 
 ## 10. Obligaciones del compilador y runtime
 

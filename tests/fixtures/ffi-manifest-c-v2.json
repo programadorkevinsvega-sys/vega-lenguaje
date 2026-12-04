@@ -19,12 +19,6 @@
     "compiler": "gcc",
     "version": "13.2.0",
     "host": "x86_64-unknown-linux-gnu",
-    "commit": null,
-    "rust_edition": null,
-    "panic_strategy": null,
-    "cpp_standard": null,
-    "standard_library": null,
-    "standard_library_version": null,
     "options": [
       "-O2"
     ]

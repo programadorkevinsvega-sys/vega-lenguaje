@@ -721,7 +721,7 @@ impl Checker {
     fn field_ty(&self, expr: &Expr, env: &Env) -> Ty {
         match expr {
             Expr::Field { obj, name } => self
-                .field_head(obj, env)
+.field_head(obj)
                 .and_then(|head| self.field_types.get(&(head, name.clone())))
                 .map(|ty| self.ty_of(ty))
                 .unwrap_or(Ty::Unknown),

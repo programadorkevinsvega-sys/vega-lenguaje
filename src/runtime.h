@@ -159,6 +159,26 @@ static inline lg_Error lg_err_lit(const char *m) {
     return lg_error(lg_lit(m, (int64_t)strlen(m)));
 }
 
+/* Conversión estricta de texto a entero: no acepta sufijos ni overflow. */
+static inline bool lg_str_to_int(lg_str text, int64_t *out, lg_Error *err) {
+    char *p = lg_cstr(text);
+    if (!p) {
+        *err = lg_err_lit("texto numerico invalido");
+        return false;
+    }
+    errno = 0;
+    char *end = NULL;
+    long long value = strtoll(p, &end, 10);
+    bool invalid = (end == p) || (*end != '\\0') || (errno == ERANGE);
+    free(p);
+    if (invalid) {
+        *err = lg_err_lit("texto no es un entero valido");
+        return false;
+    }
+    *out = (int64_t)value;
+    return true;
+}
+
 /* Error con el motivo del sistema: "<ruta>: <strerror>" (buffer propio). */
 static inline lg_Error lg_err_errno(const char *what) {
     const char *e = strerror(errno);

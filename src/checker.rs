@@ -731,7 +731,9 @@ impl Checker {
 
     fn use_field(&mut self, expr: &Expr, ctx: Ctx, env: &mut Env) {
         let Some((root, path)) = place_path(expr) else {
-            self.eval(expr, Ctx::Read, env);
+            if let Expr::Field { obj, .. } = expr {
+                self.eval(obj, Ctx::Read, env);
+            }
             return;
         };
         if path.is_empty() {

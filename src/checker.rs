@@ -932,8 +932,30 @@ impl Checker {
                     self.eval(index, Ctx::Read, env);
                 }
             }
-            Expr::Try(inner) | Expr::Await(inner) => self.eval(inner, ctx, env),
+            Expr::Try(inner) => self.eval(inner, ctx, env),
+            Expr::Await(inner) => {
+                let active_view = env.loans.iter().any(|loan| {
+                    loan.holder
+                        .as_ref()
+                        .and_then(|holder| env.vars.get(holder))
+                        .is_some_and(|var| var.ty == Ty::View)
+                });
+                if active_view {
+                    self.err("no se puede suspender con una vista viva en el estado de la tarea".to_string());
+                }
+                self.eval(inner, ctx, env);
+            }
             Expr::Lambda { params, body } => {
+                let mut captured = HashSet::new();
+                expr_uses(body, &mut captured);
+                for param in params {
+                    captured.remove(param);
+                }
+                for name in captured {
+                    if env.vars.get(&name).is_some_and(|var| var.ty == Ty::View) {
+                        self.err(format!("una vista no puede escapar capturada por una función: {}", name));
+                    }
+                }
                 let mut inner = env.clone();
                 for p in params {
                     inner.vars.insert(
@@ -949,14 +971,22 @@ impl Checker {
                 self.eval(body, Ctx::Read, &mut inner);
             }
             Expr::List(items) => {
-                for it in items {
-                    self.eval(it, Ctx::Move, env);
+                for item in items {
+                    if self.infer(item, env) == Ty::View {
+                        self.err("una vista no puede almacenarse en una List".to_string());
+                        self.eval(item, Ctx::Read, env);
+                    } else {
+                        self.eval(item, Ctx::Move, env);
+                    }
                 }
             }
             Expr::Map(pairs) => {
-                for (k, v) in pairs {
-                    self.eval(k, Ctx::Move, env);
-                    self.eval(v, Ctx::Move, env);
+                for (key, value) in pairs {
+                    if self.infer(key, env) == Ty::View || self.infer(value, env) == Ty::View {
+                        self.err("una vista no puede almacenarse en una Map".to_string());
+                    }
+                    self.eval(key, Ctx::Read, env);
+                    self.eval(value, Ctx::Read, env);
                 }
             }
             Expr::Call { callee, args } => self.call(callee, args, env),

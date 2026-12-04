@@ -27,6 +27,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::ast::*;
+use crate::contracts::ContractRegistry;
 
 const BUILTIN_TYPES: [&str; 26] = [
     "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
@@ -94,11 +95,21 @@ pub struct TypeFacts {
     pub kinds: HashMap<(String, String), VarKind>,
     /// Nombre del tipo ("List", "User", ...) o "?" si no se conoce.
     pub heads: HashMap<(String, String), String>,
+    /// Contratos exactos usados para verificar las llamadas externas.
+    pub contracts: ContractRegistry,
 }
 
 pub fn analyze(program: &Program) -> (Vec<TypeError>, TypeFacts) {
-    let mut tc = Tc::new();
+    analyze_with_contracts(program, ContractRegistry::standard())
+}
+
+pub fn analyze_with_contracts(
+    program: &Program,
+    contracts: ContractRegistry,
+) -> (Vec<TypeError>, TypeFacts) {
+    let mut tc = Tc::new(contracts);
     tc.run(program);
+    tc.facts.contracts = tc.contracts.clone();
     (tc.errors, tc.facts)
 }
 
@@ -244,10 +255,11 @@ struct Tc {
     copy_types: HashSet<String>,
     bounds: HashMap<String, Vec<String>>,
     scopes: Vec<HashMap<String, Type>>,
+    contracts: ContractRegistry,
 }
 
 impl Tc {
-    fn new() -> Self {
+    fn new(contracts: ContractRegistry) -> Self {
         let mut tc = Tc {
             subst: Vec::new(),
             type_names: HashSet::new(),
@@ -270,6 +282,7 @@ impl Tc {
             copy_types: HashSet::new(),
             bounds: HashMap::new(),
             scopes: vec![HashMap::new()],
+            contracts,
         };
         for n in BUILTIN_TYPES.iter() {
             tc.type_names.insert(n.to_string());
@@ -1592,6 +1605,17 @@ impl Tc {
                     };
                 }
                 if self.modules.contains(o) {
+                    if let Some(contract) =
+                        self.contracts.function(&format!("{}.{}", o, name)).cloned()
+                    {
+                        let params = contract
+                            .params
+                            .iter()
+                            .map(|param| self.lower_here(param))
+                            .collect::<Vec<_>>();
+                        let ret = self.lower_here(&contract.ret);
+                        return self.apply(name, &params, ret, args);
+                    }
                     if let Some((ps, ret)) = std_module_fn(o, name) {
                         return self.apply(name, &ps, ret, args);
                     }
@@ -1620,6 +1644,15 @@ impl Tc {
         let r = self.resolve(&rt);
         match &r {
             Type::Con(n, targs) => {
+                if let Some(contract) = self.contracts.method(n, name).cloned() {
+                    let params = contract
+                        .params
+                        .iter()
+                        .map(|param| self.lower_here(param))
+                        .collect::<Vec<_>>();
+                    let ret = self.lower_here(&contract.ret);
+                    return self.apply(name, &params, ret, args);
+                }
                 if let Some(info) = self.methods.get(n).and_then(|m| m.get(name)).cloned() {
                     return self.call_fn(name, &info, args);
                 }

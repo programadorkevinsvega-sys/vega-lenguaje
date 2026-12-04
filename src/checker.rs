@@ -1,0 +1,1117 @@
+//! Verificador de ownership (v0), sobre el AST.
+//!
+//! Reglas que comprueba:
+//! - Uso después de mover, y "pudo haberse movido" al unir ramas (if/match) y
+//!   en bucles (se recorre el cuerpo dos veces).
+//! - Mover: `b = a`, pasar a un parámetro `own`, argumentos de constructores,
+//!   `return a`, elementos de listas/mapas, receptor de métodos `own self`.
+//! - No se puede mover un préstamo (parámetros de lectura o `mut`).
+//! - Mutabilidad: reasignar, modificar campos o pasar `mut` exige `var`
+//!   (o un parámetro `mut`/`own`).
+//! - Exclusividad en una llamada: una variable pasada más de una vez, y al
+//!   menos una como `mut` o `own`, es error.
+//! - Un `mut` en la llamada cuyo parámetro no es `mut` es error.
+//! - Durante `for x in lista` la `lista` queda congelada (sin mover ni mutar).
+//!
+//! Usa los tipos que infiere `typeck` (clase Copy/Owned de cada variable y tipo
+//! del receptor de un método). Cuando `typeck` no los conoce, cae en heurísticas.
+//!
+//! LIMITACIONES:
+//! - Copy / no-Copy se deduce de literales, tipos declarados y firmas del
+//!   propio programa. Llamadas a funciones o métodos desconocidos se tratan
+//!   como lectura y su resultado como "tipo desconocido" (nunca se mueve).
+//! - Un método sin firma conocida solo cuenta como mutante si su nombre está
+//!   en `MUTATING_METHODS` (provisional, hasta tener la stdlib tipada).
+//! - No cubre vistas (`slice`, `from`), `Shared`/hilos (`Send`) ni mover
+//!   campos fuera de un préstamo.
+//! - Los mensajes no llevan línea: el AST aún no guarda posiciones.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
+
+use crate::ast::*;
+use crate::typeck::{builtin_param_modes, builtin_self_mode, TypeFacts, VarKind};
+
+const COPY_BUILTINS: [&str; 16] = [
+    "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
+    "Float", "Float32", "Float64", "Bool", "Char", "str",
+];
+
+const MUTATING_METHODS: [&str; 11] = [
+    "push", "pop", "clear", "insert", "remove", "append", "extend", "sort", "reverse", "truncate",
+    "set",
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CheckError {
+    pub func: String,
+    pub line: usize,
+    pub msg: String,
+}
+
+impl fmt::Display for CheckError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        if self.line > 0 {
+            write!(
+                f,
+                "error de ownership en `{}` (línea {}): {}",
+                self.func, self.line, self.msg
+            )
+        } else {
+            write!(f, "error de ownership en `{}`: {}", self.func, self.msg)
+        }
+    }
+}
+
+impl std::error::Error for CheckError {}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Ty {
+    Copy,
+    Owned,
+    Unknown,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum State {
+    Live,
+    Moved,
+    MaybeMoved,
+}
+
+#[derive(Clone, Debug)]
+struct Var {
+    mutable: bool,
+    ty: Ty,
+    borrowed: bool,
+    state: State,
+}
+
+#[derive(Clone, Default)]
+struct Env {
+    vars: HashMap<String, Var>,
+}
+
+#[derive(Clone, Debug)]
+struct FnSig {
+    params: Vec<Mode>,
+    self_mode: Option<Mode>,
+    ret: Ty,
+}
+
+enum Callee {
+    Func(FnSig),
+    Method(FnSig),
+    Ctor(String),
+    Unknown,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ctx {
+    Read,
+    Move,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Access {
+    Read,
+    Mut,
+    Own,
+}
+
+struct ArgUse<'a> {
+    expr: &'a Expr,
+    access: Access,
+}
+
+/// Verifica el ownership usando los hechos de tipos ya calculados.
+pub fn check_program_with(program: &Program, facts: TypeFacts) -> Vec<CheckError> {
+    let mut c = Checker::new(program, facts);
+    c.run(program);
+    c.errors
+}
+
+/// Igual que `check_program_with`, calculando los tipos por su cuenta.
+#[allow(dead_code)]
+pub fn check_program(program: &Program) -> Vec<CheckError> {
+    let (_, facts) = crate::typeck::analyze(program);
+    check_program_with(program, facts)
+}
+
+struct Checker {
+    fns: HashMap<String, FnSig>,
+    methods: HashMap<String, Vec<FnSig>>,
+    methods_by_type: HashMap<(String, String), FnSig>,
+    copy_types: HashSet<String>,
+    errors: Vec<CheckError>,
+    cur_fn: String,
+    cur_line: usize,
+    frozen: Vec<String>,
+    facts: TypeFacts,
+}
+
+impl Checker {
+    fn new(program: &Program, facts: TypeFacts) -> Self {
+        let mut copy_types: HashSet<String> =
+            COPY_BUILTINS.iter().map(|s| s.to_string()).collect();
+        for item in &program.items {
+            match item {
+                Item::Struct(s) if derives_copy(&s.attrs) => {
+                    copy_types.insert(s.name.clone());
+                }
+                Item::Enum(e) if derives_copy(&e.attrs) => {
+                    copy_types.insert(e.name.clone());
+                }
+                _ => {}
+            }
+        }
+        let mut c = Checker {
+            fns: HashMap::new(),
+            methods: HashMap::new(),
+            methods_by_type: HashMap::new(),
+            copy_types,
+            errors: Vec::new(),
+            cur_fn: String::new(),
+            cur_line: 0,
+            frozen: Vec::new(),
+            facts,
+        };
+        for item in &program.items {
+            match item {
+                Item::Fn(f) => {
+                    let sig = c.sig_of(f);
+                    c.fns.insert(f.name.clone(), sig);
+                }
+                Item::Impl(i) => {
+                    let head = i.for_type.as_ref().unwrap_or(&i.target).name.clone();
+                    for f in &i.fns {
+                        let sig = c.sig_of(f);
+                        c.methods_by_type
+                            .insert((head.clone(), f.name.clone()), sig.clone());
+                        c.methods.entry(f.name.clone()).or_default().push(sig);
+                    }
+                }
+                _ => {}
+            }
+        }
+        c
+    }
+
+    fn ty_of(&self, t: &TypeRef) -> Ty {
+        if self.copy_types.contains(&t.name) {
+            Ty::Copy
+        } else {
+            Ty::Owned
+        }
+    }
+
+    fn sig_of(&self, f: &FnDecl) -> FnSig {
+        FnSig {
+            params: f
+                .params
+                .iter()
+                .filter(|p| p.name != "self")
+                .map(|p| p.mode)
+                .collect(),
+            self_mode: f.params.iter().find(|p| p.name == "self").map(|p| p.mode),
+            ret: match &f.ret {
+                Some(t) => self.ty_of(t),
+                None => Ty::Copy,
+            },
+        }
+    }
+
+    fn run(&mut self, program: &Program) {
+        for item in &program.items {
+            match item {
+                Item::Fn(f) => self.check_fn(f, Ty::Unknown, f.name.clone()),
+                Item::Impl(i) => {
+                    let head = i.for_type.as_ref().unwrap_or(&i.target).name.clone();
+                    let self_ty = self.ty_of(i.for_type.as_ref().unwrap_or(&i.target));
+                    for f in &i.fns {
+                        let label = format!("{}.{}", head, f.name);
+                        self.check_fn(f, self_ty, label);
+                    }
+                }
+                Item::Trait(t) => {
+                    for f in &t.fns {
+                        let label = format!("{}.{}", t.name, f.name);
+                        self.check_fn(f, Ty::Unknown, label);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn check_fn(&mut self, f: &FnDecl, self_ty: Ty, label: String) {
+        let body = match &f.body {
+            Some(b) => b,
+            None => return,
+        };
+        self.cur_fn = label;
+        self.cur_line = 0;
+        self.frozen.clear();
+        let mut env = Env::default();
+        for p in &f.params {
+            let ty = if p.name == "self" {
+                self_ty
+            } else {
+                match &p.ty {
+                    Some(t) => self.ty_of(t),
+                    None => Ty::Unknown,
+                }
+            };
+            env.vars.insert(
+                p.name.clone(),
+                Var {
+                    mutable: p.mode != Mode::Read,
+                    ty: self.fact_ty(&p.name).unwrap_or(ty),
+                    borrowed: p.mode != Mode::Own,
+                    state: State::Live,
+                },
+            );
+        }
+        self.block(body, &mut env);
+    }
+
+    fn err(&mut self, msg: String) {
+        let e = CheckError {
+            func: self.cur_fn.clone(),
+            line: self.cur_line,
+            msg,
+        };
+        if !self.errors.contains(&e) {
+            self.errors.push(e);
+        }
+    }
+
+    /// Clase de la variable según `typeck`, si la conoce.
+    fn fact_ty(&self, name: &str) -> Option<Ty> {
+        match self
+            .facts
+            .kinds
+            .get(&(self.cur_fn.clone(), name.to_string()))
+        {
+            Some(VarKind::Copy) => Some(Ty::Copy),
+            Some(VarKind::Owned) => Some(Ty::Owned),
+            _ => None,
+        }
+    }
+
+    /// Nombre del tipo de una variable según `typeck`, si lo conoce.
+    fn head_of_var(&self, name: &str) -> Option<String> {
+        self.facts
+            .heads
+            .get(&(self.cur_fn.clone(), name.to_string()))
+            .filter(|h| h.as_str() != "?")
+            .cloned()
+    }
+
+    fn check_frozen(&mut self, n: &str) {
+        if self.frozen.iter().any(|f| f == n) {
+            self.err(format!(
+                "`{}` está congelada mientras se itera sobre ella: no se puede mover ni modificar",
+                n
+            ));
+        }
+    }
+
+    // ---------- sentencias ----------
+
+    /// Devuelve true si el bloque siempre termina en return/break/continue.
+    fn block(&mut self, stmts: &[Stmt], env: &mut Env) -> bool {
+        let before: HashSet<String> = env.vars.keys().cloned().collect();
+        let mut diverged = false;
+        for s in stmts {
+            if self.stmt(s, env) {
+                diverged = true;
+                break;
+            }
+        }
+        env.vars.retain(|k, _| before.contains(k));
+        diverged
+    }
+
+    fn stmt(&mut self, s: &Stmt, env: &mut Env) -> bool {
+        self.cur_line = s.line;
+        match &s.kind {
+            StmtKind::Let {
+                name,
+                mutable,
+                ty,
+                value,
+            } => {
+                self.eval(value, Ctx::Move, env);
+                let t = match ty {
+                    Some(t) => self.ty_of(t),
+                    None => self.infer(value, env),
+                };
+                env.vars.insert(
+                    name.clone(),
+                    Var {
+                        mutable: *mutable,
+                        ty: self.fact_ty(name).unwrap_or(t),
+                        borrowed: false,
+                        state: State::Live,
+                    },
+                );
+                false
+            }
+            StmtKind::Assign { target, value } => {
+                self.eval(value, Ctx::Move, env);
+                match target {
+                    Expr::Name(n) => {
+                        let existing = env.vars.get(n).map(|v| v.mutable);
+                        match existing {
+                            Some(mutable) => {
+                                if !mutable {
+                                    self.err(format!(
+                                        "`{}` no es mutable: declárala con `var` para poder reasignarla",
+                                        n
+                                    ));
+                                }
+                                self.check_frozen(n);
+                                if let Some(v) = env.vars.get_mut(n) {
+                                    v.state = State::Live;
+                                }
+                            }
+                            None => {
+                                let t = self.infer(value, env);
+                                env.vars.insert(
+                                    n.clone(),
+                                    Var {
+                                        mutable: false,
+                                        ty: self.fact_ty(n).unwrap_or(t),
+                                        borrowed: false,
+                                        state: State::Live,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    other => {
+                        self.eval(other, Ctx::Read, env);
+                        if let Some(root) = root_name(other) {
+                            let mutable = env.vars.get(&root).map(|v| v.mutable);
+                            if mutable == Some(false) {
+                                self.err(format!(
+                                    "no puedes modificar `{}`: no es mutable (usa `var` o un parámetro `mut`)",
+                                    root
+                                ));
+                            }
+                            self.check_frozen(&root);
+                        }
+                    }
+                }
+                false
+            }
+            StmtKind::Return(v) => {
+                if let Some(e) = v {
+                    self.eval(e, Ctx::Move, env);
+                }
+                true
+            }
+            StmtKind::Break | StmtKind::Continue => true,
+            StmtKind::Expr(e) => {
+                self.eval(e, Ctx::Read, env);
+                false
+            }
+            StmtKind::If {
+                branches,
+                else_body,
+            } => {
+                let mut cur = env.clone();
+                let mut outs: Vec<Env> = Vec::new();
+                for (cond, body) in branches {
+                    self.eval(cond, Ctx::Read, &mut cur);
+                    let mut b = cur.clone();
+                    if !self.block(body, &mut b) {
+                        outs.push(b);
+                    }
+                }
+                let mut e = cur.clone();
+                let else_diverged = match else_body {
+                    Some(body) => self.block(body, &mut e),
+                    None => false,
+                };
+                if !else_diverged {
+                    outs.push(e);
+                }
+                if outs.is_empty() {
+                    return true;
+                }
+                let merged = merge(&cur, &outs);
+                *env = merged;
+                false
+            }
+            StmtKind::While { cond, body } => {
+                self.run_loop(env, Some(cond), &[], None, body);
+                false
+            }
+            StmtKind::For {
+                pattern,
+                mutable,
+                iter,
+                body,
+            } => {
+                self.eval(iter, Ctx::Read, env);
+                let root = root_name(iter).filter(|r| env.vars.contains_key(r));
+                if *mutable {
+                    if let Some(r) = &root {
+                        if env.vars.get(r).map(|v| v.mutable) == Some(false) {
+                            self.err(format!(
+                                "no puedes iterar con `mut` sobre `{}`: no es mutable",
+                                r
+                            ));
+                        }
+                    }
+                }
+                let borrowed = root.is_some();
+                let mut names = Vec::new();
+                pattern_names(pattern, &mut names);
+                let binds: Vec<(String, Var)> = names
+                    .into_iter()
+                    .map(|n| {
+                        let ty = self.fact_ty(&n).unwrap_or(Ty::Unknown);
+                        (
+                            n,
+                            Var {
+                                mutable: *mutable,
+                                ty,
+                                borrowed,
+                                state: State::Live,
+                            },
+                        )
+                    })
+                    .collect();
+                self.run_loop(env, None, &binds, root, body);
+                false
+            }
+            StmtKind::Match { scrutinee, arms } => {
+                self.eval(scrutinee, Ctx::Read, env);
+                let mut outs: Vec<Env> = Vec::new();
+                for arm in arms {
+                    let mut a = env.clone();
+                    let mut names = Vec::new();
+                    pattern_names(&arm.pattern, &mut names);
+                    for n in &names {
+                        a.vars.insert(
+                            n.clone(),
+                            Var {
+                                mutable: false,
+                                ty: self.fact_ty(n).unwrap_or(Ty::Unknown),
+                                borrowed: false,
+                                state: State::Live,
+                            },
+                        );
+                    }
+                    let diverged = self.block(&arm.body, &mut a);
+                    for n in &names {
+                        match env.vars.get(n) {
+                            Some(v) => {
+                                a.vars.insert(n.clone(), v.clone());
+                            }
+                            None => {
+                                a.vars.remove(n);
+                            }
+                        }
+                    }
+                    if !diverged {
+                        outs.push(a);
+                    }
+                }
+                if outs.is_empty() {
+                    return !arms.is_empty();
+                }
+                let merged = merge(env, &outs);
+                *env = merged;
+                false
+            }
+        }
+    }
+
+    /// Recorre el cuerpo dos veces: la segunda parte del estado unido de la
+    /// primera, así un movimiento dentro del bucle se detecta en la vuelta.
+    fn run_loop(
+        &mut self,
+        env: &mut Env,
+        cond: Option<&Expr>,
+        binds: &[(String, Var)],
+        frozen: Option<String>,
+        body: &[Stmt],
+    ) {
+        if let Some(f) = &frozen {
+            self.frozen.push(f.clone());
+        }
+        let base = env.clone();
+        let mut cur = env.clone();
+        for _ in 0..2 {
+            let mut inner = cur.clone();
+            if let Some(c) = cond {
+                self.eval(c, Ctx::Read, &mut inner);
+            }
+            for (n, v) in binds {
+                inner.vars.insert(n.clone(), v.clone());
+            }
+            let diverged = self.block(body, &mut inner);
+            for (n, _) in binds {
+                match base.vars.get(n) {
+                    Some(v) => {
+                        inner.vars.insert(n.clone(), v.clone());
+                    }
+                    None => {
+                        inner.vars.remove(n);
+                    }
+                }
+            }
+            if !diverged {
+                cur = merge(&base, &[base.clone(), inner]);
+            }
+        }
+        *env = cur;
+        if frozen.is_some() {
+            self.frozen.pop();
+        }
+    }
+
+    // ---------- expresiones ----------
+
+    fn eval(&mut self, e: &Expr, ctx: Ctx, env: &mut Env) {
+        match e {
+            Expr::Lit(_) => {}
+            Expr::Name(n) => self.use_name(n, ctx, env),
+            Expr::Unary { expr, .. } => self.eval(expr, Ctx::Read, env),
+            Expr::Binary { lhs, rhs, .. } => {
+                self.eval(lhs, Ctx::Read, env);
+                self.eval(rhs, Ctx::Read, env);
+            }
+            Expr::Field { obj, .. } => self.eval(obj, Ctx::Read, env),
+            Expr::Index { obj, index } => {
+                self.eval(obj, Ctx::Read, env);
+                self.eval(index, Ctx::Read, env);
+            }
+            Expr::Try(inner) | Expr::Await(inner) => self.eval(inner, ctx, env),
+            Expr::Lambda { params, body } => {
+                let mut inner = env.clone();
+                for p in params {
+                    inner.vars.insert(
+                        p.clone(),
+                        Var {
+                            mutable: false,
+                            ty: Ty::Unknown,
+                            borrowed: false,
+                            state: State::Live,
+                        },
+                    );
+                }
+                self.eval(body, Ctx::Read, &mut inner);
+            }
+            Expr::List(items) => {
+                for it in items {
+                    self.eval(it, Ctx::Move, env);
+                }
+            }
+            Expr::Map(pairs) => {
+                for (k, v) in pairs {
+                    self.eval(k, Ctx::Move, env);
+                    self.eval(v, Ctx::Move, env);
+                }
+            }
+            Expr::Call { callee, args } => self.call(callee, args, env),
+        }
+    }
+
+    fn use_name(&mut self, n: &str, ctx: Ctx, env: &mut Env) {
+        let var = match env.vars.get(n) {
+            Some(v) => v.clone(),
+            None => return, // función, módulo o global
+        };
+        match var.state {
+            State::Moved => {
+                self.err(format!("`{}` se usa después de haberse movido", n));
+                return;
+            }
+            State::MaybeMoved => {
+                self.err(format!(
+                    "`{}` pudo haberse movido en una rama o iteración anterior",
+                    n
+                ));
+                return;
+            }
+            State::Live => {}
+        }
+        if ctx == Ctx::Move && var.ty == Ty::Owned {
+            if var.borrowed {
+                self.err(format!(
+                    "no se puede mover `{}` porque es un préstamo; usa .clone() o recíbelo como `own`",
+                    n
+                ));
+                return;
+            }
+            self.check_frozen(n);
+            if let Some(v) = env.vars.get_mut(n) {
+                v.state = State::Moved;
+            }
+        }
+    }
+
+    fn call(&mut self, callee: &Expr, args: &[Arg], env: &mut Env) {
+        let resolved = self.resolve(callee, env);
+        let mut uses: Vec<ArgUse> = Vec::new();
+
+        // Receptor del método
+        if let Expr::Field { obj, name } = callee {
+            match &resolved {
+                Callee::Method(sig) => {
+                    let access = match sig.self_mode {
+                        Some(Mode::Mut) => Access::Mut,
+                        Some(Mode::Own) => Access::Own,
+                        _ => Access::Read,
+                    };
+                    uses.push(ArgUse {
+                        expr: &**obj,
+                        access,
+                    });
+                }
+                Callee::Unknown => {
+                    let known_var = root_name(obj).map_or(false, |r| env.vars.contains_key(&r));
+                    let recv_head = match &**obj {
+                        Expr::Name(r) => self.head_of_var(r),
+                        _ => None,
+                    };
+                    let mutating = match recv_head
+                        .as_deref()
+                        .and_then(|h| builtin_self_mode(h, name))
+                    {
+                        Some(m) => m == Mode::Mut,
+                        None => MUTATING_METHODS.contains(&name.as_str()),
+                    };
+                    if known_var && mutating {
+                        uses.push(ArgUse {
+                            expr: &**obj,
+                            access: Access::Mut,
+                        });
+                    } else {
+                        self.eval(obj, Ctx::Read, env);
+                    }
+                }
+                _ => {}
+            }
+        } else if !matches!(callee, Expr::Name(_)) {
+            self.eval(callee, Ctx::Read, env);
+        }
+
+        // Modos de los parámetros de un método de la stdlib (p. ej. `push` mueve su argumento)
+        let builtin_modes: Option<Vec<Mode>> = match callee {
+            Expr::Field { obj, name } => match &**obj {
+                Expr::Name(r) => self
+                    .head_of_var(r)
+                    .and_then(|h| builtin_param_modes(&h, name)),
+                _ => None,
+            },
+            _ => None,
+        };
+
+        // Argumentos y su modo de acceso
+        for (i, a) in args.iter().enumerate() {
+            let access = match &resolved {
+                Callee::Func(sig) | Callee::Method(sig) => match sig.params.get(i) {
+                    Some(Mode::Mut) => Access::Mut,
+                    Some(Mode::Own) => Access::Own,
+                    _ => Access::Read,
+                },
+                Callee::Ctor(_) => Access::Own,
+                Callee::Unknown => match builtin_modes.as_ref().and_then(|m| m.get(i)) {
+                    Some(Mode::Own) => Access::Own,
+                    Some(Mode::Mut) => Access::Mut,
+                    Some(Mode::Read) => Access::Read,
+                    None => {
+                        if a.mutable {
+                            Access::Mut
+                        } else {
+                            Access::Read
+                        }
+                    }
+                },
+            };
+            if a.mutable
+                && matches!(resolved, Callee::Func(_) | Callee::Method(_))
+                && access != Access::Mut
+            {
+                self.err(format!(
+                    "el argumento {} se pasa con `mut` pero el parámetro no es `mut`",
+                    i + 1
+                ));
+            }
+            uses.push(ArgUse {
+                expr: &a.value,
+                access,
+            });
+        }
+
+        // Exclusividad dentro de la misma llamada
+        let mut seen: BTreeMap<String, (usize, bool)> = BTreeMap::new();
+        for u in &uses {
+            if let Some(root) = root_name(u.expr) {
+                let entry = seen.entry(root).or_insert((0, false));
+                entry.0 += 1;
+                if u.access != Access::Read {
+                    entry.1 = true;
+                }
+            }
+        }
+        for (root, (count, exclusive)) in &seen {
+            if *count > 1 && *exclusive {
+                self.err(format!(
+                    "`{}` aparece varias veces en la misma llamada y al menos una vez como `mut` o `own`",
+                    root
+                ));
+            }
+        }
+
+        // Evaluación en orden
+        for u in &uses {
+            self.eval_use(u.expr, u.access, env);
+        }
+    }
+
+    fn eval_use(&mut self, expr: &Expr, access: Access, env: &mut Env) {
+        match access {
+            Access::Read => self.eval(expr, Ctx::Read, env),
+            Access::Mut => {
+                self.eval(expr, Ctx::Read, env);
+                if let Some(root) = root_name(expr) {
+                    let mutable = env.vars.get(&root).map(|v| v.mutable);
+                    if mutable == Some(false) {
+                        self.err(format!(
+                            "`{}` no es mutable: declárala con `var` (o como parámetro `mut`) para pasarla como `mut`",
+                            root
+                        ));
+                    }
+                    self.check_frozen(&root);
+                }
+            }
+            Access::Own => {
+                if matches!(expr, Expr::Name(_)) || root_name(expr).is_none() {
+                    self.eval(expr, Ctx::Move, env);
+                } else {
+                    // Campo o índice: mover parte de un valor aún no está soportado.
+                    self.eval(expr, Ctx::Read, env);
+                }
+            }
+        }
+    }
+
+    fn resolve(&self, callee: &Expr, env: &Env) -> Callee {
+        match callee {
+            Expr::Name(f) => {
+                if let Some(sig) = self.fns.get(f) {
+                    return Callee::Func(sig.clone());
+                }
+                if is_upper(f) {
+                    return Callee::Ctor(f.clone());
+                }
+                Callee::Unknown
+            }
+            Expr::Field { obj, name } => {
+                if let Expr::Name(o) = &**obj {
+                    if is_upper(o) {
+                        if is_upper(name) {
+                            return Callee::Ctor(name.clone());
+                        }
+                        if let Some(c) = self.methods.get(name) {
+                            if c.len() == 1 {
+                                return Callee::Func(c[0].clone());
+                            }
+                        }
+                        return Callee::Unknown;
+                    }
+                }
+                if let Some(root) = root_name(obj) {
+                    if env.vars.contains_key(&root) {
+                        if let Expr::Name(_) = &**obj {
+                            if let Some(h) = self.head_of_var(&root) {
+                                if let Some(sig) = self.methods_by_type.get(&(h, name.clone())) {
+                                    return Callee::Method(sig.clone());
+                                }
+                            }
+                        }
+                        if let Some(c) = self.methods.get(name) {
+                            if c.len() == 1 {
+                                return Callee::Method(c[0].clone());
+                            }
+                        }
+                    }
+                }
+                Callee::Unknown
+            }
+            _ => Callee::Unknown,
+        }
+    }
+
+    fn infer(&self, e: &Expr, env: &Env) -> Ty {
+        match e {
+            Expr::Lit(_) => Ty::Copy,
+            Expr::Unary { .. } => Ty::Copy,
+            Expr::Binary { op, .. } => match op {
+                BinOp::Add => Ty::Unknown, // podría ser concatenación de strings
+                _ => Ty::Copy,
+            },
+            Expr::Name(n) => env.vars.get(n).map(|v| v.ty).unwrap_or(Ty::Unknown),
+            Expr::List(_) | Expr::Map(_) => Ty::Owned,
+            Expr::Call { callee, .. } => match self.resolve(callee, env) {
+                Callee::Func(sig) | Callee::Method(sig) => sig.ret,
+                Callee::Ctor(n) => {
+                    if self.copy_types.contains(&n) {
+                        Ty::Copy
+                    } else {
+                        Ty::Owned
+                    }
+                }
+                Callee::Unknown => Ty::Unknown,
+            },
+            _ => Ty::Unknown,
+        }
+    }
+}
+
+// ---------- utilidades ----------
+
+fn merge(base: &Env, envs: &[Env]) -> Env {
+    let mut out = base.clone();
+    if envs.is_empty() {
+        return out;
+    }
+    for (name, var) in out.vars.iter_mut() {
+        let mut live = false;
+        let mut moved = false;
+        for e in envs {
+            match e.vars.get(name).map(|v| v.state) {
+                Some(State::Moved) => moved = true,
+                Some(State::MaybeMoved) => {
+                    live = true;
+                    moved = true;
+                }
+                _ => live = true,
+            }
+        }
+        var.state = match (live, moved) {
+            (true, false) => State::Live,
+            (false, true) => State::Moved,
+            _ => State::MaybeMoved,
+        };
+    }
+    out
+}
+
+fn is_upper(s: &str) -> bool {
+    s.chars().next().map_or(false, |c| c.is_uppercase())
+}
+
+fn derives_copy(attrs: &[Attr]) -> bool {
+    attrs
+        .iter()
+        .any(|a| a.name == "derive" && a.args.iter().any(|x| x == "Copy"))
+}
+
+/// Variable raíz de un lugar: `a`, `a.b`, `a[i].c` → "a".
+fn root_name(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Name(n) => Some(n.clone()),
+        Expr::Field { obj, .. } => root_name(obj),
+        Expr::Index { obj, .. } => root_name(obj),
+        _ => None,
+    }
+}
+
+/// Nombres que introduce un patrón (los nombres con mayúscula inicial se
+/// consideran variantes sin datos, no variables).
+fn pattern_names(p: &Pattern, out: &mut Vec<String>) {
+    match p {
+        Pattern::Bind(n) => {
+            if !is_upper(n) {
+                out.push(n.clone());
+            }
+        }
+        Pattern::Variant { args, .. } => {
+            for a in args {
+                pattern_names(a, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+
+    fn errores(src: &str) -> Vec<String> {
+        let tokens = Lexer::new(src).tokenize().expect("lexer");
+        let programa = Parser::new(tokens).parse_program().expect("parser");
+        check_program(&programa)
+            .into_iter()
+            .map(|e| e.msg)
+            .collect()
+    }
+
+    fn contiene(errs: &[String], trozo: &str) -> bool {
+        errs.iter().any(|e| e.contains(trozo))
+    }
+
+    const CONSUMIR: &str = "fn consumir(b: own Buffer):\n    return\n\n";
+
+    #[test]
+    fn uso_despues_de_mover() {
+        let e = errores("fn f():\n    a = Buffer(8)\n    b = a\n    print(a)\n");
+        assert!(contiene(&e, "`a` se usa después de haberse movido"), "{:?}", e);
+    }
+
+    #[test]
+    fn usar_varias_veces_sin_mover_es_valido() {
+        let e = errores("fn f():\n    a = Buffer(8)\n    print(a)\n    print(a)\n");
+        assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn mut_y_lectura_en_la_misma_llamada() {
+        let e = errores("fn f():\n    var x = Buffer(1)\n    g(mut x, x)\n");
+        assert!(contiene(&e, "varias veces"), "{:?}", e);
+    }
+
+    #[test]
+    fn tal_vez_movido_tras_if() {
+        let src = format!(
+            "{}fn f(c: Bool):\n    x = Buffer(1)\n    if c:\n        consumir(x)\n    print(x)\n",
+            CONSUMIR
+        );
+        let e = errores(&src);
+        assert!(contiene(&e, "pudo haberse movido"), "{:?}", e);
+    }
+
+    #[test]
+    fn rama_que_termina_en_return_no_cuenta() {
+        let src = format!(
+            "{}fn f(c: Bool):\n    x = Buffer(1)\n    if c:\n        consumir(x)\n        return\n    print(x)\n",
+            CONSUMIR
+        );
+        let e = errores(&src);
+        assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn mover_dentro_de_un_bucle() {
+        let src = format!(
+            "{}fn f():\n    x = Buffer(1)\n    while true:\n        consumir(x)\n",
+            CONSUMIR
+        );
+        let e = errores(&src);
+        assert!(contiene(&e, "pudo haberse movido"), "{:?}", e);
+    }
+
+    #[test]
+    fn reasignar_variable_inmutable() {
+        let e = errores("fn f():\n    x = 1\n    x = 2\n");
+        assert!(contiene(&e, "no es mutable"), "{:?}", e);
+        let ok = errores("fn f():\n    var y = 1\n    y = 2\n");
+        assert!(ok.is_empty(), "{:?}", ok);
+    }
+
+    #[test]
+    fn no_se_mueve_un_prestamo() {
+        let e = errores("fn g(b: Buffer):\n    c = b\n    return\n");
+        assert!(contiene(&e, "préstamo"), "{:?}", e);
+        let ok = errores("fn g(n: Int):\n    c = n\n    d = n\n    return\n");
+        assert!(ok.is_empty(), "{:?}", ok);
+    }
+
+    #[test]
+    fn mut_requiere_variable_mutable() {
+        let pre = "fn llenar(b: mut Buffer):\n    return\n\n";
+        let e = errores(&format!("{}fn f():\n    x = Buffer(1)\n    llenar(mut x)\n", pre));
+        assert!(contiene(&e, "no es mutable"), "{:?}", e);
+        let ok = errores(&format!("{}fn f():\n    var x = Buffer(1)\n    llenar(mut x)\n", pre));
+        assert!(ok.is_empty(), "{:?}", ok);
+    }
+
+    #[test]
+    fn mut_sobrante_en_la_llamada() {
+        let src = "fn leer(b: Buffer):\n    return\n\nfn f():\n    var x = Buffer(1)\n    leer(mut x)\n";
+        let e = errores(src);
+        assert!(contiene(&e, "el parámetro no es `mut`"), "{:?}", e);
+    }
+
+    #[test]
+    fn lista_congelada_durante_el_for() {
+        let e = errores("fn f():\n    var lista = List()\n    for x in lista:\n        lista.push(x)\n");
+        assert!(contiene(&e, "congelada"), "{:?}", e);
+    }
+
+    #[test]
+    fn modificar_campo_de_self_exige_mut_self() {
+        let mal = errores("impl User:\n    fn renombrar(self, n: own String):\n        self.name = n\n");
+        assert!(contiene(&mal, "no puedes modificar `self`"), "{:?}", mal);
+        let bien = errores("impl User:\n    fn renombrar(mut self, n: own String):\n        self.name = n\n");
+        assert!(bien.is_empty(), "{:?}", bien);
+    }
+
+    #[test]
+    fn metodo_own_self_mueve_el_receptor() {
+        let src = "impl Cuenta:\n    fn cerrar(own self):\n        return\n\nfn f():\n    c = Cuenta()\n    c.cerrar()\n    c.cerrar()\n";
+        let e = errores(src);
+        assert!(contiene(&e, "`c` se usa después de haberse movido"), "{:?}", e);
+    }
+
+    fn completos(src: &str) -> Vec<CheckError> {
+        let tokens = Lexer::new(src).tokenize().expect("lexer");
+        let programa = Parser::new(tokens).parse_program().expect("parser");
+        check_program(&programa)
+    }
+
+    #[test]
+    fn los_errores_llevan_la_linea() {
+        let e = completos("fn f():\n    a = Buffer(8)\n    b = a\n    print(a)\n");
+        assert_eq!(e.len(), 1, "{:?}", e);
+        assert_eq!(e[0].line, 4);
+        assert!(e[0].to_string().contains("línea 4"), "{}", e[0]);
+    }
+
+    #[test]
+    fn copy_se_deduce_de_los_tipos_inferidos() {
+        let src = "fn g() -> Option[Int]:\n    return None\n\nfn f():\n    a = g()\n    b = a\n    c = a\n    print(b)\n    print(c)\n";
+        let e = errores(src);
+        assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn metodos_con_el_mismo_nombre_en_tipos_distintos() {
+        let src = "struct A:\n    x: Int\n\nstruct B:\n    x: Int\n\nimpl A:\n    fn cerrar(own self):\n        return\n\nimpl B:\n    fn cerrar(self):\n        return\n\nfn f():\n    a = A(1)\n    a.cerrar()\n    a.cerrar()\n    b = B(1)\n    b.cerrar()\n    b.cerrar()\n";
+        let e = errores(src);
+        assert!(contiene(&e, "`a` se usa después de haberse movido"), "{:?}", e);
+        assert!(!contiene(&e, "`b`"), "{:?}", e);
+    }
+
+    #[test]
+    fn elemento_de_un_for_no_se_puede_mover() {
+        let src = "struct Buf:\n    n: Int\n\nfn consumir(b: own Buf):\n    return\n\nfn f(items: List[Buf]):\n    for it in items:\n        consumir(it)\n";
+        let e = errores(src);
+        assert!(contiene(&e, "préstamo"), "{:?}", e);
+    }
+
+    #[test]
+    fn push_mueve_el_argumento_a_la_lista() {
+        let src = "fn f():\n    var xs: List[String] = []\n    s = \"a\" + \"b\"\n    xs.push(s)\n    print(s)\n";
+        let e = errores(src);
+        assert!(contiene(&e, "`s` se usa después de haberse movido"), "{:?}", e);
+    }
+
+    #[test]
+    fn el_ejemplo_de_la_api_no_da_errores() {
+        let src = include_str!("../ejemplos/api.lang");
+        let e = errores(src);
+        assert!(e.is_empty(), "{:?}", e);
+    }
+}

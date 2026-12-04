@@ -1812,7 +1812,7 @@ mod tests {
 
     #[test]
     fn rechaza_vistas_en_campos_de_struct_y_enum() {
-        let src = "struct Caja:\\n    texto: str\\n\\nenum Dato:\\n    Vacio\\n    Texto(str)\\n";
+        let src = "struct Caja:\n    texto: str\n\nenum Dato:\n    Vacio\n    Texto(str)\n";
         let errs = tipos(src);
         assert!(contiene(&errs, "no puede almacenar una vista"), "{:?}", errs);
         assert!(contiene(&errs, "no puede almacenar vistas"), "{:?}", errs);
@@ -1820,14 +1820,14 @@ mod tests {
 
     #[test]
     fn rechaza_vistas_anidadas_en_contenedores_propietarios() {
-        let src = "struct Caja:\\n    textos: List[str]\\n\\nfn f(xs: Option[Slice[Int]]):\\n    return\\n";
+        let src = "struct Caja:\n    textos: List[str]\n\nfn f(xs: Option[Slice[Int]]):\n    return\n";
         let errs = tipos(src);
         assert!(contiene(&errs, "vista"), "{:?}", errs);
     }
 
     #[test]
     fn rechaza_parametros_y_retornos_de_vista_en_async() {
-        let src = "async fn tarea(texto: str) -> str:\\n    return texto\\n";
+        let src = "async fn tarea(texto: str) -> str:\n    return texto\n";
         let errs = tipos(src);
         assert!(contiene(&errs, "async no puede recibir ni retornar vistas"), "{:?}", errs);
     }

@@ -19,9 +19,9 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
-typedef struct { const char *ptr; int64_t len; uint8_t heap; } lg_str;
+typedef struct lg_str { const char *ptr; int64_t len; uint8_t heap; } lg_str;
 typedef uint8_t lg_unit;
-typedef struct { lg_str msg; } lg_Error;
+typedef struct lg_Error { lg_str msg; } lg_Error;
 
 static inline lg_str lg_lit(const char *p, int64_t n) {
     lg_str s = { p, n, 0 };

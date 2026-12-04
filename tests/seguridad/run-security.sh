@@ -53,7 +53,16 @@ for source in tests/seguridad/positivos/*.lang; do
   }
   name="$(basename "$source" .lang)"
   binary="$(compile_sanitized "$source" "positive-$name")"
-  timeout 30s "$binary"
+  timeout 30s "$binary" > "$work/positive-$name.out"
+  expected="tests/seguridad/positivos/$name.expected"
+  if [[ ! -f "$expected" ]]; then
+    echo "::error::Falta el resultado esperado para $source"
+    exit 1
+  fi
+  if ! diff -u "$expected" "$work/positive-$name.out"; then
+    echo "::error::Salida inesperada en $source"
+    exit 1
+  fi
   echo "Positivo ASan/UBSan correcto: $source"
   positive_count=$((positive_count + 1))
 done

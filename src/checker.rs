@@ -2170,6 +2170,34 @@ mod tests {
     }
 
     #[test]
+    fn una_vista_no_escapa_capturada_por_lambda() {
+        let src = "fn vista(s: String) -> str from s:\\n    return s\\n\\nfn f():\\n    var texto = \\"hola\\"\\n    v = vista(texto)\\n    captura = || v\\n";
+        let e = errores(src);
+        assert!(contiene(&e, "vista no puede escapar capturada"), "{:?}", e);
+    }
+
+    #[test]
+    fn una_vista_no_se_almacena_en_una_lista() {
+        let src = "fn vista(s: String) -> str from s:\\n    return s\\n\\nfn f():\\n    var texto = \\"hola\\"\\n    xs = [vista(texto)]\\n";
+        let e = errores(src);
+        assert!(contiene(&e, "no puede almacenarse en una List"), "{:?}", e);
+    }
+
+    #[test]
+    fn una_vista_viva_no_cruza_await() {
+        let src = "fn vista(s: String) -> str from s:\\n    return s\\n\\nasync fn pendiente() -> Int:\\n    return 1\\n\\nfn f():\\n    var texto = \\"hola\\"\\n    v = vista(texto)\\n    n = await pendiente()\\n    print(v)\\n";
+        let e = errores(src);
+        assert!(contiene(&e, "vista viva"), "{:?}", e);
+    }
+
+    #[test]
+    fn todas_las_rutas_de_un_alias_de_vista_deben_respetar_from() {
+        let src = "fn vista(s: String) -> str from s:\\n    return s\\n\\nfn f(cond: Bool, a: String, b: String) -> str from a:\\n    v = vista(a)\\n    if cond:\\n        v = vista(b)\\n    return v\\n";
+        let e = errores(src);
+        assert!(contiene(&e, "todas las rutas de la vista retornada"), "{:?}", e);
+    }
+
+    #[test]
     fn api_opaca_sin_contratos_se_rechaza() {
         let src = include_str!("../ejemplos/api.lang");
         let e = errores(src);

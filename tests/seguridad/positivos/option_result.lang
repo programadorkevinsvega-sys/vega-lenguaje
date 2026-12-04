@@ -2,7 +2,8 @@ fn primero(xs: List[Int]) -> Option[Int]:
     return xs.get(0)
 
 fn primero_propagado(xs: List[Int]) -> Option[Int]:
-    return xs.get(0)?
+    n = xs.get(0)?
+    return Some(n)
 
 fn convertir(s: String) -> Result[Int, Error]:
     return s.to_int()

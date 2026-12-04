@@ -90,6 +90,8 @@ enum Ty {
     Map(Box<Ty>, Box<Ty>),
     /// Manejador opaco de la librería estándar (Listener, Conn).
     Handle(String),
+    /// Recurso opaco administrado por una biblioteca C externa.
+    ExternHandle(String),
 }
 
 type PatternBindings = Vec<(String, String, Ty)>;
@@ -182,11 +184,11 @@ fn mangle(t: &Ty) -> String {
         Ty::Str => "Str".to_string(),
         Ty::Unit => "Unit".to_string(),
         Ty::Error => "Error".to_string(),
-        Ty::Struct(n) | Ty::Enum(n) => n.clone(),
+        Ty::Struct(n) | Ty::Enum(n) => c_ident(n),
         Ty::Option(i) => format!("Option_{}", mangle(i)),
         Ty::List(i) => format!("List_{}", mangle(i)),
         Ty::Map(k, v) => format!("Map_{}_{}", mangle(k), mangle(v)),
-        Ty::Handle(n) => n.clone(),
+        Ty::Handle(n) | Ty::ExternHandle(n) => c_ident(n),
         Ty::Result(a, b) => format!("Result_{}_{}", mangle(a), mangle(b)),
     }
 }
@@ -206,6 +208,38 @@ fn c_str(s: &str) -> String {
         }
     }
     format!("lg_lit(\"{}\", {})", out, s.len())
+}
+
+fn c_ident(s: &str) -> String {
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            if i == 0 && ch.is_ascii_digit() { out.push('_'); }
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() { "_".to_string() } else { out }
+}
+
+fn c_type_name(n: &str) -> String {
+    format!("lg_{}", c_ident(n))
+}
+
+fn ffi_symbol(module: &str, receiver: Option<&str>, name: &str) -> String {
+    match receiver {
+        Some(ty) => {
+            let simple = ty.rsplit('.').next().unwrap_or(ty);
+            format!("vega_{}_{}_{}", c_ident(module), c_ident(simple), c_ident(name))
+        }
+        None => format!("vega_{}_{}", c_ident(module), c_ident(name)),
+    }
+}
+
+fn ffi_drop_symbol(ty: &str) -> String {
+    let (module, name) = ty.split_once('.').unwrap_or(("", ty));
+    format!("vega_{}_{}_drop", c_ident(module), c_ident(name))
 }
 
 fn c_name_of(f: &FnDecl, owner: Option<&str>, suffix: Option<&str>) -> String {
@@ -259,6 +293,18 @@ struct Gen {
     trait_decls: HashMap<String, Vec<FnDecl>>,
     /// Módulos de la librería estándar de confianza que el programa importó.
     std_modules: HashSet<String>,
+    /// Módulos con un bloque extern y contratos ABI para C.
+    external_modules: HashSet<String>,
+    /// Tipos externos opacos: nombre completo (módulo.Tipo).
+    external_handles: HashSet<String>,
+    /// Tipos externos por valor con layout declarado.
+    external_record_types: HashSet<String>,
+    /// Funciones C externas no genéricas, indexadas por módulo y nombre Vega.
+    external_fns: HashMap<(String, String), FnDef>,
+    /// Firmas C externas genéricas pendientes de especializar.
+    external_generic_fns: HashMap<(String, String), FnDecl>,
+    /// Especializaciones genéricas externas ya declaradas.
+    external_instances: HashMap<String, FnDef>,
 }
 
 impl Gen {
@@ -292,6 +338,12 @@ impl Gen {
             pending: Vec::new(),
             trait_decls: HashMap::new(),
             std_modules: HashSet::new(),
+            external_modules: HashSet::new(),
+            external_handles: HashSet::new(),
+            external_record_types: HashSet::new(),
+            external_fns: HashMap::new(),
+            external_generic_fns: HashMap::new(),
+            external_instances: HashMap::new(),
         }
     }
 
@@ -369,6 +421,9 @@ impl Gen {
                 }
                 self.instantiate_enum(n, args)
             }
+            (n, 0) if self.external_handles.contains(n) => {
+                Ok(Ty::ExternHandle(n.to_string()))
+            }
             (n, 0) if self.struct_names.contains(n) => Ok(Ty::Struct(n.to_string())),
             (n, 0) if self.enum_names.contains(n) => Ok(Ty::Enum(n.to_string())),
             _ => self.err(format!(
@@ -409,16 +464,31 @@ impl Gen {
             }
             Ty::List(_) => true,
             Ty::Map(_, _) => true,
-            Ty::Handle(_) => true,
+            Ty::Handle(_) | Ty::ExternHandle(_) => true,
             Ty::Option(t) => self.droppable_in(t, seen),
             Ty::Result(a, b) => self.droppable_in(a, seen) || self.droppable_in(b, seen),
         }
     }
 
-    fn drop_name(&self, ty: &Ty) -> Option<String> {
-        if !self.droppable(ty) {
-            return None;
+    /// Un tipo es clonable solo si todos sus recursos lo son. Los handles
+    /// externos y los handles de red no se duplican.
+    fn cloneable(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Handle(_) | Ty::ExternHandle(_) => false,
+            Ty::Struct(n) => self.structs.get(n)
+                .is_some_and(|fs| fs.iter().all(|(_, t)| self.cloneable(t))),
+            Ty::Enum(n) => self.enums.get(n).is_some_and(|vs| {
+                vs.iter().all(|(_, ts)| ts.iter().all(|t| self.cloneable(t)))
+            }),
+            Ty::Option(t) | Ty::List(t) => self.cloneable(t),
+            Ty::Map(k, v) => self.cloneable(k) && self.cloneable(v),
+            Ty::Result(a, b) => self.cloneable(a) && self.cloneable(b),
+            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Unit | Ty::Error => true,
         }
+    }
+
+    fn drop_name(&self, ty: &Ty) -> Option<String> {
+        if !self.droppable(ty) { return None; }
         Some(match ty {
             Ty::Str => "lg_drop_str".to_string(),
             Ty::Error => "lg_drop_Error".to_string(),
@@ -427,9 +497,7 @@ impl Gen {
     }
 
     fn clone_name(&self, ty: &Ty) -> Option<String> {
-        if !self.droppable(ty) {
-            return None;
-        }
+        if !self.droppable(ty) || !self.cloneable(ty) { return None; }
         Some(match ty {
             Ty::Str => "lg_clone_str".to_string(),
             Ty::Error => "lg_clone_Error".to_string(),
@@ -461,11 +529,11 @@ impl Gen {
             Ty::Error => "lg_Error".to_string(),
             Ty::Struct(n) => {
                 self.ensure_struct(n);
-                format!("lg_{}", n)
+                c_type_name(n)
             }
             Ty::Enum(n) => {
                 self.ensure_enum(n);
-                format!("lg_{}", n)
+                c_type_name(n)
             }
             Ty::Option(t) => {
                 let name = format!("lg_{}", mangle(ty));
@@ -492,6 +560,10 @@ impl Gen {
                 name
             }
             Ty::Handle(n) => format!("lg_{}", n),
+            Ty::ExternHandle(n) => {
+                self.ensure_extern_handle(n);
+                c_type_name(n)
+            }
             Ty::Map(k, v) => {
                 let name = format!("lg_{}", mangle(ty));
                 if self.emitted.insert(name.clone()) {
@@ -520,8 +592,19 @@ impl Gen {
         }
     }
 
+    fn ensure_extern_handle(&mut self, n: &str) {
+        let key = c_type_name(n);
+        if !self.emitted.insert(key.clone()) { return; }
+        self.type_defs.push_str(&format!(
+            "typedef struct {} {{ void *ptr; }} {};\n",
+            key, key
+        ));
+        self.emit_glue(&Ty::ExternHandle(n.to_string()));
+        self.type_defs.push('\n');
+    }
+
     fn ensure_struct(&mut self, n: &str) {
-        let key = format!("lg_{}", n);
+        let key = c_type_name(n);
         if !self.emitted.insert(key.clone()) {
             return;
         }
@@ -541,7 +624,7 @@ impl Gen {
     }
 
     fn ensure_enum(&mut self, n: &str) {
-        let key = format!("lg_{}", n);
+        let key = c_type_name(n);
         if !self.emitted.insert(key.clone()) {
             return;
         }
@@ -730,6 +813,7 @@ impl Gen {
     }
 
     /// Emite `lg_drop_T` y `lg_clone_T` para un tipo con memoria propia.
+    /// Emite liberación para todo tipo propietario y clonación solo si es segura.
     fn emit_glue(&mut self, ty: &Ty) {
         if !self.droppable(ty) {
             return;
@@ -739,12 +823,23 @@ impl Gen {
         let cn = format!("lg_clone_{}", mangle(ty));
         let mut d = String::new();
         let mut c = String::new();
+
         match ty {
+            Ty::ExternHandle(n) => {
+                let symbol = ffi_drop_symbol(n);
+                self.type_defs.push_str(&format!("extern void {}(void *);\n", symbol));
+                d = format!(
+                    " if (v->ptr != NULL) {{ {}(v->ptr); v->ptr = NULL; }}",
+                    symbol
+                );
+            }
             Ty::Struct(n) => {
                 let fields = self.structs.get(n).cloned().unwrap_or_default();
                 for (f, ft) in &fields {
-                    if let (Some(df), Some(cf)) = (self.drop_name(ft), self.clone_name(ft)) {
+                    if let Some(df) = self.drop_name(ft) {
                         d.push_str(&format!(" {}(&v->f_{});", df, f));
+                    }
+                    if let Some(cf) = self.clone_name(ft) {
                         c.push_str(&format!(" v.f_{} = {}(v.f_{});", f, cf, f));
                     }
                 }
@@ -757,8 +852,10 @@ impl Gen {
                     let mut dl = String::new();
                     let mut cl = String::new();
                     for (i, t) in tys.iter().enumerate() {
-                        if let (Some(df), Some(cf)) = (self.drop_name(t), self.clone_name(t)) {
+                        if let Some(df) = self.drop_name(t) {
                             dl.push_str(&format!(" {}(&v->as.{}.f{});", df, vn, i));
+                        }
+                        if let Some(cf) = self.clone_name(t) {
                             cl.push_str(&format!(
                                 " v.as.{}.f{} = {}(v.as.{}.f{});",
                                 vn, i, cf, vn, i
@@ -766,34 +863,34 @@ impl Gen {
                         }
                     }
                     if !dl.is_empty() {
-                        dcases.push_str(&format!(" case lg_{}_T_{}:{} break;", n, vn, dl));
-                        ccases.push_str(&format!(" case lg_{}_T_{}:{} break;", n, vn, cl));
+                        dcases.push_str(&format!(" case lg_{}_T_{}:{} break;", mangle(&Ty::Enum(n.clone())), vn, dl));
+                    }
+                    if !cl.is_empty() {
+                        ccases.push_str(&format!(" case lg_{}_T_{}:{} break;", mangle(&Ty::Enum(n.clone())), vn, cl));
                     }
                 }
                 d = format!(" switch (v->tag) {{{} default: break; }}", dcases);
                 c = format!(" switch (v.tag) {{{} default: break; }}", ccases);
             }
             Ty::Option(t) => {
-                if let (Some(df), Some(cf)) = (self.drop_name(t), self.clone_name(t)) {
+                if let Some(df) = self.drop_name(t) {
                     d = format!(" if (v->is_some) {}(&v->value);", df);
+                }
+                if let Some(cf) = self.clone_name(t) {
                     c = format!(" if (v.is_some) v.value = {}(v.value);", cf);
                 }
             }
             Ty::Result(a, b) => {
-                let okd = self
-                    .drop_name(a)
+                let okd = self.drop_name(a)
                     .map(|f| format!("{}(&v->as.ok_v);", f))
                     .unwrap_or_default();
-                let errd = self
-                    .drop_name(b)
+                let errd = self.drop_name(b)
                     .map(|f| format!("{}(&v->as.err_v);", f))
                     .unwrap_or_default();
-                let okc = self
-                    .clone_name(a)
+                let okc = self.clone_name(a)
                     .map(|f| format!("v.as.ok_v = {}(v.as.ok_v);", f))
                     .unwrap_or_default();
-                let errc = self
-                    .clone_name(b)
+                let errc = self.clone_name(b)
                     .map(|f| format!("v.as.err_v = {}(v.as.err_v);", f))
                     .unwrap_or_default();
                 d = format!(" if (v->ok) {{ {} }} else {{ {} }}", okd, errd);
@@ -801,10 +898,17 @@ impl Gen {
             }
             _ => return,
         }
+
         self.type_defs.push_str(&format!(
-            "static inline void {}({} *v) {{{} }}\nstatic inline {} {}({} v) {{{} return v; }}\n",
-            dn, ct, d, ct, cn, ct, c
+            "static inline void {}({} *v) {{{} }}\n",
+            dn, ct, d
         ));
+        if self.cloneable(ty) {
+            self.type_defs.push_str(&format!(
+                "static inline {} {}({} v) {{{} return v; }}\n",
+                ct, cn, ct, c
+            ));
+        }
     }
 
     // ---------- recorrido del programa ----------
@@ -860,6 +964,18 @@ impl Gen {
                 Item::Trait(t) => {
                     self.trait_decls.insert(t.name.clone(), t.fns.clone());
                 }
+                Item::Extern(ex) => {
+                    self.external_modules.insert(ex.module.clone());
+                    for ty in &ex.types {
+                        let full = format!("{}.{}", ex.module, ty.name);
+                        if ty.fields.is_empty() {
+                            self.external_handles.insert(full);
+                        } else {
+                            self.external_record_types.insert(full.clone());
+                            self.struct_names.insert(full);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -868,12 +984,15 @@ impl Gen {
         for item in &program.items {
             match item {
                 Item::Import(path) => {
+                    let module = path.join(".");
                     if path.len() == 1 && (path[0] == "fs" || path[0] == "net") {
                         self.std_modules.insert(path[0].clone());
+                    } else if self.external_modules.contains(&module) {
+                        // El bloque extern aporta las firmas y el ABI de este módulo.
                     } else {
                         self.report(format!(
-                            "`import {}`: los módulos externos aún no están soportados por el backend",
-                            path.join(".")
+                            "`import {}`: falta un bloque extern con contratos ABI para el backend",
+                            module
                         ));
                     }
                 }
@@ -919,6 +1038,58 @@ impl Gen {
                     }
                     self.enums.insert(e.name.clone(), variants);
                 }
+                Item::Extern(ex) => {
+                    for external_type in &ex.types {
+                        if external_type.fields.is_empty() {
+                            continue;
+                        }
+                        let full = format!("{}.{}", ex.module, external_type.name);
+                        self.cur_fn = full.clone();
+                        let mut fields = Vec::new();
+                        for field in &external_type.fields {
+                            match self.lower(&field.ty) {
+                                Ok(ty) => fields.push((field.name.clone(), ty)),
+                                Err(err) => self.push_err(err),
+                            }
+                        }
+                        self.structs.insert(full, fields);
+                    }
+                    for f in &ex.functions {
+                        self.cur_fn = format!("{}::{}", ex.module, f.name);
+                        if f.is_async {
+                            self.report(format!(
+                                "la función externa {}.{} es async: el ABI C v0 es síncrono",
+                                ex.module, f.name
+                            ));
+                            continue;
+                        }
+                        if !f.generics.is_empty() {
+                            self.external_generic_fns
+                                .insert((ex.module.clone(), f.name.clone()), f.clone());
+                            continue;
+                        }
+                        let receiver = f.params.iter().find(|p| p.name == "self")
+                            .and_then(|p| p.ty.as_ref())
+                            .map(|t| t.name.clone());
+                        let symbol = ffi_symbol(&ex.module, receiver.as_deref(), &f.name);
+                        match self.external_fn_def(f, symbol) {
+                            Ok(def) => {
+                                match self.external_proto(&def) {
+                                    Ok(proto) => self.protos.push_str(&proto),
+                                    Err(err) => self.push_err(err),
+                                }
+                                if let Some(receiver) = receiver {
+                                    self.methods.entry((receiver, f.name.clone()))
+                                        .or_default().push(def);
+                                } else {
+                                    self.external_fns
+                                        .insert((ex.module.clone(), f.name.clone()), def);
+                                }
+                            }
+                            Err(err) => self.push_err(err),
+                        }
+                    }
+                }
                 Item::Fn(f) => {
                     self.cur_fn = f.name.clone();
                     if !f.generics.is_empty() {
@@ -963,7 +1134,7 @@ impl Gen {
                         }
                     }
                 }
-                Item::Trait(_) | Item::Extern(_) => {}
+                Item::Trait(_) => {}
             }
         }
 
@@ -1034,6 +1205,45 @@ impl Gen {
                 "`main` no recibe parámetros y devuelve Unit o Result[Unit, Error]".to_string(),
             );
         }
+    }
+
+    fn external_fn_def(&mut self, f: &FnDecl, c_name: String) -> R<FnDef> {
+        let mut params = Vec::new();
+        let mut has_self = false;
+        for p in &f.params {
+            let tr = match &p.ty {
+                Some(t) => t,
+                None => return self.err(format!("el parámetro externo {} no tiene tipo", p.name)),
+            };
+            let ty = self.lower(tr)?;
+            has_self |= p.name == "self";
+            params.push((p.name.clone(), p.mode, ty));
+        }
+        let ret = match &f.ret {
+            Some(t) => self.lower(t)?,
+            None => return self.err(format!("la función externa {} no declara retorno", f.name)),
+        };
+        Ok(FnDef { c_name, params, ret, has_self })
+    }
+
+    fn external_proto(&mut self, def: &FnDef) -> R<String> {
+        let ret = self.cty(&def.ret);
+        let mut params = Vec::new();
+        for (i, (name, mode, ty)) in def.params.iter().enumerate() {
+            let ct = self.cty(ty);
+            let ident = format!("a{}_{}", i, c_ident(name));
+            params.push(match mode {
+                Mode::Mut => format!("{} *{}", ct, ident),
+                Mode::Read => format!("const {} {}", ct, ident),
+                Mode::Own => format!("{} {}", ct, ident),
+            });
+        }
+        Ok(format!(
+            "extern {} {}({});\n",
+            ret,
+            def.c_name,
+            if params.is_empty() { "void".to_string() } else { params.join(", ") }
+        ))
     }
 
     fn fn_def(&mut self, f: &FnDecl, owner: Option<&str>, suffix: Option<&str>) -> R<FnDef> {
@@ -2242,7 +2452,7 @@ impl Gen {
                 if self.struct_templates.contains_key(f) {
                     return self.generic_struct_ctor(f, args, expected);
                 }
-                if self.struct_names.contains(f) {
+                if self.struct_names.contains(f) && !self.external_record_types.contains(f) {
                     return self.struct_ctor(f, args);
                 }
                 if let Some(en) = self.find_enum_for_variant(f, expected) {
@@ -2377,6 +2587,7 @@ impl Gen {
                     && self.match_type(&t.args[1], b, generics, subst)
             }
             (n, 0, Ty::Handle(h)) => n == h,
+            (n, 0, Ty::ExternHandle(h)) => n == h,
             (n, 0, Ty::Struct(s)) | (n, 0, Ty::Enum(s)) => n == s,
             (n, k, Ty::Struct(s)) | (n, k, Ty::Enum(s)) if k > 0 => match self.instances.get(s) {
                 Some((tpl, targs)) if tpl == n && targs.len() == k => {
@@ -2504,6 +2715,71 @@ impl Gen {
         self.inst_fns.insert(key, def.clone());
         self.pending.push((decl.clone(), def.clone(), subst.clone()));
         Ok(def)
+    }
+
+    fn call_external_generic(
+        &mut self,
+        module: &str,
+        decl: &FnDecl,
+        args: &[Arg],
+        expected: Option<&Ty>,
+    ) -> R<Val> {
+        if decl.params.iter().any(|p| p.name == "self") {
+            return self.err("los métodos externos genéricos aún no tienen ABI especializado");
+        }
+        if decl.params.len() != args.len() {
+            return self.err(format!(
+                "{}.{} espera {} argumento(s), pero recibió {}",
+                module, decl.name, decl.params.len(), args.len()
+            ));
+        }
+        let generics: Vec<String> = decl.generics.iter().map(|g| g.name.clone()).collect();
+        let mut vals = Vec::new();
+        for arg in args {
+            vals.push(self.expr(&arg.value, None)?);
+        }
+        let mut subst = HashMap::new();
+        for (param, value) in decl.params.iter().zip(vals.iter()) {
+            let pattern = match &param.ty {
+                Some(t) => t,
+                None => return self.err(format!("parámetro externo {} sin tipo", param.name)),
+            };
+            if !self.match_type(pattern, &value.ty, &generics, &mut subst) {
+                return self.err(format!(
+                    "no se pueden inferir los tipos genéricos de {}.{} desde {}",
+                    module, decl.name, param.name
+                ));
+            }
+        }
+        if let (Some(ret_pattern), Some(expected_ty)) = (&decl.ret, expected) {
+            if !self.match_type(ret_pattern, expected_ty, &generics, &mut subst) {
+                return self.err(format!("tipo esperado incompatible con el retorno de {}.{}", module, decl.name));
+            }
+        }
+        if generics.iter().any(|g| !subst.contains_key(g)) {
+            return self.err(format!(
+                "no se pueden inferir todos los parámetros genéricos de {}.{}",
+                module, decl.name
+            ));
+        }
+
+        let ordered: Vec<Ty> = generics.iter().map(|g| subst[g].clone()).collect();
+        let suffix = ordered.iter().map(mangle).collect::<Vec<_>>().join("_");
+        let key = format!("{}::{}<{}>", module, decl.name, suffix);
+        let def = if let Some(def) = self.external_instances.get(&key) {
+            def.clone()
+        } else {
+            let symbol = format!("{}__{}", ffi_symbol(module, None, &decl.name), suffix);
+            let saved = std::mem::replace(&mut self.cur_subst, subst);
+            let lowered = self.external_fn_def(decl, symbol);
+            self.cur_subst = saved;
+            let def = lowered?;
+            let proto = self.external_proto(&def)?;
+            self.protos.push_str(&proto);
+            self.external_instances.insert(key, def.clone());
+            def
+        };
+        self.call_def_vals(&def, None, vals)
     }
 
     fn call_generic(&mut self, decl: &FnDecl, args: &[Arg], expected: Option<&Ty>) -> R<Val> {
@@ -2753,6 +3029,18 @@ impl Gen {
                 if self.std_modules.contains(o) {
                     return self.std_call(o, name, args);
                 }
+                if self.external_modules.contains(o) {
+                    if let Some(def) = self.external_fns.get(&(o.clone(), name.to_string())).cloned() {
+                        return self.call_def(&def, None, args);
+                    }
+                    if let Some(decl) = self.external_generic_fns.get(&(o.clone(), name.to_string())).cloned() {
+                        return self.call_external_generic(o, &decl, args, None);
+                    }
+                    return self.err(format!(
+                        "función externa {}.{} sin símbolo ABI verificable",
+                        o, name
+                    ));
+                }
                 if self.enum_names.contains(o) {
                     return self.enum_ctor(o, name, args);
                 }
@@ -2827,6 +3115,13 @@ impl Gen {
                 "to_int" => self.err("`to_int` no recibe argumentos"),
                 _ => self.err(format!("método de texto no soportado: `{}`", name)),
             },
+            Ty::ExternHandle(tn) => {
+                if let Some(def) = self.pick_method(tn, name) {
+                    self.call_def(&def, Some(ov), args)
+                } else {
+                    self.err(format!("el handle externo {} no declara el método {}", tn, name))
+                }
+            }
             Ty::Handle(h) => match (h.as_str(), name) {
                 ("Listener", "accept") => {
                     if !args.is_empty() {
@@ -3130,6 +3425,12 @@ impl Gen {
     /// `x.clone()`: copia profunda (o la misma copia si el tipo no tiene memoria propia).
     fn clone_value(&mut self, v: Val) -> R<Val> {
         let ty = v.ty.clone();
+        if self.droppable(&ty) && !self.cloneable(&ty) {
+            return self.err(format!(
+                "el tipo {} contiene recursos no clonables",
+                mangle(&ty)
+            ));
+        }
         match self.glue_clone(&ty) {
             Some(cf) => {
                 let c = self.borrow_all(vec![v], &ty, |n| format!("{}({})", cf, n[0]));

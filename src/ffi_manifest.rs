@@ -211,9 +211,6 @@ impl FfiManifest {
     ) -> Result<String, String> {
         let mut manifest: Self = serde_json::from_str(json)
             .map_err(|err| format!("JSON de manifiesto FFI inválido: {err}"))?;
-        if manifest.abi.language != AbiLanguage::C {
-            return Err("por ahora solo se pueden sellar manifiestos ABI C v2".into());
-        }
         manifest.abi = AbiDescriptor {
             language: AbiLanguage::C,
             profile: "vega-c".into(),
@@ -223,9 +220,6 @@ impl FfiManifest {
         manifest.toolchain.compiler = toolchain.compiler.clone();
         manifest.toolchain.version = toolchain.version.clone();
         manifest.toolchain.host = toolchain.host.clone();
-        manifest.toolchain.commit = None;
-        manifest.toolchain.rust_edition = None;
-        manifest.toolchain.panic_strategy = None;
         manifest.toolchain.options = toolchain.abi_options.clone();
         manifest.interface = interface;
         manifest.refresh_fingerprint()?;
@@ -274,9 +268,6 @@ impl FfiManifest {
         validate_target(&self.target.triple)?;
         require_text("toolchain.compiler", &self.toolchain.compiler)?;
         validate_target(&self.toolchain.host)?;
-        if let Some(commit) = &self.toolchain.commit {
-            require_text("toolchain.commit", commit)?;
-        }
         require_text("toolchain.version", &self.toolchain.version)?;
         require_text("abi.profile", &self.abi.profile)?;
 

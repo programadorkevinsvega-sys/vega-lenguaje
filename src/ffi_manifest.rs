@@ -955,4 +955,108 @@ mod tests {
         manifest.refresh_fingerprint().unwrap();
         assert!(manifest.validate().unwrap_err().contains("receiver own"));
     }
+
+    #[test]
+    fn sella_borrador_json_y_permite_roundtrip() {
+        let mut draft = c_manifest();
+        draft.fingerprint.clear();
+        let json = serde_json::to_string_pretty(&draft).unwrap();
+        let sealed = FfiManifest::seal_json(&json).unwrap();
+        let parsed = FfiManifest::parse_and_validate(&sealed).unwrap();
+        assert_eq!(parsed.fingerprint.len(), 64);
+        assert!(parsed.validate().is_ok());
+    }
+
+    #[test]
+    fn verifica_opciones_de_compilacion_y_host_exactos() {
+        let manifest = c_manifest();
+        let error = manifest
+            .verify_compatibility(CompatibilityRequest {
+                target: "x86_64-unknown-linux-gnu",
+                host: "aarch64-unknown-linux-gnu",
+                compiler: "gcc",
+                compiler_version: "13.2.0",
+                commit: None,
+                profile: "vega-c",
+                abi_version: Some(2),
+                rust_edition: None,
+                panic_strategy: None,
+                cpp_standard: None,
+                standard_library: None,
+                standard_library_version: None,
+                options: &["-O3".into()],
+            })
+            .unwrap_err();
+        assert!(error.contains("toolchain.host"));
+        assert!(error.contains("toolchain.options"));
+    }
+
+    #[test]
+    fn verifica_estrategia_panic_de_rust() {
+        let manifest = rust_manifest();
+        let error = manifest
+            .verify_compatibility(CompatibilityRequest {
+                target: "x86_64-unknown-linux-gnu",
+                host: "x86_64-unknown-linux-gnu",
+                compiler: "rustc",
+                compiler_version: "1.85.0",
+                commit: Some("rustc-commit-abc123"),
+                profile: "rust-native",
+                abi_version: None,
+                rust_edition: Some("2021"),
+                panic_strategy: Some(PanicStrategy::Abort),
+                cpp_standard: None,
+                standard_library: None,
+                standard_library_version: None,
+                options: &["-O2".into()],
+            })
+            .unwrap_err();
+        assert!(error.contains("panic_strategy"));
+    }
+
+    #[test]
+    fn verifica_biblioteca_estandar_cpp() {
+        let manifest = cpp_manifest();
+        assert!(manifest.validate().is_ok());
+        let error = manifest
+            .verify_compatibility(CompatibilityRequest {
+                target: "x86_64-unknown-linux-gnu",
+                host: "x86_64-unknown-linux-gnu",
+                compiler: "clang++",
+                compiler_version: "18.1.0",
+                commit: None,
+                profile: "itanium",
+                abi_version: None,
+                rust_edition: None,
+                panic_strategy: None,
+                cpp_standard: Some("c++20"),
+                standard_library: Some("libstdc++"),
+                standard_library_version: Some("13.2.0"),
+                options: &["-O2".into()],
+            })
+            .unwrap_err();
+        assert!(error.contains("standard_library"));
+    }
+
+    #[test]
+    fn rechaza_vista_con_ownership_propietario() {
+        let mut manifest = c_manifest();
+        manifest.interface.types.push(TypeDescriptor {
+            name: "StringView".into(),
+            representation: TypeRepresentation::View,
+            ownership: ResourceOwnership::Owned,
+            destructor: None,
+            fields: vec![],
+        });
+        manifest.refresh_fingerprint().unwrap();
+        assert!(manifest.validate().unwrap_err().contains("ownership borrowed"));
+    }
+
+    #[test]
+    fn parsea_y_rechaza_triple_invalido() {
+        let mut manifest = c_manifest();
+        manifest.target.triple = "linux".into();
+        manifest.refresh_fingerprint().unwrap();
+        assert!(manifest.validate().unwrap_err().contains("target triple inválido"));
+    }
 }

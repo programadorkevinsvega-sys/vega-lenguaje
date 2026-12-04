@@ -361,6 +361,31 @@ impl Checker {
             .cloned()
     }
 
+    fn check_active_loan_access(&mut self, expr: &Expr, access: Access, env: &Env) {
+        let place = match place_path(expr) { Some(place) => place, None => return };
+        let conflicts: Vec<LoanKind> = env.loans.iter().filter_map(|loan| {
+            // El binding titular puede acceder a través de su propio préstamo.
+            if loan.holder.as_deref() == Some(place.root.as_str()) || !places_overlap(&loan.place, &place) {
+                return None;
+            }
+            let conflict = match access {
+                Access::Read => loan.kind == LoanKind::Mutable,
+                Access::Mut | Access::Own => true,
+            };
+            if conflict { Some(loan.kind) } else { None }
+        }).collect();
+        for kind in conflicts {
+            let description = match kind {
+                LoanKind::Shared => "compartido",
+                LoanKind::Mutable => "mutable",
+                LoanKind::Owned => "de propiedad",
+            };
+            self.err(format!(
+                "no se puede acceder a `{}` mientras exista un préstamo {} activo que se solapa",
+                place.root, description
+            ));
+        }
+    }
     fn release_dead_loans(&self, line: usize, env: &mut Env) {
         if let Some(live) = self.live_after.get(&line) {
             env.loans.retain(|loan| match &loan.holder {
@@ -424,6 +449,7 @@ impl Checker {
             }
             StmtKind::Assign { target, value } => {
                 self.eval(value, Ctx::Move, env);
+                self.check_active_loan_access(target, Access::Mut, env);
                 match target {
                     Expr::Name(n) => {
                         let existing = env.vars.get(n).map(|v| v.mutable);
@@ -712,6 +738,7 @@ impl Checker {
             State::Live => {}
         }
         if ctx == Ctx::Move && var.ty == Ty::Owned {
+            self.check_active_loan_access(&Expr::Name(n.to_string()), Access::Own, env);
             if var.borrowed {
                 self.err(format!(
                     "no se puede mover `{}` porque es un préstamo; usa .clone() o recíbelo como `own`",
@@ -859,6 +886,7 @@ impl Checker {
     }
 
     fn eval_use(&mut self, expr: &Expr, access: Access, env: &mut Env) {
+        self.check_active_loan_access(expr, access, env);
         match access {
             Access::Read => self.eval(expr, Ctx::Read, env),
             Access::Mut => {

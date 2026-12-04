@@ -157,6 +157,7 @@ fn builtin_fn_sig(name: &str) -> Option<FnSig> {
         "env" => (vec![Mode::Read], Ty::Owned),
         "to_string" => (vec![Mode::Read], Ty::Owned),
         "error" => (vec![Mode::Read], Ty::Owned),
+        "unit" => (vec![], Ty::Copy),
         _ => return None,
     };
     Some(FnSig { params, self_mode: None, ret, from: None })
@@ -201,9 +202,10 @@ fn builtin_method_sig(head: &str, name: &str) -> Option<FnSig> {
         ("String", "clear") => (Mode::Mut, vec![], Ty::Copy),
         ("String", "insert") => (Mode::Mut, vec![Mode::Read, Mode::Read], Ty::Copy),
         ("String", "truncate") => (Mode::Mut, vec![Mode::Read], Ty::Copy),
-        ("String", "len") | ("String", "is_empty") =>
+        ("String", "len") | ("String", "is_empty") | ("str", "len") | ("str", "is_empty") =>
             (Mode::Read, vec![], Ty::Copy),
-        ("String", "to_int") => (Mode::Read, vec![], Ty::Owned),
+        ("String", "to_int") | ("str", "to_int") =>
+            (Mode::Read, vec![], Ty::Owned),
         ("String", "clone") => (Mode::Read, vec![], Ty::Owned),
         ("Option", "is_some") | ("Option", "is_none") =>
             (Mode::Read, vec![], Ty::Copy),

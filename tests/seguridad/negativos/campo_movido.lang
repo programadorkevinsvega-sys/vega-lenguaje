@@ -1,0 +1,11 @@
+struct Buffer:
+    value: String
+
+struct Pair:
+    left: Buffer
+    right: Buffer
+
+fn main():
+    var pair = Pair(Buffer("original"), Buffer("right"))
+    left = pair.left
+    print(pair.left.value)

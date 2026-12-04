@@ -2,6 +2,23 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static DROPS: AtomicUsize = AtomicUsize::new(0);
 
+#[derive(Debug)]
+pub enum Failure {
+    EmptyInput,
+    Forced,
+}
+
+#[derive(Debug)]
+pub enum OtherFailure {
+    Wrapped(Failure),
+}
+
+impl From<Failure> for OtherFailure {
+    fn from(error: Failure) -> Self {
+        Self::Wrapped(error)
+    }
+}
+
 pub fn add(left: i64, right: i64) -> i64 {
     left + right
 }
@@ -36,4 +53,28 @@ impl Drop for Counter {
     fn drop(&mut self) {
         DROPS.fetch_add(1, Ordering::SeqCst);
     }
+}
+
+pub fn prefix(text: &str) -> &str {
+    text.split_whitespace().next().unwrap_or(text)
+}
+
+pub fn append_exclamation(text: &mut String) {
+    text.push('!');
+}
+
+pub fn consume_text(text: String) -> i64 {
+    text.len() as i64
+}
+
+pub fn checked_length(text: &str) -> Result<i64, Failure> {
+    if text.is_empty() {
+        Err(Failure::EmptyInput)
+    } else {
+        Ok(text.len() as i64)
+    }
+}
+
+pub fn fail() -> Result<(), Failure> {
+    Err(Failure::Forced)
 }

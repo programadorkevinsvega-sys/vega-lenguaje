@@ -65,7 +65,7 @@ def main() -> None:
                     function(params)
                     + "fn main():\n"
                     + "    var shared = Buffer(1)\n"
-                    + "".join(f"    v{i} = Buffer({i + 2})\n" for i in range(arity))
+                    + "".join(f"    var v{i} = Buffer({i + 2})\n" for i in range(arity))
                     + f"    target({', '.join(args)})\n"
                 )
                 compile_case(source, False, f"alias-mut-{arity}-{left}-{right}", work)

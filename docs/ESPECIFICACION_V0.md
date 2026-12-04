@@ -168,6 +168,23 @@ Reglas obligatorias:
 
 No se permite inferir contratos a partir del nombre de una función, de un import o del tipo dinámico de una expresión.
 
+### 4.7 Reglas no negociables de interoperabilidad C
+
+La interoperabilidad C debe preservar completamente la semántica y las garantías de Vega; C se adapta a Vega, nunca al revés. Estas reglas son normativas para parser, checker, codegen, ABI, runtime, adaptadores y CI:
+
+- Una declaración `extern` es una frontera de confianza: el checker valida al llamador, pero no prueba que el binario C respete el contrato. Cada implementación debe revisarse. Una biblioteca C no confiable requiere aislamiento de proceso; FFI dentro del mismo proceso no es una sandbox.
+- Ninguna llamada externa puede relajar las reglas de tipos, ownership, préstamos, movimientos, exclusividad, mutabilidad, límites o liberación de Vega. Si falta un contrato o una representación segura, se rechaza la combinación; nunca se asume.
+- `read` es un préstamo temporal de solo lectura: C no puede modificar, liberar, retener, almacenar ni usar el puntero después del retorno. La representación ABI de una vista debe omitir indicadores/metadatos de ownership. Un `const` C superficial no demuestra que el préstamo no escape.
+- `mut` es exclusivo y temporal; no transfiere ownership. La representación debe preservar las invariantes y el destructor del valor. Si no es demostrable, se rechaza.
+- `own` transfiere un único dueño. Asignador, destructor y comportamiento en todos los caminos de retorno/error deben estar definidos; no se permiten dobles liberaciones, fugas por contrato ambiguo ni mezcla de asignadores.
+- Retornos, handles opacos, registros con recursos y punteros deben definir layout, validez, nulabilidad, alineación, vida útil, longitud/capacidad, ownership y destructor. No se exponen layouts privados del runtime.
+- `read String` requiere una vista no propietaria (por ejemplo `lg_str_view` con puntero constante y longitud, sin `heap`). Los registros prestados deben respetar la misma regla recursivamente. Si esa representación no está implementada, la combinación debe quedar rechazada o marcada como limitación; no se declara segura por usar `const`.
+- El código Vega que no utiliza FFI no debe pagar costes añadidos por el soporte C. En llamadas FFI se prefieren llamadas directas, préstamos sin copia y conversiones solo cuando sean necesarias. No se eliminan comprobaciones ni destructores por rendimiento; los costes deben medirse.
+- Callbacks, async/futures, reentrada y concurrencia requieren contratos explícitos de vida útil, cancelación, hilo, sincronización, errores y destrucción. Sin ellos se rechazan.
+- Todo cambio de layout/prototipo/ownership debe versionar el ABI y probar la cabecera generada con un adaptador C real.
+
+**Limitación actual documentada:** el ABI implementado representa actualmente `String`/`str` mediante `lg_str`, que contiene `heap`. Ese descriptor por valor, incluso con calificador `const`, no satisface por sí solo la regla de vista `read` no propietaria. Hasta implementar y probar `lg_str_view` o una solución equivalente, no debe afirmarse que este caso está aislado frente a un adaptador que incumpla el contrato. Véase [REGLAS_FFI_C.md](REGLAS_FFI_C.md) para las reglas completas y [FFI_C_ABI.md](FFI_C_ABI.md) para el estado implementado.
+
 ## 5. Compartición y concurrencia
 
 - Shared[T] representa propiedad compartida con conteo de referencias e inmutabilidad por defecto.

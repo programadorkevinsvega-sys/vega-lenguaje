@@ -20,6 +20,8 @@ extern "Rust" rust_math:
     fn source_view(self: read rust_math.TextSource) -> str from self
     fn replace_source(self: mut rust_math.TextSource, value: own String) -> Unit
     fn count_chars(text: read str) -> Int
+    fn make_text() -> String
+    fn checked_text(text: read String) -> Result[String, rust_math.Failure]
 
 fn main() -> Result[Unit, rust_math.OtherFailure]:
     total = rust_math.add(40, 2)
@@ -52,4 +54,9 @@ fn main() -> Result[Unit, rust_math.OtherFailure]:
     source.replace_source("new")
     next_view = source.source_view()
     print(next_view)
+
+    rust_owned = rust_math.make_text()
+    print(rust_owned)
+    result_owned = rust_math.checked_text("hola")?
+    print(result_owned)
     return Ok(unit)

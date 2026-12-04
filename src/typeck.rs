@@ -1570,10 +1570,10 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
             for tr in traits {
                 if tr == "Send" {
                     if !self.is_send_type(&ty, &mut HashSet::new()) {
+                        let resolved = self.resolve(&ty);
                         self.err(format!(
                             "el tipo {:?} no implementa Send y no puede transferirse entre hilos en {}",
-                            self.resolve(&ty),
-                            what
+                            resolved, what
                         ));
                     }
                     continue;

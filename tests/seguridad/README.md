@@ -1,34 +1,39 @@
 # Suite obligatoria de seguridad de Vega
 
-Esta suite se ejecuta en CI y está diseñada para crecer junto con el lenguaje.
-Una prueba que falla bloquea el job de CI.
+Esta suite se ejecuta en CI. Cualquier caso que falle bloquea el job `quality`.
+No se permite borrar, omitir o debilitar un caso para conseguir un CI verde.
 
-## Cobertura activa
+## Cobertura ejecutada en cada CI
 
-- **Rust:** `cargo test --all-targets`, `cargo check` y Clippy con warnings como errores.
-- **Frontend/ownership:** los casos de `negativos/` deben ser rechazados por el compilador.
-- **Ejemplos Vega:** cada `ejemplos/*.lang` debe compilar; los programas finitos se ejecutan.
-- **Código C generado:** los ejemplos finitos se vuelven a emitir como C y se compilan con AddressSanitizer y UndefinedBehaviorSanitizer.
-- **Runtime C:** `runtime.c` comprueba operaciones de cadenas, copia, propiedad, liberación y aritmética protegida bajo ASan/UBSan.
+- Rust: `cargo check --all-targets`, `cargo test --all-targets` y Clippy con `-D warnings`.
+- Ownership/préstamos: fixtures positivos de lectura y negativos de mover un préstamo, uso después de mover, reasignación inmutable y aliasing mutable.
+- Option: `Some`, `None`, `get` presente/ausente, `unwrap` válido e inválido y propagación `?`.
+- Result: `Ok`, `Err`, conversión de texto válida/inválida, `unwrap` válido e inválido y propagación `?`.
+- Colecciones: índices inicial/final, índice negativo y fuera de longitud con `get`, claves existentes/ausentes, accesos directos inválidos de List y Map.
+- Estrés: 50.000 elementos en List, 20.000 entradas en Map, crecimiento, lookup, limpieza y monomorfización genérica con más de un tipo.
+- Runtime y C generado: compilación/ejecución con AddressSanitizer y UndefinedBehaviorSanitizer.
+- ThreadSanitizer: prueba concurrente C sincronizada para verificar que el runner de CI dispone de TSan y que no reporta races en ese escenario.
 
-## Contrato de cada fixture
+## Contrato de los fixtures
 
-- Un archivo en `positivos/` debe compilar y ejecutarse con éxito.
-- Un archivo en `negativos/` debe ser rechazado por Vega (código de salida distinto de cero).
-- No se permite convertir una prueba negativa en positiva ni excluir una prueba para silenciar una regresión sin revisar la regla del lenguaje y documentar el cambio.
+- Cada archivo en `positivos/` debe compilar y ejecutarse sin errores ASan/UBSan.
+- Cada archivo en `negativos/` debe ser rechazado por Vega.
+- Cada programa de `runtime/` debe fallar exactamente con un panic controlado y el mensaje esperado. Un fallo de ASan, UBSan, señal o segmentation fault **no cuenta como comportamiento correcto**.
+- Cada nuevo ejemplo o tipo público debe ampliar las pruebas de seguridad correspondientes.
+- Los casos deben probar tanto operaciones de lectura como escritura cuando la API las ofrece.
 
-## Garantías aún no implementadas o no demostrables
+## Garantías que todavía no se pueden declarar completas
 
-La suite no debe fingir que verifica garantías que el lenguaje todavía no ofrece:
+La suite detecta regresiones, pero no es una prueba formal de seguridad. Las limitaciones actuales del lenguaje/runtime deben permanecer visibles:
 
-- **Referencias colgantes / préstamos:** la gramática inicial documenta reglas de vistas y ownership, pero se deben añadir fixtures positivos y negativos específicos a medida que el checker las implemente por completo.
-- **Accesos fuera de límites:** deben probarse para cada colección/indexación cuando exista una API de acceso definida; ASan no detecta todos los errores lógicos de límites.
-- **Concurrencia / data races:** el runtime actual es monohilo y no existe una API de hilos Vega. TSan se incorporará en el mismo CI cuando exista concurrencia; antes de eso no hay un programa Vega concurrente válido que pueda probarse.
-- **Option / Result:** añadir casos de ausencia/presencia, propagación y destrucción al completar las operaciones del lenguaje.
-- **Genéricos y colecciones:** los ejemplos actuales se compilan y ejecutan bajo ASan/UBSan; hacen falta casos de estrés y de límites para cada operación pública.
+1. **Préstamos y referencias:** el checker actual cubre movimiento, uso después de mover, mutabilidad y aliasing en una misma llamada. No implementa todavía un análisis completo de lifetime, préstamos que escapan, préstamos de campos, aliasing a través de ramas y llamadas indirectas, ni una regla general equivalente al borrow checker de Rust. Los tests actuales no prueban esas propiedades completas.
+2. **Concurrencia Vega:** el runtime de red es actualmente bloqueante y monohilo. `concurrencia/tsan.c` es una prueba del toolchain y del runtime C sincronizado; no acredita que Vega pueda compartir valores entre hilos sin races. Antes de incorporar hilos se requieren semántica formal de `Send`/compartición, fixtures Vega positivos/negativos y ejecución de todos ellos bajo TSan.
+3. **Colecciones:** los tests verifican los límites expuestos por la API actual. Cada nueva operación, tipo de elemento y camino de crecimiento/eliminación debe añadir casos equivalentes.
+4. **C generado/runtime:** ASan/UBSan solo observan los caminos ejecutados. No garantizan ausencia universal de comportamiento indefinido ni sustituyen el análisis estático.
+5. **FFI y funciones externas:** los módulos opacos o las funciones externas no pueden considerarse seguros sin firmas y contratos verificables.
 
-ASan, UBSan y TSan son detectores dinámicos, no una prueba formal de ausencia de errores. No sustituyen al análisis estático de ownership ni a las reglas del lenguaje. La seguridad también depende de que el compilador nunca emita C que viole esas reglas y de que el runtime mantenga invariantes de propiedad y límites.
+## Regla de integración
 
-## Política de integración
+El workflow `.github/workflows/ci.yml` ejecuta la suite en cada push a `main` y pull request hacia `main`. Para impedir realmente la integración de PRs sin CI verde, el administrador debe marcar el job **`quality`** como verificación requerida en las reglas de protección de `main`, impedir bypass y restringir quién puede modificar esas reglas.
 
-El workflow `.github/workflows/ci.yml` ejecuta esta suite en cada push a `main` y en cada pull request dirigido a `main`. Para impedir realmente la integración de PRs sin CI verde, el administrador del repositorio debe configurar el job **`quality`** como verificación requerida en las reglas de protección de `main` y desactivar el bypass de esa regla.
+No se debe presentar la seguridad de referencias/préstamos ni la concurrencia como equivalente a Rust hasta implementar y probar las garantías pendientes.

@@ -6,7 +6,7 @@ No se permite borrar, omitir o debilitar un caso para conseguir un CI verde.
 ## Cobertura ejecutada en cada CI
 
 - Rust: `cargo check --all-targets`, `cargo test --all-targets` y Clippy con `-D warnings`.
-- Ownership/préstamos: fixtures positivos de lectura y negativos de mover un préstamo, uso después de mover, reasignación inmutable y aliasing mutable.
+- Ownership/préstamos: fixtures positivos de lectura y negativos de mover un préstamo, uso después de mover, reasignación inmutable, aliasing mutable y llamadas sin contrato verificable.
 - Option: `Some`, `None`, `get` presente/ausente, `unwrap` válido e inválido y propagación `?`.
 - Result: `Ok`, `Err`, conversión de texto válida/inválida, `unwrap` válido e inválido y propagación `?`.
 - Colecciones: índices inicial/final, índice negativo y fuera de longitud con `get`, claves existentes/ausentes, accesos directos inválidos de List y Map.
@@ -26,11 +26,11 @@ No se permite borrar, omitir o debilitar un caso para conseguir un CI verde.
 
 La suite detecta regresiones, pero no es una prueba formal de seguridad. Las limitaciones actuales del lenguaje/runtime deben permanecer visibles:
 
-1. **Préstamos y referencias:** el checker actual cubre movimiento, uso después de mover, mutabilidad y aliasing en una misma llamada. No implementa todavía un análisis completo de lifetime, préstamos que escapan, préstamos de campos, aliasing a través de ramas y llamadas indirectas, ni una regla general equivalente al borrow checker de Rust. Los tests actuales no prueban esas propiedades completas.
+1. **Préstamos y referencias:** el checker cubre movimiento, uso después de mover, mutabilidad, aliasing en una misma llamada y rechazo de llamadas opacas sin contrato. No implementa todavía un análisis completo de lifetime, préstamos que escapan, préstamos de campos, aliasing a través de ramas y llamadas indirectas, ni una regla general equivalente al borrow checker de Rust. Los tests actuales no prueban esas propiedades completas.
 2. **Concurrencia Vega:** el runtime de red es actualmente bloqueante y monohilo. `concurrencia/tsan.c` es una prueba del toolchain y del runtime C sincronizado; no acredita que Vega pueda compartir valores entre hilos sin races. Antes de incorporar hilos se requieren semántica formal de `Send`/compartición, fixtures Vega positivos/negativos y ejecución de todos ellos bajo TSan.
 3. **Colecciones:** los tests verifican los límites expuestos por la API actual. Cada nueva operación, tipo de elemento y camino de crecimiento/eliminación debe añadir casos equivalentes.
 4. **C generado/runtime:** ASan/UBSan solo observan los caminos ejecutados. No garantizan ausencia universal de comportamiento indefinido ni sustituyen el análisis estático.
-5. **FFI y funciones externas:** los módulos opacos o las funciones externas no pueden considerarse seguros sin firmas y contratos verificables.
+5. **FFI y funciones externas:** las llamadas a módulos/tipos opacos se rechazan hasta que exista una firma acompañada de modos de ownership verificables. El ejemplo `ejemplos/api.lang` permanece como diseño ilustrativo y CI comprueba que no se acepte sin esos contratos.
 
 ## Regla de integración
 

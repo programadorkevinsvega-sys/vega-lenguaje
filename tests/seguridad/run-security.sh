@@ -63,19 +63,25 @@ done
 }
 echo "::endgroup::"
 
-echo "::group::Prueba obligatoria de acceso fuera de límites"
-oob_source="tests/seguridad/runtime/lista_limites.lang"
-oob_binary="$(compile_sanitized "$oob_source" "out-of-bounds")"
-set +e
-timeout 10s "$oob_binary" >"$work/oob.out" 2>"$work/oob.err"
-oob_status=$?
-set -e
-if [[ "$oob_status" -ne 101 ]] || ! grep -q "panic: índice fuera de rango" "$work/oob.err"; then
-  echo "::error::El acceso fuera de límites debe terminar con panic controlado (código 101); status=$oob_status"
-  cat "$work/oob.err"
-  exit 1
-fi
-echo "Índice inválido rechazado con panic controlado."
+echo "::group::Pruebas obligatorias de accesos fuera de límites"
+expect_controlled_panic() {
+  local source="$1" name="$2" expected="$3"
+  local binary
+  binary="$(compile_sanitized "$source" "$name")"
+  set +e
+  timeout 10s "$binary" >"$work/$name.out" 2>"$work/$name.err"
+  local status=$?
+  set -e
+  if [[ "$status" -ne 101 ]] || ! grep -Fq "panic: $expected" "$work/$name.err"; then
+    echo "::error::$source debe terminar con panic controlado (código 101, '$expected'); status=$status"
+    cat "$work/$name.err"
+    exit 1
+  fi
+  echo "Acceso inválido rechazado correctamente: $source"
+}
+expect_controlled_panic "tests/seguridad/runtime/lista_limites.lang" "list-read-oob" "indice fuera de rango"
+expect_controlled_panic "tests/seguridad/runtime/lista_escritura_limites.lang" "list-write-oob" "indice fuera de rango"
+expect_controlled_panic "tests/seguridad/runtime/mapa_limites.lang" "map-read-oob" "clave no encontrada"
 echo "::endgroup::"
 
 echo "::group::Runtime C bajo ASan y UBSan"

@@ -82,6 +82,8 @@ expect_controlled_panic() {
 expect_controlled_panic "tests/seguridad/runtime/lista_limites.lang" "list-read-oob" "indice fuera de rango"
 expect_controlled_panic "tests/seguridad/runtime/lista_escritura_limites.lang" "list-write-oob" "indice fuera de rango"
 expect_controlled_panic "tests/seguridad/runtime/mapa_limites.lang" "map-read-oob" "clave no encontrada"
+expect_controlled_panic "tests/seguridad/runtime/option_none_unwrap.lang" "option-none-unwrap" "unwrap sobre None"
+expect_controlled_panic "tests/seguridad/runtime/result_error_unwrap.lang" "result-error-unwrap" "unwrap sobre Err"
 echo "::endgroup::"
 
 echo "::group::Runtime C bajo ASan y UBSan"

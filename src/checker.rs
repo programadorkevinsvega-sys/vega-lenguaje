@@ -238,7 +238,7 @@ fn builtin_method_ret_head(head: &str, name: &str) -> Option<String> {
         ("List", "get" | "pop") | ("Map", "get" | "remove") => "Option",
         ("Map", "keys") | ("Map", "values") => "List",
         ("Map", "clone") => "Map",
-        ("String", "to_int") => "Result",
+        ("String", "to_int") | ("str", "to_int") => "Result",
         ("String", "clone") => "String",
         ("Option", "unwrap") | ("Result", "unwrap") => return None,
         _ => return None,
@@ -1764,6 +1764,51 @@ mod tests {
         let src = "fn f(g: Fn):\n    g()\n";
         let e = errores(src);
         assert!(contiene(&e, "llamada indirecta"), "{:?}", e);
+    }
+
+    #[test]
+    fn contrato_externo_verifica_tipos_y_mueve_argumento_own() {
+        let src = "import db\\n\\nstruct Caja:\\n    valor: Int\\n\\nfn f(conn: db.Conn, caja: Caja):\\n    conn.consume(caja)\\n    print(caja.valor)\\n";
+        let tokens = Lexer::new(src).tokenize().expect("lexer");
+        let program = Parser::new(tokens).parse_program().expect("parser");
+        let contracts = ContractRegistry::parse(
+            "method db.Conn.consume(Caja) -> Unit ; self=read ; modes=own",
+        ).expect("contrato");
+        let (type_errors, facts) =
+            crate::typeck::analyze_with_contracts(&program, contracts);
+        assert!(type_errors.is_empty(), "{:?}", type_errors);
+        let errors = check_program_with(&program, facts);
+        assert!(errors.iter().any(|e| e.msg.contains("se usa después de haberse movido")), "{:?}", errors);
+    }
+
+    #[test]
+    fn contrato_externo_de_vista_congela_receptor_hasta_ultimo_uso() {
+        let src = "import db\\n\\nfn f(req: db.Request):\\n    v = req.param(\\"id\\")\\n    req.touch()\\n    print(v)\\n";
+        let tokens = Lexer::new(src).tokenize().expect("lexer");
+        let program = Parser::new(tokens).parse_program().expect("parser");
+        let contracts = ContractRegistry::parse(
+            "method db.Request.param(String) -> str ; self=read ; modes=read ; from=self\\nmethod db.Request.touch() -> Unit ; self=mut ; modes=",
+        ).expect("contratos");
+        let (type_errors, facts) =
+            crate::typeck::analyze_with_contracts(&program, contracts);
+        assert!(type_errors.is_empty(), "{:?}", type_errors);
+        let errors = check_program_with(&program, facts);
+        assert!(errors.iter().any(|e| e.msg.contains("préstamo compartido")), "{:?}", errors);
+    }
+
+    #[test]
+    fn contrato_externo_de_vista_libera_receptor_despues_del_ultimo_uso() {
+        let src = "import db\\n\\nfn f(req: db.Request):\\n    v = req.param(\\"id\\")\\n    print(v)\\n    req.touch()\\n";
+        let tokens = Lexer::new(src).tokenize().expect("lexer");
+        let program = Parser::new(tokens).parse_program().expect("parser");
+        let contracts = ContractRegistry::parse(
+            "method db.Request.param(String) -> str ; self=read ; modes=read ; from=self\\nmethod db.Request.touch() -> Unit ; self=mut ; modes=",
+        ).expect("contratos");
+        let (type_errors, facts) =
+            crate::typeck::analyze_with_contracts(&program, contracts);
+        assert!(type_errors.is_empty(), "{:?}", type_errors);
+        let errors = check_program_with(&program, facts);
+        assert!(errors.is_empty(), "{:?}", errors);
     }
 
     #[test]

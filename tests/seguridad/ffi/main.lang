@@ -13,6 +13,7 @@ extern store:
     fn consume(value: own store.Buffer) -> Unit
     fn drop_count() -> Int
     fn row() -> store.Row
+    fn view_len(value: String) -> Int
 
 fn liberar(value: own store.Buffer):
     return
@@ -34,3 +35,8 @@ fn main():
     row = store.row()
     print(to_string(row.id))
     print(row.name)
+
+    print(to_string(store.view_len("read-view")))
+    texto = "owned-view"
+    print(to_string(store.view_len(texto)))
+    print(texto)

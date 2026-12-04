@@ -308,11 +308,12 @@ impl Checker {
                     None => Ty::Unknown,
                 }
             };
+            let param_ty = if ty == Ty::View { Ty::View } else { self.fact_ty(&p.name).unwrap_or(ty) };
             env.vars.insert(
                 p.name.clone(),
                 Var {
                     mutable: p.mode != Mode::Read,
-                    ty: self.fact_ty(&p.name).unwrap_or(ty),
+                    ty: param_ty,
                     borrowed: p.mode != Mode::Own,
                     state: State::Live,
                 },
@@ -1556,6 +1557,15 @@ mod tests {
         let src = "fn vista(s: String) -> str from s:\n    return s\n\nfn f():\n    var texto = \"hola\"\n    v = vista(texto)\n    print(v)\n    texto.push(\"!\")\n";
         let e = errores(src);
         assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn las_vistas_asignadas_en_ramas_conservan_todos_los_origenes_posibles() {
+        let src = "fn vista(s: String) -> str from s:\n    return s\n\nfn f(c: Bool):\n    var a = \"a\"\n    var b = \"b\"\n    var v = vista(a)\n    if c:\n        v = vista(b)\n    a.push(\"!\")\n    b.push(\"!\")\n    print(v)\n";
+        let e = errores(src);
+        assert!(contiene(&e, "préstamo compartido"), "{:?}", e);
+        assert!(e.iter().any(|m| m.contains("`a`")), "{:?}", e);
+        assert!(e.iter().any(|m| m.contains("`b`")), "{:?}", e);
     }
 
     #[test]

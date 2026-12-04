@@ -43,7 +43,7 @@ def compile_case(source: str, should_accept: bool, label: str, work: Path) -> No
 
 
 def function(params: list[str]) -> str:
-    return "fn target(" + ", ".join(params) + "):\n    return\n\n"
+    return "struct Buffer:\n    value: Int\n\nfn target(" + ", ".join(params) + "):\n    return\n\n"
 
 
 def main() -> None:

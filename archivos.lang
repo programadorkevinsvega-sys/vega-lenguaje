@@ -1,0 +1,12 @@
+import fs
+
+fn main() -> Result[Unit, Error]:
+    ruta = "/tmp/lenguaje_demo.txt"
+    fs.write(ruta, "hola desde el lenguaje")?
+    texto = fs.read_to_string(ruta)?
+    print(texto)
+    print(to_string(fs.exists(ruta)))
+    match fs.read_to_string("/tmp/no_existe_lenguaje.txt"):
+        Ok(t) -> print(t)
+        Err(e) -> print("error esperado")
+    return Ok(unit)

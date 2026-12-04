@@ -705,11 +705,11 @@ impl Checker {
         }
     }
 
-    fn field_head(&self, expr: &Expr, env: &Env) -> Option<String> {
+    fn field_head(&self, expr: &Expr) -> Option<String> {
         match expr {
             Expr::Name(name) => self.head_of_var(name),
             Expr::Field { obj, name } => {
-                let parent = self.field_head(obj, env)?;
+                let parent = self.field_head(obj)?;
                 self.field_types
                     .get(&(parent, name.clone()))
                     .map(|ty| ty.name.clone())
@@ -1059,7 +1059,7 @@ impl Checker {
                 // Resolver también métodos sobre campos, no solo sobre nombres
                 // simples. El tipo proviene de la definición del campo, nunca
                 // del nombre del método por sí solo.
-                if let Some(head) = self.field_head(obj, env) {
+                if let Some(head) = self.field_head(obj) {
                     if let Some(sig) = self
                         .methods_by_type
                         .get(&(head.clone(), name.clone()))

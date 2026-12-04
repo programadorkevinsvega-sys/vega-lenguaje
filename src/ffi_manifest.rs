@@ -3,7 +3,7 @@
 //! El fingerprint detecta cambios accidentales o incompatibles en los
 //! metadatos; no es una firma de confianza ni autentica al proveedor.
 
-use crate::ast::{ExternDecl, Field, Item, Mode, Program, TypeRef};
+use crate::ast::{ExternAbi, ExternDecl, Field, Item, Mode, Program, TypeRef};
 use crate::ffi_toolchain::ResolvedCToolchain;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -594,6 +594,11 @@ pub fn interface_from_program(
         ));
     }
     let external = externs[0];
+    if external.abi != ExternAbi::C {
+        return Err(format!(
+            "el manifiesto C v2 no puede sellar el módulo {module}: su bloque extern selecciona ABI Rust"
+        ));
+    }
     let mut symbols = Vec::new();
     let mut types = Vec::new();
 

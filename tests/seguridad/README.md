@@ -1,39 +1,94 @@
-# Suite obligatoria de seguridad de Vega
+# Suite de certificación de seguridad de Vega v0
 
-Esta suite se ejecuta en CI. Cualquier caso que falle bloquea el job `quality`.
-No se permite borrar, omitir o debilitar un caso para conseguir un CI verde.
+Esta suite es una barrera de regresión obligatoria, no una certificación formal ni
+una demostración matemática de ausencia de errores. Su contrato es conservador:
+un caso cuya seguridad no pueda verificarse debe fallar en compilación. No se
+permite convertir un caso negativo en positivo, eliminarlo, omitirlo ni debilitar
+el verificador para obtener CI verde.
 
-## Cobertura ejecutada en cada CI
+## Cómo se ejecuta
 
-- Rust: `cargo check --all-targets`, `cargo test --all-targets` y Clippy con `-D warnings`.
-- Ownership/préstamos: fixtures positivos de lectura y negativos de mover un préstamo, uso después de mover, reasignación inmutable y aliasing mutable.
-- Option: `Some`, `None`, `get` presente/ausente, `unwrap` válido e inválido y propagación `?`.
-- Result: `Ok`, `Err`, conversión de texto válida/inválida, `unwrap` válido e inválido y propagación `?`.
-- Colecciones: índices inicial/final, índice negativo y fuera de longitud con `get`, claves existentes/ausentes, accesos directos inválidos de List y Map.
-- Estrés: 50.000 elementos en List, 20.000 entradas en Map, crecimiento, lookup, limpieza y monomorfización genérica con más de un tipo.
-- Runtime y C generado: compilación/ejecución con AddressSanitizer y UndefinedBehaviorSanitizer.
-- ThreadSanitizer: prueba concurrente C sincronizada para verificar que el runner de CI dispone de TSan y que no reporta races en ese escenario.
+El job obligatorio `quality` ejecuta `tests/seguridad/run-security.sh` después
+de compilar el compilador. El runner:
+1. exige que cada fixture negativo sea rechazado por Vega;
+2. compila y ejecuta fixtures positivos con ASan y UBSan y compara su salida;
+3. verifica fallos de runtime mediante panic controlado, nunca por señal o sanitizer;
+4. ejecuta pruebas generativas deterministas de ownership;
+5. instrumenta el runtime C y comprueba que TSan detecta una carrera intencional;
+6. compila/ejecuta los ejemplos Vega clasificados explícitamente.
 
-## Contrato de los fixtures
+## Matriz de reglas y evidencia
 
-- Cada archivo en `positivos/` debe compilar y ejecutarse sin errores ASan/UBSan.
-- Cada archivo en `negativos/` debe ser rechazado por Vega.
-- Cada programa de `runtime/` debe fallar exactamente con un panic controlado y el mensaje esperado. Un fallo de ASan, UBSan, señal o segmentation fault **no cuenta como comportamiento correcto**.
-- Cada nuevo ejemplo o tipo público debe ampliar las pruebas de seguridad correspondientes.
-- Los casos deben probar tanto operaciones de lectura como escritura cuando la API las ofrece.
+| Regla / propiedad | Casos positivos | Casos negativos / límite | Evidencia |
+|---|---|---|---|
+| Movimiento de valores propietarios | uso de valores vivos, retorno y transferencia válida | `uso_despues_de_mover`, `movimiento_condicional`, `mover_prestamo` | fixtures y tests Rust |
+| Mutabilidad | reasignación de `var`, parámetro `mut` | `inmutable`, `alias_mutable` | fixtures y tests Rust |
+| Exclusividad en llamadas | lecturas compartidas repetidas; campos disjuntos | raíz/campo solapados, mismo campo, mut+read | tests Rust y generador |
+| Préstamos persistentes | lectura y liberación tras último uso | escritura mientras el préstamo sigue vivo | tests Rust de checker |
+| Flujo de control | rama que termina, estado válido tras merge | movimiento condicional, movimiento en bucle | tests Rust |
+| Bucles | estado estable sin movimiento | movimiento posible en iteración | punto fijo + tests Rust |
+| Vistas y `from` | origen válido; mutación después del último uso | mutación antes del último uso; orígenes alternativos en ramas | tests Rust |
+| Llamadas indirectas | alias local con firma conocida | llamada indirecta sin firma y alias mutable | tests Rust |
+| Option / Result | casos válidos y exhaustividad | unwrap inválido y match no exhaustivo | fixtures + typeck |
+| Colecciones | índices y claves válidas; crecimiento | límites y claves inexistentes | fixtures + runtime |
+| C generado / runtime | caminos ejecutados instrumentados | panic controlado, ASan/UBSan | runner |
+| Concurrencia | detector TSan en escenario C sincronizado | carrera C intencional detectada | solo valida herramienta TSan |
 
-## Garantías que todavía no se pueden declarar completas
+## Pruebas generativas
 
-La suite detecta regresiones, pero no es una prueba formal de seguridad. Las limitaciones actuales del lenguaje/runtime deben permanecer visibles:
+`generative_ownership.py` usa una semilla fija y solo la biblioteca estándar de
+Python. Genera combinaciones de 2 a 8 parámetros y comprueba tres invariantes:
+- dos argumentos mutables que designan la misma raíz deben rechazarse;
+- múltiples argumentos de lectura de la misma raíz deben aceptarse;
+- argumentos mutables con raíces independientes deben aceptarse.
 
-1. **Préstamos y referencias:** el checker actual cubre movimiento, uso después de mover, mutabilidad y aliasing en una misma llamada. No implementa todavía un análisis completo de lifetime, préstamos que escapan, préstamos de campos, aliasing a través de ramas y llamadas indirectas, ni una regla general equivalente al borrow checker de Rust. Los tests actuales no prueban esas propiedades completas.
-2. **Concurrencia Vega:** el runtime de red es actualmente bloqueante y monohilo. `concurrencia/tsan.c` es una prueba del toolchain y del runtime C sincronizado; no acredita que Vega pueda compartir valores entre hilos sin races. Antes de incorporar hilos se requieren semántica formal de `Send`/compartición, fixtures Vega positivos/negativos y ejecución de todos ellos bajo TSan.
-3. **Colecciones:** los tests verifican los límites expuestos por la API actual. Cada nueva operación, tipo de elemento y camino de crecimiento/eliminación debe añadir casos equivalentes.
-4. **C generado/runtime:** ASan/UBSan solo observan los caminos ejecutados. No garantizan ausencia universal de comportamiento indefinido ni sustituyen el análisis estático.
-5. **FFI y funciones externas:** los módulos opacos o las funciones externas no pueden considerarse seguros sin firmas y contratos verificables.
+Cada programa generado pasa por el compilador real con `--build`; no se simula
+el resultado del checker. El número de casos y la semilla se imprimen en CI.
+Si una futura modificación cambia el contrato, se debe revisar la matriz y
+documentar la razón antes de actualizar los resultados esperados.
 
-## Regla de integración
+## Protocolo para añadir una regla
 
-El workflow `.github/workflows/ci.yml` ejecuta la suite en cada push a `main` y pull request hacia `main`. Para impedir realmente la integración de PRs sin CI verde, el administrador debe marcar el job **`quality`** como verificación requerida en las reglas de protección de `main`, impedir bypass y restringir quién puede modificar esas reglas.
+Para cada regla semántica nueva o corregida:
+1. añadir al menos un caso positivo y uno negativo;
+2. cubrir ambos órdenes de evaluación, ramas, bucles y salidas tempranas cuando
+   la regla dependa del flujo;
+3. añadir casos de alias exacto, prefijo, campos disjuntos e índices desconocidos
+   cuando intervengan lugares de memoria;
+4. comprobar llamadas directas e indirectas y rechazar firmas opacas;
+5. probar el C generado bajo ASan/UBSan para los caminos de runtime afectados;
+6. mantener un caso mínimo reproducible para cada fallo generativo;
+7. ejecutar toda la suite en CI y revisar logs, no inferir éxito.
 
-No se debe presentar la seguridad de referencias/préstamos ni la concurrencia como equivalente a Rust hasta implementar y probar las garantías pendientes.
+Los casos generativos deben ser deterministas, acotados en tiempo y reproducibles.
+Un fallo debe imprimir el programa que lo provoca para poder convertirlo en
+fixture permanente.
+
+## Límites que impiden declarar seguridad total
+
+La suite aumenta cobertura, pero ASan/UBSan solo observan caminos ejecutados.
+La revisión actual tampoco debe interpretarse como un borrow checker completo.
+Siguen requiriendo implementación y pruebas dedicadas:
+
+- movimientos parciales de campos y estado parcial de structs/enums;
+- prueba completa de que cada vista retornada deriva del parámetro indicado por
+  `from`, incluidos campos, índices, reasignaciones y caminos de error;
+- contratos de ownership de métodos externos, funciones externas y APIs opacas;
+- cierre de todos los caminos de escape de vistas (almacenamiento, retorno,
+  async/capturas y futuras APIs de hilos);
+- destrucción/liberación exactamente una vez para todos los tipos y caminos de
+  retorno/error del backend C;
+- concurrencia Vega end-to-end. La prueba TSan C no acredita seguridad de Vega;
+- fuzzing del lexer/parser/typeck/checker y pruebas diferenciales sistemáticas.
+
+Mientras esas garantías no estén implementadas, Vega no debe declarar seguridad
+equivalente a Rust ni habilitar concurrencia segura. Si el compilador no puede
+demostrar el modo de acceso, el origen de una vista o la ausencia de alias
+incompatibles, debe rechazar el programa en vez de asumir lectura o propiedad.
+
+## Integración
+
+El workflow `.github/workflows/ci.yml` ejecuta esta suite dentro del job
+`quality` en cada PR hacia `main`. El ruleset de `main` debe exigir el check
+`Formato, Rust y ejemplos Vega`, sin bypass. Ningún resultado local o parcial
+sustituye el estado real de GitHub Actions.

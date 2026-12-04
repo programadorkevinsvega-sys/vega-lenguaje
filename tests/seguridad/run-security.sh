@@ -79,6 +79,40 @@ done
 }
 echo "::endgroup::"
 
+echo "::group::Contabilidad exacta de asignaciones y liberaciones"
+accounted_source="tests/seguridad/positivos/destruccion_caminos.lang"
+accounted_c="$work/destruction-accounted.c"
+accounted_wrapper="$work/destruction-wrapper.c"
+accounted_binary="$work/destruction-accounted"
+"$compiler" --emit-c "$accounted_source" > "$accounted_c"
+cat > "$accounted_wrapper" <<EOF
+#define main vega_user_main
+#include "$accounted_c"
+#undef main
+int main(void) {
+    int status = vega_user_main();
+    long long live = (long long)lg_test_allocations - (long long)lg_test_frees;
+    printf("MEMORY_LIVE=%lld\\n", live);
+    return status ? status : (live == 0 ? 0 : 91);
+}
+EOF
+cc -std=gnu11 -Wall -Wextra -Werror -DLG_TEST_MEMORY_ACCOUNTING \\
+  -fsanitize=address,undefined -fno-omit-frame-pointer -g -I ./src \\
+  "$accounted_wrapper" -o "$accounted_binary"
+timeout 30s "$accounted_binary" > "$work/destruction-accounted.out"
+if ! grep -Fxq "MEMORY_LIVE=0" "$work/destruction-accounted.out"; then
+  echo "::error::El contador detectó recursos sin liberar o liberaciones desbalanceadas"
+  cat "$work/destruction-accounted.out"
+  exit 1
+fi
+sed '$d' "$work/destruction-accounted.out" > "$work/destruction-accounted.program.out"
+if ! diff -u tests/seguridad/positivos/destruccion_caminos.expected "$work/destruction-accounted.program.out"; then
+  echo "::error::La salida del fixture de destrucción cambió bajo contabilidad"
+  exit 1
+fi
+echo "Asignaciones y liberaciones balanceadas en retornos, ?, ramas, structs, List y Map."
+echo "::endgroup::"
+
 echo "::group::Pruebas obligatorias de accesos fuera de límites"
 expect_controlled_panic() {
   local source="$1" name="$2" expected="$3"

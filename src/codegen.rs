@@ -3182,6 +3182,9 @@ impl Gen {
                 _ => self.err(format!("método de texto no soportado: `{}`", name)),
             },
             Ty::ExternHandle(tn) => {
+                if name == "clone" && args.is_empty() {
+                    return self.clone_value(ov);
+                }
                 if let Some(def) = self.pick_method(tn, name) {
                     self.call_def(&def, Some(ov), args)
                 } else {

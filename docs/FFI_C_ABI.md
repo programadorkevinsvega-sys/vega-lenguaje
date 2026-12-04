@@ -33,9 +33,20 @@ Los argumentos `--link-arg` se pasan a `cc` después del C generado y pueden rep
 
 ## Manifiesto de compatibilidad
 
-El esquema común está en [FFI_ABI.md](FFI_ABI.md). Para C se declara el perfil `vega-c` y la versión 2. El fixture mínimo de referencia es [tests/fixtures/ffi-manifest-c-v2.json](../tests/fixtures/ffi-manifest-c-v2.json). Se puede sellar con `--seal-ffi-manifest` y verificar con `--check-ffi-manifest`; ambos comandos están cubiertos por CI.
+El esquema común está en [FFI_ABI.md](FFI_ABI.md). Para C se declara el perfil `vega-c` y la versión 2. El fixture mínimo está en [tests/fixtures/ffi-manifest-c-v2.json](../tests/fixtures/ffi-manifest-c-v2.json) y la declaración Vega de prueba en [tests/fixtures/ffi-manifest-mathkit.lang](../tests/fixtures/ffi-manifest-mathkit.lang).
 
-La comprobación actual compara los metadatos contra valores esperados explícitos y valida el fingerprint. No verifica el contenido del archivo de biblioteca ni demuestra que el binario respete el contrato C. Tampoco extrae por sí sola los valores del compilador; el responsable del build debe aportar el contexto real.
+El manifiesto se construye desde un borrador de identidad de biblioteca y el AST del programa Vega:
+
+```sh
+vega --seal-ffi-manifest mathkit.draft.json programa.lang > mathkit.ffi.json
+vega --check-ffi-manifest mathkit.ffi.json programa.lang
+```
+
+Ambos comandos resuelven el compilador C real mediante `CC` o `--cc` (por defecto `cc`), consultan GCC/Clang para obtener versión y target, y derivan el host de ejecución. Las firmas, modos, retornos, tipos, layouts declarados y destructores se extraen directamente del bloque `extern` asociado a `library.module` (o `library.name` si no se especifica). No se necesita un JSON separado con la interfaz esperada.
+
+El build C también usa el mismo resolver. `VEGA_C_ABI_OPTIONS` declara opciones adicionales que afectan a la representación ABI; se incluyen en el fingerprint de compatibilidad y se aplican al C generado. Solo GCC y Clang están habilitados en esta fase.
+
+Límites explícitos: no se valida todavía el hash o contenido del artefacto de biblioteca; el fingerprint protege los metadatos, no autentica el binario ni al proveedor. La CLI de manifiestos rechaza declaraciones externas genéricas hasta resolver sus especializaciones concretas. Los campos `link` siguen siendo metadatos y no se ejecutan automáticamente durante la validación.
 
 ## Nombres de símbolos
 

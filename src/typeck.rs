@@ -114,7 +114,12 @@ pub fn builtin_param_modes(head: &str, name: &str) -> Option<Vec<Mode>> {
         ("List", "push") => Some(vec![Mode::Own]),
         ("List", "contains") | ("List", "get") => Some(vec![Mode::Read]),
         ("Map", "insert") => Some(vec![Mode::Own, Mode::Own]),
-        ("Map", "get") | ("Map", "contains_key") | ("Map", "remove") => Some(vec![Mode::Read]),
+        ("Map", "get") | ("Map", "contains_key") | ("Map", "remove") => {
+            Some(vec![Mode::Read])
+        }
+        ("Conn", "respond") => Some(vec![Mode::Read, Mode::Read]),
+        ("Conn", "respond_with") => Some(vec![Mode::Read, Mode::Read, Mode::Read]),
+        ("Request", "header") => Some(vec![Mode::Read]),
         _ => None,
     }
 }
@@ -123,28 +128,29 @@ pub fn builtin_param_modes(head: &str, name: &str) -> Option<Vec<Mode>> {
 /// conoce. Provisional: crecerá con la stdlib tipada.
 pub fn builtin_self_mode(head: &str, name: &str) -> Option<Mode> {
     match (head, name) {
-        ("List", "push")
-        | ("List", "pop")
-        | ("List", "clear")
-        | ("List", "insert")
-        | ("List", "remove")
-        | ("List", "append")
-        | ("List", "extend")
-        | ("List", "sort")
-        | ("List", "reverse")
-        | ("List", "truncate") => Some(Mode::Mut),
-        ("List", "len") | ("List", "is_empty") | ("List", "contains") | ("List", "get")
-        | ("List", "iter") => Some(Mode::Read),
+        ("List", "push") | ("List", "pop") | ("List", "clear") => Some(Mode::Mut),
+        ("List", "len")
+        | ("List", "is_empty")
+        | ("List", "contains")
+        | ("List", "get") => Some(Mode::Read),
         ("Map", "insert") | ("Map", "remove") | ("Map", "clear") => Some(Mode::Mut),
-        ("Map", "get") | ("Map", "len") | ("Map", "contains_key") => Some(Mode::Read),
-        ("String", "push")
-        | ("String", "push_str")
-        | ("String", "clear")
-        | ("String", "insert")
-        | ("String", "truncate") => Some(Mode::Mut),
-        ("String", "len") | ("String", "is_empty") | ("String", "trim") | ("String", "clone") => {
+        ("Map", "get")
+        | ("Map", "len")
+        | ("Map", "contains_key")
+        | ("Map", "keys")
+        | ("Map", "values")
+        | ("Map", "is_empty") => Some(Mode::Read),
+        ("String", "len") | ("String", "is_empty") | ("String", "to_int") => Some(Mode::Read),
+        ("Option", "is_some") | ("Option", "is_none") | ("Option", "unwrap") => {
             Some(Mode::Read)
         }
+        ("Result", "is_ok") | ("Result", "is_err") | ("Result", "unwrap") => Some(Mode::Read),
+        ("Listener", "accept") => Some(Mode::Read),
+        ("Conn", "read_request") | ("Conn", "respond") | ("Conn", "respond_with") => {
+            Some(Mode::Mut)
+        }
+        ("Request", "header") => Some(Mode::Read),
+        (_, "clone") => Some(Mode::Read),
         _ => None,
     }
 }

@@ -559,11 +559,14 @@ impl Tc {
 
     // ---------- declaraciones ----------
 
-    fn type_ref_contains_view(ty: &TypeRef) -> bool {
-    ty.name == "str" || ty.name == "Slice" || ty.args.iter().any(type_ref_contains_view)
-}
-
 fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
+        if t.args.iter().any(type_ref_contains_view) {
+            self.err(format!(
+                "una vista no puede almacenarse dentro del tipo propietario {}",
+                t.name
+            ));
+            return Type::Dyn;
+        }
         let args: Vec<Type> = t.args.iter().map(|a| self.lower(a, generics)).collect();
         if args.is_empty() && generics.contains(&t.name) {
             return con0(&t.name);

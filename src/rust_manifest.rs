@@ -350,7 +350,8 @@ fn interface_descriptor(external: &ExternDecl) -> Value {
 
 fn cargo_configuration_inputs(manifest_dir: &Path, workspace_root: &Path) -> Vec<Value> {
     let mut directories = BTreeSet::new();
-    for start in [manifest_dir, workspace_root] {
+    let current_dir = env::current_dir().ok();
+    for start in [Some(manifest_dir), Some(workspace_root), current_dir.as_deref()].into_iter().flatten() {
         for directory in start.ancestors() {
             directories.insert(directory.join(".cargo").join("config"));
             directories.insert(directory.join(".cargo").join("config.toml"));

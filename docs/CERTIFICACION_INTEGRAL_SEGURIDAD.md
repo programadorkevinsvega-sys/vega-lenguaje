@@ -1,0 +1,98 @@
+# Certificación integral de seguridad de Vega
+
+Este documento define el objetivo de aceptación para cerrar la seguridad de memoria y concurrencia de Vega. Complementa `ESPECIFICACION_V0.md`; no cambia la sintaxis ni convierte una capacidad planificada en una garantía implementada.
+
+## Regla de aceptación global
+
+El compilador solo acepta una operación si puede demostrar su semántica mediante:
+- una declaración y firma verificable del programa;
+- un contrato externo explícito, validado y aplicable a esa llamada;
+- una regla intrínseca del lenguaje con implementación y pruebas.
+
+Está prohibido inferir que una llamada desconocida es de lectura, que un tipo desconocido es Copy, que una operación no mueve memoria o que una vista no escapa. La ausencia de información es un error de verificación. No se permiten excepciones basadas solo en el nombre de un método.
+
+## 1. Llamadas y contratos verificables
+
+- Resolver llamadas directas, indirectas, métodos, funciones de módulo y constructores.
+- Rechazar toda llamada sin firma verificable.
+- Los contratos externos deben identificar el símbolo exacto y declarar tipos de receptor/parámetros/retorno, modos `read`, `mut` o `own`, efectos de mutación y relación `from` cuando retornen vistas.
+- No se admiten comodines por nombre de método ni contratos que se apliquen a símbolos ambiguos.
+- Validar aridad, tipos, modo de cada argumento y consistencia de `from` antes de ownership.
+- Mantener los contratos separados de las heurísticas del checker y someterlos a tests positivos y negativos.
+
+## 2. Movimiento parcial de campos
+
+- Mantener estado de inicialización por lugar: raíz, campos anidados y variantes.
+- Mover un campo no-Copy sin marcar como movidos los campos hermanos disjuntos.
+- Rechazar lectura, préstamo o movimiento de un campo ya movido.
+- Permitir reinicializar un campo movido si el binding y el contexto permiten mutación.
+- Un movimiento del valor completo requiere que todos los componentes estén disponibles.
+- Unir estados por campo en ramas, match, bucles y salidas tempranas.
+- No permitir movimiento parcial a través de referencias prestadas ni proyecciones cuya identidad no pueda demostrarse.
+
+## 3. Contratos externos
+
+- Los contratos deben ser versionados, deterministas y validados por el compilador.
+- Deben cubrir funciones de módulo, métodos, callbacks y funciones indirectas.
+- Los tipos opacos no se convierten en `Dyn` compatible con cualquier tipo para después aceptar el programa: sin contrato se rechazan.
+- El contrato no puede afirmar `read` si el efecto real puede mutar, consumir, retener o devolver una referencia al argumento.
+- Los ejemplos de APIs externas solo son positivos si todos sus símbolos tienen contratos completos.
+
+## 4. Vistas y escapes
+
+- Cada vista mantiene el conjunto exacto de orígenes posibles y el préstamo que los protege.
+- `from` debe nombrar un parámetro existente y el retorno debe derivar de ese parámetro en todos los caminos.
+- Rechazar almacenamiento en structs, enums propietarios, colecciones, globals, closures, futures, tareas e hilos.
+- Rechazar retornos sin `from`, vistas derivadas de temporales y vistas que sobrevivan al origen.
+- Modelar campos, índices, alias, reasignaciones, ramas, bucles, `?`, errores y retornos tempranos.
+- Liberar el préstamo en el último uso solo si el análisis de flujo demuestra que no existe uso posterior.
+
+## 5. Liberación y destrucción
+
+- Definir una política única de destrucción para cada tipo propietario y cada valor parcialmente inicializado.
+- Liberar exactamente una vez en todos los caminos: retorno normal, retorno temprano, error, `?`, rama, bucle y panic controlado.
+- No liberar campos movidos; destruir únicamente los campos que sigan inicializados.
+- Evitar doble liberación, use-after-free, fugas y destrucción de valores no inicializados.
+- Probar el C generado bajo ASan/UBSan y contrastar contadores de creación/destrucción con expectativas exactas.
+- Auditar el runtime y el codegen, no solo el checker.
+
+## 6. Fuzzing diferencial y reducción
+
+- Generar entradas válidas e inválidas para lexer, parser, typeck y checker.
+- Comparar lexer/parser contra un oráculo de referencia independiente o propiedades invariantes especificadas; comparar typeck/checker con un intérprete/oráculo de reglas reducido.
+- Aplicar mutaciones estructurales y generación basada en gramática, con semillas reproducibles.
+- Reducir automáticamente cada fallo a un caso mínimo y guardar la regresión como fixture.
+- Imponer límites de tiempo, memoria, profundidad y tamaño; los cuelgues y panics del compilador cuentan como fallos.
+- Incluir corpus de límites: Unicode, indentación, anidamiento, literales, genéricos, alias, proyecciones, ramas y bucles.
+
+## 7. Concurrencia Vega end-to-end
+
+- Implementar y verificar `Send` de forma estructural y conservadora.
+- Definir transferencia de propiedad a hilos, `Shared[T]`, `Weak[T]` y sincronización con contratos verificables.
+- La mutación compartida exige una primitiva de sincronización reconocida y comprobada.
+- Rechazar el envío de vistas, préstamos locales y valores que contengan componentes no-`Send`.
+- Generar C desde programas Vega concurrentes reales y ejecutar esos mismos programas bajo TSan.
+- Incluir positivos sincronizados, negativos de carrera/aliasing, transferencia no-`Send`, ciclo de vida y destrucción.
+- Una prueba C aislada de TSan solo valida el detector; no es evidencia de concurrencia segura de Vega.
+
+## Una sola pasada de CI
+
+El job obligatorio de calidad debe ejecutar, en este orden:
+
+1. Formato, compilación, Clippy y tests Rust.
+2. Pruebas positivas y negativas de lexer/parser/typeck/checker.
+3. Tests de contratos externos y llamadas directas/indirectas.
+4. Pruebas de movimiento parcial y reinicialización por campo.
+5. Pruebas de vistas y escapes en todos los caminos de flujo.
+6. Auditoría de destrucción con contadores y C generado bajo ASan/UBSan.
+7. Fuzzing determinista con reducción y corpus de regresiones.
+8. Compilación y ejecución de programas Vega concurrentes bajo TSan.
+9. Ejemplos Vega: cada ejemplo se clasifica y todos los positivos se compilan; los ejecutables finitos se ejecutan.
+
+Cualquier etapa fallida bloquea el job. No se omiten suites por plataforma sin un motivo documentado y una alternativa equivalente. No se marca un frente como completado por tener solo documentación o tests aislados.
+
+## Estado inicial
+
+A la fecha de apertura de esta hoja de ruta, los siguientes frentes requieren implementación y evidencia adicional: rechazo estricto de llamadas opacas, movimientos parciales de campos, contratos externos completos, cierre exhaustivo de escapes de vistas, destrucción exactamente una vez, fuzzing diferencial de las cuatro fases y concurrencia Vega end-to-end.
+
+La suite existente de ownership y TSan C se conserva, pero no sustituye ninguna de estas obligaciones. La certificación global solo se declara cuando cada frente tiene implementación, regresiones positivas/negativas, generación de casos y ejecución en la misma pasada obligatoria de CI.

@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   quality:
-    name: Check, Clippy y formato
+    name: Formato, Rust y ejemplos Vega
     runs-on: ubuntu-latest
 
     steps:
@@ -33,8 +33,58 @@ jobs:
       - name: Comprobar proyecto
         run: cargo check --all-targets
 
+      - name: Ejecutar pruebas Rust
+        run: cargo test --all-targets
+
       - name: Analizar con Clippy
         run: cargo clippy --all-targets --all-features -- -D warnings
 
-      - name: Compilar proyecto
+      - name: Compilar compilador Vega
         run: cargo build --verbose
+
+      - name: Compilar todos los ejemplos Vega
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler="./target/debug/lenguaje"
+          count=0
+
+          for source in ejemplos/*.lang; do
+            if [[ ! -f "$source" ]]; then
+              echo "::error::No se encontraron ejemplos .lang en ejemplos/"
+              exit 1
+            fi
+
+            name="$(basename "$source" .lang)"
+            output="/tmp/vega-example-$name"
+            echo "::group::Compilando $source"
+            "$compiler" --build -o "$output" "$source"
+            echo "::endgroup::"
+            count=$((count + 1))
+          done
+
+          if [[ "$count" -eq 0 ]]; then
+            echo "::error::No se compiló ningún ejemplo Vega"
+            exit 1
+          fi
+
+          echo "Se compilaron $count ejemplos Vega."
+
+      - name: Ejecutar ejemplos Vega finitos
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Estos ejemplos son servidores o aplicaciones que esperan servicios
+          # externos; se compilan en el paso anterior, pero no se ejecutan aquí.
+          for name in archivos genericos hola listas mapas memoria; do
+            binary="/tmp/vega-example-$name"
+            if [[ ! -x "$binary" ]]; then
+              echo "::error::No existe el ejecutable del ejemplo $name"
+              exit 1
+            fi
+
+            echo "::group::Ejecutando ejemplos/$name.lang"
+            timeout 15s "$binary"
+            echo "::endgroup::"
+          done

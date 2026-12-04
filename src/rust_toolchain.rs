@@ -34,9 +34,7 @@ pub fn resolve_rust_toolchain(
     let release = required_field(&verbose_text, "release")?;
     let host = required_field(&verbose_text, "host")?;
     validate_target(&host)?;
-    let commit_hash = field(&verbose_text, "commit-hash")
-        .filter(|value| !value.is_empty() && *value != "unknown")
-        .map(str::to_string);
+    let commit_hash = optional_commit_hash(&verbose_text);
 
     let target_libdir = run(&rustc_command, &["--print", "target-libdir"])?;
     let target_libdir = String::from_utf8_lossy(&target_libdir.stdout).trim().to_string();
@@ -123,6 +121,12 @@ fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
+fn optional_commit_hash(text: &str) -> Option<String> {
+    field(text, "commit-hash")
+        .filter(|value| !value.is_empty() && *value != "unknown")
+        .map(str::to_string)
+}
+
 fn required_field(text: &str, key: &str) -> Result<String, String> {
     field(text, key)
         .filter(|value| !value.is_empty())
@@ -168,8 +172,7 @@ mod tests {
     #[test]
     fn acepta_commit_hash_desconocido_como_opcional() {
         let output = "release: 1.85.0\nhost: x86_64-unknown-linux-gnu\ncommit-hash: unknown\n";
-        assert_eq!(field(output, "commit-hash"), Some("unknown"));
-        assert!(field(output, "commit-hash").is_some_and(|value| value == "unknown"));
+        assert_eq!(optional_commit_hash(output), None);
     }
 
     #[test]

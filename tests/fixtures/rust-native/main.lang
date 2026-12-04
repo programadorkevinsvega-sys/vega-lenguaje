@@ -2,14 +2,21 @@ import rust_math
 
 extern "Rust" rust_math:
     type Counter
+    type Failure
+    type OtherFailure
     fn add(left: Int, right: Int) -> Int
     fn new_counter(value: Int) -> rust_math.Counter
     fn drop_count() -> Int
     fn value(self: read rust_math.Counter) -> Int
     fn increment(self: mut rust_math.Counter, amount: Int) -> Unit
     fn into_value(self: own rust_math.Counter) -> Int
+    fn prefix(text: read String) -> str from text
+    fn append_exclamation(text: mut String) -> Unit
+    fn consume_text(text: own String) -> Int
+    fn checked_length(text: read String) -> Result[Int, rust_math.Failure]
+    fn fail() -> Result[Unit, rust_math.Failure]
 
-fn main():
+fn main() -> Result[Unit, rust_math.OtherFailure]:
     total = rust_math.add(40, 2)
     var counter = rust_math.new_counter(total)
     original = counter.value()
@@ -21,3 +28,14 @@ fn main():
     print(updated)
     print(consumed)
     print(drops)
+
+    var greeting = "hola"
+    view = rust_math.prefix(greeting)
+    print(view)
+    rust_math.append_exclamation(mut greeting)
+    text_length = rust_math.consume_text(greeting)
+    print(text_length)
+
+    checked = rust_math.checked_length("Vega")?
+    print(checked)
+    return Ok(unit)

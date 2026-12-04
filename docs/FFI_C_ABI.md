@@ -8,9 +8,8 @@ Las reglas de seguridad y rendimiento obligatorias están en [REGLAS_FFI_C.md](R
 
 - El checker valida tipos, modos y movimientos del lado Vega. No puede verificar el comportamiento interno de un binario C.
 - El prototipo C `const` no impide conservar un puntero ni demuestra que una biblioteca no lo libere o lo use después del retorno.
-- La representación actual de `lg_str` incluye `heap`, incluso cuando se usa en un parámetro `read`. Por ello, el ABI actual no separa todavía físicamente una vista prestada de un descriptor propietario para `read String`.
-- La regla de diseño exige una vista no propietaria, como `lg_str_view { const char *ptr; int64_t len; }`, sin bandera de propiedad. Hasta que esa representación esté implementada y probada, no se debe afirmar que el caso `read String` satisface esa regla frente a adaptadores no conformes.
-- La misma precaución aplica a registros por valor que contengan recursivamente strings u otros recursos propietarios.
+- Los parámetros externos `read String` se representan como `lg_str_view { const char *ptr; int64_t len; }`, sin bandera `heap`, y la llamada generada proyecta el descriptor propietario local a esa vista.
+- Los parámetros `read` o `mut` de registros/contendedores que contienen recursos se rechazan en codegen hasta implementar vistas ABI recursivas. También se rechaza `mut String`, porque un puntero a `lg_str` expondría el estado de propiedad.
 - ASan/UBSan detectan defectos en los caminos ejecutados; no sustituyen la revisión del adaptador ni garantizan que una biblioteca arbitraria cumpla el contrato.
 - Una biblioteca C no confiable debe aislarse fuera del proceso Vega. El ABI in-process no es una sandbox.
 
@@ -54,7 +53,7 @@ Para funciones externas genéricas libres, el backend monomorfiza cada uso y añ
 | `Float` | `double` |
 | `Bool` | `bool` |
 | `Unit` | `lg_unit` (retornar cero) |
-| `String` / `str` | `lg_str` |
+| `String` propietario (retorno / `own`) | `lg_str` |\n| `String` en parámetro `read` externo | `lg_str_view` (solo `ptr` + `len`) |\n| `str` usado como vista externa `read` | `lg_str_view` |
 | `Error` | `lg_Error` |
 | Registro externo con campos | `struct lg_<módulo>_<tipo>` por valor |
 | Tipo externo opaco | wrapper `struct lg_<módulo>_<tipo> { void *ptr; }` |
@@ -64,7 +63,7 @@ Los campos de registros externos conservan el orden declarado y se nombran `f_<c
 
 Un tipo declarado como `type Buffer` sin campos es opaco. La biblioteca lo representa con un `void *`; Vega no interpreta ni desreferencia ese puntero. La biblioteca debe exportar un destructor con firma `void vega_<módulo>_<tipo>_drop(void *)`. Vega genera un wrapper que llama al destructor solo si `ptr != NULL`, y luego pone el puntero a `NULL`. Esto permite una ruta de destrucción única incluso si el helper recibe por error el mismo wrapper dos veces.
 
-Para transferir memoria de cadenas desde C a Vega, el adaptador devuelve un `lg_str` con `heap = 1` y un buffer compatible con `free`; Vega lo libera mediante `lg_drop_str`. Para un parámetro `own String` recibido por C, el adaptador se hace cargo del buffer y puede liberarlo con `lg_drop_str(&valor)` si incluye la cabecera ABI generada, o con `vega_drop_string(&valor)` desde `include/vega_ffi.h`. Para `heap = 0`, el contenido es una vista y nunca se libera.
+Para transferir una cadena propietaria desde C a Vega, el adaptador devuelve un `lg_str` con `heap = 1` y un buffer compatible con `free`; Vega lo libera mediante `lg_drop_str`. Para un parámetro `own String` recibido por C, el adaptador se hace cargo del buffer y puede liberarlo con `lg_drop_str(&valor)` si incluye la cabecera ABI generada, o con `vega_drop_string(&valor)` desde `include/vega_ffi.h`. Un parámetro externo `read String` no recibe `lg_str`: recibe `lg_str_view`, que contiene solo `const char *ptr` e `int64_t len` y nunca se libera. El descriptor `lg_str` se materializa temporalmente en el llamador; si la expresión era temporal, Vega la libera después del retorno C.
 
 ## Modos y ownership
 
@@ -72,11 +71,11 @@ Los modos del contrato frontend se convierten directamente a la firma C:
 
 | Vega | C | Efecto |
 |---|---|---|
-| lectura (sin marcador) | valor por valor, calificado `const` en el prototipo | préstamo; no guardar ni liberar el valor o sus recursos |
-| `mut` | puntero al valor | préstamo mutable exclusivo durante la llamada; puede modificar el valor, pero la propiedad permanece en Vega y el valor debe seguir siendo válido al retornar |
+| lectura (sin marcador) | escalar/handle: valor `const`; `String`: `lg_str_view` | préstamo; no guardar ni liberar ni retener el puntero |
+| `mut` | puntero al valor solo para tipos sin recursos embebidos y handles opacos | préstamo mutable exclusivo durante la llamada; propiedad permanece en Vega |
 | `own` | valor por valor | transfiere la propiedad a la función C |
 
-El receptor `self` sigue exactamente la misma regla. En modo `own`, Vega apaga su indicador de dueño antes de ejecutar la llamada. La biblioteca debe conservar o liberar el recurso recibido exactamente una vez. En modo `read` y `mut`, la biblioteca no puede retener el préstamo después de retornar; cualquier sustitución interna debe dejar una representación válida con exactamente un propietario. El backend nunca clona un handle opaco; cualquier intento de duplicarlo es rechazado o cae en un panic defensivo del runtime.
+El receptor `self` sigue exactamente la misma regla. En modo `own`, Vega apaga su indicador de dueño antes de ejecutar la llamada. La biblioteca debe conservar o liberar el recurso recibido exactamente una vez. En modo `read` y `mut`, la biblioteca no puede retener el préstamo después de retornar. `mut String` y parámetros `read`/`mut` de registros con recursos embebidos se rechazan hasta disponer de vistas recursivas seguras. El backend nunca clona un handle opaco; cualquier intento de duplicarlo se rechaza.
 
 Cuando C devuelve un handle opaco, la propiedad pasa a Vega y el destructor del módulo será llamado al terminar el alcance, al reemplazar el valor o al transferirlo a otro dueño. Para registros por valor, el backend genera destructores de campos usando sus tipos declarados.
 
@@ -87,4 +86,6 @@ Cuando C devuelve un handle opaco, la propiedad pasa a Vega y el destructor del 
 - No hay descubrimiento automático de bibliotecas dinámicas: el proyecto debe proporcionar fuentes, objetos o bibliotecas mediante `--link-arg`.
 - Un contrato `extern` sigue siendo una frontera de confianza. El compilador comprueba al llamador, pero no puede inspeccionar una biblioteca binaria ni obligarla a respetar préstamos, ownership, layout o validez de punteros. El adaptador debe implementar exactamente esta ABI.
 
-La suite `tests/seguridad/ffi` compila y ejecuta un adaptador real bajo ASan/UBSan; verifica lectura, préstamo mutable, transferencia `own`, destructor de handle y liberación de una cadena de un registro externo.
+La suite `tests/seguridad/ffi` compila y ejecuta un adaptador real bajo ASan/UBSan; verifica lectura de handles, `read String` mediante `lg_str_view` (literal y variable), préstamo mutable de handle, transferencia `own`, destructor de handle y liberación de una cadena de un registro retornado. Pruebas negativas del backend verifican el rechazo de registros prestados con recursos y `mut String`.
+
+La ABI es la versión **2**: introduce `lg_str_view` para parámetros externos `read String`. Los adaptadores deben compilarse contra la cabecera generada correspondiente a esta versión.

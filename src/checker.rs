@@ -422,6 +422,8 @@ impl Checker {
             }
         }
         env.vars.retain(|k, _| before.contains(k));
+        env.callables.retain(|k, _| before.contains(k));
+        env.loans.retain(|loan| loan.holder.as_ref().is_none_or(|holder| before.contains(holder)));
         diverged
     }
 
@@ -441,6 +443,7 @@ impl Checker {
                 };
                 let inferred = if t == Ty::View { Ty::View } else { self.fact_ty(name).unwrap_or(t) };
                 env.vars.insert(name.clone(), Var { mutable: *mutable, ty: inferred, borrowed: inferred == Ty::View, state: State::Live });
+                env.callables.remove(name);
                 if let Expr::Name(function) = value {
                     if let Some(sig) = self.fns.get(function).cloned() { env.callables.insert(name.clone(), sig); }
                 }

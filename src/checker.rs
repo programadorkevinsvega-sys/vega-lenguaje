@@ -17,13 +17,12 @@
 //! del receptor de un método). Cuando `typeck` no los conoce, cae en heurísticas.
 //!
 //! LIMITACIONES:
-//! - Copy / no-Copy se deduce de literales, tipos declarados y firmas del
-//!   propio programa. Llamadas a funciones o métodos desconocidos se tratan
-//!   como lectura y su resultado como "tipo desconocido" (nunca se mueve).
-//! - Un método sin firma conocida solo cuenta como mutante si su nombre está
-//!   en `MUTATING_METHODS` (provisional, hasta tener la stdlib tipada).
-//! - No cubre vistas (`slice`, `from`), `Shared`/hilos (`Send`) ni mover
-//!   campos fuera de un préstamo.
+//! - Ninguna llamada sin una firma local o un contrato integrado explícito se
+//!   acepta suponiendo que sus argumentos son de solo lectura.
+//! - Los módulos y tipos externos siguen siendo opacos hasta declarar contratos
+//!   verificables; sus llamadas se rechazan en ownership.
+//! - No cubre todavía vistas (`slice`, `from`), `Shared`/hilos (`Send`) ni
+//!   movimiento parcial de campos.
 //! - Los mensajes no llevan línea: el AST aún no guarda posiciones.
 
 use std::collections::{HashMap, HashSet};
@@ -35,11 +34,6 @@ use crate::typeck::{builtin_param_modes, builtin_self_mode, TypeFacts, VarKind};
 const COPY_BUILTINS: [&str; 16] = [
     "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
     "Float", "Float32", "Float64", "Bool", "Char", "str",
-];
-
-const MUTATING_METHODS: [&str; 11] = [
-    "push", "pop", "clear", "insert", "remove", "append", "extend", "sort", "reverse", "truncate",
-    "set",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -658,10 +652,32 @@ impl Checker {
 
     fn call(&mut self, callee: &Expr, args: &[Arg], env: &mut Env) {
         let resolved = self.resolve(callee, env);
+
+        // Fail closed: una llamada opaca no puede presumir que los argumentos
+        // son préstamos de lectura. Se analiza su interior sin mover valores,
+        // pero el programa queda rechazado por falta de contrato verificable.
+        if matches!(resolved, Callee::Unknown) {
+            let label = match callee {
+                Expr::Name(name) => name.clone(),
+                Expr::Field { name, .. } => name.clone(),
+                _ => "<expresión>".to_string(),
+            };
+            self.err(format!(
+                "llamada a `{}` sin contrato verificable: no se pueden asumir modos de ownership para sus argumentos",
+                label
+            ));
+            self.eval(callee, Ctx::Read, env);
+            for arg in args {
+                self.eval(&arg.value, Ctx::Read, env);
+            }
+            return;
+        }
+
         let mut uses: Vec<ArgUse> = Vec::new();
 
-        // Receptor del método
-        if let Expr::Field { obj, name } = callee {
+        // Receptor del método. Las llamadas estáticas y a módulos no tienen
+        // receptor prestado; sus nombres de módulo no son valores locales.
+        if let Expr::Field { obj, .. } = callee {
             match &resolved {
                 Callee::Method(sig) => {
                     let access = match sig.self_mode {
@@ -674,47 +690,17 @@ impl Checker {
                         access,
                     });
                 }
-                Callee::Unknown => {
-                    let known_var = root_name(obj).is_some_and(|r| env.vars.contains_key(&r));
-                    let recv_head = match &**obj {
-                        Expr::Name(r) => self.head_of_var(r),
-                        _ => None,
-                    };
-                    let mutating = match recv_head
-                        .as_deref()
-                        .and_then(|h| builtin_self_mode(h, name))
-                    {
-                        Some(m) => m == Mode::Mut,
-                        None => MUTATING_METHODS.contains(&name.as_str()),
-                    };
-                    if known_var && mutating {
-                        uses.push(ArgUse {
-                            expr: obj,
-                            access: Access::Mut,
-                        });
-                    } else {
-                        self.eval(obj, Ctx::Read, env);
-                    }
-                }
-                _ => {}
+                Callee::Func(_) => self.eval(obj, Ctx::Read, env),
+                Callee::Ctor(_) => self.eval(obj, Ctx::Read, env),
+                Callee::Unknown => unreachable!("las llamadas sin contrato se rechazaron arriba"),
             }
         } else if !matches!(callee, Expr::Name(_)) {
             self.eval(callee, Ctx::Read, env);
         }
 
-        // Modos de los parámetros de un método de la stdlib (p. ej. `push` mueve su argumento)
-        let builtin_modes: Option<Vec<Mode>> = match callee {
-            Expr::Field { obj, name } => match &**obj {
-                Expr::Name(r) => self
-                    .head_of_var(r)
-                    .and_then(|h| builtin_param_modes(&h, name)),
-                _ => None,
-            },
-            _ => None,
-        };
-
-        // Argumentos y su modo de acceso
-        for (i, a) in args.iter().enumerate() {
+        // Argumentos y su modo de acceso, siempre derivado de una firma
+        // local o de un contrato integrado declarado explícitamente.
+        for (i, arg) in args.iter().enumerate() {
             let access = match &resolved {
                 Callee::Func(sig) | Callee::Method(sig) => match sig.params.get(i) {
                     Some(Mode::Mut) => Access::Mut,
@@ -722,20 +708,9 @@ impl Checker {
                     _ => Access::Read,
                 },
                 Callee::Ctor(_) => Access::Own,
-                Callee::Unknown => match builtin_modes.as_ref().and_then(|m| m.get(i)) {
-                    Some(Mode::Own) => Access::Own,
-                    Some(Mode::Mut) => Access::Mut,
-                    Some(Mode::Read) => Access::Read,
-                    None => {
-                        if a.mutable {
-                            Access::Mut
-                        } else {
-                            Access::Read
-                        }
-                    }
-                },
+                Callee::Unknown => unreachable!("las llamadas sin contrato se rechazaron arriba"),
             };
-            if a.mutable
+            if arg.mutable
                 && matches!(resolved, Callee::Func(_) | Callee::Method(_))
                 && access != Access::Mut
             {
@@ -745,7 +720,7 @@ impl Checker {
                 ));
             }
             uses.push(ArgUse {
-                expr: &a.value,
+                expr: &arg.value,
                 access,
             });
         }
@@ -772,9 +747,10 @@ impl Checker {
             }
         }
 
-        // Evaluación en orden
-        for u in &uses {
-            self.eval_use(u.expr, u.access, env);
+        // Evaluación en orden, después de detectar aliasing entre todos los
+        // argumentos y el receptor.
+        for usage in &uses {
+            self.eval_use(usage.expr, usage.access, env);
         }
     }
 
@@ -805,11 +781,49 @@ impl Checker {
         }
     }
 
+    fn builtin_function_signature(name: &str) -> Option<FnSig> {
+        let params = match name {
+            "print" | "env" | "to_string" | "error" => vec![Mode::Read],
+            _ => return None,
+        };
+        Some(FnSig {
+            params,
+            self_mode: None,
+            ret: Ty::Unknown,
+        })
+    }
+
+    fn builtin_module_signature(module: &str, name: &str) -> Option<FnSig> {
+        let params = match (module, name) {
+            ("fs", "read_to_string" | "exists") => vec![Mode::Read],
+            ("fs", "write") => vec![Mode::Read, Mode::Read],
+            ("net", "listen") => vec![Mode::Read, Mode::Read],
+            _ => return None,
+        };
+        Some(FnSig {
+            params,
+            self_mode: None,
+            ret: Ty::Unknown,
+        })
+    }
+
+    fn builtin_method_signature(head: &str, name: &str) -> Option<FnSig> {
+        let self_mode = builtin_self_mode(head, name)?;
+        Some(FnSig {
+            params: builtin_param_modes(head, name).unwrap_or_default(),
+            self_mode: Some(self_mode),
+            ret: Ty::Unknown,
+        })
+    }
+
     fn resolve(&self, callee: &Expr, env: &Env) -> Callee {
         match callee {
             Expr::Name(f) => {
                 if let Some(sig) = self.fns.get(f) {
                     return Callee::Func(sig.clone());
+                }
+                if let Some(sig) = Self::builtin_function_signature(f) {
+                    return Callee::Func(sig);
                 }
                 if is_upper(f) {
                     return Callee::Ctor(f.clone());
@@ -822,26 +836,48 @@ impl Checker {
                         if is_upper(name) {
                             return Callee::Ctor(name.clone());
                         }
-                        if let Some(c) = self.methods.get(name) {
-                            if c.len() == 1 {
-                                return Callee::Func(c[0].clone());
+                        if let Some(candidates) = self.methods.get(name) {
+                            if candidates.len() == 1 {
+                                return Callee::Func(candidates[0].clone());
                             }
                         }
                         return Callee::Unknown;
                     }
+
+                    // Solo los módulos estándar con firmas y modos definidos
+                    // explícitamente tienen contrato implícito de confianza.
+                    if !env.vars.contains_key(o) {
+                        return Self::builtin_module_signature(o, name)
+                            .map(Callee::Func)
+                            .unwrap_or(Callee::Unknown);
+                    }
                 }
-                if let Some(root) = root_name(obj) {
-                    if env.vars.contains_key(&root) {
-                        if let Expr::Name(_) = &**obj {
-                            if let Some(h) = self.head_of_var(&root) {
-                                if let Some(sig) = self.methods_by_type.get(&(h, name.clone())) {
-                                    return Callee::Method(sig.clone());
-                                }
+
+                // Los métodos se resuelven por el tipo estático del receptor.
+                // No se infiere una firma usando solo el nombre del método:
+                // eso podría aplicar a un tipo externo una firma de otro tipo.
+                if let Expr::Name(receiver) = &**obj {
+                    if env.vars.contains_key(receiver) {
+                        if let Some(head) = self.head_of_var(receiver) {
+                            if let Some(sig) = self
+                                .methods_by_type
+                                .get(&(head.clone(), name.clone()))
+                            {
+                                return Callee::Method(sig.clone());
                             }
-                        }
-                        if let Some(c) = self.methods.get(name) {
-                            if c.len() == 1 {
-                                return Callee::Method(c[0].clone());
+                            if !head.contains('.') {
+                                if let Some(sig) =
+                                    Self::builtin_method_signature(&head, name)
+                                {
+                                    return Callee::Method(sig);
+                                }
+                                // Los genéricos con cotas pueden resolver un
+                                // método definido una sola vez en el programa.
+                                if let Some(candidates) = self.methods.get(name) {
+                                    if candidates.len() == 1 {
+                                        return Callee::Method(candidates[0].clone());
+                                    }
+                                }
                             }
                         }
                     }
@@ -1014,7 +1050,8 @@ mod tests {
 
     #[test]
     fn mut_y_lectura_en_la_misma_llamada() {
-        let e = errores("fn f():\n    var x = Buffer(1)\n    g(mut x, x)\n");
+        let src = "fn g(a: mut Buffer, b: Buffer):\n    return\n\nfn f():\n    var x = Buffer(1)\n    g(mut x, x)\n";
+        let e = errores(src);
         assert!(contiene(&e, "varias veces"), "{:?}", e);
     }
 
@@ -1159,9 +1196,41 @@ mod tests {
     }
 
     #[test]
-    fn el_ejemplo_de_la_api_no_da_errores() {
+    fn el_ejemplo_de_la_api_rechaza_llamadas_externas_sin_contrato() {
         let src = include_str!("../ejemplos/api.lang");
         let e = errores(src);
+        assert!(
+            contiene(&e, "sin contrato verificable"),
+            "el ejemplo API no debe aceptar operaciones externas opacas: {:?}",
+            e
+        );
+    }
+
+    #[test]
+    fn llamada_a_funcion_desconocida_no_se_asume_de_lectura() {
+        let src = "fn f(b: Buffer):\n    externo(b)\n";
+        let e = errores(src);
+        assert!(contiene(&e, "sin contrato verificable"), "{:?}", e);
+    }
+
+    #[test]
+    fn metodo_de_tipo_externo_sin_firma_se_rechaza() {
+        let src = "import proveedor\n\nfn f(b: Buffer):\n    proveedor.consumir(b)\n";
+        let e = errores(src);
+        assert!(contiene(&e, "sin contrato verificable"), "{:?}", e);
+    }
+
+    #[test]
+    fn funciones_integradas_tienen_contratos_explicitos() {
+        let src = "import fs\n\nfn f():\n    ruta = \"/tmp/vega\"\n    existe = fs.exists(ruta)\n    print(to_string(existe))\n";
+        let e = errores(src);
         assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn metodo_integrado_desconocido_no_se_asume_de_lectura() {
+        let src = "fn f():\n    texto = \"hola\"\n    texto.metodo_opaco()\n";
+        let e = errores(src);
+        assert!(contiene(&e, "sin contrato verificable"), "{:?}", e);
     }
 }

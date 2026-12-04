@@ -2,6 +2,7 @@
   "schema_version": 1,
   "library": {
     "name": "mathkit",
+    "module": "mathkit",
     "version": "1.4.0",
     "kind": "static",
     "artifact": "libmathkit.a"

@@ -109,7 +109,22 @@ fn main() {
         return;
     }
 
-    // 3) Backend C
+    // 3) Cabecera ABI para el adaptador C, sin exigir un main Vega.
+    if emitir_ffi_header {
+        let header = match codegen::generate_ffi_header(&programa) {
+            Ok(header) => header,
+            Err(errs) => {
+                for e in &errs {
+                    eprintln!("{}", e);
+                }
+                process::exit(1);
+            }
+        };
+        print!("{}", header);
+        return;
+    }
+
+    // 4) Backend C ejecutable.
     let c = match codegen::generate(&programa) {
         Ok(c) => c,
         Err(errs) => {
@@ -122,20 +137,6 @@ fn main() {
 
     if emitir_c {
         print!("{}", c);
-        return;
-    }
-
-    if emitir_ffi_header {
-        let header = match codegen::generate_ffi_header(&programa) {
-            Ok(header) => header,
-            Err(errs) => {
-                for e in &errs {
-                    eprintln!("{}", e);
-                }
-                process::exit(1);
-            }
-        };
-        print!("{}", header);
         return;
     }
 

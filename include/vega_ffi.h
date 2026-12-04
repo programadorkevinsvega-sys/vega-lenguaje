@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#define VEGA_FFI_ABI_VERSION 1
+#define VEGA_FFI_ABI_VERSION 2
 
 /* Tipos base compartidos entre el C generado por Vega y el adaptador nativo.
  * heap == 1 significa que el propietario debe liberar ptr con lg_drop_str;
@@ -16,6 +16,12 @@ typedef struct lg_str {
     int64_t len;
     uint8_t heap;
 } lg_str;
+
+/* Préstamo read String: vista por valor que no expone ownership ni destructor. */
+typedef struct lg_str_view {
+    const char *ptr;
+    int64_t len;
+} lg_str_view;
 
 typedef uint8_t lg_unit;
 

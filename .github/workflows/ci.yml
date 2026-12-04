@@ -91,7 +91,7 @@ jobs:
           grep -Fq 'rust_math::prefix((greeting).as_str())' /tmp/vega-rust-native.generated.rs
           grep -Fq 'rust_math::append_exclamation(&mut (greeting))' /tmp/vega-rust-native.generated.rs
           grep -Fq 'rust_math::consume_text(greeting)' /tmp/vega-rust-native.generated.rs
-          grep -Fq 'rust_math::checked_length(("Vega".to_string()).as_str())?' /tmp/vega-rust-native.generated.rs
+          grep -Fq '(rust_math::checked_length(("Vega".to_string()).as_str()))?' /tmp/vega-rust-native.generated.rs
           grep -Fq 'Ok(())' /tmp/vega-rust-native.generated.rs
 
           bad_view_source="tests/fixtures/rust-native/view-use-after-source-mutation.lang"

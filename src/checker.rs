@@ -415,6 +415,14 @@ impl Checker {
         self.live_after.clear();
         self.cur_return_from = f.from.clone();
         self.cur_return_view = f.ret.as_ref().is_some_and(|t| t.name == "str" || t.name == "Slice");
+        if f.is_async
+            && (self.cur_return_view
+                || f.params.iter().any(|param| {
+                    param.ty.as_ref().is_some_and(|ty| ty.name == "str" || ty.name == "Slice")
+                }))
+        {
+            self.err("una función async no puede recibir ni retornar vistas".to_string());
+        }
         compute_live_after(body, &HashSet::new(), &mut self.live_after);
         let mut env = Env::default();
         for p in &f.params {
@@ -1245,6 +1253,10 @@ impl Checker {
     }
 
     fn eval_use(&mut self, expr: &Expr, access: Access, env: &mut Env) {
+        if access != Access::Read && self.infer(expr, env) == Ty::View {
+            self.err("una vista solo puede pasarse por lectura y durante la llamada".to_string());
+            return;
+        }
         self.check_active_loan_access(expr, access, env);
         match access {
             Access::Read => self.eval(expr, Ctx::Read, env),

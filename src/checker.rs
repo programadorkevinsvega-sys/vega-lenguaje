@@ -3,8 +3,8 @@
 //! Reglas que comprueba:
 //! - Uso después de mover, y "pudo haberse movido" al unir ramas y al
 //!   calcular el punto fijo de los estados que recorren los bucles.
-//! - Mover: `b = a`, pasar a un parámetro `own`, argumentos de constructores,
-//!   `return a`, elementos de listas/mapas, receptor de métodos `own self`.
+//! - Mover: valores completos y campos de structs con estado independiente;
+//!   pasar a `own`, constructores, retornos y receptores `own self`.
 //! - No se puede mover un préstamo (parámetros de lectura o `mut`).
 //! - Mutabilidad: reasignar, modificar campos o pasar `mut` exige `var`
 //!   (o un parámetro `mut`/`own`).
@@ -16,9 +16,8 @@
 //! Usa los tipos que infiere `typeck` y firmas declaradas o contratos intrínsecos
 //! explícitos. Toda llamada sin firma verificable se rechaza; nunca se infiere
 //! que una llamada opaca sea de solo lectura.
-//! - El registro de préstamos cubre los parámetros prestados y sus últimos
-//!   usos; las vistas (`slice`, `from`), `Shared`/hilos (`Send`) y mover
-//!   campos fuera de un préstamo requieren análisis adicional.
+//! - Los movimientos parciales de campos se rastrean por proyección; los
+//!   índices dinámicos y los movimientos a través de préstamos se rechazan.
 //! - Los mensajes no llevan línea: el AST aún no guarda posiciones.
 
 use std::collections::{HashMap, HashSet};
@@ -1174,14 +1173,7 @@ impl Checker {
                     self.check_frozen(&root);
                 }
             }
-            Access::Own => {
-                if matches!(expr, Expr::Name(_)) || root_name(expr).is_none() {
-                    self.eval(expr, Ctx::Move, env);
-                } else {
-                    // Campo o índice: mover parte de un valor aún no está soportado.
-                    self.eval(expr, Ctx::Read, env);
-                }
-            }
+            Access::Own => self.eval(expr, Ctx::Move, env),
         }
     }
 
@@ -1976,6 +1968,55 @@ mod tests {
         assert!(type_errors.is_empty(), "{:?}", type_errors);
         let errors = check_program_with(&program, facts);
         assert!(errors.is_empty(), "{:?}", errors);
+    }
+
+    #[test]
+    fn mover_un_campo_no_invalida_sus_hermanos() {
+        let src = "struct Buffer:\\n    value: Int\\n\\nstruct Pair:\\n    left: Buffer\\n    right: Buffer\\n\\nfn f(p: own Pair):\\n    left = p.left\\n    print(p.right.value)\\n";
+        let e = errores(src);
+        assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn leer_un_campo_movido_se_rechaza() {
+        let src = "struct Buffer:\\n    value: Int\\n\\nstruct Pair:\\n    left: Buffer\\n    right: Buffer\\n\\nfn f(p: own Pair):\\n    left = p.left\\n    print(p.left.value)\\n";
+        let e = errores(src);
+        assert!(contiene(&e, "campo p.left"), "{:?}", e);
+    }
+
+    #[test]
+    fn reinicializar_un_campo_movido_restablece_su_estado() {
+        let src = "struct Buffer:\\n    value: Int\\n\\nstruct Pair:\\n    left: Buffer\\n    right: Buffer\\n\\nfn f(p: own Pair):\\n    left = p.left\\n    p.left = Buffer(9)\\n    print(p.left.value)\\n";
+        let e = errores(src);
+        assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn mover_un_campo_a_traves_de_un_prestamo_se_rechaza() {
+        let src = "struct Buffer:\\n    value: Int\\n\\nstruct Pair:\\n    left: Buffer\\n\\nfn f(p: Pair):\\n    left = p.left\\n";
+        let e = errores(src);
+        assert!(contiene(&e, "a través de un préstamo"), "{:?}", e);
+    }
+
+    #[test]
+    fn mover_un_campo_no_permite_mover_luego_la_raiz_completa() {
+        let src = "struct Buffer:\\n    value: Int\\n\\nstruct Pair:\\n    left: Buffer\\n    right: Buffer\\n\\nfn f(p: own Pair):\\n    left = p.left\\n    whole = p\\n";
+        let e = errores(src);
+        assert!(contiene(&e, "campo p.left"), "{:?}", e);
+    }
+
+    #[test]
+    fn movimiento_parcial_en_una_rama_se_une_como_maybe_moved() {
+        let src = "struct Buffer:\\n    value: Int\\n\\nstruct Pair:\\n    left: Buffer\\n    right: Buffer\\n\\nfn f(p: own Pair, cond: Bool):\\n    if cond:\\n        left = p.left\\n    print(p.left.value)\\n";
+        let e = errores(src);
+        assert!(contiene(&e, "pudo haberse movido"), "{:?}", e);
+    }
+
+    #[test]
+    fn no_se_mueve_un_elemento_con_indice_dinamico_o_desconocido() {
+        let src = "struct Buffer:\\n    value: Int\\n\\nfn f(xs: own List[Buffer]):\\n    x = xs[0]\\n";
+        let e = errores(src);
+        assert!(contiene(&e, "índice desconocido"), "{:?}", e);
     }
 
     #[test]

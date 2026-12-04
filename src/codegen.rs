@@ -2787,6 +2787,19 @@ impl Gen {
                     Ok(self.stat(c, Ty::Bool))
                 }
                 "clone" => self.clone_value(ov),
+                "to_int" if args.is_empty() => {
+                    let rty = Ty::Result(Box::new(Ty::Int), Box::new(Ty::Error));
+                    let rc = self.cty(&rty);
+                    let t = self.fresh();
+                    let c = self.borrow_all(vec![ov], &rty, |n| {
+                        format!(
+                            "({{ {rc} {t}; memset(&{t}, 0, sizeof {t}); int64_t o_; lg_Error e_; if (lg_str_to_int({s}, &o_, &e_)) {{ {t}.ok = true; {t}.as.ok_v = o_; }} else {{ {t}.ok = false; {t}.as.err_v = e_; }} {t}; }})",
+                            s = n[0]
+                        )
+                    });
+                    Ok(self.fresh_val(c, rty))
+                }
+                "to_int" => self.err("`to_int` no recibe argumentos"),
                 _ => self.err(format!("método de texto no soportado: `{}`", name)),
             },
             Ty::Handle(h) => match (h.as_str(), name) {

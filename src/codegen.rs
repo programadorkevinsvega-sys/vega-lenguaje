@@ -719,7 +719,7 @@ impl Gen {
             ));
         }
         s.push_str(&format!(
-            "static inline void lg_drop_{m}({n} *v) {{ for (int64_t i = 0; i < v->len; i++) {{ {drop_elem} }} free(v->ptr); v->ptr = 0; v->len = 0; v->cap = 0; }}\n"
+            "static inline void lg_drop_{m}({n} *v) {{ for (int64_t i = 0; i < v->len; i++) {{ {drop_elem} }} lg_free(v->ptr); v->ptr = 0; v->len = 0; v->cap = 0; }}\n"
         ));
         s.push_str(&format!(
             "static inline {n} lg_clone_{m}({n} v) {{ {n} r = {{ 0, 0, 0 }}; for (int64_t i = 0; i < v.len; i++) {{ {n}_push(&r, {clone_elem}); }} return r; }}\n\n"

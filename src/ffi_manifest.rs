@@ -3,6 +3,8 @@
 //! El fingerprint detecta cambios accidentales o incompatibles en los
 //! metadatos; no es una firma de confianza ni autentica al proveedor.
 
+use crate::ast::{EnumDecl, ExternDecl, ExternType, Field, FnDecl, Item, Mode, Program, TypeRef};
+use crate::ffi_toolchain::ResolvedCToolchain;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -103,6 +105,9 @@ pub struct FfiManifest {
 #[serde(deny_unknown_fields)]
 pub struct LibraryIdentity {
     pub name: String,
+    /// Módulo Vega del bloque extern asociado; por defecto se usa name.
+    #[serde(default)]
+    pub module: Option<String>,
     pub version: String,
     pub kind: LibraryKind,
     pub artifact: Option<String>,
@@ -239,6 +244,40 @@ impl FfiManifest {
         manifest.to_json_pretty()
     }
 
+    /// Sella un borrador usando el toolchain C detectado en el entorno y la
+    /// interfaz derivada directamente del AST del programa Vega.
+    pub fn seal_c_json(
+        json: &str,
+        toolchain: &ResolvedCToolchain,
+        interface: InterfaceDescriptor,
+    ) -> Result<String, String> {
+        let mut manifest: Self = serde_json::from_str(json)
+            .map_err(|err| format!("JSON de manifiesto FFI inválido: {err}"))?;
+        if manifest.abi.language != AbiLanguage::C {
+            return Err("por ahora solo se pueden sellar manifiestos ABI C v2".into());
+        }
+        manifest.abi = AbiDescriptor {
+            language: AbiLanguage::C,
+            profile: "vega-c".into(),
+            version: Some(SUPPORTED_C_ABI_VERSION),
+        };
+        manifest.target.triple = toolchain.target.clone();
+        manifest.toolchain.compiler = toolchain.compiler.clone();
+        manifest.toolchain.version = toolchain.version.clone();
+        manifest.toolchain.host = toolchain.host.clone();
+        manifest.toolchain.commit = None;
+        manifest.toolchain.rust_edition = None;
+        manifest.toolchain.panic_strategy = None;
+        manifest.toolchain.cpp_standard = None;
+        manifest.toolchain.standard_library = None;
+        manifest.toolchain.standard_library_version = None;
+        manifest.toolchain.options = toolchain.abi_options.clone();
+        manifest.interface = interface;
+        manifest.refresh_fingerprint()?;
+        manifest.validate()?;
+        manifest.to_json_pretty()
+    }
+
     pub fn to_json_pretty(&self) -> Result<String, String> {
         serde_json::to_string_pretty(self)
             .map_err(|err| format!("no se pudo serializar el manifiesto FFI: {err}"))
@@ -270,6 +309,9 @@ impl FfiManifest {
         }
 
         require_text("library.name", &self.library.name)?;
+        if let Some(module) = &self.library.module {
+            require_text("library.module", module)?;
+        }
         require_text("library.version", &self.library.version)?;
         if let Some(artifact) = &self.library.artifact {
             require_text("library.artifact", artifact)?;
@@ -294,7 +336,7 @@ impl FfiManifest {
                         self.abi.version, SUPPORTED_C_ABI_VERSION
                     ));
                 }
-                if !matches!(self.toolchain.compiler.as_str(), "gcc" | "clang" | "msvc") {
+                if !matches!(self.toolchain.compiler.as_str(), "gcc" | "clang") {
                     return Err(format!(
                         "compilador C no reconocido en el manifiesto: {}",
                         self.toolchain.compiler
@@ -311,83 +353,11 @@ impl FfiManifest {
                     );
                 }
             }
-            AbiLanguage::Rust => {
-                if self.abi.profile != "rust-native" || self.abi.version.is_some() {
-                    return Err(
-                        "Rust requiere profile rust-native y no admite abi.version estable"
-                            .to_string(),
-                    );
-                }
-                if self.toolchain.compiler != "rustc" {
-                    return Err("ABI Rust nativo requiere toolchain.compiler rustc".to_string());
-                }
-                require_optional_text("toolchain.commit", self.toolchain.commit.as_deref())?;
-                if !matches!(
-                    self.toolchain.rust_edition.as_deref(),
-                    Some("2015" | "2018" | "2021" | "2024")
-                ) {
-                    return Err(
-                        "Rust requiere rust_edition 2015, 2018, 2021 o 2024".to_string(),
-                    );
-                }
-                if self.toolchain.panic_strategy.is_none() {
-                    return Err("Rust requiere toolchain.panic_strategy".to_string());
-                }
-                if self.toolchain.cpp_standard.is_some()
-                    || self.toolchain.standard_library.is_some()
-                    || self.toolchain.standard_library_version.is_some()
-                {
-                    return Err("el manifiesto Rust contiene metadatos exclusivos de C++".to_string());
-                }
-            }
-            AbiLanguage::Cxx => {
-                if self.abi.version.is_some()
-                    || !matches!(self.abi.profile.as_str(), "itanium" | "msvc")
-                {
-                    return Err(
-                        "C++ requiere profile itanium o msvc y no admite abi.version".to_string(),
-                    );
-                }
-                if !matches!(
-                    self.toolchain.compiler.as_str(),
-                    "g++" | "clang++" | "cl"
-                ) {
-                    return Err(format!(
-                        "compilador C++ no reconocido en el manifiesto: {}",
-                        self.toolchain.compiler
-                    ));
-                }
-                if (self.abi.profile == "itanium"
-                    && !matches!(self.toolchain.compiler.as_str(), "g++" | "clang++"))
-                    || (self.abi.profile == "msvc" && self.toolchain.compiler != "cl")
-                {
-                    return Err(format!(
-                        "el compilador {} no corresponde con el perfil ABI C++ {}",
-                        self.toolchain.compiler, self.abi.profile
-                    ));
-                }
-                if !matches!(
-                    self.toolchain.cpp_standard.as_deref(),
-                    Some("c++17" | "c++20" | "c++23" | "c++26")
-                ) {
-                    return Err(
-                        "C++ requiere cpp_standard (c++17, c++20, c++23 o c++26)"
-                            .to_string(),
-                    );
-                }
-                require_optional_text(
-                    "toolchain.standard_library",
-                    self.toolchain.standard_library.as_deref(),
-                )?;
-                require_optional_text(
-                    "toolchain.standard_library_version",
-                    self.toolchain.standard_library_version.as_deref(),
-                )?;
-                if self.toolchain.rust_edition.is_some()
-                    || self.toolchain.panic_strategy.is_some()
-                {
-                    return Err("el manifiesto C++ contiene metadatos exclusivos de Rust".to_string());
-                }
+            AbiLanguage::Rust | AbiLanguage::Cxx => {
+                return Err(
+                    "los ABI Rust y C++ están reservados para una etapa futura; solo C v2 está habilitado"
+                        .to_string(),
+                );
             }
         }
 
@@ -732,6 +702,303 @@ fn validate_link(link: &LinkDescriptor) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+
+/// Deriva la interfaz C verificable a partir del AST, sin duplicar firmas en
+/// un segundo archivo JSON. La biblioteca se asocia a un único módulo extern.
+pub fn interface_from_program(
+    program: &Program,
+    module: &str,
+) -> Result<InterfaceDescriptor, String> {
+    let externs: Vec<&ExternDecl> = program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Extern(ex) if ex.module == module => Some(ex),
+            _ => None,
+        })
+        .collect();
+    if externs.len() != 1 {
+        return Err(format!(
+            "el programa debe contener exactamente un bloque extern para el módulo {module}; encontrados {}",
+            externs.len()
+        ));
+    }
+    if !program.items.iter().any(|item| {
+        matches!(item, Item::Import(path) if path.join(".") == module)
+    }) {
+        return Err(format!(
+            "el programa declara extern {module}, pero no contiene import {module}"
+        ));
+    }
+    let external = externs[0];
+    let mut symbols = Vec::new();
+    let mut types = Vec::new();
+
+    for external_type in &external.types {
+        let full_name = format!("{module}.{}", external_type.name);
+        if external_type.fields.is_empty() {
+            let destructor = ffi_drop_symbol(&full_name);
+            types.push(TypeDescriptor {
+                name: full_name.clone(),
+                representation: TypeRepresentation::Opaque,
+                ownership: ResourceOwnership::Owned,
+                destructor: Some(destructor.clone()),
+                fields: Vec::new(),
+            });
+            symbols.push(SymbolDescriptor {
+                name: destructor,
+                kind: SymbolKind::Destructor,
+                receiver: Some(ParameterDescriptor {
+                    name: "self".into(),
+                    ty: full_name,
+                    mode: ParameterMode::Own,
+                }),
+                parameters: Vec::new(),
+                return_type: None,
+                return_ownership: ReturnOwnership::Trivial,
+            });
+        } else {
+            let mut fields = Vec::new();
+            for field in &external_type.fields {
+                fields.push(FieldDescriptor {
+                    name: field.name.clone(),
+                    ty: type_ref_name(&field.ty),
+                });
+            }
+            let ownership = if external_type.fields.iter().try_fold(
+                false,
+                |owned, field| {
+                    if owned {
+                        Ok(true)
+                    } else {
+                        type_has_resources(program, external, &field.ty, &mut Vec::new())
+                    }
+                },
+            )? {
+                ResourceOwnership::Owned
+            } else {
+                ResourceOwnership::Trivial
+            };
+            types.push(TypeDescriptor {
+                name: full_name,
+                representation: TypeRepresentation::Record,
+                ownership,
+                destructor: None,
+                fields,
+            });
+        }
+    }
+
+    for function in &external.functions {
+        if function.is_async {
+            return Err(format!(
+                "no se puede verificar el manifiesto C de {module}: {} es async y el ABI C v2 es síncrono",
+                function.name
+            ));
+        }
+        if !function.generics.is_empty() {
+            return Err(format!(
+                "no se puede derivar todavía una interfaz C estable para la función genérica {module}.{}; sus símbolos dependen de las especializaciones concretas",
+                function.name
+            ));
+        }
+        let receiver = function.params.iter().find(|parameter| parameter.name == "self");
+        let receiver_descriptor = match receiver {
+            Some(parameter) => Some(parameter_descriptor(parameter)?),
+            None => None,
+        };
+        let mut parameters = Vec::new();
+        for parameter in function.params.iter().filter(|parameter| parameter.name != "self") {
+            parameters.push(parameter_descriptor(parameter)?);
+        }
+        let receiver_type = receiver.and_then(|parameter| parameter.ty.as_ref());
+        let symbol = ffi_symbol(
+            module,
+            receiver_type.map(|ty| ty.name.as_str()),
+            &function.name,
+        );
+        let return_type = function
+            .ret
+            .as_ref()
+            .ok_or_else(|| format!("la función externa {}.{} no declara retorno", module, function.name))?;
+        let return_ownership = if function.from.is_some() {
+            let from = function.from.as_deref().unwrap_or_default();
+            if !function.params.iter().any(|parameter| parameter.name == from) {
+                return Err(format!(
+                    "el retorno prestado de {}.{} depende del parámetro inexistente {from}",
+                    module, function.name
+                ));
+            }
+            ReturnOwnership::Borrowed
+        } else if type_has_resources(program, external, return_type, &mut Vec::new())? {
+            ReturnOwnership::Owned
+        } else {
+            ReturnOwnership::Trivial
+        };
+        symbols.push(SymbolDescriptor {
+            name: symbol,
+            kind: if receiver_descriptor.is_some() {
+                SymbolKind::Method
+            } else {
+                SymbolKind::Function
+            },
+            receiver: receiver_descriptor,
+            parameters,
+            return_type: Some(type_ref_name(return_type)),
+            return_ownership,
+        });
+    }
+
+    symbols.sort_by(|left, right| left.name.cmp(&right.name));
+    types.sort_by(|left, right| left.name.cmp(&right.name));
+    let interface = InterfaceDescriptor { symbols, types };
+    validate_interface(&interface)?;
+    Ok(interface)
+}
+
+fn parameter_descriptor(parameter: &crate::ast::Param) -> Result<ParameterDescriptor, String> {
+    let ty = parameter.ty.as_ref().ok_or_else(|| {
+        format!("el parámetro externo {} no declara tipo", parameter.name)
+    })?;
+    Ok(ParameterDescriptor {
+        name: parameter.name.clone(),
+        ty: type_ref_name(ty),
+        mode: match parameter.mode {
+            Mode::Read => ParameterMode::Read,
+            Mode::Mut => ParameterMode::Mut,
+            Mode::Own => ParameterMode::Own,
+        },
+    })
+}
+
+fn type_ref_name(ty: &TypeRef) -> String {
+    if ty.args.is_empty() {
+        ty.name.clone()
+    } else {
+        let arguments = ty.args.iter().map(type_ref_name).collect::<Vec<_>>().join(",");
+        format!("{}[{}]", ty.name, arguments)
+    }
+}
+
+fn c_ident(name: &str) -> String {
+    let mut output = String::new();
+    for (index, character) in name.chars().enumerate() {
+        if character.is_ascii_alphanumeric() || character == '_' {
+            if index == 0 && character.is_ascii_digit() {
+                output.push('_');
+            }
+            output.push(character);
+        } else {
+            output.push('_');
+        }
+    }
+    if output.is_empty() {
+        "_".to_string()
+    } else {
+        output
+    }
+}
+
+fn ffi_symbol(module: &str, receiver: Option<&str>, name: &str) -> String {
+    match receiver {
+        Some(receiver) => {
+            let simple = receiver.rsplit('.').next().unwrap_or(receiver);
+            format!("vega_{}_{}_{}", c_ident(module), c_ident(simple), c_ident(name))
+        }
+        None => format!("vega_{}_{}", c_ident(module), c_ident(name)),
+    }
+}
+
+fn ffi_drop_symbol(qualified_type: &str) -> String {
+    let (module, name) = qualified_type
+        .split_once('.')
+        .unwrap_or(("", qualified_type));
+    format!("vega_{}_{}_drop", c_ident(module), c_ident(name))
+}
+
+fn type_has_resources(
+    program: &Program,
+    external: &ExternDecl,
+    ty: &TypeRef,
+    stack: &mut Vec<String>,
+) -> Result<bool, String> {
+    match (ty.name.as_str(), ty.args.len()) {
+        ("Int" | "Float" | "Bool" | "Unit", 0) => Ok(false),
+        ("String" | "str" | "Error", 0) => Ok(true),
+        ("List", 1) | ("Map", 2) => Ok(true),
+        ("Option", 1) => type_has_resources(program, external, &ty.args[0], stack),
+        ("Result", 2) => Ok(
+            type_has_resources(program, external, &ty.args[0], stack)?
+                || type_has_resources(program, external, &ty.args[1], stack)?,
+        ),
+        (name, _) if ty.args.is_empty() => {
+            let key = name.to_string();
+            if stack.contains(&key) {
+                return Err(format!("tipo recursivo no verificable en manifiesto FFI: {key}"));
+            }
+            stack.push(key.clone());
+
+            let external_type = external
+                .types
+                .iter()
+                .find(|candidate| candidate.name == name || format!("{}.{}", external.module, candidate.name) == name);
+            let result = if let Some(external_type) = external_type {
+                if external_type.fields.is_empty() {
+                    Ok(true)
+                } else {
+                    fields_have_resources(program, external, &external_type.fields, stack)
+                }
+            } else if let Some(structure) = program.items.iter().find_map(|item| match item {
+                Item::Struct(structure) if structure.name == name => Some(structure),
+                _ => None,
+            }) {
+                fields_have_resources(program, external, &structure.fields, stack)
+            } else if let Some(enumeration) = program.items.iter().find_map(|item| match item {
+                Item::Enum(enumeration) if enumeration.name == name => Some(enumeration),
+                _ => None,
+            }) {
+                let mut owned = false;
+                for variant in &enumeration.variants {
+                    for field in &variant.fields {
+                        if type_has_resources(program, external, &field.ty, stack)? {
+                            owned = true;
+                            break;
+                        }
+                    }
+                    if owned {
+                        break;
+                    }
+                }
+                Ok(owned)
+            } else {
+                Err(format!(
+                    "tipo {name} no se puede resolver al derivar ownership del manifiesto FFI"
+                ))
+            };
+            stack.pop();
+            result
+        }
+        _ => Err(format!(
+            "tipo genérico o aridad no soportada en contrato FFI: {}",
+            type_ref_name(ty)
+        )),
+    }
+}
+
+fn fields_have_resources(
+    program: &Program,
+    external: &ExternDecl,
+    fields: &[Field],
+    stack: &mut Vec<String>,
+) -> Result<bool, String> {
+    for field in fields {
+        if type_has_resources(program, external, &field.ty, stack)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

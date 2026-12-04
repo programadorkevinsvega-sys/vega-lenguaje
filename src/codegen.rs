@@ -92,6 +92,9 @@ enum Ty {
     Handle(String),
 }
 
+type PatternBindings = Vec<(String, String, Ty)>;
+type PatternResult = (Vec<String>, PatternBindings);
+
 #[derive(Clone, Debug)]
 struct FnDef {
     c_name: String,
@@ -157,7 +160,7 @@ pub fn generate(program: &Program) -> Result<String, Vec<CodegenError>> {
 }
 
 fn is_upper(s: &str) -> bool {
-    s.chars().next().map_or(false, |c| c.is_uppercase())
+    s.chars().next().is_some_and(|c| c.is_uppercase())
 }
 
 fn describe(t: &TypeRef) -> String {
@@ -1734,7 +1737,7 @@ impl Gen {
         p: &Pattern,
         val: &str,
         ty: &Ty,
-    ) -> R<(Vec<String>, Vec<(String, String, Ty)>)> {
+    ) -> R<PatternResult> {
         match p {
             Pattern::Wildcard => Ok((vec![], vec![])),
             Pattern::Lit(l) => {
@@ -1764,7 +1767,7 @@ impl Gen {
         args: &[Pattern],
         val: &str,
         ty: &Ty,
-    ) -> R<(Vec<String>, Vec<(String, String, Ty)>)> {
+    ) -> R<PatternResult> {
         match ty {
             Ty::Option(inner) => match (name, args.len()) {
                 ("Some", 1) => {
@@ -2294,7 +2297,7 @@ impl Gen {
             let c = self.pass_arg(r, mode, &mut decls, &mut drops);
             cargs.push(c);
         }
-        for ((_, mode, _), v) in params.iter().zip(vals.into_iter()) {
+        for ((_, mode, _), v) in params.iter().zip(vals) {
             let c = self.pass_arg(v, *mode, &mut decls, &mut drops);
             cargs.push(c);
         }
@@ -2522,7 +2525,7 @@ impl Gen {
 
     fn generic_struct_ctor(&mut self, tpl: &str, args: &[Arg], expected: Option<&Ty>) -> R<Val> {
         if let Some(Ty::Struct(inst)) = expected {
-            let same = self.instances.get(inst).map_or(false, |(t, _)| t == tpl);
+            let same = self.instances.get(inst).is_some_and(|(t, _)| t == tpl);
             if same {
                 let inst = inst.clone();
                 return self.struct_ctor(&inst, args);
@@ -2582,7 +2585,7 @@ impl Gen {
         expected: Option<&Ty>,
     ) -> R<Val> {
         if let Some(Ty::Enum(inst)) = expected {
-            let same = self.instances.get(inst).map_or(false, |(t, _)| t == tpl);
+            let same = self.instances.get(inst).is_some_and(|(t, _)| t == tpl);
             if same {
                 let inst = inst.clone();
                 return self.enum_ctor(&inst, v, args);
@@ -3120,7 +3123,7 @@ impl Gen {
         let ty = Ty::Struct(sn.to_string());
         let ct = self.cty(&ty);
         let mut inits = Vec::new();
-        for ((fname, _), v) in fields.iter().zip(vals.into_iter()) {
+        for ((fname, _), v) in fields.iter().zip(vals) {
             let c = self.consume(v);
             inits.push(format!(".f_{} = {}", fname, c));
         }
@@ -3256,7 +3259,7 @@ impl Gen {
         }
     }
 
-    fn from_conv(&self, src: &Ty, dst: &Ty, val: &str) -> R<String> {
+    fn convert_from(&self, src: &Ty, dst: &Ty, val: &str) -> R<String> {
         let tn = match dst {
             Ty::Struct(n) | Ty::Enum(n) => n.clone(),
             _ => return self.err("conversión de error no soportada para este tipo"),
@@ -3290,7 +3293,7 @@ impl Gen {
                 let conv = if e == re {
                     err_val
                 } else {
-                    self.from_conv(e, re, &err_val)?
+                    self.convert_from(e, re, &err_val)?
                 };
                 let c = format!(
                     "({{ {it_c} {tmp} = {ic}; if (!{tmp}.ok) {{ {ret_c} {rv} = (({ret_c}){{ .ok = false, .as = {{ .err_v = {conv} }} }}); {drops} return {rv}; }} {tmp}.as.ok_v; }})",

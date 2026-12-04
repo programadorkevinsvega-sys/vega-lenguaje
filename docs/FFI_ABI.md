@@ -242,16 +242,16 @@ El archivo de manifiesto es JSON UTF-8, con campos desconocidos rechazados. La v
 |---|---|
 | schema_version | Debe ser 1 para este verificador. |
 | library | name, module (opcional; por defecto name), version, kind (static/shared) y artifact opcional. |
-| abi | language (c/rust/c++), profile y version. Solo C usa versión numérica ABI; C actual es 2. |
+| abi | language (actualmente solo c), profile y version. El ABI C activo es vega-c v2. Rust/C++ no forman parte del esquema implementado. |
 | target | target triple exacto del artefacto. |
-| toolchain | compiler, version y host obligatorios; commit opcional salvo Rust. También contiene los campos específicos del lenguaje y options ordenadas. |
+| toolchain | compiler, version y host obligatorios; options ABI ordenadas. El esquema implementado solo contiene los metadatos del toolchain C. |
 | interface | symbols y types: firmas, receptor, modos read/mut/own, retorno, representación, ownership, campos y destructores. |
 | link | libraries, search_paths y arguments. Son metadatos; validar el manifiesto no ejecuta argumentos del linker. |
 | fingerprint | SHA-256 del manifiesto tipado con fingerprint vacío. Detecta alteraciones de metadatos, pero no autentica al proveedor. |
 
 El campo toolchain.host identifica el host del compilador y target.triple el destino del artefacto; pueden ser distintos en compilación cruzada. toolchain.options se compara como secuencia ordenada porque el orden de algunas opciones modifica el resultado.
 
-El esquema reserva valores para C, Rust y C++, pero **el validador y el CLI actuales solo aceptan C**. El perfil activo es language c, profile vega-c, version 2, con GCC o Clang. Los valores Rust/C++ se rechazan expresamente como capacidades futuras; no hay resolver, puente ni backend nativo de esos lenguajes en esta etapa.
+El esquema y el validador v1 implementados aceptan exclusivamente `language: c`, `profile: vega-c` y ABI version 2, con GCC o Clang. No existen valores activos ni tipos de manifiesto para Rust o C++; esos lenguajes se mantienen únicamente en la arquitectura de diseño de este documento y requerirán una futura ampliación explícita del esquema. 
 
 El manifiesto describe los contratos, pero no inspecciona por sí solo el contenido binario de artifact, ni calcula el hash de la biblioteca. Tampoco demuestra que la biblioteca respete sus declaraciones. El fingerprint es un checksum de metadatos, no una firma digital o mecanismo de confianza.
 

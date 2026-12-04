@@ -300,8 +300,7 @@ impl FfiManifest {
                         self.toolchain.compiler
                     ));
                 }
-                if self.toolchain.commit.is_some()
-                    || self.toolchain.rust_edition.is_some()
+                if self.toolchain.rust_edition.is_some()
                     || self.toolchain.panic_strategy.is_some()
                     || self.toolchain.cpp_standard.is_some()
                     || self.toolchain.standard_library.is_some()

@@ -1039,7 +1039,7 @@ impl Checker {
 
                 if let Some(root) = root_name(obj) {
                     if env.vars.contains_key(&root) {
-                        if let Expr::Name(_) = &**obj {
+                        if let Expr::Name(receiver) = &**obj {
                             if let Some(head) = self.head_of_var(&root) {
                                 if let Some(sig) =
                                     self.methods_by_type.get(&(head.clone(), name.clone()))
@@ -1061,19 +1061,21 @@ impl Checker {
                                         }
                                     }
                                 }
-                            } else if let Expr::Name(receiver) = &**obj {
-                                if receiver == "self" {
-                                    if let Some((trait_name, _)) = self.cur_fn.split_once('.') {
-                                        if let Some(sig) = self
-                                            .trait_methods
-                                            .get(&(trait_name.to_string(), name.clone()))
-                                        {
-                                            return Callee::Method(sig.clone());
-                                        }
+                            } else if receiver == "self" {
+                                if let Some((trait_name, _)) = self.cur_fn.split_once('.') {
+                                    if let Some(sig) = self
+                                        .trait_methods
+                                        .get(&(trait_name.to_string(), name.clone()))
+                                    {
+                                        return Callee::Method(sig.clone());
                                     }
                                 }
                             }
                         }
+                    }
+                } else if matches!(&**obj, Expr::Lit(Literal::Str(_))) {
+                    if let Some(sig) = builtin_method_sig("String", name) {
+                        return Callee::Method(sig);
                     }
                 }
                 Callee::Unknown

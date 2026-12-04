@@ -79,6 +79,8 @@ struct Var {
     ty: Ty,
     borrowed: bool,
     state: State,
+    /// Estados independientes de los campos movidos de este valor.
+    fields: HashMap<Vec<String>, State>,
 }
 
 #[derive(Clone, Default)]
@@ -136,6 +138,7 @@ struct Checker {
     fns: HashMap<String, FnSig>,
     methods: HashMap<String, Vec<FnSig>>,
     methods_by_type: HashMap<(String, String), FnSig>,
+    field_types: HashMap<(String, String), TypeRef>,
     copy_types: HashSet<String>,
     errors: Vec<CheckError>,
     cur_fn: String,
@@ -163,6 +166,7 @@ impl Checker {
             fns: HashMap::new(),
             methods: HashMap::new(),
             methods_by_type: HashMap::new(),
+            field_types: HashMap::new(),
             copy_types,
             errors: Vec::new(),
             cur_fn: String::new(),
@@ -170,6 +174,16 @@ impl Checker {
             frozen: Vec::new(),
             facts,
         };
+        for item in &program.items {
+            if let Item::Struct(s) = item {
+                for field in &s.fields {
+                    c.field_types.insert(
+                        (s.name.clone(), field.name.clone()),
+                        field.ty.clone(),
+                    );
+                }
+            }
+        }
         for item in &program.items {
             match item {
                 Item::Fn(f) => {
@@ -271,6 +285,7 @@ impl Checker {
                     ty: self.fact_ty(&p.name).unwrap_or(ty),
                     borrowed: p.mode != Mode::Own,
                     state: State::Live,
+                    fields: HashMap::new(),
                 },
             );
         }
@@ -356,6 +371,7 @@ impl Checker {
                         ty: self.fact_ty(name).unwrap_or(t),
                         borrowed: false,
                         state: State::Live,
+                        fields: HashMap::new(),
                     },
                 );
                 false
@@ -376,6 +392,7 @@ impl Checker {
                                 self.check_frozen(n);
                                 if let Some(v) = env.vars.get_mut(n) {
                                     v.state = State::Live;
+                                    v.fields.clear();
                                 }
                             }
                             None => {
@@ -387,9 +404,17 @@ impl Checker {
                                         ty: self.fact_ty(n).unwrap_or(t),
                                         borrowed: false,
                                         state: State::Live,
+                                        fields: HashMap::new(),
                                     },
                                 );
                             }
+                        }
+                    }
+                    Expr::Field { .. } => {
+                        if let Some((root, path)) = place_path(other) {
+                            self.reinitialize_field(&root, &path, env);
+                        } else {
+                            self.eval(other, Ctx::Read, env);
                         }
                     }
                     other => {
@@ -483,6 +508,7 @@ impl Checker {
                                 ty,
                                 borrowed,
                                 state: State::Live,
+                                fields: HashMap::new(),
                             },
                         )
                     })
@@ -505,6 +531,7 @@ impl Checker {
                                 ty: self.fact_ty(n).unwrap_or(Ty::Unknown),
                                 borrowed: false,
                                 state: State::Live,
+                                fields: HashMap::new(),
                             },
                         );
                     }
@@ -588,7 +615,7 @@ impl Checker {
                 self.eval(lhs, Ctx::Read, env);
                 self.eval(rhs, Ctx::Read, env);
             }
-            Expr::Field { obj, .. } => self.eval(obj, Ctx::Read, env),
+            Expr::Field { .. } => self.use_field(e, ctx, env),
             Expr::Index { obj, index } => {
                 self.eval(obj, Ctx::Read, env);
                 self.eval(index, Ctx::Read, env);
@@ -604,6 +631,7 @@ impl Checker {
                             ty: Ty::Unknown,
                             borrowed: false,
                             state: State::Live,
+                            fields: HashMap::new(),
                         },
                     );
                 }
@@ -643,6 +671,25 @@ impl Checker {
             }
             State::Live => {}
         }
+        if let Some(state) = field_state(&var.fields, &[]) {
+            match state {
+                State::Moved => {
+                    self.err(format!(
+                        "`{}` está parcialmente movida: uno o más campos ya fueron transferidos",
+                        n
+                    ));
+                    return;
+                }
+                State::MaybeMoved => {
+                    self.err(format!(
+                        "`{}` tiene campos que pudieron moverse en una rama o iteración",
+                        n
+                    ));
+                    return;
+                }
+                State::Live => {}
+            }
+        }
         if ctx == Ctx::Move && var.ty == Ty::Owned {
             if var.borrowed {
                 self.err(format!(
@@ -655,6 +702,141 @@ impl Checker {
             if let Some(v) = env.vars.get_mut(n) {
                 v.state = State::Moved;
             }
+        }
+    }
+
+    fn field_head(&self, expr: &Expr, env: &Env) -> Option<String> {
+        match expr {
+            Expr::Name(name) => self.head_of_var(name),
+            Expr::Field { obj, name } => {
+                let parent = self.field_head(obj, env)?;
+                self.field_types
+                    .get(&(parent, name.clone()))
+                    .map(|ty| ty.name.clone())
+            }
+            _ => None,
+        }
+    }
+
+    fn field_ty(&self, expr: &Expr, env: &Env) -> Ty {
+        match expr {
+            Expr::Field { obj, name } => self
+                .field_head(obj, env)
+                .and_then(|head| self.field_types.get(&(head, name.clone())))
+                .map(|ty| self.ty_of(ty))
+                .unwrap_or(Ty::Unknown),
+            _ => Ty::Unknown,
+        }
+    }
+
+    fn use_field(&mut self, expr: &Expr, ctx: Ctx, env: &mut Env) {
+        let Some((root, path)) = place_path(expr) else {
+            self.eval(expr, Ctx::Read, env);
+            return;
+        };
+        if path.is_empty() {
+            self.use_name(&root, ctx, env);
+            return;
+        }
+        let Some(var) = env.vars.get(&root).cloned() else {
+            return;
+        };
+        match var.state {
+            State::Moved => {
+                self.err(format!("`{}` se usa después de haberse movido", root));
+                return;
+            }
+            State::MaybeMoved => {
+                self.err(format!(
+                    "`{}` pudo haberse movido en una rama o iteración anterior",
+                    root
+                ));
+                return;
+            }
+            State::Live => {}
+        }
+        if let Some(state) = field_state(&var.fields, &path) {
+            match state {
+                State::Moved => {
+                    self.err(format!(
+                        "el campo `{}` de `{}` ya fue movido o contiene un campo movido",
+                        path.join("."),
+                        root
+                    ));
+                    return;
+                }
+                State::MaybeMoved => {
+                    self.err(format!(
+                        "el campo `{}` de `{}` pudo haberse movido en una rama o iteración",
+                        path.join("."),
+                        root
+                    ));
+                    return;
+                }
+                State::Live => {}
+            }
+        }
+
+        if ctx == Ctx::Move && self.field_ty(expr, env) != Ty::Copy {
+            if var.borrowed {
+                self.err(format!(
+                    "no se puede mover el campo `{}` de `{}` porque el struct es un préstamo; usa .clone() o recibe el struct como `own`",
+                    path.join("."),
+                    root
+                ));
+                return;
+            }
+            self.check_frozen(&root);
+            if let Some(v) = env.vars.get_mut(&root) {
+                v.fields.insert(path, State::Moved);
+            }
+        }
+    }
+
+    /// Reinicializa un campo movido y limpia su estado y el de sus subcampos.
+    fn reinitialize_field(&mut self, root: &str, path: &[String], env: &mut Env) {
+        let Some(var) = env.vars.get(root).cloned() else {
+            return;
+        };
+        match var.state {
+            State::Moved => {
+                self.err(format!(
+                    "no se puede reinicializar un campo de `{}` porque el struct completo fue movido",
+                    root
+                ));
+                return;
+            }
+            State::MaybeMoved => {
+                self.err(format!(
+                    "no se puede reinicializar un campo de `{}` porque el struct pudo haberse movido",
+                    root
+                ));
+                return;
+            }
+            State::Live => {}
+        }
+        let parent = &path[..path.len().saturating_sub(1)];
+        if let Some(state) = field_state(&var.fields, parent) {
+            if state != State::Live {
+                self.err(format!(
+                    "no se puede reinicializar `{}` porque un campo contenedor ya fue movido",
+                    root
+                ));
+                return;
+            }
+        }
+        if !var.mutable {
+            self.err(format!(
+                "no puedes modificar `{}`: no es mutable (usa `var` o un parámetro `mut`)",
+                root
+            ));
+            return;
+        }
+        self.check_frozen(root);
+        if let Some(v) = env.vars.get_mut(root) {
+            v.fields.retain(|stored, _| {
+                !path_is_prefix(path, stored) && !path_is_prefix(stored, path)
+            });
         }
     }
 
@@ -779,10 +961,10 @@ impl Checker {
                 }
             }
             Access::Own => {
-                if matches!(expr, Expr::Name(_)) || root_name(expr).is_none() {
+                if matches!(expr, Expr::Name(_) | Expr::Field { .. }) {
                     self.eval(expr, Ctx::Move, env);
                 } else {
-                    // Campo o índice: mover parte de un valor aún no está soportado.
+                    // No hay estado independiente de elementos indexados todavía.
                     self.eval(expr, Ctx::Read, env);
                 }
             }
@@ -957,8 +1139,73 @@ fn merge(base: &Env, envs: &[Env]) -> Env {
             (false, true) => State::Moved,
             _ => State::MaybeMoved,
         };
+
+        let paths: HashSet<Vec<String>> = envs
+            .iter()
+            .filter_map(|e| e.vars.get(name))
+            .flat_map(|v| v.fields.keys().cloned())
+            .collect();
+        var.fields.clear();
+        for path in paths {
+            let mut field_live = false;
+            let mut field_moved = false;
+            for e in envs {
+                match e
+                    .vars
+                    .get(name)
+                    .and_then(|v| v.fields.get(&path))
+                    .copied()
+                    .unwrap_or(State::Live)
+                {
+                    State::Moved => field_moved = true,
+                    State::MaybeMoved => {
+                        field_live = true;
+                        field_moved = true;
+                    }
+                    State::Live => field_live = true,
+                }
+            }
+            let state = match (field_live, field_moved) {
+                (true, false) => State::Live,
+                (false, true) => State::Moved,
+                _ => State::MaybeMoved,
+            };
+            if state != State::Live {
+                var.fields.insert(path, state);
+            }
+        }
     }
     out
+}
+
+fn path_is_prefix(prefix: &[String], path: &[String]) -> bool {
+    prefix.len() <= path.len() && prefix.iter().zip(path).all(|(a, b)| a == b)
+}
+
+/// Devuelve el estado de un lugar considerando movimientos de sus ancestros o
+/// descendientes. Leer un struct completo también observa los campos movidos.
+fn field_state(fields: &HashMap<Vec<String>, State>, path: &[String]) -> Option<State> {
+    let mut moved = false;
+    let mut maybe_moved = false;
+    for (stored, state) in fields {
+        if path.is_empty()
+            || path_is_prefix(path, stored)
+            || path_is_prefix(stored, path)
+        {
+            match state {
+                State::Moved => moved = true,
+                State::MaybeMoved => maybe_moved = true,
+                State::Live => {}
+            }
+        }
+    }
+    if moved {
+        Some(State::Moved)
+    } else if maybe_moved {
+        Some(State::MaybeMoved)
+    } else {
+        None
+    }
 }
 
 fn is_upper(s: &str) -> bool {
@@ -1075,7 +1322,7 @@ mod tests {
 
     #[test]
     fn campos_distintos_no_se_consideran_alias_mutable() {
-        let src = "struct Par:\n    a: Buffer\n    b: Buffer\n\nfn crear(p: Par) -> Par:\n    return Par(p.a, p.b)\n";
+        let src = "struct Par:\n    a: Buffer\n    b: Buffer\n\nfn crear(own p: Par) -> Par:\n    return Par(p.a, p.b)\n";
         let e = errores(src);
         assert!(e.is_empty(), "{:?}", e);
     }

@@ -114,8 +114,10 @@ enum K {
     Temp,
     /// Valor leído de una variable local (se puede mover o clonar).
     Var(String),
-    /// Valor leído de dentro de otro (un campo): solo se puede clonar.
+    /// Alias de una colección/valor indexado: nunca se transfiere directamente.
     Alias,
+    /// Campo de un struct local; conserva el dueño raíz para neutralizarlo al mover.
+    Field { owner: String },
 }
 
 #[derive(Clone, Debug)]
@@ -1297,6 +1299,24 @@ impl Gen {
         match &v.k {
             K::Static | K::Temp => v.c,
             K::Alias => format!("{}({})", cf, v.c),
+            K::Field { owner } => {
+                let flag = self.lookup(owner).map(|l| l.flag.clone());
+                match flag {
+                    Some(Flag::Owned(d)) => {
+                        let moved = self.fresh();
+                        let ct = self.cty(&v.ty);
+                        format!(
+                            "({{ {ct} {moved}; if ({d}) {{ {moved} = {value}; {value} = ({ct}){{0}}; }} else {{ {moved} = {clone}({value}); }} {moved}; }})",
+                            ct = ct,
+                            moved = moved,
+                            d = d,
+                            value = v.c,
+                            clone = cf
+                        )
+                    }
+                    _ => format!("{}({})", cf, v.c),
+                }
+            }
             K::Var(n) => {
                 let flag = self.lookup(n).map(|l| l.flag.clone());
                 match flag {
@@ -2103,10 +2123,15 @@ impl Gen {
                     "no se puede mover un campo con memoria propia fuera de un valor temporal; asígnalo primero a una variable",
                 );
             }
+            let owner = match &ov.k {
+                K::Var(name) => Some(name.clone()),
+                K::Field { owner } => Some(owner.clone()),
+                _ => None,
+            };
             Ok(Val {
                 c: format!("{}.f_{}", ov.c, name),
                 ty: ft,
-                k: K::Alias,
+                k: owner.map(|owner| K::Field { owner }).unwrap_or(K::Alias),
             })
         } else if ov.k == K::Temp {
             let c = self.borrow_all(vec![ov], &ft, |n| format!("{}.f_{}", n[0], name));
@@ -3672,6 +3697,18 @@ mod tests {
             assert!(ok, "{}", stderr);
             assert!(!stderr.contains("Sanitizer"), "{}", stderr);
             assert_eq!(stdout, "len: 5\nsuma: 55\n");
+        }
+    }
+
+    #[test]
+    fn movimiento_parcial_de_campos_no_duplica_liberaciones() {
+        let src = "struct Par:\n    a: String\n    b: String\n\nfn main():\n    var p = Par(\"primero\", \"segundo\")\n    tomar(p.a)\n    print(p.b)\n    p.a = \"reiniciado\"\n    tomar(p.a)\n\nfn tomar(own texto: String):\n    print(texto)\n";
+        if let Some((stdout, stderr, ok)) =
+            construye_y_ejecuta(src, "movimiento_parcial_campos", true)
+        {
+            assert!(ok, "{}", stderr);
+            assert!(!stderr.contains("Sanitizer"), "{}", stderr);
+            assert_eq!(stdout, "primero\nsegundo\nreiniciado\n");
         }
     }
 

@@ -8,7 +8,7 @@ mod typeck;
 
 use std::{env, fs, process};
 
-const USO: &str = "uso: lenguaje [--check-ffi-manifest archivo.json --ffi-target TRIPLE --ffi-toolchain ID --ffi-toolchain-version VERSION --ffi-profile PERFIL [--ffi-abi-version N] | --tokens | --ast | --emit-c | --emit-ffi-header | --build [-o salida] [--link-arg ARG ...]] <archivo>";
+const USO: &str = "uso: lenguaje [--seal-ffi-manifest borrador.json | --check-ffi-manifest archivo.json --ffi-target TRIPLE --ffi-host TRIPLE --ffi-toolchain ID --ffi-toolchain-version VERSION --ffi-profile PERFIL [opciones --ffi-*] | --tokens | --ast | --emit-c | --emit-ffi-header | --build [-o salida] [--link-arg ARG ...]] <archivo>";
 
 fn main() {
     let mut path: Option<String> = None;
@@ -20,11 +20,20 @@ fn main() {
     let mut compilar = false;
     let mut link_args: Vec<String> = Vec::new();
     let mut manifest_path: Option<String> = None;
+    let mut seal_manifest_path: Option<String> = None;
     let mut ffi_target: Option<String> = None;
+    let mut ffi_host: Option<String> = None;
     let mut ffi_toolchain: Option<String> = None;
     let mut ffi_toolchain_version: Option<String> = None;
+    let mut ffi_toolchain_commit: Option<String> = None;
     let mut ffi_profile: Option<String> = None;
     let mut ffi_abi_version: Option<u32> = None;
+    let mut ffi_rust_edition: Option<String> = None;
+    let mut ffi_panic_strategy: Option<ffi_manifest::PanicStrategy> = None;
+    let mut ffi_cpp_standard: Option<String> = None;
+    let mut ffi_standard_library: Option<String> = None;
+    let mut ffi_standard_library_version: Option<String> = None;
+    let mut ffi_toolchain_options: Vec<String> = Vec::new();
 
     let mut args = env::args().skip(1);
     while let Some(a) = args.next() {
@@ -38,14 +47,50 @@ fn main() {
             "--check-ffi-manifest" => {
                 manifest_path = Some(required_arg(&mut args, "--check-ffi-manifest"));
             }
+            "--seal-ffi-manifest" => {
+                seal_manifest_path = Some(required_arg(&mut args, "--seal-ffi-manifest"));
+            }
             "--ffi-target" => {
                 ffi_target = Some(required_arg(&mut args, "--ffi-target"));
+            }
+            "--ffi-host" => {
+                ffi_host = Some(required_arg(&mut args, "--ffi-host"));
             }
             "--ffi-toolchain" => {
                 ffi_toolchain = Some(required_arg(&mut args, "--ffi-toolchain"));
             }
             "--ffi-toolchain-version" => {
                 ffi_toolchain_version = Some(required_arg(&mut args, "--ffi-toolchain-version"));
+            }
+            "--ffi-toolchain-commit" => {
+                ffi_toolchain_commit = Some(required_arg(&mut args, "--ffi-toolchain-commit"));
+            }
+            "--ffi-rust-edition" => {
+                ffi_rust_edition = Some(required_arg(&mut args, "--ffi-rust-edition"));
+            }
+            "--ffi-panic-strategy" => {
+                let value = required_arg(&mut args, "--ffi-panic-strategy");
+                ffi_panic_strategy = match value.as_str() {
+                    "unwind" => Some(ffi_manifest::PanicStrategy::Unwind),
+                    "abort" => Some(ffi_manifest::PanicStrategy::Abort),
+                    _ => {
+                        eprintln!("estrategia de panic inválida: {value} (usa unwind o abort)");
+                        process::exit(2);
+                    }
+                };
+            }
+            "--ffi-cpp-standard" => {
+                ffi_cpp_standard = Some(required_arg(&mut args, "--ffi-cpp-standard"));
+            }
+            "--ffi-standard-library" => {
+                ffi_standard_library = Some(required_arg(&mut args, "--ffi-standard-library"));
+            }
+            "--ffi-standard-library-version" => {
+                ffi_standard_library_version =
+                    Some(required_arg(&mut args, "--ffi-standard-library-version"));
+            }
+            "--ffi-toolchain-option" => {
+                ffi_toolchain_options.push(required_arg(&mut args, "--ffi-toolchain-option"));
             }
             "--ffi-profile" => {
                 ffi_profile = Some(required_arg(&mut args, "--ffi-profile"));
@@ -74,29 +119,80 @@ fn main() {
             otro => path = Some(otro.to_string()),
         }
     }
-    if let Some(manifest_path) = manifest_path {
-        if path.is_some() || solo_tokens || solo_ast || emitir_c || emitir_ffi_header || compilar {
-            eprintln!("--check-ffi-manifest no se combina con la compilación de archivos Vega");
+    if manifest_path.is_some() || seal_manifest_path.is_some() {
+        if manifest_path.is_some() && seal_manifest_path.is_some() {
+            eprintln!("elige --seal-ffi-manifest o --check-ffi-manifest, no ambos");
             process::exit(2);
         }
+        if path.is_some() || solo_tokens || solo_ast || emitir_c || emitir_ffi_header || compilar || !link_args.is_empty() {
+            eprintln!("los comandos de manifiesto no se combinan con la compilación de archivos Vega");
+            process::exit(2);
+        }
+    }
+
+    if let Some(seal_path) = seal_manifest_path {
+        if ffi_target.is_some()
+            || ffi_host.is_some()
+            || ffi_toolchain.is_some()
+            || ffi_toolchain_version.is_some()
+            || ffi_toolchain_commit.is_some()
+            || ffi_profile.is_some()
+            || ffi_abi_version.is_some()
+            || ffi_rust_edition.is_some()
+            || ffi_panic_strategy.is_some()
+            || ffi_cpp_standard.is_some()
+            || ffi_standard_library.is_some()
+            || ffi_standard_library_version.is_some()
+            || !ffi_toolchain_options.is_empty()
+        {
+            eprintln!("--seal-ffi-manifest no acepta opciones de compatibilidad --ffi-*");
+            process::exit(2);
+        }
+        let json = match fs::read_to_string(&seal_path) {
+            Ok(json) => json,
+            Err(err) => {
+                eprintln!("no pude leer el manifiesto {}: {}", seal_path, err);
+                process::exit(1);
+            }
+        };
+        match ffi_manifest::FfiManifest::seal_json(&json) {
+            Ok(sealed) => print!("{sealed}"),
+            Err(err) => {
+                eprintln!("{err}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
+
+    if let Some(manifest_path) = manifest_path {
         let expected = match (
             ffi_target.as_deref(),
+            ffi_host.as_deref(),
             ffi_toolchain.as_deref(),
             ffi_toolchain_version.as_deref(),
             ffi_profile.as_deref(),
         ) {
-            (Some(target), Some(compiler), Some(version), Some(profile)) => {
+            (Some(target), Some(host), Some(compiler), Some(version), Some(profile)) => {
                 ffi_manifest::CompatibilityRequest {
                     target,
+                    host,
                     compiler,
                     compiler_version: version,
+                    commit: ffi_toolchain_commit.as_deref(),
                     profile,
                     abi_version: ffi_abi_version,
+                    rust_edition: ffi_rust_edition.as_deref(),
+                    panic_strategy: ffi_panic_strategy,
+                    cpp_standard: ffi_cpp_standard.as_deref(),
+                    standard_library: ffi_standard_library.as_deref(),
+                    standard_library_version: ffi_standard_library_version.as_deref(),
+                    options: &ffi_toolchain_options,
                 }
             }
             _ => {
                 eprintln!(
-                    "--check-ffi-manifest requiere --ffi-target, --ffi-toolchain, --ffi-toolchain-version y --ffi-profile\n{}",
+                    "--check-ffi-manifest requiere --ffi-target, --ffi-host, --ffi-toolchain, --ffi-toolchain-version y --ffi-profile\n{}",
                     USO
                 );
                 process::exit(2);
@@ -132,10 +228,18 @@ fn main() {
     }
 
     if ffi_target.is_some()
+        || ffi_host.is_some()
         || ffi_toolchain.is_some()
         || ffi_toolchain_version.is_some()
+        || ffi_toolchain_commit.is_some()
         || ffi_profile.is_some()
         || ffi_abi_version.is_some()
+        || ffi_rust_edition.is_some()
+        || ffi_panic_strategy.is_some()
+        || ffi_cpp_standard.is_some()
+        || ffi_standard_library.is_some()
+        || ffi_standard_library_version.is_some()
+        || !ffi_toolchain_options.is_empty()
     {
         eprintln!("las opciones --ffi-* solo se usan con --check-ffi-manifest");
         process::exit(2);

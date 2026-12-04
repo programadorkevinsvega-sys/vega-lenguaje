@@ -632,7 +632,7 @@ impl Checker {
                             let mutable = env.vars.get(&path.root).map(|v| v.mutable);
                             if mutable == Some(false) {
                                 self.err(format!(
-                                    "no puedes modificar {}: no es mutable (usa var o un parámetro mut)",
+                                    "no puedes modificar `{}: no es mutable (usa var o un parámetro mut)",
                                     path.root
                                 ));
                             }
@@ -1007,14 +1007,13 @@ impl Checker {
             }
         };
         self.use_name(&path.root, Ctx::Read, env);
-        if root.borrowed {
-            self.err(format!(
-                "no se puede mover el campo {} a través de un préstamo",
-                format_place(&path)
-            ));
+        if !self.place_available(&path, env) {
             return;
         }
-        if !self.place_available(&path, env) {
+        if root.borrowed {
+            // Una proyección tomada de un parámetro prestado se clona al
+            // consumirla; el campo original sigue inicializado.
+            self.eval_place_base(expr, env);
             return;
         }
         self.check_active_loan_access(expr, Access::Own, env);
@@ -2062,10 +2061,10 @@ mod tests {
     }
 
     #[test]
-    fn mover_un_campo_a_traves_de_un_prestamo_se_rechaza() {
-        let src = "struct Buffer:\n    value: Int\n\nstruct Pair:\n    left: Buffer\n\nfn f(p: Pair):\n    left = p.left\n";
+    fn consumir_un_campo_prestado_lo_clona_y_no_mueve_el_origen() {
+        let src = "struct Buffer:\n    value: Int\n\nstruct Pair:\n    left: Buffer\n\nfn f(p: Pair):\n    left = p.left\n    print(p.left.value)\n";
         let e = errores(src);
-        assert!(contiene(&e, "a través de un préstamo"), "{:?}", e);
+        assert!(e.is_empty(), "{:?}", e);
     }
 
     #[test]

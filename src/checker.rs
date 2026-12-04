@@ -984,6 +984,21 @@ impl Checker {
             self.err("no se puede mover un elemento por índice desconocido");
             return;
         }
+        match self.infer_place_ty(expr, env) {
+            Ty::Copy => {
+                self.eval_place_base(expr, env);
+                return;
+            }
+            Ty::Owned => {}
+            Ty::View => {
+                self.err("no se puede mover una vista almacenada en un campo");
+                return;
+            }
+            Ty::Unknown => {
+                self.err("no se puede demostrar el tipo del campo que se intenta mover");
+                return;
+            }
+        }
         let root = match env.vars.get(&path.root) {
             Some(var) => var.clone(),
             None => {

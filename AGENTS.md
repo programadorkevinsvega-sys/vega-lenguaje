@@ -39,7 +39,7 @@ Obligaciones para todo cambio FFI:
 - Todo `mut` debe mantener exclusividad e invariantes; todo `own` debe transferir un único dueño y destructor compatible en todos los caminos.
 - No exponer layouts privados del runtime. Versionar el ABI C y registrar fingerprints verificables para toolchains/perfiles Rust y C++.
 - Antes de comenzar un backend, definir el manifiesto en `src/ffi_manifest.rs`; mantener el esquema estricto, recalcular el fingerprint y comprobar target, host, toolchain, perfil, opciones y datos específicos del ABI. No aceptar un manifiesto incompleto o desconocido.
-- Toda modificación del manifiesto debe añadir pruebas positivas/negativas y actualizar `tests/fixtures/ffi-manifest-c-v2.json` o fixtures del backend afectado; probar también `--seal-ffi-manifest` y `--check-ffi-manifest` en CI.
+- Toda modificación del manifiesto debe añadir pruebas positivas/negativas y actualizar `tests/fixtures/ffi-manifest-c-v2.json` y `tests/fixtures/ffi-interface-mathkit.json` o fixtures del backend afectado; probar también `--seal-ffi-manifest` y `--check-ffi-manifest --ffi-interface` en CI.
 - El comando de compatibilidad compara contra valores esperados explícitos. El agente que invoque el verificador debe obtener esos valores del toolchain real; no repetir sin verificar los valores escritos en el manifiesto.
 - El código Vega que no usa FFI no debe pagar costes de FFI. Evitar copias, asignaciones, boxing o despacho innecesarios sin quitar comprobaciones de seguridad.
 - Los cambios de rendimiento deben aportar medidas reproducibles; los cambios semánticos/ABI deben incluir pruebas negativas e integración real con el toolchain de cada backend modificado.

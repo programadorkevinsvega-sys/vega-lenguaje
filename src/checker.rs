@@ -1513,14 +1513,38 @@ mod tests {
     }
 
     #[test]
-    fn el_ejemplo_de_la_api_rechaza_llamadas_externas_sin_contrato() {
+    fn el_ejemplo_de_la_api_pasa_con_contratos_externos_verificables() {
         let src = include_str!("../ejemplos/api.lang");
         let e = errores(src);
-        assert!(
-            contiene(&e, "sin contrato verificable"),
-            "el ejemplo API no debe aceptar operaciones externas opacas: {:?}",
-            e
-        );
+        assert!(e.is_empty(), "API debe satisfacer tipos y ownership: {:?}", e);
+    }
+
+    #[test]
+    fn contrato_externo_own_rechaza_transferir_un_prestamo() {
+        let src = "import store\n\nextern store:\n    type Buffer\n    fn consume(value: own store.Buffer) -> Unit\n\nfn bad(value: store.Buffer):\n    store.consume(value)\n";
+        let e = errores(src);
+        assert!(contiene(&e, "préstamo"), "{:?}", e);
+    }
+
+    #[test]
+    fn contrato_externo_own_acepta_un_valor_del_dueno() {
+        let src = "import store\n\nextern store:\n    type Buffer\n    fn consume(value: own store.Buffer) -> Unit\n\nfn good(value: own store.Buffer):\n    store.consume(value)\n";
+        let e = errores(src);
+        assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn contrato_externo_de_metodo_aplica_ownership_del_receptor() {
+        let src = "import device\n\nextern device:\n    type Handle\n    fn create() -> device.Handle\n    fn close(self: own device.Handle) -> Unit\n\nfn bad():\n    handle = device.create()\n    handle.close()\n    handle.close()\n";
+        let e = errores(src);
+        assert!(contiene(&e, "se usa después de haberse movido"), "{:?}", e);
+    }
+
+    #[test]
+    fn funcion_externa_sin_firma_sigue_rechazada() {
+        let src = "import store\n\nextern store:\n    type Buffer\n\nfn bad(value: store.Buffer):\n    store.consume(value)\n";
+        let e = errores(src);
+        assert!(contiene(&e, "sin contrato verificable"), "{:?}", e);
     }
 
     #[test]

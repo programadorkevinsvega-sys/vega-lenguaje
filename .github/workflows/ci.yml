@@ -60,6 +60,30 @@ jobs:
 
           echo "Manifiesto C v2 derivado del AST, sellado con el toolchain real y rechazado ante firma incompatible."
 
+      - name: Verificar fundamento del ABI Rust y límites del backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler="./target/debug/lenguaje"
+          source="tests/fixtures/ffi-rust-syntax.lang"
+          error_file="/tmp/vega-rust-abi-backend-error.txt"
+
+          "$compiler" --rust-toolchain
+          "$compiler" "$source"
+
+          if "$compiler" --emit-c "$source" > /dev/null 2> "$error_file"; then
+            echo "::error::El backend C aceptó un bloque extern Rust sin puente Rust"
+            exit 1
+          fi
+
+          if ! grep -Fq "puente Rust administrado por Vega" "$error_file"; then
+            echo "::error::El backend no explicó claramente que el puente Rust está pendiente"
+            cat "$error_file"
+            exit 1
+          fi
+
+          echo "Selector ABI Rust y detección de rustc/Cargo verificados; backend C rechaza Rust sin puente."
+
       - name: Validar y compilar todos los ejemplos Vega
         shell: bash
         run: |

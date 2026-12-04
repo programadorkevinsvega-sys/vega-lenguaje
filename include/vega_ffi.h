@@ -9,8 +9,8 @@
 #define VEGA_FFI_ABI_VERSION 2
 
 /* Tipos base compartidos entre el C generado por Vega y el adaptador nativo.
- * heap == 1 significa que el propietario debe liberar ptr con lg_drop_str;
- * heap == 0 significa vista (no liberar). */
+ * lg_str conserva su indicador heap para valores propietarios/retornos.
+ * Los parámetros externos read String usan lg_str_view, que no tiene heap. */
 typedef struct lg_str {
     const char *ptr;
     int64_t len;
@@ -29,8 +29,8 @@ typedef struct lg_Error {
     lg_str msg;
 } lg_Error;
 
-/* Úselas al consumir parámetros own String/Error desde C. Los valores read
- * nunca deben liberarse; los valores own pasan a pertenecer al adaptador. */
+/* Úselas solo para consumir parámetros propietarios own String/Error desde C.
+ * Un parámetro read String llega como lg_str_view y nunca se libera. */
 static inline void vega_drop_string(lg_str *value) {
     if (value == NULL) return;
     if (value->heap != 0) free((void *)value->ptr);

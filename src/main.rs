@@ -128,7 +128,7 @@ fn main() {
             eprintln!("elige --seal-ffi-manifest o --check-ffi-manifest, no ambos");
             process::exit(2);
         }
-        if path.is_some() || solo_tokens || solo_ast || emitir_c || emitir_ffi_header || compilar || !link_args.is_empty() {
+        if path.is_some() || salida.is_some() || solo_tokens || solo_ast || emitir_c || emitir_ffi_header || compilar || !link_args.is_empty() {
             eprintln!("los comandos de manifiesto no se combinan con la compilación de archivos Vega");
             process::exit(2);
         }
@@ -252,6 +252,7 @@ fn main() {
     }
 
     if ffi_target.is_some()
+        || ffi_interface_path.is_some()
         || ffi_host.is_some()
         || ffi_toolchain.is_some()
         || ffi_toolchain_version.is_some()

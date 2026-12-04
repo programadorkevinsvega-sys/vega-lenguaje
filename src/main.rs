@@ -1,6 +1,7 @@
 mod ast;
 mod checker;
 mod codegen;
+mod contracts;
 mod lexer;
 mod parser;
 mod typeck;
@@ -76,8 +77,27 @@ fn main() {
         return;
     }
 
-    // 1) Tipos (de paso, produce los hechos que usa el verificador de ownership)
-    let (errores_tipos, hechos) = typeck::analyze(&programa);
+    // Los contratos externos son un manifiesto exacto del proyecto. Si falta,
+    // las llamadas externas quedan sin contrato y el ownership checker las rechaza.
+    let contratos = match fs::read_to_string("contracts/externals.vgc") {
+        Ok(source) => match contracts::ContractRegistry::parse(&source) {
+            Ok(registry) => registry,
+            Err(error) => {
+                eprintln!("manifiesto de contratos externos inválido: {}", error);
+                process::exit(1);
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            contracts::ContractRegistry::default()
+        }
+        Err(error) => {
+            eprintln!("no pude leer contracts/externals.vgc: {}", error);
+            process::exit(1);
+        }
+    };
+
+    // 1) Tipos y firmas externas (produce los hechos usados por ownership).
+    let (errores_tipos, hechos) = typeck::analyze_with_contracts(&programa, contratos);
     if !errores_tipos.is_empty() {
         for e in &errores_tipos {
             eprintln!("{}", e);

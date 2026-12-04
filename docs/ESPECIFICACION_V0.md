@@ -162,7 +162,7 @@ Reglas obligatorias:
 - Los tipos opacos se representan como wrappers `void *` con destructor obligatorio `vega_<módulo>_<tipo>_drop(void *)`. Los tipos externos con campos se pasan por valor con layout emitido en la cabecera ABI; sus campos propietarios se liberan recursivamente.
 - Los símbolos siguen `vega_<módulo>_<función>` y `vega_<módulo>_<tipo>_<método>`. `--emit-ffi-header` emite la cabecera exacta del programa y `--link-arg` permite proporcionar fuentes, objetos o bibliotecas al enlazador.
 - Los handles opacos no son clonables. La biblioteca externa asume ownership únicamente para parámetros `own`; los préstamos `read`/ `mut` no pueden almacenarse ni liberarse después de retornar. El destructor del wrapper pone el puntero en null tras liberar.
-- El ABI C v0 implementado es síncrono. Las declaraciones externas `async` siguen siendo válidas para el frontend, pero el backend las rechaza explícitamente; no se simula `await` mediante una llamada síncrona. Los métodos externos genéricos y callbacks C de valores función también están fuera del backend actual.
+- El backend implementado del ABI C (versión 2) es síncrono. Las declaraciones externas `async` siguen siendo válidas para el frontend, pero el backend las rechaza explícitamente; no se simula `await` mediante una llamada síncrona. Los métodos externos genéricos y callbacks C de valores función también están fuera del backend actual.
 - `api.lang` sigue validándose en el frontend, pero no compila como binario porque contiene funciones/await async y un callback de función que aún no tienen codegen C. La limitación no afecta a los contratos síncronos FFI que sí admite el backend.
 - La implementación C es una frontera de confianza: el compilador no puede probar que un binario externo respete el ABI o los contratos de préstamo/ownership. La especificación completa de la representación, los símbolos y los ejemplos de enlace está en [FFI_C_ABI.md](FFI_C_ABI.md).
 
@@ -313,7 +313,7 @@ NEWLINE, INDENT y DEDENT los genera el lexer.
 
 ## 9. Fuera de alcance de v0
 
-Se dejan fuera deliberadamente: closures con bloques, unsafe, ABI FFI asíncrono/futures, métodos externos genéricos, callbacks C con valores función, módulos anidados y visibilidad pub. El ABI C síncrono para funciones y métodos externos declarados, tipos opacos, registros externos, transferencia `own` y destructores está implementado y se especifica en [FFI_C_ABI.md](FFI_C_ABI.md).
+Se dejan fuera deliberadamente: closures con bloques, unsafe, ABI FFI asíncrono/futures, métodos externos genéricos, callbacks C con valores función, módulos anidados y visibilidad pub. El ABI C v2 síncrono para funciones y métodos externos declarados, tipos opacos, registros externos, transferencia `own` y destructores está implementado y se especifica en [FFI_C_ABI.md](FFI_C_ABI.md).
 
 ## 10. Obligaciones del compilador y runtime
 

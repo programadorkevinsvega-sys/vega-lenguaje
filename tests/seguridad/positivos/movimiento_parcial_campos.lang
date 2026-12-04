@@ -1,0 +1,16 @@
+struct Buffer:
+    data: String
+
+struct Pair:
+    left: Buffer
+    right: Buffer
+
+fn take(own value: Buffer):
+    print(value.data)
+
+fn main():
+    var pair = Pair(Buffer("left"), Buffer("right"))
+    take(pair.left)
+    print(pair.right.data)
+    pair.left = Buffer("restored")
+    take(pair.left)

@@ -1500,40 +1500,59 @@ impl Gen {
         self.line("}");
     }
 
-    /// Mueve (o clona, si la variable era una vista) un valor a un nuevo dueño.
+    /// Transfiere un valor a un nuevo dueño. Los handles opacos no se
+    /// pueden clonar: en ese caso el movimiento apaga siempre la bandera del
+    /// dueño, y cualquier ruta que intentara duplicar el handle hace panic.
     fn consume(&mut self, v: Val) -> String {
-        let cf = match self.glue_clone(&v.ty) {
-            Some(f) => f,
-            None => return v.c,
-        };
+        if !self.droppable(&v.ty) {
+            return v.c;
+        }
+        let clone = self.glue_clone(&v.ty);
+        let ct = self.cty(&v.ty);
+        let invalid_clone = format!(
+            "({{ lg_panic(\"intento de duplicar un recurso no clonable\"); ({}){{0}}; }})",
+            ct
+        );
         match &v.k {
             K::Static | K::Temp => v.c,
-            K::Alias => format!("{}({})", cf, v.c),
+            K::Alias => clone
+                .map(|f| format!("{}({})", f, v.c))
+                .unwrap_or(invalid_clone),
             K::Field { owner } => {
                 let flag = self.lookup(owner).map(|l| l.flag.clone());
                 match flag {
                     Some(Flag::Owned(d)) => {
                         let moved = self.fresh();
-                        let ct = self.cty(&v.ty);
+                        let copy = clone
+                            .map(|f| format!("{}({})", f, v.c))
+                            .unwrap_or(invalid_clone);
                         format!(
-                            "({{ {ct} {moved}; if ({d}) {{ {moved} = {value}; {value} = ({ct}){{0}}; }} else {{ {moved} = {clone}({value}); }} {moved}; }})",
+                            "({{ {ct} {moved}; if ({d}) {{ {moved} = {value}; {value} = ({ct}){{0}}; }} else {{ {moved} = {copy}; }} {moved}; }})",
                             ct = ct,
                             moved = moved,
                             d = d,
                             value = v.c,
-                            clone = cf
+                            copy = copy
                         )
                     }
-                    _ => format!("{}({})", cf, v.c),
+                    _ => clone
+                        .map(|f| format!("{}({})", f, v.c))
+                        .unwrap_or(invalid_clone),
                 }
             }
             K::Var(n) => {
                 let flag = self.lookup(n).map(|l| l.flag.clone());
                 match flag {
                     Some(Flag::Owned(d)) => {
-                        format!("({} ? ({} = false, {}) : {}({}))", d, d, v.c, cf, v.c)
+                        if let Some(f) = clone {
+                            format!("({} ? ({} = false, {}) : {}({}))", d, d, v.c, f, v.c)
+                        } else {
+                            format!("({} ? ({} = false, {}) : {})", d, d, v.c, invalid_clone)
+                        }
                     }
-                    _ => format!("{}({})", cf, v.c),
+                    _ => clone
+                        .map(|f| format!("{}({})", f, v.c))
+                        .unwrap_or(invalid_clone),
                 }
             }
         }
@@ -3232,6 +3251,9 @@ impl Gen {
                         if args.len() != 1 {
                             return self.err("`get` recibe una clave");
                         }
+                        if !self.cloneable(&vt) {
+                            return self.err("Map.get requiere que el valor almacenado sea clonable; usa remove para transferirlo");
+                        }
                         let kv = self.expr(&args[0].value, Some(&kt))?;
                         let oty = Ty::Option(Box::new(vt));
                         self.cty(&oty);
@@ -3279,6 +3301,9 @@ impl Gen {
                         Ok(self.fresh_val(c, lty))
                     }
                     "values" => {
+                        if !self.cloneable(&vt) {
+                            return self.err("Map.values requiere que el valor almacenado sea clonable");
+                        }
                         let lty = Ty::List(Box::new(vt));
                         self.cty(&lty);
                         let c =
@@ -3336,6 +3361,9 @@ impl Gen {
                     "get" => {
                         if args.len() != 1 {
                             return self.err("`get` recibe un índice");
+                        }
+                        if !self.cloneable(&et) {
+                            return self.err("List.get requiere elementos clonables; usa pop para transferir el elemento final");
                         }
                         let iv = self.expr(&args[0].value, Some(&Ty::Int))?;
                         let oty = Ty::Option(Box::new(et));

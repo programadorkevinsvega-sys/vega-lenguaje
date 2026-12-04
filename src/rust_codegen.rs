@@ -339,6 +339,7 @@ impl<'a> Generator<'a> {
                 Literal::Bool(value) => value.to_string(),
                 Literal::Str(value) => format!("{:?}.to_string()", value),
             }),
+            Expr::Name(name) if name == "unit" => Ok("()".to_string()),
             Expr::Name(name) => Ok(rust_ident(name)),
             Expr::Unary { op, expr } => {
                 let value = self.gen_expr(expr)?;

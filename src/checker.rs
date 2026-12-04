@@ -1352,7 +1352,7 @@ mod tests {
 
     #[test]
     fn campos_distintos_no_se_consideran_alias_mutable() {
-        let src = "struct Par:\n    a: Buffer\n    b: Buffer\n\nfn crear(own p: Par) -> Par:\n    return Par(p.a, p.b)\n";
+        let src = "struct Par:\n    a: Buffer\n    b: Buffer\n\nfn crear(p: own Par) -> Par:\n    return Par(p.a, p.b)\n";
         let e = errores(src);
         assert!(e.is_empty(), "{:?}", e);
     }
@@ -1503,35 +1503,35 @@ mod tests {
 
     #[test]
     fn los_campos_tienen_estado_de_movimiento_independiente() {
-        let src = "struct Buffer:\n    n: Int\n\nstruct Par:\n    a: Buffer\n    b: Buffer\n\nfn consumir(own b: Buffer):\n    return\n\nfn f():\n    var p = Par(Buffer(1), Buffer(2))\n    consumir(p.a)\n    consumir(p.b)\n";
+        let src = "struct Buffer:\n    n: Int\n\nstruct Par:\n    a: Buffer\n    b: Buffer\n\nfn consumir(b: own Buffer):\n    return\n\nfn f():\n    var p = Par(Buffer(1), Buffer(2))\n    consumir(p.a)\n    consumir(p.b)\n";
         let e = errores(src);
         assert!(e.is_empty(), "{:?}", e);
     }
 
     #[test]
     fn usar_un_campo_movido_se_rechaza() {
-        let src = "struct Buffer:\n    n: Int\n\nstruct Par:\n    a: Buffer\n\nfn consumir(own b: Buffer):\n    return\n\nfn f():\n    var p = Par(Buffer(1))\n    consumir(p.a)\n    print(p.a)\n";
+        let src = "struct Buffer:\n    n: Int\n\nstruct Par:\n    a: Buffer\n\nfn consumir(b: own Buffer):\n    return\n\nfn f():\n    var p = Par(Buffer(1))\n    consumir(p.a)\n    print(p.a)\n";
         let e = errores(src);
         assert!(contiene(&e, "campo"), "{:?}", e);
     }
 
     #[test]
     fn reinicializar_un_campo_movido_restaura_su_estado() {
-        let src = "struct Buffer:\n    n: Int\n\nstruct Par:\n    a: Buffer\n\nfn consumir(own b: Buffer):\n    return\n\nfn f():\n    var p = Par(Buffer(1))\n    consumir(p.a)\n    p.a = Buffer(2)\n    consumir(p.a)\n";
+        let src = "struct Buffer:\n    n: Int\n\nstruct Par:\n    a: Buffer\n\nfn consumir(b: own Buffer):\n    return\n\nfn f():\n    var p = Par(Buffer(1))\n    consumir(p.a)\n    p.a = Buffer(2)\n    consumir(p.a)\n";
         let e = errores(src);
         assert!(e.is_empty(), "{:?}", e);
     }
 
     #[test]
     fn no_se_puede_mover_un_campo_de_un_struct_prestado() {
-        let src = "struct Buffer:\n    n: Int\n\nstruct Par:\n    a: Buffer\n\nfn consumir(own b: Buffer):\n    return\n\nfn f(p: Par):\n    consumir(p.a)\n";
+        let src = "struct Buffer:\n    n: Int\n\nstruct Par:\n    a: Buffer\n\nfn consumir(b: own Buffer):\n    return\n\nfn f(p: Par):\n    consumir(p.a)\n";
         let e = errores(src);
         assert!(contiene(&e, "struct es un préstamo"), "{:?}", e);
     }
 
     #[test]
     fn movimiento_de_campo_en_una_rama_se_une_como_posible() {
-        let src = "struct Buffer:\n    n: Int\n\nstruct Par:\n    a: Buffer\n\nfn consumir(own b: Buffer):\n    return\n\nfn f(c: Bool):\n    var p = Par(Buffer(1))\n    if c:\n        consumir(p.a)\n    consumir(p.a)\n";
+        let src = "struct Buffer:\n    n: Int\n\nstruct Par:\n    a: Buffer\n\nfn consumir(b: own Buffer):\n    return\n\nfn f(c: Bool):\n    var p = Par(Buffer(1))\n    if c:\n        consumir(p.a)\n    consumir(p.a)\n";
         let e = errores(src);
         assert!(contiene(&e, "pudo haberse movido"), "{:?}", e);
     }

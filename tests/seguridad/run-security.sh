@@ -26,6 +26,10 @@ compile_sanitized() {
   printf '%s\n' "$binary"
 }
 
+echo "::group::Fuzz diferencial de lexer, parser, typeck y checker"
+python3 tests/seguridad/fuzz_differential.py
+echo "::endgroup::"
+
 echo "::group::Pruebas generativas deterministas de ownership"
 python3 tests/seguridad/generative_ownership.py
 echo "::endgroup::"

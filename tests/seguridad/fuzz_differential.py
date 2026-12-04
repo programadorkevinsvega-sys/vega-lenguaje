@@ -49,6 +49,12 @@ def invoke(source: str, mode: str, work: Path, label: str):
 
 
 def mismatch(source: str, mode: str, expected_accept: bool, work: Path, label: str) -> bool:
+    if not mode:
+        parse_status, _parse_out, _parse_err, parse_crashed = invoke(
+            source, "--ast", work, f"{label}-parser"
+        )
+        if parse_crashed or parse_status != 0:
+            return True
     status, _out, _err, crashed = invoke(source, mode, work, label)
     return crashed or ((status == 0) != expected_accept)
 
@@ -77,6 +83,17 @@ def reduce_case(source: str, mode: str, expected_accept: bool, work: Path) -> st
 
 
 def check(source: str, mode: str, expected_accept: bool, work: Path, label: str) -> None:
+    if not mode:
+        parse_status, parse_out, parse_err, parse_crashed = invoke(
+            source, "--ast", work, f"{label}-parser"
+        )
+        if parse_crashed or parse_status != 0:
+            minimal = reduce_case(source, "--ast", True, work)
+            print(f"FALLO en precondición sintáctica: {label}")
+            print(minimal)
+            print(parse_out)
+            print(parse_err)
+            raise SystemExit(1)
     status, out, err, crashed = invoke(source, mode, work, label)
     if crashed or ((status == 0) != expected_accept):
         minimal = reduce_case(source, mode, expected_accept, work)

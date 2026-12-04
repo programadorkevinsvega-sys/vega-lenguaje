@@ -1,0 +1,4 @@
+import mathkit
+
+extern mathkit:
+    fn add(a: Int, b: Int) -> Int

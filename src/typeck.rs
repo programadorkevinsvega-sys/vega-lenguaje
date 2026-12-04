@@ -2023,6 +2023,28 @@ mod tests {
     }
 
     #[test]
+    fn typeck_rechaza_read_de_registro_externo_con_string() {
+        let src = "import store\n\nextern store:\n    type Row:\n        name: String\n    fn inspect(value: store.Row) -> Int\n";
+        let errors = tipos(src);
+        assert!(
+            contiene(&errors, "vista ABI no propietaria recursiva"),
+            "{:?}",
+            errors
+        );
+    }
+
+    #[test]
+    fn typeck_rechaza_mut_string_en_contrato_externo() {
+        let src = "import store\n\nextern store:\n    fn mutate(value: mut String) -> Unit\n";
+        let errors = tipos(src);
+        assert!(
+            contiene(&errors, "vista ABI no propietaria recursiva"),
+            "{:?}",
+            errors
+        );
+    }
+
+    #[test]
     fn tipo_cualificado_sin_declaracion_externa_es_error() {
         let src = "import store\n\nfn bad(handle: store.Handle):\n    return\n";
         let tokens = Lexer::new(src).tokenize().expect("lexer");

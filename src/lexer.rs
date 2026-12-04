@@ -393,7 +393,7 @@ impl Lexer {
                 self.advance();
             } else if c == '.'
                 && !is_float
-                && self.peek_at(1).map_or(false, |d| d.is_ascii_digit())
+                && self.peek_at(1).is_some_and(|d| d.is_ascii_digit())
             {
                 is_float = true;
                 text.push(c);

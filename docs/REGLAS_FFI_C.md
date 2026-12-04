@@ -80,13 +80,13 @@ Los modos del lenguaje mantienen exactamente la misma semántica en una llamada 
 
 ## 4. Representación de datos y ABI
 
-1. La cabecera FFI generada por Vega es la fuente de verdad para prototipos y layouts que el compilador declara compatibles. Los adaptadores no deben reconstruirlos manualmente.
+1. El artefacto de interfaz generado por cada backend es la fuente de verdad para las firmas y representaciones que el compilador declara compatibles. En C es la cabecera generada; en Rust/C++ son el puente generado y su manifiesto de compatibilidad. Ningún adaptador o puente puede reconstruirlos a partir de suposiciones.
 2. No se deben exponer estructuras privadas del runtime ni depender de layouts accidentales del codegen.
-3. Los tipos C deben tener correspondencia explícita en tamaño, signo, alineación, layout, representación, nulabilidad y validez.
+3. Los tipos que crucen cualquier ABI deben tener correspondencia explícita en tamaño, signo, alineación, layout, representación, nulabilidad y validez.
 4. Todo puntero que cruce la frontera debe tener longitud/capacidad cuando corresponda, alineación válida, duración definida y reglas de acceso explícitas.
 5. No se debe tratar una cadena como una cadena C terminada en NUL cuando Vega usa puntero más longitud. Las conversiones a NUL deben validar NUL interno y longitud.
-6. Todo texto o buffer recibido desde C debe validarse o copiarse a una representación Vega válida cuando el contrato no pueda garantizar sus invariantes.
-7. Un parámetro `read String` requiere una vista ABI no propietaria (por ejemplo `lg_str_view { const char *ptr; int64_t len; }`) sin campo `heap`. Un `lg_str` propietario no es una representación equivalente para ese préstamo.
+6. Todo texto o buffer recibido desde una biblioteca externa debe validarse o copiarse a una representación Vega válida cuando el contrato no pueda garantizar sus invariantes.
+7. En el backend C, un parámetro `read String` requiere una vista ABI no propietaria (actualmente `lg_str_view { const char *ptr; int64_t len; }`) sin campo `heap`. Un `lg_str` propietario no es una representación equivalente para ese préstamo. Los backends Rust y C++ deben definir la vista nativa equivalente sin exponer ownership.
 8. La misma regla aplica recursivamente a registros prestados que contengan strings, colecciones, handles u otros recursos: no exponer metadatos de propiedad por el mero hecho de pasar el registro por valor.
 9. Un parámetro `mut` de un tipo con recursos necesita una vista mutable no propietaria o un protocolo de reemplazo explícito. No se debe exponer una bandera de ownership mutable sin una prueba de que todos los invariantes y destructores se conservan.
 10. Los retornos propietarios y parámetros `own` sí pueden usar una representación propietaria si su asignador y destructor están definidos de forma inequívoca.
@@ -141,7 +141,7 @@ Todo cambio de interoperabilidad debe incluir, según corresponda:
 7. Pruebas de rendimiento comparables si el cambio afecta al codegen, runtime o representación.
 8. CI completo aprobado. No retirar ni rebajar pruebas para conseguir un resultado verde.
 
-Los sanitizadores solo cubren los caminos ejecutados. La revisión del contrato y del adaptador sigue siendo obligatoria.
+Los sanitizadores solo cubren los caminos ejecutados. La revisión del contrato y del puente/adaptador sigue siendo obligatoria.
 
 ## 9. Lista de verificación obligatoria para cada PR FFI
 

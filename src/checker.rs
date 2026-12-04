@@ -903,6 +903,18 @@ impl Checker {
             self.eval(callee, Ctx::Read, env);
         }
 
+        // La firma verificable también fija la aridad; no se completa una
+        // firma parcial suponiendo parámetros de lectura.
+        if let Callee::Func(sig) | Callee::Method(sig) = &resolved {
+            if sig.params.len() != args.len() {
+                self.err(format!(
+                    "la llamada espera {} argumento(s), pero recibió {}",
+                    sig.params.len(),
+                    args.len()
+                ));
+            }
+        }
+
         // Argumentos y su modo de acceso
         for (i, a) in args.iter().enumerate() {
             let access = match &resolved {
@@ -915,7 +927,7 @@ impl Checker {
                 Callee::Unknown => Access::Read,
             };
             if a.mutable
-                && matches!(resolved, Callee::Func(_) | Callee::Method(_))
+                && matches!(resolved, Callee::Func(_) | Callee::Method(_) | Callee::Ctor(_))
                 && access != Access::Mut
             {
                 self.err(format!(
@@ -1488,7 +1500,7 @@ mod tests {
 
     #[test]
     fn mut_y_lectura_en_la_misma_llamada() {
-        let e = errores("fn f():\n    var x = Buffer(1)\n    g(mut x, x)\n");
+        let e = errores("fn g(a: mut Buffer, b: Buffer):\n    return\n\nfn f():\n    var x = Buffer(1)\n    g(mut x, x)\n");
         assert!(contiene(&e, "varias veces"), "{:?}", e);
     }
 
@@ -1570,7 +1582,7 @@ mod tests {
 
     #[test]
     fn lista_congelada_durante_el_for() {
-        let e = errores("fn f():\n    var lista = List()\n    for x in lista:\n        lista.push(x)\n");
+        let e = errores("fn f():\n    var lista: List[Int] = []\n    for x in lista:\n        lista.push(x)\n");
         assert!(contiene(&e, "congelada"), "{:?}", e);
     }
 
@@ -1584,7 +1596,7 @@ mod tests {
 
     #[test]
     fn metodo_own_self_mueve_el_receptor() {
-        let src = "impl Cuenta:\n    fn cerrar(own self):\n        return\n\nfn f():\n    c = Cuenta()\n    c.cerrar()\n    c.cerrar()\n";
+        let src = "struct Cuenta:\n    id: Int\n\nimpl Cuenta:\n    fn cerrar(own self):\n        return\n\nfn f():\n    c = Cuenta(1)\n    c.cerrar()\n    c.cerrar()\n";
         let e = errores(src);
         assert!(contiene(&e, "`c` se usa después de haberse movido"), "{:?}", e);
     }

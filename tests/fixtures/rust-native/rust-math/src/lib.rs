@@ -78,3 +78,25 @@ pub fn checked_length(text: &str) -> Result<i64, Failure> {
 pub fn fail() -> Result<(), Failure> {
     Err(Failure::Forced)
 }
+
+pub struct TextSource {
+    value: String,
+}
+
+pub fn new_text_source(value: String) -> TextSource {
+    TextSource { value }
+}
+
+impl TextSource {
+    pub fn source_view(&self) -> &str {
+        &self.value
+    }
+
+    pub fn replace_source(&mut self, value: String) {
+        self.value = value;
+    }
+}
+
+pub fn count_chars(text: &str) -> i64 {
+    text.chars().count() as i64
+}

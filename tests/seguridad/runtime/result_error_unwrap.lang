@@ -1,0 +1,3 @@
+fn main():
+    fallo: Result[Int, Error] = "no es numero".to_int()
+    print(to_string(fallo.unwrap()))

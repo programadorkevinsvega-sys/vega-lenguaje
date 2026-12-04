@@ -51,6 +51,7 @@ jobs:
 
           "$compiler" --seal-ffi-manifest tests/fixtures/ffi-manifest-c-v2.json > "$sealed"
           "$compiler" --check-ffi-manifest "$sealed" \
+            --ffi-interface tests/fixtures/ffi-interface-mathkit.json \
             --ffi-target x86_64-unknown-linux-gnu \
             --ffi-host x86_64-unknown-linux-gnu \
             --ffi-toolchain gcc \
@@ -60,6 +61,7 @@ jobs:
             --ffi-toolchain-option -O2
 
           if "$compiler" --check-ffi-manifest "$sealed" \
+            --ffi-interface tests/fixtures/ffi-interface-mathkit.json \
             --ffi-target aarch64-unknown-linux-gnu \
             --ffi-host x86_64-unknown-linux-gnu \
             --ffi-toolchain gcc \

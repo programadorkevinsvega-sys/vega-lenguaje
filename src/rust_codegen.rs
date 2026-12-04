@@ -223,8 +223,16 @@ impl<'a> Generator<'a> {
             }
             StmtKind::Assign { target: Expr::Name(name), value } => {
                 let expression = self.gen_expr(value)?;
-                self.line(&format!("{} = {};", rust_ident(name), expression));
-                if let Some(ty) = self.expr_type(value) { self.bind(name, ty); }
+                if self.lookup(name).is_some() {
+                    self.line(&format!("{} = {};", rust_ident(name), expression));
+                } else {
+                    let inferred = self.expr_type(value).ok_or_else(|| {
+                        format!("no se pudo inferir el tipo de la nueva variable {}", name)
+                    })?;
+                    let rendered_type = rust_type(&inferred)?;
+                    self.line(&format!("let {}: {} = {};", rust_ident(name), rendered_type, expression));
+                    self.bind(name, inferred);
+                }
             }
             StmtKind::Assign { .. } => {
                 return Err("el backend Rust inicial solo admite asignación a variables locales".to_string());
@@ -475,6 +483,20 @@ fn main():
         assert!(generated.contains("rust_math::update_counter(&mut (counter), 3)"), "{}", generated);
         assert!(generated.contains("rust_math::consume_counter(counter)"), "{}", generated);
         assert!(!generated.contains("extern \"C\""), "{}", generated);
+    }
+
+    #[test]
+    fn la_primera_asignacion_declara_un_binding_rust() {
+        let source = r#"
+import rust_math
+extern "Rust" rust_math:
+    fn add(left: Int, right: Int) -> Int
+fn main():
+    total = rust_math.add(40, 2)
+    print(total)
+"#;
+        let generated = generate_source(source).expect("backend Rust");
+        assert!(generated.contains("let total: i64 = rust_math::add(40, 2);"), "{}", generated);
     }
 
     #[test]

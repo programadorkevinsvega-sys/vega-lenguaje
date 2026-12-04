@@ -1798,7 +1798,7 @@ mod tests {
 
     #[test]
     fn contrato_externo_de_vista_libera_receptor_despues_del_ultimo_uso() {
-        let src = "import db\n\nfn f(req: db.Request):\n    v = req.param(\"id\")\n    print(v)\n    req.touch()\n";
+        let src = "import db\n\nfn f(req: mut db.Request):\n    v = req.param(\"id\")\n    print(v)\n    req.touch()\n";
         let tokens = Lexer::new(src).tokenize().expect("lexer");
         let program = Parser::new(tokens).parse_program().expect("parser");
         let contracts = ContractRegistry::parse(

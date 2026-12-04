@@ -1,3 +1,9 @@
+struct Caja[T]:
+    valor: T
+
+fn identidad[T](x: T) -> T:
+    return x
+
 fn main():
     var xs: List[Int] = []
     var i = 0
@@ -36,3 +42,8 @@ fn main():
         print("ERROR: clear")
     else:
         print("limpieza correcta")
+
+    caja_int = Caja(identidad(123))
+    caja_texto = Caja(identidad("vega" + " seguro"))
+    print(to_string(caja_int.valor))
+    print(caja_texto.valor)

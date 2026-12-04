@@ -69,9 +69,7 @@ impl ContractRegistry {
         self.methods.get(&(receiver.to_string(), name.to_string()))
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.functions.is_empty() && self.methods.is_empty()
-    }
+
 }
 
 fn parse_contract(line: &str) -> Result<ExternalContract, String> {

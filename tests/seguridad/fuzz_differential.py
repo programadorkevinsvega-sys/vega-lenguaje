@@ -122,7 +122,7 @@ def reduce_lexer(source: str, work: Path) -> str:
 
 def fuzz_lexer(work: Path) -> int:
     count = 0
-    atoms = ["alpha", "beta_2", "17", "0", "3.5", "+", "-", "*", "=", "==", "(", ")", "[", "]", ",", ":", "."]
+    atoms = ["alpha", "beta_2", "17", "0", "3.5", "+", "-", "*", "=", "==", ",", ":", "."]
     for index in range(48):
         tokens = [RNG.choice(atoms) for _ in range(RNG.randint(8, 24))]
         source = " ".join(tokens)

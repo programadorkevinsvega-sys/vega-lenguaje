@@ -465,9 +465,14 @@ impl<'a> Generator<'a> {
     }
 }
 
+fn type_contains_view(ty: &TypeRef) -> bool {
+    ty.name == "str" || ty.name == "Slice" || ty.args.iter().any(type_contains_view)
+}
+
 fn is_supported_abi_type(ty: &TypeRef, opaque_types: &[String]) -> bool {
     match ty.name.as_str() {
         "Result" => ty.args.len() == 2
+            && ty.args.iter().all(|argument| !type_contains_view(argument))
             && is_supported_abi_type(&ty.args[0], opaque_types)
             && is_supported_abi_type(&ty.args[1], opaque_types),
         "String" | "str" => ty.args.is_empty(),
@@ -617,6 +622,58 @@ fn main():
         assert!(generated.contains("rust_math::Counter::value(&(counter))"), "{}", generated);
         assert!(generated.contains("rust_math::Counter::increment(&mut (counter), 2)"), "{}", generated);
         assert!(generated.contains("rust_math::Counter::into_value(counter)"), "{}", generated);
+    }
+
+    #[test]
+    fn genera_strings_views_y_result_con_abi_rust_nativo() {
+        let source = r#"
+import rust_math
+extern "Rust" rust_math:
+    type Failure
+    fn prefix(text: read String) -> str from text
+    fn append(text: mut String) -> Unit
+    fn consume(text: own String) -> Int
+    fn checked(text: read String) -> Result[Int, rust_math.Failure]
+fn main() -> Result[Unit, rust_math.Failure]:
+    var text = "Vega"
+    view = rust_math.prefix(text)
+    print(view)
+    rust_math.append(mut text)
+    length = rust_math.consume(text)
+    checked = rust_math.checked("Vega")?
+    print(length + checked)
+    return Ok(unit)
+"#;
+        let generated = generate_source(source).expect("backend Rust");
+        assert!(generated.contains("fn main() -> Result<(), rust_math::Failure>"), "{}", generated);
+        assert!(generated.contains("rust_math::prefix((text).as_str())"), "{}", generated);
+        assert!(generated.contains("rust_math::append(&mut (text))"), "{}", generated);
+        assert!(generated.contains("rust_math::consume(text)"), "{}", generated);
+        assert!(generated.contains("rust_math::checked((\"Vega\".to_string()).as_str())?"), "{}", generated);
+        assert!(generated.contains("Ok(())"), "{}", generated);
+        assert!(!generated.contains("extern \"C\""), "{}", generated);
+    }
+
+    #[test]
+    fn rechaza_vista_rust_sin_from_y_vistas_dentro_de_result() {
+        let missing_from = r#"
+import rust_math
+extern "Rust" rust_math:
+    fn bad(text: read String) -> str
+fn main():
+    return
+"#;
+        assert!(generate_source(missing_from).unwrap_err().contains("debe declarar from"));
+
+        let nested_view = r#"
+import rust_math
+extern "Rust" rust_math:
+    type Failure
+    fn bad(text: read String) -> Result[str, rust_math.Failure]
+fn main():
+    return
+"#;
+        assert!(generate_source(nested_view).unwrap_err().contains("no pertenece al subconjunto"));
     }
 
     #[test]

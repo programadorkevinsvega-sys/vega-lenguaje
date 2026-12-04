@@ -21,6 +21,26 @@ Todos los comandos deben terminar correctamente. No afirmes que una comprobació
 - Si una sugerencia puede cambiar el comportamiento, explica el riesgo y no la apliques sin verificarla.
 - Después de corregir avisos, vuelve a ejecutar toda la secuencia de calidad, no solo Clippy.
 
+## Interoperabilidad C: reglas no negociables
+
+Antes de crear o modificar compatibilidad con C, leer obligatoriamente:
+- [docs/REGLAS_FFI_C.md](docs/REGLAS_FFI_C.md), reglas normativas de seguridad y rendimiento.
+- [docs/FFI_C_ABI.md](docs/FFI_C_ABI.md), representación y ABI realmente implementados.
+- La sección 4.6 y siguientes de [docs/ESPECIFICACION_V0.md](docs/ESPECIFICACION_V0.md).
+
+Obligaciones para todo cambio FFI:
+- C es una frontera de confianza; una declaración `extern` no demuestra que el binario cumpla su contrato.
+- Nunca debilitar tipos, ownership, préstamos, exclusividad, movimientos, liberación o límites para hacer compatible una biblioteca C.
+- Rechazar en compilación las capacidades o combinaciones sin contrato/representación segura. No asumir firmas ni inventar garantías.
+- No pasar recursos propietarios como si fueran vistas `read`; `const` en C no demuestra que un puntero no escape. En particular, `read String` requiere una vista ABI sin metadatos de propiedad. Si aún no existe, no declarar esa combinación plenamente segura.
+- Todo `mut` debe mantener exclusividad e invariantes; todo `own` debe transferir un único dueño y destructor compatible en todos los caminos.
+- No exponer layouts privados del runtime. Usar la cabecera ABI generada y versionar cambios incompatibles.
+- El código Vega que no usa FFI no debe pagar costes de FFI. Evitar copias, asignaciones, boxing o despacho innecesarios sin quitar comprobaciones de seguridad.
+- Los cambios de rendimiento deben aportar medidas reproducibles; los cambios semánticos/ABI deben incluir pruebas negativas, adaptador C real y ejecución con sanitizadores aplicables.
+- No afirmar que sanitizadores o tests prueban que una biblioteca C arbitraria sea segura.
+- Si una biblioteca no confiable necesita aislamiento, usar una frontera de proceso; no presentar FFI in-process como sandbox.
+- Marcar como pendiente cualquier regla que todavía no esté implementada. No documentar una capacidad futura como existente.
+
 ## Entrega
 
 Resume los archivos modificados, los comandos ejecutados y sus resultados. Si no puedes ejecutar una comprobación, indícalo expresamente y no declares CI exitoso.

@@ -123,10 +123,17 @@ Si falta cualquiera de estos contratos, esa capacidad debe rechazarse explícita
 ## 7. Versionado y compatibilidad
 
 - Los cambios de layout, prototipos, representación de ownership, convención de nombres o reglas de destrucción deben tratarse como cambios del ABI.
-- Todo cambio incompatible debe incrementar la versión del ABI y actualizar cabeceras, documentación, fixtures y diagnósticos.
+- El formato común de manifiesto tiene su propia versión de esquema, independiente de la versión ABI de cada lenguaje. La versión inicial implementada es 1; el ABI C implementado es 2.
+- Toda importación nativa debe declarar un manifiesto estricto con lenguaje/perfil ABI, target, host, toolchain, interfaz, ownership, destructores y requisitos de enlace. Los campos desconocidos o ausentes se rechazan.
+- El verificador compara contra un contexto esperado explícito: target, host del compilador, identificador y versión exacta del toolchain, perfil, versión ABI C, edición/panic de Rust, estándar/biblioteca estándar C++ y opciones relevantes. Una diferencia bloquea la compatibilidad.
+- El fingerprint SHA-256 detecta cambios en los metadatos tipados. No es una firma digital, no autentica una biblioteca ni demuestra que el binario corresponde al manifiesto.
+- Los argumentos de enlace del manifiesto son metadatos y nunca se ejecutan automáticamente durante la validación.
+- Todo cambio incompatible debe incrementar la versión del ABI correspondiente o invalidar/recrear el manifiesto y actualizar cabeceras, documentación, fixtures y diagnósticos.
 - No cambiar silenciosamente un layout usado por adaptadores ya compilados.
 - El compilador debe detectar una versión incompatible cuando sea posible y fallar con un diagnóstico claro, en vez de continuar con comportamiento indefinido.
 - Mantener ejemplos de integración ejecutables para cada backend habilitado; una prueba que solo inspecciona texto generado no sustituye compilar y ejecutar el ABI.
+- La sintaxis JSON, el sellado y la comparación de compatibilidad están definidos en [FFI_ABI.md](FFI_ABI.md). El comando CLI actual recibe explícitamente los valores esperados; el futuro resolver de toolchains debe obtenerlos del compilador real.
+
 
 ## 8. Pruebas y condiciones de aceptación
 
@@ -134,12 +141,15 @@ Todo cambio de interoperabilidad debe incluir, según corresponda:
 
 1. Pruebas positivas y negativas del parser, resolución, tipos y ownership.
 2. Pruebas de rechazo para llamadas sin contrato, tipos/modos incompatibles, aliasing mutable y transferencias inválidas.
-3. Compilación y ejecución de una integración real por cada backend habilitado: adaptador C contra la cabecera generada, puente Rust con el toolchain Rust declarado y puente C++ con el compilador/ABI C++ declarado.
-4. Pruebas de destrucción exacta, transferencia `own`, retorno propietario, rutas de error y ausencia de dobles liberaciones.
-5. ASan y UBSan para los fixtures nativos ejecutados; TSan cuando se introduzca concurrencia, según disponibilidad y compatibilidad del toolchain.
-6. Fuzzing de parser/ABI y pruebas diferenciales cuando se modifiquen esas capas.
-7. Pruebas de rendimiento comparables si el cambio afecta al codegen, runtime o representación.
-8. CI completo aprobado. No retirar ni rebajar pruebas para conseguir un resultado verde.
+3. Pruebas de esquema, campos desconocidos/ausentes, fingerprint alterado, ABI no soportado, target/host distintos, toolchain/versiones/perfiles y opciones incompatibles.
+4. Prueba de sellado de un borrador JSON y de lectura/validación del manifiesto sellado.
+5. Prueba de la CLI `--check-ffi-manifest` con un contexto compatible y al menos un contexto incompatible que deba fallar.
+6. Compilación y ejecución de una integración real por cada backend habilitado: adaptador C contra la cabecera generada, puente Rust con el toolchain Rust declarado y puente C++ con el compilador/ABI C++ declarado.
+7. Pruebas de destrucción exacta, transferencia `own`, retorno propietario, rutas de error y ausencia de dobles liberaciones.
+8. ASan y UBSan para los fixtures nativos ejecutados; TSan cuando se introduzca concurrencia, según disponibilidad y compatibilidad del toolchain.
+9. Fuzzing de parser/ABI/manifiesto y pruebas diferenciales cuando se modifiquen esas capas.
+10. Pruebas de rendimiento comparables si el cambio afecta al codegen, runtime o representación.
+11. CI completo aprobado. No retirar ni rebajar pruebas para conseguir un resultado verde.
 
 Los sanitizadores solo cubren los caminos ejecutados. La revisión del contrato y del puente/adaptador sigue siendo obligatoria.
 

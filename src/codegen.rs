@@ -4139,11 +4139,36 @@ mod tests {
         assert!(!c.contains("lg_clone_store_Buffer"), "{}", c);
 
         let header = generate_ffi_header(&parse(src)).expect("cabecera FFI");
-        assert!(header.contains("#define VEGA_FFI_ABI_VERSION 1"), "{}", header);
+        assert!(header.contains("#define VEGA_FFI_ABI_VERSION 2"), "{}", header);
+        assert!(header.contains("typedef struct lg_str_view { const char *ptr; int64_t len; } lg_str_view;"), "{}", header);
+        assert!(header.contains("extern int64_t vega_store_view_len(const lg_str_view a0_value);"), "{}", header);
         assert!(header.contains("lg_store_Row"), "{}", header);
         assert!(header.contains("vega_store_create"), "{}", header);
         assert!(header.contains("vega_store_identity__Int"), "{}", header);
         assert!(header.contains("vega_store_Buffer_drop"), "{}", header);
+        assert!(c.contains("((lg_str_view){ .ptr ="), "{}", c);
+    }
+
+    #[test]
+    fn ffi_rechaza_prestamo_de_registro_con_recursos() {
+        let src = "import store\\n\\nextern store:\\n    type Row:\\n        name: String\\n    fn inspect(value: store.Row) -> Int\\n\\nfn main():\\n    print(\\"no debe llegar\\")\\n";
+        let errors = genera(src).expect_err("read de registro propietario debe rechazarse");
+        assert!(
+            errors.iter().any(|e| e.msg.contains("vista ABI no propietaria")),
+            "{:?}",
+            errors
+        );
+    }
+
+    #[test]
+    fn ffi_rechaza_prestamo_mutable_de_string_propietario() {
+        let src = "import store\\n\\nextern store:\\n    fn mutate(value: mut String) -> Unit\\n\\nfn main():\\n    print(\\"no debe llegar\\")\\n";
+        let errors = genera(src).expect_err("mut String debe rechazarse hasta tener vista mutable");
+        assert!(
+            errors.iter().any(|e| e.msg.contains("vista ABI no propietaria")),
+            "{:?}",
+            errors
+        );
     }
 
     #[test]

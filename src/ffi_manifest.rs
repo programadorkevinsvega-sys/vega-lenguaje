@@ -234,16 +234,6 @@ impl FfiManifest {
         Ok(manifest)
     }
 
-    /// Sella un documento JSON inicial calculando el fingerprint y validándolo.
-    /// El JSON de entrada puede omitir fingerprint o dejarlo vacío.
-    pub fn seal_json(json: &str) -> Result<String, String> {
-        let mut manifest: Self = serde_json::from_str(json)
-            .map_err(|err| format!("JSON de manifiesto FFI inválido: {err}"))?;
-        manifest.refresh_fingerprint()?;
-        manifest.validate()?;
-        manifest.to_json_pretty()
-    }
-
     /// Sella un borrador usando el toolchain C detectado en el entorno y la
     /// interfaz derivada directamente del AST del programa Vega.
     pub fn seal_c_json(
@@ -398,12 +388,6 @@ impl FfiManifest {
             );
         }
         Ok(())
-    }
-
-    pub fn verify_interface_json(&self, json: &str) -> Result<(), String> {
-        let expected: InterfaceDescriptor = serde_json::from_str(json)
-            .map_err(|err| format!("JSON de interfaz FFI inválido: {err}"))?;
-        self.verify_interface(&expected)
     }
 
     pub fn verify_compatibility(
@@ -1228,12 +1212,12 @@ mod tests {
     }
 
     #[test]
-    fn sella_borrador_json_y_permite_roundtrip() {
+    fn fingerprint_se_sella_y_valida_en_roundtrip_json() {
         let mut draft = c_manifest();
         draft.fingerprint.clear();
+        draft.refresh_fingerprint().unwrap();
         let json = serde_json::to_string_pretty(&draft).unwrap();
-        let sealed = FfiManifest::seal_json(&json).unwrap();
-        let parsed = FfiManifest::parse_and_validate(&sealed).unwrap();
+        let parsed = FfiManifest::parse_and_validate(&json).unwrap();
         assert_eq!(parsed.fingerprint.len(), 64);
         assert!(parsed.validate().is_ok());
     }
@@ -1439,7 +1423,8 @@ extern mathkit:
     fn verifica_contrato_de_interfaz_exactamente() {
         let manifest = c_manifest();
         let json = serde_json::to_string(&manifest.interface).unwrap();
-        assert!(manifest.verify_interface_json(&json).is_ok());
+        let expected_json: InterfaceDescriptor = serde_json::from_str(&json).unwrap();
+        assert!(manifest.verify_interface(&expected_json).is_ok());
 
         let mut expected = manifest.interface.clone();
         expected.symbols[0].parameters[0].mode = ParameterMode::Own;

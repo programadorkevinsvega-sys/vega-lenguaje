@@ -2,13 +2,14 @@ mod ast;
 mod checker;
 mod codegen;
 mod ffi_manifest;
+mod ffi_toolchain;
 mod lexer;
 mod parser;
 mod typeck;
 
 use std::{env, fs, process};
 
-const USO: &str = "uso: lenguaje [--seal-ffi-manifest borrador.json | --check-ffi-manifest archivo.json --ffi-interface interfaz.json --ffi-target TRIPLE --ffi-host TRIPLE --ffi-toolchain ID --ffi-toolchain-version VERSION --ffi-profile PERFIL [opciones --ffi-*] | --tokens | --ast | --emit-c | --emit-ffi-header | --build [-o salida] [--link-arg ARG ...]] <archivo>";
+const USO: &str = "uso: lenguaje [--seal-ffi-manifest borrador.json | --check-ffi-manifest archivo.json] [--cc COMPILADOR] <programa.lang> | lenguaje [--tokens | --ast | --emit-c | --emit-ffi-header | --build [-o salida] [--link-arg ARG ...]] [--cc COMPILADOR] <archivo>";
 
 fn main() {
     let mut path: Option<String> = None;
@@ -21,20 +22,7 @@ fn main() {
     let mut link_args: Vec<String> = Vec::new();
     let mut manifest_path: Option<String> = None;
     let mut seal_manifest_path: Option<String> = None;
-    let mut ffi_target: Option<String> = None;
-    let mut ffi_interface_path: Option<String> = None;
-    let mut ffi_host: Option<String> = None;
-    let mut ffi_toolchain: Option<String> = None;
-    let mut ffi_toolchain_version: Option<String> = None;
-    let mut ffi_toolchain_commit: Option<String> = None;
-    let mut ffi_profile: Option<String> = None;
-    let mut ffi_abi_version: Option<u32> = None;
-    let mut ffi_rust_edition: Option<String> = None;
-    let mut ffi_panic_strategy: Option<ffi_manifest::PanicStrategy> = None;
-    let mut ffi_cpp_standard: Option<String> = None;
-    let mut ffi_standard_library: Option<String> = None;
-    let mut ffi_standard_library_version: Option<String> = None;
-    let mut ffi_toolchain_options: Vec<String> = Vec::new();
+    let mut c_compiler: Option<String> = None;
 
     let mut args = env::args().skip(1);
     while let Some(a) = args.next() {
@@ -51,63 +39,8 @@ fn main() {
             "--seal-ffi-manifest" => {
                 seal_manifest_path = Some(required_arg(&mut args, "--seal-ffi-manifest"));
             }
-            "--ffi-target" => {
-                ffi_target = Some(required_arg(&mut args, "--ffi-target"));
-            }
-            "--ffi-interface" => {
-                ffi_interface_path = Some(required_arg(&mut args, "--ffi-interface"));
-            }
-            "--ffi-host" => {
-                ffi_host = Some(required_arg(&mut args, "--ffi-host"));
-            }
-            "--ffi-toolchain" => {
-                ffi_toolchain = Some(required_arg(&mut args, "--ffi-toolchain"));
-            }
-            "--ffi-toolchain-version" => {
-                ffi_toolchain_version = Some(required_arg(&mut args, "--ffi-toolchain-version"));
-            }
-            "--ffi-toolchain-commit" => {
-                ffi_toolchain_commit = Some(required_arg(&mut args, "--ffi-toolchain-commit"));
-            }
-            "--ffi-rust-edition" => {
-                ffi_rust_edition = Some(required_arg(&mut args, "--ffi-rust-edition"));
-            }
-            "--ffi-panic-strategy" => {
-                let value = required_arg(&mut args, "--ffi-panic-strategy");
-                ffi_panic_strategy = match value.as_str() {
-                    "unwind" => Some(ffi_manifest::PanicStrategy::Unwind),
-                    "abort" => Some(ffi_manifest::PanicStrategy::Abort),
-                    _ => {
-                        eprintln!("estrategia de panic inválida: {value} (usa unwind o abort)");
-                        process::exit(2);
-                    }
-                };
-            }
-            "--ffi-cpp-standard" => {
-                ffi_cpp_standard = Some(required_arg(&mut args, "--ffi-cpp-standard"));
-            }
-            "--ffi-standard-library" => {
-                ffi_standard_library = Some(required_arg(&mut args, "--ffi-standard-library"));
-            }
-            "--ffi-standard-library-version" => {
-                ffi_standard_library_version =
-                    Some(required_arg(&mut args, "--ffi-standard-library-version"));
-            }
-            "--ffi-toolchain-option" => {
-                ffi_toolchain_options.push(required_arg(&mut args, "--ffi-toolchain-option"));
-            }
-            "--ffi-profile" => {
-                ffi_profile = Some(required_arg(&mut args, "--ffi-profile"));
-            }
-            "--ffi-abi-version" => {
-                let value = required_arg(&mut args, "--ffi-abi-version");
-                ffi_abi_version = match value.parse::<u32>() {
-                    Ok(version) => Some(version),
-                    Err(_) => {
-                        eprintln!("versión ABI inválida: {value}");
-                        process::exit(2);
-                    }
-                };
+            "--cc" => {
+                c_compiler = Some(required_arg(&mut args, "--cc"));
             }
             "--link-arg" => match args.next() {
                 Some(arg) => link_args.push(arg),
@@ -128,97 +61,68 @@ fn main() {
             eprintln!("elige --seal-ffi-manifest o --check-ffi-manifest, no ambos");
             process::exit(2);
         }
-        if path.is_some() || salida.is_some() || solo_tokens || solo_ast || emitir_c || emitir_ffi_header || compilar || !link_args.is_empty() {
-            eprintln!("los comandos de manifiesto no se combinan con la compilación de archivos Vega");
-            process::exit(2);
-        }
-    }
-
-    if let Some(seal_path) = seal_manifest_path {
-        if ffi_target.is_some()
-            || ffi_interface_path.is_some()
-            || ffi_host.is_some()
-            || ffi_toolchain.is_some()
-            || ffi_toolchain_version.is_some()
-            || ffi_toolchain_commit.is_some()
-            || ffi_profile.is_some()
-            || ffi_abi_version.is_some()
-            || ffi_rust_edition.is_some()
-            || ffi_panic_strategy.is_some()
-            || ffi_cpp_standard.is_some()
-            || ffi_standard_library.is_some()
-            || ffi_standard_library_version.is_some()
-            || !ffi_toolchain_options.is_empty()
+        if path.is_none()
+            || salida.is_some()
+            || solo_tokens
+            || solo_ast
+            || emitir_c
+            || emitir_ffi_header
+            || compilar
+            || !link_args.is_empty()
         {
-            eprintln!("--seal-ffi-manifest no acepta opciones de compatibilidad --ffi-*");
+            eprintln!("los comandos de manifiesto requieren un programa Vega como argumento posicional y no se combinan con otros modos");
             process::exit(2);
         }
-        let json = match fs::read_to_string(&seal_path) {
-            Ok(json) => json,
-            Err(err) => {
-                eprintln!("no pude leer el manifiesto {}: {}", seal_path, err);
-                process::exit(1);
-            }
-        };
-        match ffi_manifest::FfiManifest::seal_json(&json) {
-            Ok(sealed) => print!("{sealed}"),
+
+        let source_path = path.as_deref().unwrap_or_default();
+        let program = match load_checked_program(source_path) {
+            Ok(program) => program,
             Err(err) => {
                 eprintln!("{err}");
                 process::exit(1);
             }
-        }
-        return;
-    }
-
-    if let Some(manifest_path) = manifest_path {
-        let expected = match (
-            ffi_target.as_deref(),
-            ffi_host.as_deref(),
-            ffi_toolchain.as_deref(),
-            ffi_toolchain_version.as_deref(),
-            ffi_profile.as_deref(),
-        ) {
-            (Some(target), Some(host), Some(compiler), Some(version), Some(profile)) => {
-                ffi_manifest::CompatibilityRequest {
-                    target,
-                    host,
-                    compiler,
-                    compiler_version: version,
-                    commit: ffi_toolchain_commit.as_deref(),
-                    profile,
-                    abi_version: ffi_abi_version,
-                    rust_edition: ffi_rust_edition.as_deref(),
-                    panic_strategy: ffi_panic_strategy,
-                    cpp_standard: ffi_cpp_standard.as_deref(),
-                    standard_library: ffi_standard_library.as_deref(),
-                    standard_library_version: ffi_standard_library_version.as_deref(),
-                    options: &ffi_toolchain_options,
-                }
-            }
-            _ => {
-                eprintln!(
-                    "--check-ffi-manifest requiere --ffi-target, --ffi-host, --ffi-toolchain, --ffi-toolchain-version y --ffi-profile\n{}",
-                    USO
-                );
-                process::exit(2);
-            }
         };
-
-        let interface_path = match ffi_interface_path.as_deref() {
-            Some(path) => path,
-            None => {
-                eprintln!("--check-ffi-manifest requiere --ffi-interface con las firmas y tipos esperados");
-                process::exit(2);
-            }
-        };
-        let interface_json = match fs::read_to_string(interface_path) {
-            Ok(json) => json,
+        let toolchain = match ffi_toolchain::resolve_c_toolchain(c_compiler.as_deref()) {
+            Ok(toolchain) => toolchain,
             Err(err) => {
-                eprintln!("no pude leer la interfaz FFI {}: {}", interface_path, err);
+                eprintln!("{err}");
                 process::exit(1);
             }
         };
 
+        if let Some(draft_path) = seal_manifest_path {
+            let json = match fs::read_to_string(&draft_path) {
+                Ok(json) => json,
+                Err(err) => {
+                    eprintln!("no pude leer el borrador de manifiesto {}: {}", draft_path, err);
+                    process::exit(1);
+                }
+            };
+            let module = match manifest_module(&json) {
+                Ok(module) => module,
+                Err(err) => {
+                    eprintln!("{err}");
+                    process::exit(1);
+                }
+            };
+            let interface = match ffi_manifest::interface_from_program(&program, &module) {
+                Ok(interface) => interface,
+                Err(err) => {
+                    eprintln!("{err}");
+                    process::exit(1);
+                }
+            };
+            match ffi_manifest::FfiManifest::seal_c_json(&json, &toolchain, interface) {
+                Ok(sealed) => print!("{sealed}"),
+                Err(err) => {
+                    eprintln!("{err}");
+                    process::exit(1);
+                }
+            }
+            return;
+        }
+
+        let manifest_path = manifest_path.unwrap_or_default();
         let json = match fs::read_to_string(&manifest_path) {
             Ok(json) => json,
             Err(err) => {
@@ -233,41 +137,61 @@ fn main() {
                 process::exit(1);
             }
         };
-        if let Err(err) = manifest.verify_interface_json(&interface_json) {
+        if manifest.abi.language != ffi_manifest::AbiLanguage::C {
+            eprintln!("por ahora solo se verifica ABI C v2; Rust y C++ quedan para una etapa futura");
+            process::exit(1);
+        }
+        let module = manifest
+            .library
+            .module
+            .as_deref()
+            .unwrap_or(&manifest.library.name);
+        let interface = match ffi_manifest::interface_from_program(&program, module) {
+            Ok(interface) => interface,
+            Err(err) => {
+                eprintln!("{err}");
+                process::exit(1);
+            }
+        };
+        if let Err(err) = manifest.verify_interface(&interface) {
             eprintln!("{err}");
             process::exit(1);
         }
+        let expected = ffi_manifest::CompatibilityRequest {
+            target: &toolchain.target,
+            compiler: &toolchain.compiler,
+            compiler_version: &toolchain.version,
+            profile: "vega-c",
+            abi_version: Some(ffi_manifest::SUPPORTED_C_ABI_VERSION),
+            host: &toolchain.host,
+            commit: None,
+            rust_edition: None,
+            panic_strategy: None,
+            cpp_standard: None,
+            standard_library: None,
+            standard_library_version: None,
+            options: toolchain.compatibility_options(),
+        };
         if let Err(err) = manifest.verify_compatibility(expected) {
             eprintln!("{err}");
             process::exit(1);
         }
         println!(
-            "manifiesto FFI compatible: {} {} [{}] para {}",
+            "manifiesto FFI compatible: {} {} [C ABI v2, {} {}] para {}",
             manifest.library.name,
             manifest.library.version,
-            manifest.abi.language,
-            manifest.target.triple
+            toolchain.compiler,
+            toolchain.version,
+            toolchain.target
         );
         return;
     }
 
-    if ffi_target.is_some()
-        || ffi_interface_path.is_some()
-        || ffi_host.is_some()
-        || ffi_toolchain.is_some()
-        || ffi_toolchain_version.is_some()
-        || ffi_toolchain_commit.is_some()
-        || ffi_profile.is_some()
-        || ffi_abi_version.is_some()
-        || ffi_rust_edition.is_some()
-        || ffi_panic_strategy.is_some()
-        || ffi_cpp_standard.is_some()
-        || ffi_standard_library.is_some()
-        || ffi_standard_library_version.is_some()
-        || !ffi_toolchain_options.is_empty()
-    {
-        eprintln!("las opciones --ffi-* solo se usan con --check-ffi-manifest");
-        process::exit(2);
+    if c_compiler.is_some() {
+        if !compilar {
+            eprintln!("--cc solo se usa con --build o con comandos de manifiesto");
+            process::exit(2);
+        }
     }
 
     let path = match path {
@@ -374,9 +298,18 @@ fn main() {
         eprintln!("no pude escribir {}: {}", cfile, e);
         process::exit(1);
     }
-    let estado = process::Command::new("cc")
+    let resolved_toolchain = match ffi_toolchain::resolve_c_toolchain(c_compiler.as_deref()) {
+        Ok(toolchain) => toolchain,
+        Err(err) => {
+            eprintln!("{err}");
+            process::exit(1);
+        }
+    };
+    let mut compiler = resolved_toolchain.command();
+    let estado = compiler
         .arg("-std=gnu11")
         .arg("-O2")
+        .args(&resolved_toolchain.abi_options)
         .arg("-o")
         .arg(&exe)
         .arg(&cfile)
@@ -403,4 +336,49 @@ fn required_arg(args: &mut impl Iterator<Item = String>, flag: &str) -> String {
             process::exit(2);
         }
     }
+}
+
+fn load_checked_program(path: &str) -> Result<ast::Program, String> {
+    let source = fs::read_to_string(path)
+        .map_err(|err| format!("no pude leer {}: {}", path, err))?;
+    let tokens = lexer::Lexer::new(&source)
+        .tokenize()
+        .map_err(|err| err.to_string())?;
+    let program = parser::Parser::new(tokens)
+        .parse_program()
+        .map_err(|err| err.to_string())?;
+
+    let (type_errors, facts) = typeck::analyze(&program);
+    if !type_errors.is_empty() {
+        return Err(type_errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
+    let ownership_errors = checker::check_program_with(&program, facts);
+    if !ownership_errors.is_empty() {
+        return Err(ownership_errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
+    Ok(program)
+}
+
+fn manifest_module(json: &str) -> Result<String, String> {
+    let value: serde_json::Value = serde_json::from_str(json)
+        .map_err(|err| format!("JSON de manifiesto FFI inválido: {err}"))?;
+    let library = value
+        .get("library")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| "falta library en el borrador del manifiesto".to_string())?;
+    let module = library
+        .get("module")
+        .and_then(serde_json::Value::as_str)
+        .filter(|module| !module.trim().is_empty())
+        .or_else(|| library.get("name").and_then(serde_json::Value::as_str))
+        .ok_or_else(|| "library debe declarar module o name para relacionarlo con extern".to_string())?;
+    Ok(module.to_string())
 }

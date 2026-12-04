@@ -1,0 +1,23 @@
+import rust_math
+
+extern "Rust" rust_math:
+    type Counter
+    fn add(left: Int, right: Int) -> Int
+    fn new_counter(value: Int) -> rust_math.Counter
+    fn drop_count() -> Int
+    fn value(self: read rust_math.Counter) -> Int
+    fn increment(self: mut rust_math.Counter, amount: Int) -> Unit
+    fn into_value(self: own rust_math.Counter) -> Int
+
+fn main():
+    total = rust_math.add(40, 2)
+    var counter = rust_math.new_counter(total)
+    original = counter.value()
+    counter.increment(8)
+    updated = counter.value()
+    consumed = counter.into_value()
+    drops = rust_math.drop_count()
+    print(original)
+    print(updated)
+    print(consumed)
+    print(drops)

@@ -2,14 +2,14 @@
 
 **Estado: normativa de diseño.** Estas reglas son obligatorias para cualquier cambio presente o futuro en `extern`, los ABI C/Rust/C++, sus backends y puentes generados, el runtime, los bindings y las bibliotecas enlazadas. Se conservó el nombre `REGLAS_FFI_C.md` por compatibilidad con los agentes y documentos existentes, pero su alcance es toda la interoperabilidad nativa de Vega. Complementan [la especificación de Vega v0](ESPECIFICACION_V0.md), la [especificación general multi-ABI](FFI_ABI.md) y la [implementación del ABI C](FFI_C_ABI.md). Si una implementación actual contradice estas reglas, la discrepancia debe quedar documentada y la capacidad afectada no puede presentarse como una garantía de seguridad completa.
 
-## 1. Principio rector: C se adapta a Vega
+## 1. Principio rector: cada ABI se adapta a Vega
 
 La interoperabilidad existe para ampliar las capacidades de Vega, no para reducir sus garantías.
 
 1. Ninguna característica FFI puede debilitar las reglas de tipos, ownership, préstamos, movimientos, aliasing, mutabilidad, límites o liberación de memoria de Vega.
-2. Ninguna llamada C puede hacer que el checker acepte una operación que sería inválida en una llamada Vega equivalente.
+2. Ninguna llamada externa puede hacer que el checker acepte una operación que sería inválida en una llamada Vega equivalente.
 3. La ausencia de una comprobación implementada no autoriza a asumir seguridad. La opción predeterminada ante un contrato incompleto o una capacidad no soportada es rechazar la compilación.
-4. Ninguna limitación accidental del backend, de C o de una biblioteca externa cambia la semántica especificada de Vega.
+4. Ninguna limitación accidental del backend, de un lenguaje externo o de una biblioteca cambia la semántica especificada de Vega.
 5. Las reglas se aplican de extremo a extremo: parser, resolución de símbolos, tipos, ownership, codegen, ABI, runtime, puente/adaptador y pruebas.
 
 ## 1.1 Arquitectura multi-ABI obligatoria
@@ -28,13 +28,13 @@ La sintaxis propuesta y el diseño detallado están en [FFI_ABI.md](FFI_ABI.md).
 
 ## 2. Todo ABI externo es una frontera de confianza
 
-C permite operaciones que Vega no puede verificar estáticamente. Una declaración `extern` de C, Rust o C++ es, por tanto, una declaración de confianza: describe lo que el compilador puede comprobar en el lado Vega, pero no demuestra por sí sola que la biblioteca binaria, el runtime anfitrión o el puente cumplan el contrato.
+Las bibliotecas y los runtimes externos permiten operaciones que Vega no puede verificar estáticamente. Una declaración `extern` de C, Rust o C++ es, por tanto, una declaración de confianza: describe lo que el compilador puede comprobar en el lado Vega, pero no demuestra por sí sola que la biblioteca binaria, el runtime anfitrión o el puente cumplan el contrato.
 
 - Cada contrato externo debe corresponder a una biblioteca y una implementación/puente identificados, revisados y documentados.
 - La revisión debe comprobar firmas, tipos, orden y layout de campos, modos de ownership, duración de préstamos, errores, callbacks, asignadores, destructores y compatibilidad del ABI/toolchain.
 - No se pueden inferir contratos por el nombre de una función, por un `import`, por la firma de otra función ni por convenciones no documentadas.
 - No se permite convertir automáticamente una declaración no verificada en una operación confiable.
-- Los contratos externos deben considerarse código de frontera privilegiada, aunque la sintaxis actual de Vega no tenga todavía un bloque `unsafe` explícito. No se debe afirmar que el código C queda verificado por el checker de Vega.
+- Los contratos externos deben considerarse código de frontera privilegiada, aunque la sintaxis actual de Vega no tenga todavía un bloque `unsafe` explícito. No se debe afirmar que el código de una biblioteca o puente externo queda verificado por el checker de Vega.
 - ASan, UBSan, TSan, fuzzing y pruebas de integración ayudan a detectar defectos, pero no prueban que una biblioteca C, Rust o C++ arbitraria sea segura.
 - Una biblioteca nativa no confiable no debe ejecutarse dentro del mismo proceso esperando que el sistema de tipos la aísle. Para aislarla se necesita otra frontera de proceso, por ejemplo IPC, permisos del sistema operativo y validación del protocolo.
 
@@ -48,7 +48,7 @@ Los modos del lenguaje mantienen exactamente la misma semántica en una llamada 
 - No puede modificarlo, liberarlo, transferirlo, guardarlo para uso posterior ni capturarlo en una tarea, hilo o callback que sobreviva a la llamada.
 - El ABI no debe exponer a un parámetro prestado indicadores o metadatos que permitan confundirlo con un propietario.
 - Una vista prestada debe contener únicamente los datos necesarios para leer, por ejemplo puntero constante y longitud; no debe incluir el indicador de propiedad, capacidad de liberar ni destructor.
-- Un calificador C `const` por sí solo no demuestra que el préstamo sea seguro: no impide conservar un puntero, quitar const mediante casts ni usarlo después del retorno.
+- Un calificador `const` en C/C++ o una referencia inmutable en una firma Rust por sí solos no demuestran que el préstamo sea seguro: no impide conservar un puntero, quitar const mediante casts ni usarlo después del retorno.
 - Si el ABI no puede representar el préstamo sin exponer la propiedad o sin permitir que escape, el compilador debe rechazar esa combinación hasta que exista una representación segura.
 
 ### `mut` — préstamo mutable exclusivo
@@ -62,7 +62,7 @@ Los modos del lenguaje mantienen exactamente la misma semántica en una llamada 
 
 ### `own` — transferencia de propiedad
 
-- La propiedad se transfiere una sola vez antes de entrar en C; el lado Vega deja de poder usar o liberar ese valor.
+- La propiedad se transfiere una sola vez antes de entrar en la función externa; el lado Vega deja de poder usar o liberar ese valor.
 - El contrato especifica quién destruye el valor, con qué función/asignador y bajo qué condiciones.
 - El recurso transferido se libera exactamente una vez en todos los caminos, incluidos errores, retornos tempranos y fallos documentados.
 - Si la función retorna el recurso, la transferencia de vuelta debe estar definida explícitamente y producir un único dueño válido.
@@ -71,7 +71,7 @@ Los modos del lenguaje mantienen exactamente la misma semántica en una llamada 
 
 ### Retornos, handles y registros
 
-- Todo recurso retornado desde C debe especificar representación, propiedad inicial, validez, asignador y destructor.
+- Todo recurso retornado desde una biblioteca externa debe especificar representación, propiedad inicial, validez, asignador y destructor.
 - Todo handle opaco propietario debe tener un destructor identificado y un único camino de liberación.
 - Los handles opacos no se copian ni clonan implícitamente.
 - Los registros que contienen recursos deben definir la propiedad y destrucción de cada campo; recibirlos por valor no convierte automáticamente sus campos en valores triviales.
@@ -91,13 +91,13 @@ Los modos del lenguaje mantienen exactamente la misma semántica en una llamada 
 9. Un parámetro `mut` de un tipo con recursos necesita una vista mutable no propietaria o un protocolo de reemplazo explícito. No se debe exponer una bandera de ownership mutable sin una prueba de que todos los invariantes y destructores se conservan.
 10. Los retornos propietarios y parámetros `own` sí pueden usar una representación propietaria si su asignador y destructor están definidos de forma inequívoca.
 
-**Estado de implementación:** los parámetros externos `read String` ya usan `lg_str_view { const char *ptr; int64_t len; }`, sin campo `heap`; el caller proyecta estos dos campos desde un `lg_str` local y libera cualquier temporal Vega después del retorno. Los parámetros `read`/`mut` de registros o contenedores con recursos embebidos, así como `mut String`, se rechazan ya en typeck y se vuelven a validar en codegen hasta que exista una vista ABI recursiva no propietaria o un protocolo mutable que preserve el ownership. Los tipos genéricos se comprueban al especializarse. Esto no impide que una biblioteca C deliberadamente hostil retenga un `ptr`: esa conducta viola el contrato externo y exige aislamiento de proceso si no se confía en la biblioteca.
+**Estado de implementación del backend C:** los parámetros externos `read String` ya usan `lg_str_view { const char *ptr; int64_t len; }`, sin campo `heap`; el caller proyecta estos dos campos desde un `lg_str` local y libera cualquier temporal Vega después del retorno. Los parámetros `read`/`mut` de registros o contenedores con recursos embebidos, así como `mut String`, se rechazan ya en typeck y se vuelven a validar en codegen hasta que exista una vista ABI recursiva no propietaria o un protocolo mutable que preserve el ownership. Los tipos genéricos se comprueban al especializarse. Esto no impide que una biblioteca C deliberadamente hostil retenga un `ptr`: esa conducta viola el contrato externo y exige aislamiento de proceso si no se confía en la biblioteca.
 
 ## 5. Rendimiento: sin penalización fuera de la frontera
 
 La seguridad no se obtiene añadiendo trabajo indiscriminado ni se sacrifica para evitarlo.
 
-- El código Vega que no utiliza FFI no debe pagar costes de runtime, memoria, indirección o validación añadidos únicamente por existir soporte C.
+- El código Vega que no utiliza FFI no debe pagar costes de runtime, memoria, indirección o validación añadidos únicamente por existir soporte multi-ABI.
 - Las llamadas FFI admitidas deben ser directas cuando la ABI lo permita; no introducir despacho dinámico, reflexión ni capas de ejecución innecesarias.
 - Los préstamos compatibles deben ser de coste mínimo y sin copia. Preferir vistas y transferencias explícitas antes que copias profundas automáticas.
 - Las copias, conversiones, validaciones y asignaciones se hacen solo cuando son necesarias para preservar una invariante o adaptar representaciones incompatibles; deben quedar identificadas y justificadas.
@@ -126,7 +126,7 @@ Si falta cualquiera de estos contratos, esa capacidad debe rechazarse explícita
 - Todo cambio incompatible debe incrementar la versión del ABI y actualizar cabeceras, documentación, fixtures y diagnósticos.
 - No cambiar silenciosamente un layout usado por adaptadores ya compilados.
 - El compilador debe detectar una versión incompatible cuando sea posible y fallar con un diagnóstico claro, en vez de continuar con comportamiento indefinido.
-- Mantener ejemplos de adaptadores C reales; una prueba que solo inspecciona texto generado no sustituye compilar y ejecutar el ABI.
+- Mantener ejemplos de integración ejecutables para cada backend habilitado; una prueba que solo inspecciona texto generado no sustituye compilar y ejecutar el ABI.
 
 ## 8. Pruebas y condiciones de aceptación
 
@@ -136,7 +136,7 @@ Todo cambio de interoperabilidad debe incluir, según corresponda:
 2. Pruebas de rechazo para llamadas sin contrato, tipos/modos incompatibles, aliasing mutable y transferencias inválidas.
 3. Compilación y ejecución de una integración real por cada backend habilitado: adaptador C contra la cabecera generada, puente Rust con el toolchain Rust declarado y puente C++ con el compilador/ABI C++ declarado.
 4. Pruebas de destrucción exacta, transferencia `own`, retorno propietario, rutas de error y ausencia de dobles liberaciones.
-5. ASan y UBSan para los fixtures C ejecutados; TSan cuando se introduzca concurrencia.
+5. ASan y UBSan para los fixtures nativos ejecutados; TSan cuando se introduzca concurrencia, según disponibilidad y compatibilidad del toolchain.
 6. Fuzzing de parser/ABI y pruebas diferenciales cuando se modifiquen esas capas.
 7. Pruebas de rendimiento comparables si el cambio afecta al codegen, runtime o representación.
 8. CI completo aprobado. No retirar ni rebajar pruebas para conseguir un resultado verde.
@@ -156,7 +156,7 @@ Antes de integrar un cambio, el agente debe poder responder afirmativamente:
 - [ ] ¿Se rechazan las combinaciones todavía no soportadas?
 - [ ] ¿El código Vega sin FFI conserva el mismo coste?
 - [ ] ¿Se midieron los costes añadidos en el camino FFI?
-- [ ] ¿Hay pruebas negativas y una integración C real ejecutada en CI?
+- [ ] ¿Hay pruebas negativas y una integración real del backend modificado ejecutada en CI?
 - [ ] ¿La versión ABI y todos los documentos están actualizados?
 
 Una respuesta negativa o desconocida bloquea la integración de la capacidad afectada. No se puede sustituir por una advertencia en README ni por la promesa de corregirla después.

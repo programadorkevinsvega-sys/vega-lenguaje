@@ -77,7 +77,7 @@ fn main() {
             || c_compiler.is_some()
             || !link_args.is_empty()
         {
-            eprintln!("--rust-toolchain no se combina con un programa ni con otros modos\\n{}", USO);
+            eprintln!("--rust-toolchain no se combina con un programa ni con otros modos\n{}", USO);
             process::exit(2);
         }
         let toolchain = match rust_toolchain::resolve_rust_toolchain(

@@ -7,7 +7,7 @@ mod typeck;
 
 use std::{env, fs, process};
 
-const USO: &str = "uso: lenguaje [--tokens | --ast | --emit-c | --build [-o salida]] <archivo>";
+const USO: &str = "uso: lenguaje [--tokens | --ast | --emit-c | --build [-o salida] [--link-arg ARG ...]] <archivo>";
 
 fn main() {
     let mut path: Option<String> = None;
@@ -16,6 +16,7 @@ fn main() {
     let mut solo_ast = false;
     let mut emitir_c = false;
     let mut compilar = false;
+    let mut link_args: Vec<String> = Vec::new();
 
     let mut args = env::args().skip(1);
     while let Some(a) = args.next() {
@@ -25,6 +26,13 @@ fn main() {
             "--emit-c" => emitir_c = true,
             "--build" => compilar = true,
             "-o" => salida = args.next(),
+            "--link-arg" => match args.next() {
+                Some(arg) => link_args.push(arg),
+                None => {
+                    eprintln!("falta el argumento de --link-arg\\n{}", USO);
+                    process::exit(2);
+                }
+            },
             s if s.starts_with("--") => {
                 eprintln!("opción desconocida: {}\n{}", s, USO);
                 process::exit(2);
@@ -127,6 +135,7 @@ fn main() {
         .arg("-o")
         .arg(&exe)
         .arg(&cfile)
+        .args(&link_args)
         .status();
     match estado {
         Ok(s) if s.success() => println!("compilado: {} (C en {})", exe, cfile),

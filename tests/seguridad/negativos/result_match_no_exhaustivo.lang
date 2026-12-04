@@ -1,0 +1,4 @@
+fn main():
+    valor: Result[Int, Error] = Ok(1)
+    match valor:
+        Ok(n) -> print(to_string(n))

@@ -29,6 +29,10 @@ use std::fmt;
 use crate::ast::*;
 use crate::contracts::ContractRegistry;
 
+fn type_ref_contains_view(ty: &TypeRef) -> bool {
+    ty.name == "str" || ty.name == "Slice" || ty.args.iter().any(type_ref_contains_view)
+}
+
 const BUILTIN_TYPES: [&str; 26] = [
     "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
     "Float", "Float32", "Float64", "Bool", "Char", "String", "str", "Unit", "List", "Map",

@@ -280,7 +280,7 @@ impl<'a> Generator<'a> {
                     let inferred = self.expr_type(value).ok_or_else(|| {
                         format!("no se pudo inferir el tipo de la nueva variable {}", name)
                     })?;
-                    let rendered_type = rust_type(&inferred)?;
+                    let rendered_type = rust_type(&inferred, &self.opaque_type_names())?;
                     self.line(&format!("let {}: {} = {};", rust_ident(name), rendered_type, expression));
                     self.bind(name, inferred);
                 }

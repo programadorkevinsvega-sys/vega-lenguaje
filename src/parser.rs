@@ -1,10 +1,10 @@
-//! Parser de descenso recursivo (v0). Convierte tokens en el AST de \`ast.rs\`.
+//! Parser de descenso recursivo (v0). Convierte tokens en el AST de `ast.rs`.
 //!
 //! Desviaciones menores respecto a la gramática escrita (a propósito):
-//! - Los tipos aceptan rutas con punto: \`db.Conn\`.
-//! - Los atributos de variantes de enum van en la misma línea: \`@from Db(E)\`.
+//! - Los tipos aceptan rutas con punto: `db.Conn`.
+//! - Los atributos de variantes de enum van en la misma línea: `@from Db(E)`.
 //! - Se permite coma final en llamadas, listas, mapas y parámetros.
-//! - \`from\` es contextual: solo después del tipo de retorno (\`-> str from s\`).
+//! - `from` es contextual: solo después del tipo de retorno (`-> str from s`).
 
 use std::fmt;
 
@@ -153,7 +153,7 @@ impl Parser {
         }
     }
 
-    /// Atributos \`@nombre\` o \`@nombre(a, b)\`. Si \`newline\`, cada uno termina
+    /// Atributos `@nombre` o `@nombre(a, b)`. Si `newline`, cada uno termina
     /// en salto de línea; si no (variantes de enum), van en la misma línea.
     fn attrs(&mut self, newline: bool) -> PResult<Vec<Attr>> {
         let mut attrs = Vec::new();
@@ -261,7 +261,7 @@ impl Parser {
         })
     }
 
-    /// Lee los parámetros y consume el \`)\` final.
+    /// Lee los parámetros y consume el `)` final.
     fn params(&mut self) -> PResult<Vec<Param>> {
         let mut params = Vec::new();
         while !self.check(&K::RParen) {
@@ -298,7 +298,7 @@ impl Parser {
         Ok(params)
     }
 
-    /// Si es un \`self\` (con o sin modo), consume sus tokens y devuelve el modo.
+    /// Si es un `self` (con o sin modo), consume sus tokens y devuelve el modo.
     fn self_mode_advance(&mut self, mode: Option<Mode>) -> Option<Mode> {
         let mode = mode?;
         if mode != Mode::Read {
@@ -796,7 +796,7 @@ impl Parser {
         Ok(e)
     }
 
-    /// Lee los argumentos de una llamada y consume el \`)\` final.
+    /// Lee los argumentos de una llamada y consume el `)` final.
     fn args(&mut self) -> PResult<Vec<Arg>> {
         let mut args = Vec::new();
         while !self.check(&K::RParen) {

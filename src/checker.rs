@@ -1357,6 +1357,7 @@ mod tests {
                 kind: LoanKind::Shared,
                 holder: Some("vista".into()),
             }],
+            callables: HashMap::new(),
         };
         checker.check_active_loan_access(&Expr::Name("data".into()), Access::Mut, &env);
         assert!(checker.errors.iter().any(|e| e.msg.contains("préstamo compartido")), "{:?}", checker.errors);

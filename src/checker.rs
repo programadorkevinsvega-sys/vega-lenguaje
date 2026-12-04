@@ -185,6 +185,14 @@ impl Checker {
                         c.methods.entry(f.name.clone()).or_default().push(sig);
                     }
                 }
+                Item::Trait(t) => {
+                    for f in &t.fns {
+                        let sig = c.sig_of(f);
+                        c.methods_by_type
+                            .insert((t.name.clone(), f.name.clone()), sig.clone());
+                        c.methods.entry(f.name.clone()).or_default().push(sig);
+                    }
+                }
                 _ => {}
             }
         }
@@ -858,6 +866,16 @@ impl Checker {
                 // eso podría aplicar a un tipo externo una firma de otro tipo.
                 if let Expr::Name(receiver) = &**obj {
                     if env.vars.contains_key(receiver) {
+                        if receiver == "self" {
+                            if let Some((trait_name, _)) = self.cur_fn.split_once('.') {
+                                if let Some(sig) = self
+                                    .methods_by_type
+                                    .get(&(trait_name.to_string(), name.clone()))
+                                {
+                                    return Callee::Method(sig.clone());
+                                }
+                            }
+                        }
                         if let Some(head) = self.head_of_var(receiver) {
                             if let Some(sig) = self
                                 .methods_by_type
@@ -1133,7 +1151,7 @@ mod tests {
 
     #[test]
     fn lista_congelada_durante_el_for() {
-        let e = errores("fn f():\n    var lista = List()\n    for x in lista:\n        lista.push(x)\n");
+        let e = errores("fn f():\n    var lista: List[Int] = []\n    for x in lista:\n        lista.push(x)\n");
         assert!(contiene(&e, "congelada"), "{:?}", e);
     }
 
@@ -1147,7 +1165,7 @@ mod tests {
 
     #[test]
     fn metodo_own_self_mueve_el_receptor() {
-        let src = "impl Cuenta:\n    fn cerrar(own self):\n        return\n\nfn f():\n    c = Cuenta()\n    c.cerrar()\n    c.cerrar()\n";
+        let src = "struct Cuenta:\n    id: Int\n\nimpl Cuenta:\n    fn cerrar(own self):\n        return\n\nfn f():\n    c = Cuenta(1)\n    c.cerrar()\n    c.cerrar()\n";
         let e = errores(src);
         assert!(contiene(&e, "`c` se usa después de haberse movido"), "{:?}", e);
     }

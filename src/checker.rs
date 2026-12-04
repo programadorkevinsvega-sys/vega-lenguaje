@@ -1856,6 +1856,40 @@ mod tests {
     }
 
     #[test]
+    fn vista_rust_from_param_conserva_prestamo_hasta_el_ultimo_uso() {
+        let source = r#"
+import rust_math
+extern "Rust" rust_math:
+    fn prefix(text: read String) -> str from text
+    fn append(text: mut String) -> Unit
+fn main():
+    var text = "Vega"
+    view = rust_math.prefix(text)
+    rust_math.append(mut text)
+    print(view)
+"#;
+        let errors = errores(source);
+        assert!(contiene(&errors, "préstamo compartido"), "{:?}", errors);
+    }
+
+    #[test]
+    fn vista_rust_from_param_libera_prestamo_tras_el_ultimo_uso() {
+        let source = r#"
+import rust_math
+extern "Rust" rust_math:
+    fn prefix(text: read String) -> str from text
+    fn append(text: mut String) -> Unit
+fn main():
+    var text = "Vega"
+    view = rust_math.prefix(text)
+    print(view)
+    rust_math.append(mut text)
+"#;
+        let errors = errores(source);
+        assert!(errors.is_empty(), "{:?}", errors);
+    }
+
+    #[test]
     fn rutas_de_lugares_respetan_campos_y_prefijos() {
         let root = PlacePath { root: "p".into(), projections: vec![] };
         let a = PlacePath { root: "p".into(), projections: vec![Projection::Field("a".into())] };

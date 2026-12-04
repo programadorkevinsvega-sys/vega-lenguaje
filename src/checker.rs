@@ -124,6 +124,47 @@ struct ArgUse<'a> {
     access: Access,
 }
 
+/// Proyección de un lugar de memoria. Los índices no se consideran disjuntos
+/// hasta que el checker pueda demostrarlo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Projection {
+    Field(String),
+    IndexUnknown,
+}
+
+/// Identidad estructural de un lugar prestable: raíz más sus proyecciones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PlacePath {
+    root: String,
+    projections: Vec<Projection>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LoanKind {
+    Shared,
+    Mutable,
+    Owned,
+}
+
+/// Préstamo temporal creado al evaluar una llamada. En esta primera etapa su
+/// duración es la expresión de llamada completa; los préstamos locales se
+/// incorporarán con el análisis de último uso.
+#[derive(Clone, Debug)]
+struct Loan {
+    place: PlacePath,
+    kind: LoanKind,
+}
+
+fn places_overlap(a: &PlacePath, b: &PlacePath) -> bool {
+    if a.root != b.root {
+        return false;
+    }
+    a.projections
+        .iter()
+        .zip(&b.projections)
+        .all(|(left, right)| left == right)
+}
+
 /// Verifica el ownership usando los hechos de tipos ya calculados.
 pub fn check_program_with(program: &Program, facts: TypeFacts) -> Vec<CheckError> {
     let mut c = Checker::new(program, facts);
@@ -750,24 +791,34 @@ impl Checker {
             });
         }
 
-        // Exclusividad dentro de la misma llamada. Dos campos distintos de
-        // un mismo struct no se solapan (p. ej. Par(p.a, p.b)); el mismo
-        // campo, el valor completo y cualquiera de sus campos sí se solapan.
+        // Construye préstamos temporales para toda la llamada antes de
+        // evaluar argumentos. Así el orden de evaluación no oculta aliasing.
+        let loans: Vec<Loan> = uses
+            .iter()
+            .filter_map(|use_| {
+                let place = place_path(use_.expr)?;
+                let kind = match use_.access {
+                    Access::Read => LoanKind::Shared,
+                    Access::Mut => LoanKind::Mutable,
+                    Access::Own => LoanKind::Owned,
+                };
+                Some(Loan { place, kind })
+            })
+            .collect();
+
         let mut conflicts = HashSet::new();
-        for i in 0..uses.len() {
-            for j in (i + 1)..uses.len() {
-                if uses[i].access == Access::Read && uses[j].access == Access::Read {
-                    continue;
-                }
-                if let (Some(a), Some(b)) =
-                    (place_path(uses[i].expr), place_path(uses[j].expr))
+        for i in 0..loans.len() {
+            for j in (i + 1)..loans.len() {
+                let compatible = loans[i].kind == LoanKind::Shared
+                    && loans[j].kind == LoanKind::Shared;
+                if !compatible
+                    && places_overlap(&loans[i].place, &loans[j].place)
+                    && conflicts.insert(loans[i].place.root.clone())
                 {
-                    if places_overlap(&a, &b) && conflicts.insert(a.0.clone()) {
-                        self.err(format!(
-                            "`{}` aparece varias veces en la misma llamada y al menos una vez como `mut` o `own`",
-                            a.0
-                        ));
-                    }
+                    self.err(format!(
+                        "`{}` aparece varias veces en la misma llamada y al menos una vez como `mut` o `own`",
+                        loans[i].place.root
+                    ));
                 }
             }
         }
@@ -927,38 +978,26 @@ fn root_name(e: &Expr) -> Option<String> {
     }
 }
 
-/// Descompone un lugar en variable raíz y proyecciones. Los índices se
-/// consideran conservadoramente iguales porque el checker no prueba que dos
-/// expresiones de índice sean distintas.
-fn place_path(e: &Expr) -> Option<(String, Vec<String>)> {
+/// Descompone un lugar en raíz y proyecciones. Los índices se consideran
+/// potencialmente aliasados hasta disponer de una prueba de disjunción.
+fn place_path(e: &Expr) -> Option<PlacePath> {
     match e {
-        Expr::Name(n) => Some((n.clone(), Vec::new())),
+        Expr::Name(n) => Some(PlacePath {
+            root: n.clone(),
+            projections: Vec::new(),
+        }),
         Expr::Field { obj, name } => {
-            let (root, mut path) = place_path(obj)?;
-            path.push(format!("field:{}", name));
-            Some((root, path))
+            let mut place = place_path(obj)?;
+            place.projections.push(Projection::Field(name.clone()));
+            Some(place)
         }
         Expr::Index { obj, .. } => {
-            let (root, mut path) = place_path(obj)?;
-            path.push("index:*".to_string());
-            Some((root, path))
+            let mut place = place_path(obj)?;
+            place.projections.push(Projection::IndexUnknown);
+            Some(place)
         }
         _ => None,
     }
-}
-
-/// Dos lugares se solapan si comparten raíz y una proyección es prefijo de la
-/// otra. Los campos distintos son disjuntos; los índices se tratan como alias.
-fn places_overlap(a: &(String, Vec<String>), b: &(String, Vec<String>)) -> bool {
-    if a.0 != b.0 {
-        return false;
-    }
-    for (left, right) in a.1.iter().zip(&b.1) {
-        if left != right {
-            return false;
-        }
-    }
-    true
 }
 
 /// Nombres que introduce un patrón (los nombres con mayúscula inicial se

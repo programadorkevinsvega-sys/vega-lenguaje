@@ -1,0 +1,10 @@
+import rust_math
+
+extern "Rust" rust_math:
+    type Failure
+    type OtherFailure
+    fn fail() -> Result[Unit, rust_math.Failure]
+
+fn main() -> Result[Unit, rust_math.OtherFailure]:
+    rust_math.fail()?
+    return Ok(unit)

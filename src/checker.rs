@@ -644,7 +644,7 @@ impl Checker {
                                 });
                             }
                         } else {
-                            self.err("no se puede demostrar el lugar del campo reasignado");
+                            self.err("no se puede demostrar el lugar del campo reasignado".to_string());
                         }
                     }
                     other => {
@@ -981,7 +981,7 @@ impl Checker {
             }
         };
         if path.projections.iter().any(|p| matches!(p, Projection::IndexUnknown)) {
-            self.err("no se puede mover un elemento por índice desconocido");
+            self.err("no se puede mover un elemento por índice desconocido".to_string());
             return;
         }
         match self.infer_place_ty(expr, env) {

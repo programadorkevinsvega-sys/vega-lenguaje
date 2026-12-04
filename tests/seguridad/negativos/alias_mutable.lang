@@ -1,0 +1,7 @@
+fn modificar(a: mut String, b: mut String):
+    a = "cambio"
+    b = "otro"
+
+fn main():
+    var texto = "original"
+    modificar(texto, texto)

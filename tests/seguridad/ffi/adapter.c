@@ -1,14 +1,7 @@
-#include "../../../include/vega_ffi.h"
+#include "ffi.h"
 
 #include <stdlib.h>
 #include <string.h>
-
-VEGA_DECLARE_OPAQUE(store, Buffer);
-
-typedef struct lg_store_Row {
-    int64_t f_id;
-    lg_str f_name;
-} lg_store_Row;
 
 typedef struct {
     int64_t value;

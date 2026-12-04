@@ -2,6 +2,19 @@
 
 Este documento define la frontera síncrona entre Vega y un adaptador C nativo. El ABI es explícito y versionado; no depende de convenciones privadas del backend.
 
+Las reglas de seguridad y rendimiento obligatorias están en [REGLAS_FFI_C.md](REGLAS_FFI_C.md). Este documento describe la ABI que está implementada; no convierte por sí mismo una declaración `extern` en una prueba de que una biblioteca C respete el contrato.
+
+## Estado y limitaciones de seguridad
+
+- El checker valida tipos, modos y movimientos del lado Vega. No puede verificar el comportamiento interno de un binario C.
+- El prototipo C `const` no impide conservar un puntero ni demuestra que una biblioteca no lo libere o lo use después del retorno.
+- La representación actual de `lg_str` incluye `heap`, incluso cuando se usa en un parámetro `read`. Por ello, el ABI actual no separa todavía físicamente una vista prestada de un descriptor propietario para `read String`.
+- La regla de diseño exige una vista no propietaria, como `lg_str_view { const char *ptr; int64_t len; }`, sin bandera de propiedad. Hasta que esa representación esté implementada y probada, no se debe afirmar que el caso `read String` satisface esa regla frente a adaptadores no conformes.
+- La misma precaución aplica a registros por valor que contengan recursivamente strings u otros recursos propietarios.
+- ASan/UBSan detectan defectos en los caminos ejecutados; no sustituyen la revisión del adaptador ni garantizan que una biblioteca arbitraria cumpla el contrato.
+- Una biblioteca C no confiable debe aislarse fuera del proceso Vega. El ABI in-process no es una sandbox.
+
+
 ## Generar la cabecera y enlazar el adaptador
 
 Para el mismo archivo Vega que se va a compilar:

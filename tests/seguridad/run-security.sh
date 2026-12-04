@@ -92,13 +92,11 @@ cat > "$accounted_wrapper" <<EOF
 int main(void) {
     int status = vega_user_main();
     long long live = (long long)lg_test_allocations - (long long)lg_test_frees;
-    printf("MEMORY_LIVE=%lld\\n", live);
+    printf("MEMORY_LIVE=%lld\n", live);
     return status ? status : (live == 0 ? 0 : 91);
 }
 EOF
-cc -std=gnu11 -Wall -Wextra -Werror -DLG_TEST_MEMORY_ACCOUNTING \\
-  -fsanitize=address,undefined -fno-omit-frame-pointer -g -I ./src \\
-  "$accounted_wrapper" -o "$accounted_binary"
+cc -std=gnu11 -Wall -Wextra -Werror -DLG_TEST_MEMORY_ACCOUNTING -fsanitize=address,undefined -fno-omit-frame-pointer -g -I ./src "$accounted_wrapper" -o "$accounted_binary"
 timeout 30s "$accounted_binary" > "$work/destruction-accounted.out"
 if ! grep -Fxq "MEMORY_LIVE=0" "$work/destruction-accounted.out"; then
   echo "::error::El contador detectó recursos sin liberar o liberaciones desbalanceadas"

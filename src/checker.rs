@@ -33,7 +33,7 @@ use std::fmt;
 use crate::ast::*;
 use crate::typeck::{builtin_param_modes, builtin_self_mode, TypeFacts, VarKind};
 
-const COPY_BUILTINS: [&str; 16] = [
+const COPY_BUILTINS: [&str; 15] = [
     "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
     "Float", "Float32", "Float64", "Bool", "Char",
 ];

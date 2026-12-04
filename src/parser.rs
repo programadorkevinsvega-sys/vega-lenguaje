@@ -1253,7 +1253,7 @@ mod tests {
     #[test]
     fn parsea_abi_rust_explicito_y_mantiene_c_legacy() {
         let rust = parse(
-            "import mathkit\\n\\nextern \\"Rust\\" mathkit:\\n    fn add(a: Int, b: Int) -> Int\\n",
+            "import mathkit\n\nextern \"Rust\" mathkit:\n    fn add(a: Int, b: Int) -> Int\n",
         );
         assert!(matches!(
             rust.items.last(),
@@ -1261,7 +1261,7 @@ mod tests {
         ));
 
         let c = parse(
-            "import mathkit\\n\\nextern mathkit:\\n    fn add(a: Int, b: Int) -> Int\\n",
+            "import mathkit\n\nextern mathkit:\n    fn add(a: Int, b: Int) -> Int\n",
         );
         assert!(matches!(
             c.items.last(),
@@ -1271,8 +1271,8 @@ mod tests {
 
     #[test]
     fn rechaza_abis_externos_desconocidos() {
-        assert!(falla("import mathkit\\n\\nextern \\"C++\\" mathkit:\\n    fn add(a: Int) -> Int\\n"));
-        assert!(falla("import mathkit\\n\\nextern \\"Rust2024\\" mathkit:\\n    fn add(a: Int) -> Int\\n"));
+        assert!(falla("import mathkit\n\nextern \"C++\" mathkit:\n    fn add(a: Int) -> Int\n"));
+        assert!(falla("import mathkit\n\nextern \"Rust2024\" mathkit:\n    fn add(a: Int) -> Int\n"));
     }
 
     #[test]

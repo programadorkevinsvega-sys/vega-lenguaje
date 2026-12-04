@@ -272,6 +272,7 @@ pub fn check_program(program: &Program) -> Vec<CheckError> {
 
 struct Checker {
     fns: HashMap<String, FnSig>,
+    external_fns: HashMap<(String, String), FnSig>,
     methods_by_type: HashMap<(String, String), FnSig>,
     trait_methods: HashMap<(String, String), FnSig>,
     generic_traits: HashMap<(String, String), Vec<String>>,
@@ -306,17 +307,28 @@ impl Checker {
         let contracts = facts.contracts.clone();
         let mut field_types = HashMap::new();
         for item in &program.items {
-            if let Item::Struct(structure) = item {
-                for field in &structure.fields {
-                    field_types.insert(
-                        (structure.name.clone(), field.name.clone()),
-                        field.ty.clone(),
-                    );
+            match item {
+                Item::Struct(structure) => {
+                    for field in &structure.fields {
+                        field_types.insert((structure.name.clone(), field.name.clone()), field.ty.clone());
+                    }
                 }
+                Item::Extern(external) => {
+                    for external_type in &external.types {
+                        for field in &external_type.fields {
+                            field_types.insert(
+                                (format!("{}.{}", external.module, external_type.name), field.name.clone()),
+                                field.ty.clone(),
+                            );
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         let mut c = Checker {
             fns: HashMap::new(),
+            external_fns: HashMap::new(),
             methods_by_type: HashMap::new(),
             trait_methods: HashMap::new(),
             generic_traits: HashMap::new(),
@@ -354,8 +366,19 @@ impl Checker {
                 }
                 Item::Trait(t) => {
                     for f in &t.fns {
-                        c.trait_methods
-                            .insert((t.name.clone(), f.name.clone()), c.sig_of(f));
+                        c.trait_methods.insert((t.name.clone(), f.name.clone()), c.sig_of(f));
+                    }
+                }
+                Item::Extern(external) => {
+                    for function in &external.functions {
+                        let sig = c.sig_of(function);
+                        if let Some(receiver) = function.params.iter().find(|p| p.name == "self") {
+                            if let Some(receiver_ty) = &receiver.ty {
+                                c.methods_by_type.insert((receiver_ty.name.clone(), function.name.clone()), sig);
+                            }
+                        } else {
+                            c.external_fns.insert((external.module.clone(), function.name.clone()), sig);
+                        }
                     }
                 }
                 _ => {}
@@ -1304,6 +1327,9 @@ impl Checker {
             }
             Expr::Field { obj, name } => {
                 if let Expr::Name(module_or_type) = &**obj {
+                    if let Some(sig) = self.external_fns.get(&(module_or_type.clone(), name.clone())) {
+                        return Callee::Func(sig.clone());
+                    }
                     if let Some(contract) = self
                         .contracts
                         .function(&format!("{}.{}", module_or_type, name))
@@ -2238,4 +2264,26 @@ mod tests {
         let e = errores(src);
         assert!(e.is_empty(), "{:?}", e);
     }
+
+    #[test]
+    fn contratos_externos_own_rechazan_transferir_un_prestamo() {
+        let src = "import store\n\nextern store:\n    type Buffer\n    fn consume(value: own store.Buffer) -> Unit\n\nfn bad(value: store.Buffer):\n    store.consume(value)\n";
+        let e = errores(src);
+        assert!(contiene(&e, "préstamo"), "{:?}", e);
+    }
+
+    #[test]
+    fn contratos_externos_own_aceptan_transferir_el_dueno() {
+        let src = "import store\n\nextern store:\n    type Buffer\n    fn consume(value: own store.Buffer) -> Unit\n\nfn good(value: own store.Buffer):\n    store.consume(value)\n";
+        let e = errores(src);
+        assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn metodo_externo_aplica_ownership_del_receptor() {
+        let src = "import device\n\nextern device:\n    type Handle\n    fn create() -> device.Handle\n    fn close(self: own device.Handle) -> Unit\n\nfn bad():\n    handle = device.create()\n    handle.close()\n    handle.close()\n";
+        let e = errores(src);
+        assert!(contiene(&e, "se usa después de haberse movido"), "{:?}", e);
+    }
+
 }

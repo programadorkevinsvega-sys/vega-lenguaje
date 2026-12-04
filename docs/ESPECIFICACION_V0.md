@@ -110,16 +110,88 @@ Para retornar una vista se permite indicar su origen: una función puede devolve
 ### 4.4 Análisis de flujo
 
 El verificador de ownership debe analizar cada función mediante un grafo de flujo (CFG):
+
 1. Representar secuencias, ramas, match y bucles.
-2. Mantener estado por variable: viva, movida (con origen del movimiento) o posiblemente movida.
-3. Rechazar lecturas de valores movidos o posiblemente movidos.
-4. Permitir reasignar una variable movida para inicializarla de nuevo, respetando la regla de mutabilidad.
-5. Liberar al salir del alcance solo valores inicializados que pertenezcan al alcance.
-6. Unir los estados de todas las ramas; si solo algunas mueven una variable, queda posiblemente movida.
-7. Analizar bucles hasta estabilizar el estado. No permitir mover en un bucle un valor externo que se necesite en otra iteración, salvo reinicialización correcta.
-8. En cada llamada, comprobar aliasing y exclusividad entre todos los argumentos.
+2. Mantener estado por variable y por proyección de campo: viva, movida o posiblemente movida. Mover `p.a` no mueve `p.b`; leer el struct completo después de un movimiento parcial se rechaza.
+3. Rechazar lecturas del campo movido, de sus subcampos y del struct completo mientras quede algún campo movido. Los campos hermanos no afectados siguen disponibles.
+4. Permitir reinicializar un campo movido mediante asignación, solo si el binding es mutable y ningún campo contenedor fue movido. La reinicialización restaura únicamente ese campo y sus subcampos.
+5. No permitir extraer/mover campos no-Copy de un parámetro prestado; se requiere propiedad `own` o una clonación explícita.
+6. Liberar al salir del alcance solo valores y campos inicializados que pertenezcan al alcance. El backend debe neutralizar el almacenamiento del campo transferido para que el destructor del struct no lo libere una segunda vez.
+7. Unir los estados de cada campo entre ramas; si solo algunas ramas mueven un campo, ese campo queda posiblemente movido, sin invalidar campos hermanos.
+8. Analizar bucles hasta estabilizar el estado. No permitir mover en un bucle un campo externo que se necesite en otra iteración, salvo reinicialización correcta.
+9. En cada llamada, comprobar aliasing y exclusividad entre todos los argumentos.
 
 No aceptar programas inseguros solo porque un caso todavía no esté cubierto por el checker.
+
+### 4.5 Contrato obligatorio para cada llamada
+
+Toda llamada debe resolverse a una firma declarada en el programa o a un contrato integrado explícito y verificable.
+
+- La firma determina aridad, tipos y modo de cada parámetro: lectura, préstamo mutable o transferencia `own`.
+- El modo del receptor de un método también forma parte del contrato.
+- Una llamada a función, método, valor invocable o módulo externo sin firma verificable es un error de ownership.
+- Está prohibido asumir que un argumento es de solo lectura por no conocer la firma. La llamada no se acepta aunque los argumentos sean variables prestadas o parezcan inofensivos.
+- Los contratos integrados de la biblioteca estándar son una lista explícita y revisable del compilador. Un método que no figure en ella no hereda el contrato de otro método por compartir nombre.
+- Los imports externos y los tipos opacos no adquieren un contrato por estar importados ni porque el type checker represente su tipo como `dyn`. Deben aportar declaraciones externas con firma y modos de ownership antes de poder llamarse.
+
+### 4.6 Contratos de módulos externos
+
+La sintaxis `extern modulo:` declara el contrato confiable de un módulo que también debe aparecer mediante `import modulo`.
+
+```vega
+import db
+
+extern db:
+    type Conn
+    type Row:
+        id: Int
+        name: String
+    fn connect(url: String) -> Result[db.Conn, Error]
+    fn query(self: mut db.Conn, sql: String) -> Result[db.Row, Error]
+```
+
+Reglas obligatorias:
+
+- Cada tipo externo usado en una firma o en el programa debe declararse en el bloque del módulo. Se escribe cualificado, por ejemplo `db.Conn`.
+- `type Nombre` declara un tipo opaco con propiedad única administrada por la frontera externa. `type Nombre:` declara además los campos cuyo tipo conoce el frontend; no convierte el tipo en construible por el programa.
+- Cada función externa lleva parámetros tipados y un tipo de retorno explícito con `->`. No tiene cuerpo.
+- Un método externo declara su receptor como primer parámetro tipado: `self: db.Conn`, `self: mut db.Conn` o `self: own db.Conn`. El receptor debe ser un tipo declarado por ese mismo módulo.
+- Los demás parámetros usan la sintaxis habitual: `valor: Tipo`, `valor: mut Tipo` o `valor: own Tipo`. Omitir el modo significa préstamo de solo lectura.
+- Se rechazan receptores duplicados, receptores que no sean el primer parámetro, funciones duplicadas y llamadas a funciones/métodos no declarados. No hay sobrecarga externa por nombre.
+- El type checker usa las mismas firmas para aridad, tipos, genéricos y retorno. El checker de ownership usa sus modos de parámetros y receptor; no mantiene una segunda tabla de firmas supuestas.
+- Una declaración `extern` es una frontera de confianza: el compilador verifica el cumplimiento del llamador, pero no puede demostrar que la biblioteca binaria respete lo declarado. El autor del contrato debe auditar que la implementación externa no retenga préstamos, no libere valores prestados y respete los modos `mut`/`own`.
+- El backend C genera llamadas para contratos externos síncronos. Conserva los modos del frontend: escalares y handles opacos `read` se pasan por valor como `const`; `read String` se proyecta a `lg_str_view` (solo puntero constante y longitud, sin ownership); `mut` usa puntero solo en tipos sin recursos embebidos y handles opacos; `own` pasa el valor propietario con transferencia previa de la bandera de dueño. `mut String` y `read`/`mut` de registros con recursos embebidos se rechazan ya en el verificador de tipos y se vuelven a validar en codegen; los genéricos se comprueban al especializar su tipo concreto. No se aceptan hasta existir vistas ABI recursivas seguras.
+- Los tipos opacos se representan como wrappers `void *` con destructor obligatorio `vega_<módulo>_<tipo>_drop(void *)`. Los tipos externos con campos se pasan por valor con layout emitido en la cabecera ABI; sus campos propietarios se liberan recursivamente.
+- Los símbolos siguen `vega_<módulo>_<función>` y `vega_<módulo>_<tipo>_<método>`. `--emit-ffi-header` emite la cabecera exacta del programa y `--link-arg` permite proporcionar fuentes, objetos o bibliotecas al enlazador.
+- Los handles opacos no son clonables. La biblioteca externa asume ownership únicamente para parámetros `own`; los préstamos `read`/ `mut` no pueden almacenarse ni liberarse después de retornar. El destructor del wrapper pone el puntero en null tras liberar.
+- El backend implementado del ABI C (versión 2) es síncrono. Las declaraciones externas `async` siguen siendo válidas para el frontend, pero el backend las rechaza explícitamente; no se simula `await` mediante una llamada síncrona. Los métodos externos genéricos y callbacks C de valores función también están fuera del backend actual.
+- `api.lang` sigue validándose en el frontend, pero no compila como binario porque contiene funciones/await async y un callback de función que aún no tienen codegen C. La limitación no afecta a los contratos síncronos FFI que sí admite el backend.
+- La implementación C es una frontera de confianza: el compilador no puede probar que un binario externo respete el ABI o los contratos de préstamo/ownership. La especificación completa de la representación, los símbolos y los ejemplos de enlace está en [FFI_C_ABI.md](FFI_C_ABI.md).
+
+No se permite inferir contratos a partir del nombre de una función, de un import o del tipo dinámico de una expresión.
+
+### 4.7 Reglas no negociables de interoperabilidad C, Rust y C++
+
+La interoperabilidad nativa debe preservar completamente la semántica y las garantías de Vega; cada ABI se adapta a Vega, nunca al revés. Estas reglas son normativas para parser, checker, codegen, ABI, runtime, puentes generados, adaptadores y CI. La arquitectura y los requisitos específicos de cada backend están definidos en [FFI_ABI.md](FFI_ABI.md); las reglas comunes obligatorias están en [REGLAS_FFI_C.md](REGLAS_FFI_C.md).
+
+- Una declaración `extern` de C, Rust o C++ es una frontera de confianza: el checker valida al llamador, pero no prueba que la biblioteca binaria ni su puente respeten el contrato. Cada implementación debe revisarse. Una biblioteca nativa no confiable requiere aislamiento de proceso; FFI dentro del mismo proceso no es una sandbox.
+- Ninguna llamada externa puede relajar las reglas de tipos, ownership, préstamos, movimientos, exclusividad, mutabilidad, límites o liberación de Vega. Si falta un contrato o una representación segura, se rechaza la combinación; nunca se asume.
+- `read` es un préstamo temporal de solo lectura: la biblioteca externa no puede modificar, liberar, retener, almacenar ni usar el préstamo después del retorno. La representación ABI de una vista debe omitir indicadores/metadatos de ownership. En C, un `const` superficial no demuestra que el préstamo no escape; Rust y C++ deben imponer el mismo alcance mediante sus puentes y contratos.
+- `mut` es exclusivo y temporal; no transfiere ownership. La representación debe preservar las invariantes y el destructor del valor. Si no es demostrable, se rechaza.
+- `own` transfiere un único dueño. Asignador, destructor y comportamiento en todos los caminos de retorno/error deben estar definidos; no se permiten dobles liberaciones, fugas por contrato ambiguo ni mezcla de asignadores.
+- Retornos, handles opacos, registros con recursos y punteros deben definir layout, validez, nulabilidad, alineación, vida útil, longitud/capacidad, ownership y destructor. No se exponen layouts privados del runtime.
+- `read String` requiere una vista no propietaria (por ejemplo `lg_str_view` con puntero constante y longitud, sin `heap`). Los registros prestados deben respetar la misma regla recursivamente. Si esa representación no está implementada, la combinación debe quedar rechazada o marcada como limitación; no se declara segura por usar `const`.
+- El código Vega que no utiliza FFI no debe pagar costes añadidos por el soporte C, Rust o C++. En llamadas FFI se prefieren llamadas directas o puentes generados mínimos, préstamos sin copia y conversiones solo cuando sean necesarias. No se eliminan comprobaciones ni destructores por rendimiento; los costes deben medirse.
+- Callbacks, async/futures, reentrada y concurrencia requieren contratos explícitos de vida útil, cancelación, hilo, sincronización, errores y destrucción. Sin ellos se rechazan.
+- Todo cambio de layout/prototipo/ownership debe versionar el ABI o invalidar el manifiesto de compatibilidad del toolchain y probar una integración real con el backend correspondiente.
+
+- Rust nativo (extern "Rust") no ofrece garantías de estabilidad entre versiones de rustc; su integración debe fijar e identificar el toolchain, target, perfil, estrategia de panic y dependencias. No confundirlo con Rust exportando extern "C".
+- C++ no tiene una única ABI binaria universal. Cada importación debe identificar plataforma, familia ABI (por ejemplo Itanium o MSVC), compilador, biblioteca estándar, opciones relevantes y runtime.
+
+
+**Manifiesto de compatibilidad C:** el esquema JSON v1 y su fingerprint SHA-256 están implementados en `src/ffi_manifest.rs`. `--seal-ffi-manifest borrador.json programa.lang` deriva la interfaz del AST y sella los datos del compilador detectado; `--check-ffi-manifest manifiesto.json programa.lang` vuelve a derivar la interfaz y compara el toolchain real resuelto por `CC`/`--cc`. Solo GCC y Clang están habilitados. El ABI C v2 y el esquema del manifiesto son versiones independientes. CI comprueba aceptación y rechazo ante una firma distinta. Aún no se verifica el hash del binario nativo ni se autentica al proveedor; las funciones externas genéricas tampoco se derivan automáticamente hasta enumerar las especializaciones concretas. Rust y C++ quedan para el futuro y no se implementan en esta etapa.
+
+**Estado implementado y límite pendiente del backend C:** `read String` externo ya usa `lg_str_view`, sin campo `heap`, y la llamada solo proyecta `ptr` + `len` desde un descriptor local. La vista sigue siendo un préstamo y el adaptador C debe respetar su duración: el lenguaje no puede impedir que un binario C hostil retenga un puntero. Los préstamos `read`/`mut` de registros con recursos embebidos, contenedores propietarios y `mut String` se rechazan en codegen hasta diseñar e implementar vistas ABI recursivas o un protocolo de mutación propietario seguro. Véase [REGLAS_FFI_C.md](REGLAS_FFI_C.md), [FFI_ABI.md](FFI_ABI.md) y [FFI_C_ABI.md](FFI_C_ABI.md).
 
 ## 5. Compartición y concurrencia
 
@@ -153,7 +225,7 @@ La EBNF inicial incluida abajo no expresa inequívocamente cómo declarar una va
 NEWLINE, INDENT y DEDENT los genera el lexer.
 
     programa   = { item } ;
-    item       = import | fn | struct | enum | trait | impl ;
+    item       = import | extern | fn | struct | enum | trait | impl ;
 
     import     = "import" ruta NEWLINE ;
     ruta       = IDENT { "." IDENT } ;
@@ -180,6 +252,15 @@ NEWLINE, INDENT y DEDENT los genera el lexer.
 
     impl       = "impl" tipo [ "for" tipo ] ":"
                  NEWLINE INDENT { fn } DEDENT ;
+
+    extern     = "extern" ruta ":" NEWLINE INDENT { extern_item } DEDENT ;
+    extern_item= extern_type | extern_fn ;
+    extern_type= "type" IDENT [ ":" NEWLINE INDENT { campo } DEDENT ] NEWLINE ;
+    extern_fn  = [ "async" ] "fn" IDENT [ generics ]
+                 "(" [ extern_params ] ")" "->" tipo NEWLINE ;
+    extern_params = extern_param { "," extern_param } ;
+    extern_param  = "self" ":" [ "mut" | "own" ] tipo
+                  | IDENT ":" [ "mut" | "own" ] tipo ;
 
     attr       = "@" IDENT [ "(" IDENT { "," IDENT } ")" ] NEWLINE ;
     generics   = "[" gparam { "," gparam } "]" ;
@@ -237,7 +318,7 @@ NEWLINE, INDENT y DEDENT los genera el lexer.
 
 ## 9. Fuera de alcance de v0
 
-Se dejan fuera deliberadamente: closures con bloques, unsafe, extern/FFI, módulos anidados y visibilidad pub. Se incorporarán después de estabilizar y probar el núcleo.
+Se dejan fuera deliberadamente: closures con bloques, unsafe, ABI FFI asíncrono/futures, métodos externos genéricos, callbacks C con valores función, módulos anidados y visibilidad pub. El ABI C v2 síncrono para funciones y métodos externos declarados, tipos opacos, registros externos, transferencia `own` y destructores está implementado y se especifica en [FFI_C_ABI.md](FFI_C_ABI.md).
 
 ## 10. Obligaciones del compilador y runtime
 

@@ -5,6 +5,9 @@ struct Pair:
     left: Buffer
     right: Buffer
 
+fn take(value: own Buffer):
+    print(value.value)
+
 fn main():
     var pair = Pair(Buffer("original"), Buffer("right"))
     left = pair.left
@@ -12,3 +15,9 @@ fn main():
     print(left.value)
     print(pair.left.value)
     print(pair.right.value)
+
+    var second = Pair(Buffer("left"), Buffer("right"))
+    take(second.left)
+    print(second.right.value)
+    second.left = Buffer("restored")
+    take(second.left)

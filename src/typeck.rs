@@ -242,6 +242,9 @@ struct Tc {
     /// nombre de variante -> enums que la definen
     variants: HashMap<String, Vec<String>>,
     fns: HashMap<String, FnInfo>,
+    external_fns: HashMap<(String, String), FnInfo>,
+    external_types: HashSet<String>,
+    external_opaque_types: HashSet<String>,
     /// trait -> método -> (firma, tiene cuerpo por defecto)
     traits: HashMap<String, HashMap<String, (FnInfo, bool)>>,
     /// tipo -> método -> firma (impls propios y de traits)
@@ -271,6 +274,9 @@ impl Tc {
             enums: HashMap::new(),
             variants: HashMap::new(),
             fns: HashMap::new(),
+            external_fns: HashMap::new(),
+            external_types: HashSet::new(),
+            external_opaque_types: HashSet::new(),
             traits: HashMap::new(),
             methods: HashMap::new(),
             trait_impls: HashSet::new(),
@@ -501,9 +507,8 @@ impl Tc {
                     }
                     return VarKind::Owned;
                 }
-                if n.contains('.') {
-                    return VarKind::Unknown;
-                }
+                if self.external_types.contains(&n) { return VarKind::Owned; }
+                if n.contains('.') { return VarKind::Unknown; }
                 if args.is_empty() && self.cur_generics.contains(&n) {
                     let is_copy = self
                         .bounds
@@ -561,6 +566,55 @@ impl Tc {
         None
     }
 
+    fn ffi_has_owned_resources(&self, ty: &Type, generics: &[String], seen: &mut HashSet<String>) -> bool {
+        match ty {
+            Type::Con(name, args) => {
+                if args.is_empty() && generics.iter().any(|g| g == name) { return false; }
+                match name.as_str() {
+                    "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "UInt" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "Float" | "Float32" | "Float64" | "Bool" | "Char" | "Unit" => false,
+                    "String" | "str" | "Error" | "List" | "Map" => true,
+                    "Option" | "Result" => args.iter().any(|arg| self.ffi_has_owned_resources(arg, generics, seen)),
+                    _ => {
+                        if self.external_opaque_types.contains(name) { return true; }
+                        if let Some(info) = self.structs.get(name) {
+                            if !seen.insert(name.clone()) { return true; }
+                            let found = info.fields.iter().any(|(_, field)| self.ffi_has_owned_resources(field, generics, seen));
+                            seen.remove(name);
+                            return found;
+                        }
+                        if let Some(info) = self.enums.get(name) {
+                            if !seen.insert(name.clone()) { return true; }
+                            let found = info.variants.iter().any(|(_, fs)| fs.iter().any(|field| self.ffi_has_owned_resources(field, generics, seen)));
+                            seen.remove(name);
+                            return found;
+                        }
+                        true
+                    }
+                }
+            }
+            Type::Fn(_, _) | Type::Var(_) | Type::Dyn => true,
+            Type::Never => false,
+        }
+    }
+
+    fn validate_external_ffi_params(&mut self, external: &ExternDecl) {
+        for function in &external.functions {
+            self.cur_fn = format!("{}::{}", external.module, function.name);
+            let generics = names_of(&function.generics);
+            for param in &function.params {
+                let Some(type_ref) = &param.ty else { continue; };
+                let ty = self.lower(type_ref, &generics);
+                let direct_string = matches!(&ty, Type::Con(name, args) if args.is_empty() && (name == "String" || name == "str"));
+                let opaque = matches!(&ty, Type::Con(name, args) if args.is_empty() && self.external_opaque_types.contains(name));
+                if (param.mode == Mode::Read && (direct_string || opaque)) || (param.mode == Mode::Mut && opaque) { continue; }
+                let mut seen = HashSet::new();
+                if matches!(param.mode, Mode::Read | Mode::Mut) && self.ffi_has_owned_resources(&ty, &generics, &mut seen) {
+                    self.err(format!("el parámetro externo `{}` usa {:?} sobre un tipo con recursos; no existe una vista ABI no propietaria recursiva para esa firma", param.name, param.mode));
+                }
+            }
+        }
+    }
+
     // ---------- declaraciones ----------
 
 fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
@@ -577,8 +631,9 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
         }
         if t.name.contains('.') {
             let head = t.name.split('.').next().unwrap_or("").to_string();
-            if !self.modules.contains(&head) {
-                self.err(format!("tipo desconocido `{}`", t.name));
+            if !self.modules.contains(&head) || !self.external_types.contains(&t.name) {
+                self.err(format!("tipo externo `{}` sin declaración verificable en un bloque `extern`", t.name));
+                return Type::Dyn;
             }
             return Type::Con(t.name.clone(), args);
         }
@@ -657,8 +712,19 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                         self.copy_types.insert(e.name.clone());
                     }
                 }
-                Item::Trait(t) => {
-                    self.traits.entry(t.name.clone()).or_default();
+                Item::Trait(t) => { self.traits.entry(t.name.clone()).or_default(); }
+                Item::Extern(external) => {
+                    if !self.modules.contains(&external.module) {
+                        self.err(format!("el módulo externo `{}` debe importarse antes de declarar sus contratos", external.module));
+                    }
+                    for external_type in &external.types {
+                        let full_name = format!("{}.{}", external.module, external_type.name);
+                        if !self.external_types.insert(full_name.clone()) {
+                            self.err(format!("tipo externo duplicado `{}`", full_name));
+                        }
+                        if external_type.fields.is_empty() { self.external_opaque_types.insert(full_name.clone()); }
+                        self.type_names.insert(full_name);
+                    }
                 }
                 _ => {}
             }
@@ -781,7 +847,38 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                             .insert(f.name.clone(), info);
                     }
                 }
+                Item::Extern(external) => {
+                    for external_type in &external.types {
+                        let full_name = format!("{}.{}", external.module, external_type.name);
+                        let mut fields = Vec::new();
+                        for field in &external_type.fields {
+                            fields.push((field.name.clone(), self.lower(&field.ty, &[])));
+                        }
+                        self.structs.insert(full_name, StructInfo { generics: Vec::new(), fields });
+                    }
+                    for function in &external.functions {
+                        let info = self.fn_info(function);
+                        if let Some(receiver) = function.params.iter().find(|p| p.name == "self") {
+                            let Some(receiver_ty) = &receiver.ty else {
+                                self.err(format!("el receptor externo `self` de `{}` requiere tipo explícito", function.name));
+                                continue;
+                            };
+                            match self.lower(receiver_ty, &[]) {
+                                Type::Con(head, _) => { self.methods.entry(head).or_default().insert(function.name.clone(), info); }
+                                _ => self.err(format!("receptor no válido en el contrato externo `{}::{}`", external.module, function.name)),
+                            }
+                        } else if self.external_fns.insert((external.module.clone(), function.name.clone()), info).is_some() {
+                            self.err(format!("función externa duplicada `{}::{}`", external.module, function.name));
+                        }
+                    }
+                }
                 Item::Import(_) => {}
+            }
+        }
+
+        for item in &program.items {
+            if let Item::Extern(external) = item {
+                self.validate_external_ffi_params(external);
             }
         }
 
@@ -1736,6 +1833,9 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                     };
                 }
                 if self.modules.contains(o) {
+                    if let Some(info) = self.external_fns.get(&(o.clone(), name.to_string())).cloned() {
+                        return self.call_fn(name, &info, args);
+                    }
                     if let Some(contract) =
                         self.contracts.function(&format!("{}.{}", o, name)).cloned()
                     {
@@ -2084,4 +2184,33 @@ mod tests {
         let mal = tipos(&format!("{}async fn f() -> Int:\n    x: Int = g()\n    return x\n", base));
         assert!(contiene(&mal, "declaración de `x`"), "{:?}", mal);
     }
+
+    #[test]
+    fn contratos_externos_tipan_funciones_metodos_y_campos() {
+        let src = "import store\n\nextern store:\n    type Handle\n    type Row:\n        value: String\n    fn connect(url: String) -> store.Handle\n    fn read(self: mut store.Handle, key: String) -> Result[store.Row, Error]\n\nfn use_store(handle: mut store.Handle) -> Result[String, Error]:\n    row = handle.read(\"name\")?\n    return Ok(row.value)\n";
+        let errors = tipos(src);
+        assert!(errors.is_empty(), "{:?}", errors);
+    }
+
+    #[test]
+    fn typeck_rechaza_read_de_registro_externo_con_string() {
+        let errors = tipos("import store\n\nextern store:\n    type Row:\n        name: String\n    fn inspect(value: store.Row) -> Int\n");
+        assert!(contiene(&errors, "vista ABI no propietaria recursiva"), "{:?}", errors);
+    }
+
+    #[test]
+    fn typeck_rechaza_mut_string_en_contrato_externo() {
+        let errors = tipos("import store\n\nextern store:\n    fn mutate(value: mut String) -> Unit\n");
+        assert!(contiene(&errors, "vista ABI no propietaria recursiva"), "{:?}", errors);
+    }
+
+    #[test]
+    fn tipo_cualificado_sin_declaracion_externa_es_error() {
+        let src = "import store\n\nfn bad(handle: store.Handle):\n    return\n";
+        let tokens = Lexer::new(src).tokenize().expect("lexer");
+        let program = Parser::new(tokens).parse_program().expect("parser");
+        let errors = check_types(&program);
+        assert!(errors.iter().any(|e| e.msg.contains("sin declaración verificable")), "{:?}", errors);
+    }
+
 }

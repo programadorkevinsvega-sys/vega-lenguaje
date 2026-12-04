@@ -2,13 +2,15 @@ mod ast;
 mod checker;
 mod codegen;
 mod contracts;
+mod ffi_manifest;
+mod ffi_toolchain;
 mod lexer;
 mod parser;
 mod typeck;
 
 use std::{env, fs, process};
 
-const USO: &str = "uso: lenguaje [--tokens | --ast | --emit-c | --build [-o salida]] <archivo>";
+const USO: &str = "uso: lenguaje [--seal-ffi-manifest borrador.json | --check-ffi-manifest archivo.json] [--cc COMPILADOR] <programa.lang> | lenguaje [--tokens | --ast | --emit-c | --emit-ffi-header | --build [-o salida] [--link-arg ARG ...]] [--cc COMPILADOR] <archivo>";
 
 fn main() {
     let mut path: Option<String> = None;
@@ -16,7 +18,12 @@ fn main() {
     let mut solo_tokens = false;
     let mut solo_ast = false;
     let mut emitir_c = false;
+    let mut emitir_ffi_header = false;
     let mut compilar = false;
+    let mut link_args: Vec<String> = Vec::new();
+    let mut manifest_path: Option<String> = None;
+    let mut seal_manifest_path: Option<String> = None;
+    let mut c_compiler: Option<String> = None;
 
     let mut args = env::args().skip(1);
     while let Some(a) = args.next() {
@@ -24,8 +31,25 @@ fn main() {
             "--tokens" => solo_tokens = true,
             "--ast" => solo_ast = true,
             "--emit-c" => emitir_c = true,
+            "--emit-ffi-header" => emitir_ffi_header = true,
             "--build" => compilar = true,
             "-o" => salida = args.next(),
+            "--check-ffi-manifest" => {
+                manifest_path = Some(required_arg(&mut args, "--check-ffi-manifest"));
+            }
+            "--seal-ffi-manifest" => {
+                seal_manifest_path = Some(required_arg(&mut args, "--seal-ffi-manifest"));
+            }
+            "--cc" => {
+                c_compiler = Some(required_arg(&mut args, "--cc"));
+            }
+            "--link-arg" => match args.next() {
+                Some(arg) => link_args.push(arg),
+                None => {
+                    eprintln!("falta el argumento de --link-arg\n{}", USO);
+                    process::exit(2);
+                }
+            },
             s if s.starts_with("--") => {
                 eprintln!("opción desconocida: {}\n{}", s, USO);
                 process::exit(2);
@@ -33,6 +57,132 @@ fn main() {
             otro => path = Some(otro.to_string()),
         }
     }
+    if manifest_path.is_some() || seal_manifest_path.is_some() {
+        if manifest_path.is_some() && seal_manifest_path.is_some() {
+            eprintln!("elige --seal-ffi-manifest o --check-ffi-manifest, no ambos");
+            process::exit(2);
+        }
+        if path.is_none()
+            || salida.is_some()
+            || solo_tokens
+            || solo_ast
+            || emitir_c
+            || emitir_ffi_header
+            || compilar
+            || !link_args.is_empty()
+        {
+            eprintln!("los comandos de manifiesto requieren un programa Vega como argumento posicional y no se combinan con otros modos");
+            process::exit(2);
+        }
+
+        let source_path = path.as_deref().unwrap_or_default();
+        let program = match load_checked_program(source_path) {
+            Ok(program) => program,
+            Err(err) => {
+                eprintln!("{err}");
+                process::exit(1);
+            }
+        };
+        let toolchain = match ffi_toolchain::resolve_c_toolchain(c_compiler.as_deref()) {
+            Ok(toolchain) => toolchain,
+            Err(err) => {
+                eprintln!("{err}");
+                process::exit(1);
+            }
+        };
+
+        if let Some(draft_path) = seal_manifest_path {
+            let json = match fs::read_to_string(&draft_path) {
+                Ok(json) => json,
+                Err(err) => {
+                    eprintln!("no pude leer el borrador de manifiesto {}: {}", draft_path, err);
+                    process::exit(1);
+                }
+            };
+            let module = match manifest_module(&json) {
+                Ok(module) => module,
+                Err(err) => {
+                    eprintln!("{err}");
+                    process::exit(1);
+                }
+            };
+            let interface = match ffi_manifest::interface_from_program(&program, &module) {
+                Ok(interface) => interface,
+                Err(err) => {
+                    eprintln!("{err}");
+                    process::exit(1);
+                }
+            };
+            match ffi_manifest::FfiManifest::seal_c_json(&json, &toolchain, interface) {
+                Ok(sealed) => print!("{sealed}"),
+                Err(err) => {
+                    eprintln!("{err}");
+                    process::exit(1);
+                }
+            }
+            return;
+        }
+
+        let manifest_path = manifest_path.unwrap_or_default();
+        let json = match fs::read_to_string(&manifest_path) {
+            Ok(json) => json,
+            Err(err) => {
+                eprintln!("no pude leer el manifiesto {}: {}", manifest_path, err);
+                process::exit(1);
+            }
+        };
+        let manifest = match ffi_manifest::FfiManifest::parse_and_validate(&json) {
+            Ok(manifest) => manifest,
+            Err(err) => {
+                eprintln!("{err}");
+                process::exit(1);
+            }
+        };
+        let module = manifest
+            .library
+            .module
+            .as_deref()
+            .unwrap_or(&manifest.library.name);
+        let interface = match ffi_manifest::interface_from_program(&program, module) {
+            Ok(interface) => interface,
+            Err(err) => {
+                eprintln!("{err}");
+                process::exit(1);
+            }
+        };
+        if let Err(err) = manifest.verify_interface(&interface) {
+            eprintln!("{err}");
+            process::exit(1);
+        }
+        let expected = ffi_manifest::CompatibilityRequest {
+            target: &toolchain.target,
+            compiler: &toolchain.compiler,
+            compiler_version: &toolchain.version,
+            profile: "vega-c",
+            abi_version: Some(ffi_manifest::SUPPORTED_C_ABI_VERSION),
+            host: &toolchain.host,
+            options: toolchain.compatibility_options(),
+        };
+        if let Err(err) = manifest.verify_compatibility(expected) {
+            eprintln!("{err}");
+            process::exit(1);
+        }
+        println!(
+            "manifiesto FFI compatible: {} {} [C ABI v2, {} {}] para {}",
+            manifest.library.name,
+            manifest.library.version,
+            toolchain.compiler,
+            toolchain.version,
+            toolchain.target
+        );
+        return;
+    }
+
+    if c_compiler.is_some() && !compilar {
+        eprintln!("--cc solo se usa con --build o con comandos de manifiesto");
+        process::exit(2);
+    }
+
     let path = match path {
         Some(p) => p,
         None => {
@@ -77,26 +227,12 @@ fn main() {
         return;
     }
 
-    // Los contratos externos son un manifiesto exacto del proyecto. Si falta,
-    // las llamadas externas quedan sin contrato y el ownership checker las rechaza.
-    let contratos = match fs::read_to_string("contracts/externals.vgc") {
-        Ok(source) => match contracts::ContractRegistry::parse(&source) {
-            Ok(registry) => registry,
-            Err(error) => {
-                eprintln!("manifiesto de contratos externos inválido: {}", error);
-                process::exit(1);
-            }
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            contracts::ContractRegistry::default()
-        }
-        Err(error) => {
-            eprintln!("no pude leer contracts/externals.vgc: {}", error);
-            process::exit(1);
-        }
+    // Los contratos intrínsecos se cargan desde el manifiesto versionado de Vega.
+    let contratos = match load_contracts() {
+        Ok(contracts) => contracts,
+        Err(error) => { eprintln!("{error}"); process::exit(1); }
     };
-
-    // 1) Tipos y firmas externas (produce los hechos usados por ownership).
+    // 1) Tipos y contratos (produce los hechos que usa ownership).
     let (errores_tipos, hechos) = typeck::analyze_with_contracts(&programa, contratos);
     if !errores_tipos.is_empty() {
         for e in &errores_tipos {
@@ -114,12 +250,27 @@ fn main() {
         process::exit(1);
     }
 
-    if !emitir_c && !compilar {
+    if !emitir_c && !emitir_ffi_header && !compilar {
         println!("ok: sin errores de tipos ni de ownership");
         return;
     }
 
-    // 3) Backend C
+    // 3) Cabecera ABI para el adaptador C, sin exigir un main Vega.
+    if emitir_ffi_header {
+        let header = match codegen::generate_ffi_header(&programa) {
+            Ok(header) => header,
+            Err(errs) => {
+                for e in &errs {
+                    eprintln!("{}", e);
+                }
+                process::exit(1);
+            }
+        };
+        print!("{}", header);
+        return;
+    }
+
+    // 4) Backend C ejecutable.
     let c = match codegen::generate(&programa) {
         Ok(c) => c,
         Err(errs) => {
@@ -141,12 +292,22 @@ fn main() {
         eprintln!("no pude escribir {}: {}", cfile, e);
         process::exit(1);
     }
-    let estado = process::Command::new("cc")
+    let resolved_toolchain = match ffi_toolchain::resolve_c_toolchain(c_compiler.as_deref()) {
+        Ok(toolchain) => toolchain,
+        Err(err) => {
+            eprintln!("{err}");
+            process::exit(1);
+        }
+    };
+    let mut compiler = resolved_toolchain.command();
+    let estado = compiler
         .arg("-std=gnu11")
         .arg("-O2")
+        .args(&resolved_toolchain.abi_options)
         .arg("-o")
         .arg(&exe)
         .arg(&cfile)
+        .args(&link_args)
         .status();
     match estado {
         Ok(s) if s.success() => println!("compilado: {} (C en {})", exe, cfile),
@@ -158,5 +319,70 @@ fn main() {
             eprintln!("no pude ejecutar `cc` ({}); el C está en {}", e, cfile);
             process::exit(1);
         }
+    }
+}
+
+fn required_arg(args: &mut impl Iterator<Item = String>, flag: &str) -> String {
+    match args.next() {
+        Some(value) if !value.is_empty() => value,
+        _ => {
+            eprintln!("falta el argumento de {flag}\n{USO}");
+            process::exit(2);
+        }
+    }
+}
+
+fn load_checked_program(path: &str) -> Result<ast::Program, String> {
+    let source = fs::read_to_string(path)
+        .map_err(|err| format!("no pude leer {}: {}", path, err))?;
+    let tokens = lexer::Lexer::new(&source)
+        .tokenize()
+        .map_err(|err| err.to_string())?;
+    let program = parser::Parser::new(tokens)
+        .parse_program()
+        .map_err(|err| err.to_string())?;
+
+    let contracts = load_contracts()?;
+    let (type_errors, facts) = typeck::analyze_with_contracts(&program, contracts);
+    if !type_errors.is_empty() {
+        return Err(type_errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
+    let ownership_errors = checker::check_program_with(&program, facts);
+    if !ownership_errors.is_empty() {
+        return Err(ownership_errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
+    Ok(program)
+}
+
+fn manifest_module(json: &str) -> Result<String, String> {
+    let value: serde_json::Value = serde_json::from_str(json)
+        .map_err(|err| format!("JSON de manifiesto FFI inválido: {err}"))?;
+    let library = value
+        .get("library")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| "falta library en el borrador del manifiesto".to_string())?;
+    let module = library
+        .get("module")
+        .and_then(serde_json::Value::as_str)
+        .filter(|module| !module.trim().is_empty())
+        .or_else(|| library.get("name").and_then(serde_json::Value::as_str))
+        .ok_or_else(|| "library debe declarar module o name para relacionarlo con extern".to_string())?;
+    Ok(module.to_string())
+}
+
+fn load_contracts() -> Result<contracts::ContractRegistry, String> {
+    match fs::read_to_string("contracts/externals.vgc") {
+        Ok(source) => contracts::ContractRegistry::parse(&source)
+            .map_err(|error| format!("manifiesto de contratos externos inválido: {error}")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(contracts::ContractRegistry::default()),
+        Err(error) => Err(format!("no pude leer contracts/externals.vgc: {error}")),
     }
 }

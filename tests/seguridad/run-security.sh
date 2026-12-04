@@ -146,6 +146,29 @@ cc -std=gnu11 -Wall -Wextra -Werror \
 echo "Pruebas del runtime C superadas."
 echo "::endgroup::"
 
+echo "::group::Frontera FFI C: ABI, movimientos y destructores externos"
+ffi_source="tests/seguridad/ffi/main.lang"
+ffi_generated="$work/ffi-main.c"
+ffi_binary="$work/ffi-main"
+if ! "$compiler" --emit-ffi-header "$ffi_source" > "$work/ffi.h"; then
+  echo "::error::No se pudo emitir la cabecera ABI para el adaptador nativo"
+  exit 1
+fi
+if ! "$compiler" --emit-c "$ffi_source" > "$ffi_generated"; then
+  echo "::error::El fixture FFI debe pasar tipos, ownership y codegen"
+  exit 1
+fi
+cc -std=gnu11 -Wall -Wextra -Werror \
+  -fsanitize=address,undefined -fno-omit-frame-pointer -g \
+  -I "$work" "$ffi_generated" tests/seguridad/ffi/adapter.c -o "$ffi_binary"
+timeout 30s "$ffi_binary" > "$work/ffi-main.out"
+if ! diff -u tests/seguridad/ffi/expected "$work/ffi-main.out"; then
+  echo "::error::Salida incorrecta o transferencia/liberación FFI no conforme"
+  exit 1
+fi
+echo "ABI FFI correcto: read/mut/own, movimientos y destructores externos verificados."
+echo "::endgroup::"
+
 echo "::group::Todos los ejemplos Vega bajo ASan y UBSan"
 for source in ejemplos/*.lang; do
   [[ -f "$source" ]] || {
@@ -154,18 +177,12 @@ for source in ejemplos/*.lang; do
   }
   name="$(basename "$source" .lang)"
   if [[ "$name" == "api" ]]; then
-    # El ejemplo API usa imports externos y async, todavía no soportados por
-    # codegen. Sí se validan parser, tipos y ownership con el frontend completo.
-    if "$compiler" "$source" >"$work/api.out" 2>"$work/api.err"; then
-      echo "::error::El ejemplo API opaco fue aceptado sin contratos verificables"
+    # API declara contratos extern; async/callback aún no tienen codegen C.
+    if ! "$compiler" "$source"; then
+      echo "::error::El ejemplo API debe pasar tipos y ownership con contratos verificables"
       exit 1
     fi
-    if ! grep -q "sin contrato verificable" "$work/api.err"; then
-      echo "::error::El ejemplo API falló por una razón distinta a la falta de contrato"
-      cat "$work/api.err"
-      exit 1
-    fi
-    echo "API externa rechazada correctamente por falta de contratos: $source"
+    echo "Contratos externos verificados (frontend): $source"
     continue
   fi
 

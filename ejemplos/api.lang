@@ -1,6 +1,24 @@
 import http
-import json
 import db
+
+extern http:
+    type Request
+    type Response
+    type Server
+    fn Server() -> http.Server
+    fn json[T](status: Int, value: T) -> http.Response
+    fn param(self: http.Request, name: String) -> Result[String, Error]
+    fn get[T](self: mut http.Server, path: own String, handler: own T) -> Unit
+    async fn listen(self: own http.Server, port: Int) -> Result[Unit, Error]
+
+extern db:
+    type Conn
+    type Row:
+        id: Int
+        name: String
+        email: String
+    fn connect(url: String) -> Result[db.Conn, Error]
+    fn query_one(self: mut db.Conn, sql: String, id: Int) -> Result[db.Row, Error]
 
 @derive(Json, Eq, Clone)
 struct User:
@@ -8,18 +26,19 @@ struct User:
     name: String
     email: String
 
-fn get_user(conn: db.Conn, id: Int) -> Result[User, Error]:
+fn get_user(conn: mut db.Conn, id: Int) -> Result[User, Error]:
     row = conn.query_one("SELECT * FROM users WHERE id = $1", id)?
     return Ok(User(row.id, row.name, row.email))
 
-async fn handle_get(req: http.Request, conn: db.Conn) -> Result[http.Response, Error]:
-    id = req.param("id").to_int()?
-    match get_user(conn, id):
+async fn handle_get(req: http.Request, conn: mut db.Conn) -> Result[http.Response, Error]:
+    id_text = req.param("id")?
+    id = id_text.to_int()?
+    match get_user(mut conn, id):
         Ok(user)  -> Ok(http.json(200, user))
         Err(e)    -> Err(e)
 
 async fn main() -> Result[Unit, Error]:
     conn = db.connect(env("DATABASE_URL"))?
-    app = http.Server()
+    var app = http.Server()
     app.get("/users/:id", handle_get)
     await app.listen(8080)

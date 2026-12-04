@@ -1,0 +1,42 @@
+import store
+
+extern store:
+    type Buffer
+    type Row:
+        id: Int
+        name: String
+    fn create(value: Int) -> store.Buffer
+    fn read(self: store.Buffer) -> Int
+    fn bump(self: mut store.Buffer, by: Int) -> Unit
+    fn dispose(self: own store.Buffer) -> Unit
+    fn identity[T](value: T) -> T
+    fn consume(value: own store.Buffer) -> Unit
+    fn drop_count() -> Int
+    fn row() -> store.Row
+    fn view_len(value: String) -> Int
+
+fn liberar(value: own store.Buffer):
+    return
+
+fn main():
+    var handle = store.create(10)
+    print(to_string(handle.read()))
+    handle.bump(7)
+    print(to_string(handle.read()))
+    print(to_string(store.identity(5)))
+    handle.dispose()
+
+    buffer = store.create(1)
+    store.consume(buffer)
+    otro = store.create(2)
+    liberar(otro)
+    print(to_string(store.drop_count()))
+
+    row = store.row()
+    print(to_string(row.id))
+    print(row.name)
+
+    print(to_string(store.view_len("read-view")))
+    texto = "owned-view"
+    print(to_string(store.view_len(texto)))
+    print(texto)

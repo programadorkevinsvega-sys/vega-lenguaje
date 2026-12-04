@@ -1,0 +1,12 @@
+struct Buffer:
+    data: String
+
+struct Pair:
+    left: Buffer
+    right: Buffer
+
+fn take(value: own Buffer):
+    return
+
+fn bad(pair: Pair):
+    take(pair.left)

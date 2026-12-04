@@ -5,7 +5,7 @@ struct Pair:
     left: Buffer
     right: Buffer
 
-fn take(own value: Buffer):
+fn take(value: own Buffer):
     return
 
 fn bad(pair: Pair):

@@ -106,6 +106,8 @@ struct FnDef {
     params: Vec<(String, Mode, Ty)>,
     ret: Ty,
     has_self: bool,
+    /// Indica que la llamada cruza la frontera ABI hacia una biblioteca C.
+    is_external: bool,
 }
 
 /// Procedencia de un valor, para decidir quién lo libera.
@@ -1283,14 +1285,40 @@ impl Gen {
             Some(t) => self.lower(t)?,
             None => return self.err(format!("la función externa {} no declara retorno", f.name)),
         };
-        Ok(FnDef { c_name, params, ret, has_self })
+        Ok(FnDef { c_name, params, ret, has_self, is_external: true })
+    }
+
+    /// Rechaza parámetros prestados cuya representación C expondría ownership
+    /// interno. Los strings read se convierten a lg_str_view; las estructuras
+    /// con recursos esperan una vista ABI recursiva que todavía no existe.
+    fn validate_external_param(&self, name: &str, mode: Mode, ty: &Ty) -> R<()> {
+        match mode {
+            Mode::Read if matches!(ty, Ty::Str | Ty::ExternHandle(_)) => Ok(()),
+            Mode::Mut if matches!(ty, Ty::ExternHandle(_)) => Ok(()),
+            Mode::Read | Mode::Mut if self.droppable(ty) => self.err(format!(
+                "el parámetro externo `{}` usa {:?} sobre un tipo con recursos ({}); su vista ABI no propietaria todavía no está implementada",
+                name,
+                mode,
+                mangle(ty)
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    fn external_param_cty(&mut self, name: &str, mode: Mode, ty: &Ty) -> R<String> {
+        self.validate_external_param(name, mode, ty)?;
+        if mode == Mode::Read && *ty == Ty::Str {
+            Ok("lg_str_view".to_string())
+        } else {
+            Ok(self.cty(ty))
+        }
     }
 
     fn external_proto(&mut self, def: &FnDef) -> R<String> {
         let ret = self.cty(&def.ret);
         let mut params = Vec::new();
         for (i, (name, mode, ty)) in def.params.iter().enumerate() {
-            let ct = self.cty(ty);
+            let ct = self.external_param_cty(name, *mode, ty)?;
             let ident = format!("a{}_{}", i, c_ident(name));
             params.push(match mode {
                 Mode::Mut => format!("{} *{}", ct, ident),
@@ -1357,6 +1385,7 @@ impl Gen {
             params,
             ret,
             has_self,
+            is_external: false,
         })
     }
 
@@ -2552,6 +2581,7 @@ impl Gen {
         &mut self,
         v: Val,
         mode: Mode,
+        is_external: bool,
         decls: &mut String,
         drops: &mut String,
     ) -> String {
@@ -2559,6 +2589,19 @@ impl Gen {
             Mode::Mut => format!("&{}", v.c),
             Mode::Own => self.consume(v),
             Mode::Read => {
+                // No exponer lg_str (incluye heap) a C cuando el contrato es
+                // read. Se materializa una sola vez y solo se pasa ptr + len.
+                if is_external && v.ty == Ty::Str {
+                    let t = self.fresh();
+                    decls.push_str(&format!("lg_str {} = {}; ", t, v.c));
+                    if v.k == K::Temp {
+                        drops.push_str(&format!("lg_drop_str(&{}); ", t));
+                    }
+                    return format!(
+                        "((lg_str_view){{ .ptr = {}.ptr, .len = {}.len }})",
+                        t, t
+                    );
+                }
                 if v.k == K::Temp {
                     if let Some(df) = self.glue_drop(&v.ty) {
                         let t = self.fresh();
@@ -2608,11 +2651,11 @@ impl Gen {
         let mut cargs: Vec<String> = Vec::new();
         if let Some(r) = recv {
             let mode = def.params[0].1;
-            let c = self.pass_arg(r, mode, &mut decls, &mut drops);
+            let c = self.pass_arg(r, mode, def.is_external, &mut decls, &mut drops);
             cargs.push(c);
         }
         for ((_, mode, _), v) in params.iter().zip(vals) {
-            let c = self.pass_arg(v, *mode, &mut decls, &mut drops);
+            let c = self.pass_arg(v, *mode, def.is_external, &mut decls, &mut drops);
             cargs.push(c);
         }
         let call = format!("{}({})", def.c_name, cargs.join(", "));

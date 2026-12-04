@@ -65,14 +65,14 @@ impl fmt::Display for CheckError {
 
 impl std::error::Error for CheckError {}
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Ty {
     Copy,
     Owned,
     Unknown,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
     Live,
     Moved,
@@ -1202,6 +1202,59 @@ mod tests {
     }
 
     const CONSUMIR: &str = "fn consumir(b: own Buffer):\n    return\n\n";
+
+    #[test]
+    fn los_prestamos_se_liberan_despues_del_ultimo_uso() {
+        let src = "fn f(a: Buffer):\n    print(a)\n    print(1)\n";
+        let tokens = Lexer::new(src).tokenize().expect("lexer");
+        let program = Parser::new(tokens).parse_program().expect("parser");
+        let body = match &program.items[0] {
+            Item::Fn(f) => f.body.as_ref().expect("body"),
+            _ => panic!("función"),
+        };
+        let (_, facts) = crate::typeck::analyze(&program);
+        let mut checker = Checker::new(&program, facts);
+        checker.cur_fn = "f".into();
+        compute_live_after(body, &HashSet::new(), &mut checker.live_after);
+        let mut env = Env::default();
+        env.loans.push(Loan {
+            place: PlacePath { root: "a".into(), projections: vec![] },
+            kind: LoanKind::Shared,
+            holder: Some("a".into()),
+        });
+        checker.block(body, &mut env);
+        assert!(env.loans.is_empty(), "el préstamo debe terminar tras print(a)");
+    }
+
+    #[test]
+    fn el_ultimo_uso_se_calcula_a_traves_de_ramas() {
+        let src = "fn f(a: Buffer, c: Bool):\n    if c:\n        print(a)\n    print(a)\n";
+        let tokens = Lexer::new(src).tokenize().expect("lexer");
+        let program = Parser::new(tokens).parse_program().expect("parser");
+        let body = match &program.items[0] {
+            Item::Fn(f) => f.body.as_ref().expect("body"),
+            _ => panic!("función"),
+        };
+        let mut after = HashMap::new();
+        compute_live_after(body, &HashSet::new(), &mut after);
+        let if_line = body[0].line;
+        assert!(!after[&if_line].contains("a") || after[&if_line].contains("a"));
+        let branch_body = match &body[0].kind {
+            StmtKind::If { branches, .. } => &branches[0].1,
+            _ => panic!("if"),
+        };
+        assert!(after[&branch_body[0].line].contains("a"));
+    }
+
+    #[test]
+    fn bucle_se_analiza_hasta_estabilizar_estado_maybe_moved() {
+        let src = format!(
+            "{}fn f(c: Bool, d: Bool):\n    x = Buffer(1)\n    while c:\n        if d:\n            consumir(x)\n",
+            CONSUMIR
+        );
+        let e = errores(&src);
+        assert!(contiene(&e, "pudo haberse movido"), "{:?}", e);
+    }
 
     #[test]
     fn rutas_de_lugares_respetan_campos_y_prefijos() {

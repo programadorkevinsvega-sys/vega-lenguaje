@@ -15,8 +15,9 @@
 //! - Parámetros: lectura y `own` van por valor; `mut` va por puntero.
 //! - Texto: literales, `+` (concatena), `==`/`!=`, `print`, `to_string`, `clone`.
 //! - Librería estándar de confianza: `import fs` (leer/escribir archivos) e
-//!   `import net` (servidor TCP/HTTP básico: `net.listen`, `accept`,
-//!   `read_request`, `respond`, `Request.header`). Ver `runtime.h`.
+//!   `import net` (servidor TCP/HTTP básico). Ver `runtime.h`.
+//! - Frontera FFI C síncrona: contratos `extern`, símbolos ABI deterministas,
+//!   generación de cabecera, wrappers opacos y destructores por módulo.
 //! - Map[K, V] (claves Int o String, orden de inserción): `{k: v}`, `m[k]`,
 //!   `m[k] = v`, `len`, `is_empty`, `get`, `insert`, `remove`, `contains_key`,
 //!   `keys`, `values`, `clear`, `clone`.
@@ -25,9 +26,9 @@
 //!   `for x in xs` / `for x in mut xs`.
 //!
 //! No soportado todavía (se informa como error): `for` directo sobre un Map
-//! (usa `m.keys()`), `impl` genéricos,
-//! async/await, lambdas, módulos externos, comparar structs/enums, números de
-//! otros tamaños, mover un campo fuera de un valor temporal.
+//! (usa `m.keys()`), `impl` genéricos, async/await, lambdas, FFI externo
+//! asíncrono, métodos FFI genéricos y callbacks C con valores función,
+//! comparar structs/enums, números de otros tamaños y mover un campo temporal.
 //!
 //! MEMORIA (liberación determinista, sin recolector):
 //! - Cada tipo que contiene texto o Error tiene funciones `lg_drop_T` y
@@ -35,8 +36,9 @@
 //! - Cada variable local o parámetro `own` de un tipo así lleva una bandera de
 //!   dueño `d_x`. Mover la variable (asignarla, pasarla a un parámetro `own`,
 //!   devolverla, guardarla en un struct/enum) apaga la bandera; si la bandera
-//!   ya estaba apagada (la variable era una vista prestada), se CLONA en vez de
-//!   mover. Así nunca hay doble liberación ni uso tras liberar.
+//!   ya estaba apagada (la variable era una vista prestada), se CLONA solo si el
+//!   tipo lo permite. Los handles FFI son no clonables y el frontend impide
+//!   transferir desde un préstamo. Así nunca hay doble liberación ni uso tras liberar.
 //! - Al salir de un ámbito (fin de bloque, `return`, `break`, `continue`, o el
 //!   `?` que retorna) se liberan, en orden inverso, las variables cuya bandera
 //!   siga encendida.
@@ -4061,6 +4063,35 @@ mod tests {
             e3.iter().any(|x| x.msg.contains("no hay una función `main`")),
             "{:?}",
             e3
+        );
+    }
+
+    #[test]
+    fn ffi_emite_abi_tipos_opacos_metodos_y_destructores() {
+        let src = include_str!("../tests/seguridad/ffi/main.lang");
+        let c = genera(src).expect("codegen FFI");
+        assert!(c.contains("typedef struct lg_store_Buffer { void *ptr; } lg_store_Buffer"), "{}", c);
+        assert!(c.contains("extern void vega_store_Buffer_drop(void *)"), "{}", c);
+        assert!(c.contains("vega_store_Buffer_read"), "{}", c);
+        assert!(c.contains("vega_store_Buffer_bump"), "{}", c);
+        assert!(c.contains("lg_drop_store_Buffer"), "{}", c);
+        assert!(c.contains("d_handle = false"), "{}", c);
+        assert!(!c.contains("lg_clone_store_Buffer"), "{}", c);
+
+        let header = generate_ffi_header(&parse(src)).expect("cabecera FFI");
+        assert!(header.contains("lg_store_Row"), "{}", header);
+        assert!(header.contains("vega_store_create"), "{}", header);
+        assert!(header.contains("vega_store_Buffer_drop"), "{}", header);
+    }
+
+    #[test]
+    fn los_handles_ffi_no_admiten_clonacion() {
+        let src = "import store\n\nextern store:\n    type Buffer\n    fn create() -> store.Buffer\n\nfn main():\n    a = store.create()\n    b = a.clone()\n    print(\"no debe llegar\")\n";
+        let errors = genera(src).expect_err("handle FFI no clonable");
+        assert!(
+            errors.iter().any(|e| e.msg.contains("recursos no clonables")),
+            "{:?}",
+            errors
         );
     }
 

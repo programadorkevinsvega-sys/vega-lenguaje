@@ -93,9 +93,10 @@ struct Var {
 struct Env {
     vars: HashMap<String, Var>,
     loans: Vec<Loan>,
+    callables: HashMap<String, FnSig>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct FnSig {
     params: Vec<Mode>,
     self_mode: Option<Mode>,
@@ -440,6 +441,9 @@ impl Checker {
                 };
                 let inferred = if t == Ty::View { Ty::View } else { self.fact_ty(name).unwrap_or(t) };
                 env.vars.insert(name.clone(), Var { mutable: *mutable, ty: inferred, borrowed: inferred == Ty::View, state: State::Live });
+                if let Expr::Name(function) = value {
+                    if let Some(sig) = self.fns.get(function).cloned() { env.callables.insert(name.clone(), sig); }
+                }
                 if inferred == Ty::View {
                     if let Some(place) = self.view_source(value, env) {
                         env.loans.retain(|loan| loan.holder.as_deref() != Some(name.as_str()));
@@ -498,6 +502,10 @@ impl Checker {
                     }
                 }
                 if let Expr::Name(n) = target {
+                    if let Expr::Name(function) = value {
+                        if let Some(sig) = self.fns.get(function).cloned() { env.callables.insert(n.clone(), sig); }
+                        else { env.callables.remove(n); }
+                    } else { env.callables.remove(n); }
                     if env.vars.get(n).is_some_and(|var| var.ty == Ty::View) {
                         env.loans.retain(|loan| loan.holder.as_deref() != Some(n.as_str()));
                         if let Some(place) = self.view_source(value, env) {
@@ -782,7 +790,7 @@ impl Checker {
 
     fn call(&mut self, callee: &Expr, args: &[Arg], env: &mut Env) {
         let resolved = self.resolve(callee, env);
-        if matches!(callee, Expr::Name(n) if env.vars.contains_key(n)) {
+        if matches!(callee, Expr::Name(n) if env.vars.contains_key(n) && !env.callables.contains_key(n)) {
             self.err("no se puede verificar una llamada indirecta sin una firma de ownership conocida".to_string());
         }
         let mut uses: Vec<ArgUse> = Vec::new();
@@ -946,6 +954,7 @@ impl Checker {
     fn resolve(&self, callee: &Expr, env: &Env) -> Callee {
         match callee {
             Expr::Name(f) => {
+                if let Some(sig) = env.callables.get(f) { return Callee::Func(sig.clone()); }
                 if let Some(sig) = self.fns.get(f) {
                     return Callee::Func(sig.clone());
                 }
@@ -1164,6 +1173,12 @@ fn merge(base: &Env, envs: &[Env]) -> Env {
         return out;
     }
     out.loans.clear();
+    out.callables.clear();
+    if let Some(first) = envs.first() {
+        for (name, sig) in &first.callables {
+            if envs.iter().all(|e| e.callables.get(name) == Some(sig)) { out.callables.insert(name.clone(), sig.clone()); }
+        }
+    }
     for e in envs {
         for loan in &e.loans {
             if !out.loans.contains(loan) {
@@ -1566,6 +1581,20 @@ mod tests {
         assert!(contiene(&e, "préstamo compartido"), "{:?}", e);
         assert!(e.iter().any(|m| m.contains("`a`")), "{:?}", e);
         assert!(e.iter().any(|m| m.contains("`b`")), "{:?}", e);
+    }
+
+    #[test]
+    fn llamada_indirecta_con_alias_a_funcion_conserva_su_firma() {
+        let src = "fn leer(x: Buffer):\n    return\n\nfn f():\n    x = Buffer(1)\n    g = leer\n    g(x)\n";
+        let e = errores(src);
+        assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn llamada_indirecta_con_firma_detecta_alias_mutable() {
+        let src = "fn usar(a: mut Buffer, b: Buffer):\n    return\n\nfn f():\n    var x = Buffer(1)\n    g = usar\n    g(mut x, x)\n";
+        let e = errores(src);
+        assert!(contiene(&e, "varias veces"), "{:?}", e);
     }
 
     #[test]

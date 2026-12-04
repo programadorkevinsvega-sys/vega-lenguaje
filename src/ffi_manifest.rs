@@ -16,18 +16,11 @@ pub const SUPPORTED_C_ABI_VERSION: u32 = 2;
 #[serde(rename_all = "lowercase")]
 pub enum AbiLanguage {
     C,
-    Rust,
-    #[serde(rename = "c++")]
-    Cxx,
 }
 
 impl fmt::Display for AbiLanguage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::C => "C",
-            Self::Rust => "Rust",
-            Self::Cxx => "C++",
-        })
+        f.write_str("C")
     }
 }
 
@@ -36,13 +29,6 @@ impl fmt::Display for AbiLanguage {
 pub enum LibraryKind {
     Static,
     Shared,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PanicStrategy {
-    Unwind,
-    Abort,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -117,7 +103,7 @@ pub struct LibraryIdentity {
 #[serde(deny_unknown_fields)]
 pub struct AbiDescriptor {
     pub language: AbiLanguage,
-    /// C: vega-c. Rust: rust-native. C++: itanium o msvc.
+    /// Perfil del ABI C implementado por Vega: vega-c.
     pub profile: String,
     /// Solo ABI con versionado propio, como el ABI C de Vega.
     pub version: Option<u32>,
@@ -133,24 +119,12 @@ pub struct TargetDescriptor {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolchainDescriptor {
-    /// Identificador: gcc, clang, rustc, g++, clang++ o msvc.
+    /// Identificador del compilador C activo: gcc o clang.
     pub compiler: String,
-    /// Versión exacta relevante para compatibilidad binaria.
+    /// Versión exacta del compilador C.
     pub version: String,
     pub host: String,
-    /// Commit exacto del compilador, obligatorio para Rust y recomendado para C/C++.
-    pub commit: Option<String>,
-    /// Obligatorio para Rust.
-    pub rust_edition: Option<String>,
-    /// Obligatorio para Rust.
-    pub panic_strategy: Option<PanicStrategy>,
-    /// Obligatorio para C++.
-    pub cpp_standard: Option<String>,
-    /// Obligatorio para C++ (libstdc++, libc++ o MSVC STL).
-    pub standard_library: Option<String>,
-    /// Versión/ABI exacta de la biblioteca estándar.
-    pub standard_library_version: Option<String>,
-    /// Opciones que pueden afectar ABI, layout o unwinding. El orden importa.
+    /// Opciones que pueden afectar al ABI o al layout. El orden importa.
     #[serde(default)]
     pub options: Vec<String>,
 }
@@ -217,12 +191,6 @@ pub struct CompatibilityRequest<'a> {
     pub profile: &'a str,
     pub abi_version: Option<u32>,
     pub host: &'a str,
-    pub commit: Option<&'a str>,
-    pub rust_edition: Option<&'a str>,
-    pub panic_strategy: Option<PanicStrategy>,
-    pub cpp_standard: Option<&'a str>,
-    pub standard_library: Option<&'a str>,
-    pub standard_library_version: Option<&'a str>,
     pub options: &'a [String],
 }
 
@@ -258,9 +226,6 @@ impl FfiManifest {
         manifest.toolchain.commit = None;
         manifest.toolchain.rust_edition = None;
         manifest.toolchain.panic_strategy = None;
-        manifest.toolchain.cpp_standard = None;
-        manifest.toolchain.standard_library = None;
-        manifest.toolchain.standard_library_version = None;
         manifest.toolchain.options = toolchain.abi_options.clone();
         manifest.interface = interface;
         manifest.refresh_fingerprint()?;
@@ -315,40 +280,20 @@ impl FfiManifest {
         require_text("toolchain.version", &self.toolchain.version)?;
         require_text("abi.profile", &self.abi.profile)?;
 
-        match self.abi.language {
-            AbiLanguage::C => {
-                if self.abi.profile != "vega-c" {
-                    return Err("el perfil del ABI C debe ser vega-c".to_string());
-                }
-                if self.abi.version != Some(SUPPORTED_C_ABI_VERSION) {
-                    return Err(format!(
-                        "versión ABI C incompatible: {:?}; el compilador admite {}",
-                        self.abi.version, SUPPORTED_C_ABI_VERSION
-                    ));
-                }
-                if !matches!(self.toolchain.compiler.as_str(), "gcc" | "clang") {
-                    return Err(format!(
-                        "compilador C no reconocido en el manifiesto: {}",
-                        self.toolchain.compiler
-                    ));
-                }
-                if self.toolchain.rust_edition.is_some()
-                    || self.toolchain.panic_strategy.is_some()
-                    || self.toolchain.cpp_standard.is_some()
-                    || self.toolchain.standard_library.is_some()
-                    || self.toolchain.standard_library_version.is_some()
-                {
-                    return Err(
-                        "el manifiesto C contiene metadatos exclusivos de Rust o C++".to_string(),
-                    );
-                }
-            }
-            AbiLanguage::Rust | AbiLanguage::Cxx => {
-                return Err(
-                    "los ABI Rust y C++ están reservados para una etapa futura; solo C v2 está habilitado"
-                        .to_string(),
-                );
-            }
+        if self.abi.profile != "vega-c" {
+            return Err("el perfil del ABI C debe ser vega-c".to_string());
+        }
+        if self.abi.version != Some(SUPPORTED_C_ABI_VERSION) {
+            return Err(format!(
+                "versión ABI C incompatible: {:?}; el compilador admite {}",
+                self.abi.version, SUPPORTED_C_ABI_VERSION
+            ));
+        }
+        if !matches!(self.toolchain.compiler.as_str(), "gcc" | "clang") {
+            return Err(format!(
+                "compilador C no reconocido en el manifiesto: {}",
+                self.toolchain.compiler
+            ));
         }
 
         validate_interface(&self.interface)?;
@@ -427,42 +372,6 @@ impl FfiManifest {
             &self.toolchain.host,
             expected.host,
         );
-        compare_optional(
-            &mut mismatches,
-            "toolchain.commit",
-            self.toolchain.commit.as_deref(),
-            expected.commit,
-        );
-        compare_optional(
-            &mut mismatches,
-            "toolchain.rust_edition",
-            self.toolchain.rust_edition.as_deref(),
-            expected.rust_edition,
-        );
-        if self.toolchain.panic_strategy != expected.panic_strategy {
-            mismatches.push(format!(
-                "toolchain.panic_strategy: manifiesto {:?}, destino {:?}",
-                self.toolchain.panic_strategy, expected.panic_strategy
-            ));
-        }
-        compare_optional(
-            &mut mismatches,
-            "toolchain.cpp_standard",
-            self.toolchain.cpp_standard.as_deref(),
-            expected.cpp_standard,
-        );
-        compare_optional(
-            &mut mismatches,
-            "toolchain.standard_library",
-            self.toolchain.standard_library.as_deref(),
-            expected.standard_library,
-        );
-        compare_optional(
-            &mut mismatches,
-            "toolchain.standard_library_version",
-            self.toolchain.standard_library_version.as_deref(),
-            expected.standard_library_version,
-        );
         if self.toolchain.options != expected.options {
             mismatches.push(format!(
                 "toolchain.options: manifiesto {:?}, destino {:?}",
@@ -470,20 +379,11 @@ impl FfiManifest {
             ));
         }
 
-        match (self.abi.language, self.abi.version, expected.abi_version) {
-            (AbiLanguage::C, Some(manifest_version), Some(expected_version))
-                if manifest_version == expected_version => {}
-            (AbiLanguage::C, manifest_version, expected_version) => mismatches.push(format!(
+        if self.abi.version != expected.abi_version {
+            mismatches.push(format!(
                 "abi.version: manifiesto {:?}, destino esperado {:?}",
-                manifest_version, expected_version
-            )),
-            (AbiLanguage::Rust | AbiLanguage::Cxx, None, None) => {}
-            (AbiLanguage::Rust | AbiLanguage::Cxx, manifest_version, expected_version) => {
-                mismatches.push(format!(
-                    "abi.version: Rust/C++ no usan versión numérica estable (manifiesto {:?}, destino {:?})",
-                    manifest_version, expected_version
-                ));
-            }
+                self.abi.version, expected.abi_version
+            ));
         }
 
         if mismatches.is_empty() {
@@ -500,20 +400,6 @@ impl FfiManifest {
 fn compare(mismatches: &mut Vec<String>, field: &str, actual: &str, expected: &str) {
     if actual != expected {
         mismatches.push(format!("{field}: manifiesto {actual}, destino {expected}"));
-    }
-}
-
-fn compare_optional(
-    mismatches: &mut Vec<String>,
-    field: &str,
-    actual: Option<&str>,
-    expected: Option<&str>,
-) {
-    if actual != expected {
-        mismatches.push(format!(
-            "{field}: manifiesto {:?}, destino {:?}",
-            actual, expected
-        ));
     }
 }
 
@@ -1011,12 +897,6 @@ mod tests {
                 compiler: "gcc".into(),
                 version: "13.2.0".into(),
                 host: "x86_64-unknown-linux-gnu".into(),
-                commit: None,
-                rust_edition: None,
-                panic_strategy: None,
-                cpp_standard: None,
-                standard_library: None,
-                standard_library_version: None,
                 options: vec!["-O2".into()],
             },
             interface: InterfaceDescriptor {
@@ -1052,41 +932,6 @@ mod tests {
         manifest
     }
 
-    fn rust_manifest() -> FfiManifest {
-        let mut manifest = c_manifest();
-        manifest.abi = AbiDescriptor {
-            language: AbiLanguage::Rust,
-            profile: "rust-native".into(),
-            version: None,
-        };
-        manifest.toolchain.compiler = "rustc".into();
-        manifest.toolchain.version = "1.85.0".into();
-        manifest.toolchain.commit = Some("rustc-commit-abc123".into());
-        manifest.toolchain.rust_edition = Some("2021".into());
-        manifest.toolchain.panic_strategy = Some(PanicStrategy::Unwind);
-        manifest.toolchain.cpp_standard = None;
-        manifest.toolchain.standard_library = None;
-        manifest.toolchain.standard_library_version = None;
-        manifest.refresh_fingerprint().unwrap();
-        manifest
-    }
-
-    fn cpp_manifest() -> FfiManifest {
-        let mut manifest = c_manifest();
-        manifest.abi = AbiDescriptor {
-            language: AbiLanguage::Cxx,
-            profile: "itanium".into(),
-            version: None,
-        };
-        manifest.toolchain.compiler = "clang++".into();
-        manifest.toolchain.version = "18.1.0".into();
-        manifest.toolchain.cpp_standard = Some("c++20".into());
-        manifest.toolchain.standard_library = Some("libc++".into());
-        manifest.toolchain.standard_library_version = Some("18.1.0".into());
-        manifest.refresh_fingerprint().unwrap();
-        manifest
-    }
-
     #[test]
     fn acepta_manifest_c_v2_y_verifica_contexto() {
         let manifest = c_manifest();
@@ -1099,12 +944,6 @@ mod tests {
                 profile: "vega-c",
                 abi_version: Some(2),
                 host: "x86_64-unknown-linux-gnu",
-                commit: None,
-                rust_edition: None,
-                panic_strategy: None,
-                cpp_standard: None,
-                standard_library: None,
-                standard_library_version: None,
                 options: &["-O2".into()],
             })
             .is_ok());
@@ -1152,30 +991,12 @@ mod tests {
                 host: "x86_64-unknown-linux-gnu",
                 compiler: "gcc",
                 compiler_version: "13.2.0",
-                commit: None,
                 profile: "vega-c",
                 abi_version: Some(2),
-                rust_edition: None,
-                panic_strategy: None,
-                cpp_standard: None,
-                standard_library: None,
-                standard_library_version: None,
                 options: &["-O2".into()],
             })
             .unwrap_err();
         assert!(error.contains("target"));
-    }
-
-    #[test]
-    fn rechaza_abi_rust_hasta_implementar_su_backend() {
-        let manifest = rust_manifest();
-        assert!(manifest.validate().unwrap_err().contains("etapa futura"));
-    }
-
-    #[test]
-    fn rechaza_abi_cpp_hasta_implementar_su_backend() {
-        let manifest = cpp_manifest();
-        assert!(manifest.validate().unwrap_err().contains("etapa futura"));
     }
 
     #[test]
@@ -1231,31 +1052,13 @@ mod tests {
                 host: "aarch64-unknown-linux-gnu",
                 compiler: "gcc",
                 compiler_version: "13.2.0",
-                commit: None,
                 profile: "vega-c",
                 abi_version: Some(2),
-                rust_edition: None,
-                panic_strategy: None,
-                cpp_standard: None,
-                standard_library: None,
-                standard_library_version: None,
                 options: &["-O3".into()],
             })
             .unwrap_err();
         assert!(error.contains("toolchain.host"));
         assert!(error.contains("toolchain.options"));
-    }
-
-    #[test]
-    fn rechaza_perfiles_panic_de_rust_en_la_etapa_actual() {
-        let manifest = rust_manifest();
-        assert!(manifest.validate().unwrap_err().contains("etapa futura"));
-    }
-
-    #[test]
-    fn rechaza_bibliotecas_estandar_cpp_en_la_etapa_actual() {
-        let manifest = cpp_manifest();
-        assert!(manifest.validate().unwrap_err().contains("etapa futura"));
     }
 
     #[test]

@@ -11,16 +11,27 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Compilar proyecto Rust
+  quality:
+    name: Check, Clippy y formato
     runs-on: ubuntu-latest
 
     steps:
       - name: Descargar código
         uses: actions/checkout@v4
 
-      - name: Instalar Rust estable
+      - name: Instalar Rust estable y componentes
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
-      - name: Compilar
+      - name: Verificar formato
+        run: cargo fmt --all -- --check
+
+      - name: Comprobar proyecto
+        run: cargo check --all-targets
+
+      - name: Analizar con Clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Compilar proyecto
         run: cargo build --verbose

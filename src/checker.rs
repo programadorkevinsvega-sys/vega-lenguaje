@@ -25,6 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::ast::*;
+use crate::contracts::{ContractOrigin, ContractRegistry, ExternalContract};
 use crate::typeck::{TypeFacts, VarKind};
 
 const COPY_BUILTINS: [&str; 15] = [
@@ -90,7 +91,9 @@ struct FnSig {
     params: Vec<Mode>,
     self_mode: Option<Mode>,
     ret: Ty,
+    ret_head: Option<String>,
     from: Option<usize>,
+    from_self: bool,
 }
 
 enum Callee {
@@ -160,22 +163,21 @@ fn builtin_fn_sig(name: &str) -> Option<FnSig> {
         "unit" => (vec![], Ty::Copy),
         _ => return None,
     };
-    Some(FnSig { params, self_mode: None, ret, from: None })
+    Some(FnSig {
+        params,
+        self_mode: None,
+        ret,
+        ret_head: match name {
+            "env" | "to_string" => Some("String".to_string()),
+            "error" => Some("Error".to_string()),
+            "unit" | "print" => Some("Unit".to_string()),
+            _ => None,
+        },
+        from: None,
+        from_self: false,
+    })
 }
 
-
-/// Contratos de funciones de módulos estándar que el typeck ya tipa.
-/// Los módulos externos o símbolos no enumerados siguen siendo opacos.
-fn builtin_module_fn_sig(module: &str, name: &str) -> Option<FnSig> {
-    let (params, ret) = match (module, name) {
-        ("fs", "read_to_string") => (vec![Mode::Read], Ty::Owned),
-        ("fs", "write") => (vec![Mode::Read, Mode::Read], Ty::Owned),
-        ("fs", "exists") => (vec![Mode::Read], Ty::Copy),
-        ("net", "listen") => (vec![Mode::Read, Mode::Read], Ty::Owned),
-        _ => return None,
-    };
-    Some(FnSig { params, self_mode: None, ret, from: None })
-}
 
 /// Contratos intrínsecos completos de métodos de colecciones y String.
 /// Un método que no figure aquí necesita una firma declarada o contrato externo.
@@ -213,15 +215,35 @@ fn builtin_method_sig(head: &str, name: &str) -> Option<FnSig> {
         ("Result", "is_ok") | ("Result", "is_err") =>
             (Mode::Read, vec![], Ty::Copy),
         ("Result", "unwrap") => (Mode::Own, vec![], Ty::Owned),
-        ("Listener", "accept") => (Mode::Mut, vec![], Ty::Owned),
-        ("Conn", "read_request") => (Mode::Mut, vec![], Ty::Owned),
-        ("Conn", "respond") => (Mode::Mut, vec![Mode::Read, Mode::Read], Ty::Owned),
-        ("Conn", "respond_with") =>
-            (Mode::Mut, vec![Mode::Read, Mode::Read, Mode::Read], Ty::Owned),
-        ("Request", "header") => (Mode::Read, vec![Mode::Read], Ty::Owned),
         _ => return None,
     };
-    Some(FnSig { params, self_mode: Some(self_mode), ret, from: None })
+    Some(FnSig {
+        params,
+        self_mode: Some(self_mode),
+        ret,
+        ret_head: builtin_method_ret_head(head, name),
+        from: None,
+        from_self: false,
+    })
+}
+
+fn builtin_method_ret_head(head: &str, name: &str) -> Option<String> {
+    let result = match (head, name) {
+        ("List", "push" | "clear") | ("Map", "insert" | "clear")
+        | ("String", "push" | "push_str" | "clear" | "insert" | "truncate") => "Unit",
+        ("List", "contains" | "is_empty") | ("Map", "contains_key" | "is_empty")
+        | ("String", "is_empty") | ("Option", "is_some" | "is_none")
+        | ("Result", "is_ok" | "is_err") => "Bool",
+        ("List", "len") | ("Map", "len") | ("String", "len") => "Int",
+        ("List", "get" | "pop") | ("Map", "get" | "remove") => "Option",
+        ("Map", "keys") | ("Map", "values") => "List",
+        ("Map", "clone") => "Map",
+        ("String", "to_int") => "Result",
+        ("String", "clone") => "String",
+        ("Option", "unwrap") | ("Result", "unwrap") => return None,
+        _ => return None,
+    };
+    Some(result.to_string())
 }
 
 fn places_overlap(a: &PlacePath, b: &PlacePath) -> bool {
@@ -262,6 +284,7 @@ struct Checker {
     cur_return_from: Option<String>,
     cur_return_view: bool,
     facts: TypeFacts,
+    contracts: ContractRegistry,
 }
 
 impl Checker {
@@ -279,6 +302,7 @@ impl Checker {
                 _ => {}
             }
         }
+        let contracts = facts.contracts.clone();
         let mut c = Checker {
             fns: HashMap::new(),
             methods_by_type: HashMap::new(),
@@ -293,6 +317,7 @@ impl Checker {
             cur_return_from: None,
             cur_return_view: false,
             facts,
+            contracts,
         };
         for item in &program.items {
             match item {
@@ -337,7 +362,9 @@ impl Checker {
             params: f.params.iter().filter(|p| p.name != "self").map(|p| p.mode).collect(),
             self_mode: f.params.iter().find(|p| p.name == "self").map(|p| p.mode),
             ret: match &f.ret { Some(t) => self.ty_of(t), None => Ty::Copy },
+            ret_head: f.ret.as_ref().map(|t| t.name.clone()),
             from: f.from.as_ref().and_then(|name| f.params.iter().filter(|p| p.name != "self").position(|p| &p.name == name)),
+            from_self: false,
         }
     }
 
@@ -472,6 +499,22 @@ impl Checker {
                 Some(holder) => live.contains(holder),
                 None => true,
             });
+        }
+    }
+
+    fn external_sig(&self, contract: &ExternalContract) -> FnSig {
+        let (from, from_self) = match &contract.from {
+            Some(ContractOrigin::Param(index)) => (Some(*index), false),
+            Some(ContractOrigin::SelfValue) => (None, true),
+            None => (None, false),
+        };
+        FnSig {
+            params: contract.modes.clone(),
+            self_mode: contract.self_mode,
+            ret: self.ty_of(&contract.ret),
+            ret_head: Some(contract.ret.name.clone()),
+            from,
+            from_self,
         }
     }
 
@@ -1026,8 +1069,11 @@ impl Checker {
             }
             Expr::Field { obj, name } => {
                 if let Expr::Name(module_or_type) = &**obj {
-                    if let Some(sig) = builtin_module_fn_sig(module_or_type, name) {
-                        return Callee::Func(sig);
+                    if let Some(contract) = self
+                        .contracts
+                        .function(&format!("{}.{}", module_or_type, name))
+                    {
+                        return Callee::Func(self.external_sig(contract));
                     }
                     if is_upper(module_or_type) {
                         if is_upper(name) {
@@ -1045,6 +1091,9 @@ impl Checker {
                                     self.methods_by_type.get(&(head.clone(), name.clone()))
                                 {
                                     return Callee::Method(sig.clone());
+                                }
+                                if let Some(contract) = self.contracts.method(&head, name) {
+                                    return Callee::Method(self.external_sig(contract));
                                 }
                                 if let Some(sig) = builtin_method_sig(&head, name) {
                                     return Callee::Method(sig);
@@ -1073,8 +1122,11 @@ impl Checker {
                             }
                         }
                     }
-                } else if matches!(&**obj, Expr::Lit(Literal::Str(_))) {
-                    if let Some(sig) = builtin_method_sig("String", name) {
+                } else if let Some(head) = self.head_of_expr(obj, env) {
+                    if let Some(contract) = self.contracts.method(&head, name) {
+                        return Callee::Method(self.external_sig(contract));
+                    }
+                    if let Some(sig) = builtin_method_sig(&head, name) {
                         return Callee::Method(sig);
                     }
                 }
@@ -1084,12 +1136,36 @@ impl Checker {
         }
     }
 
+    fn head_of_expr(&self, expr: &Expr, env: &Env) -> Option<String> {
+        match expr {
+            Expr::Name(name) => self.head_of_var(name),
+            Expr::Lit(Literal::Str(_)) => Some("String".to_string()),
+            Expr::Call { callee, .. } => match self.resolve(callee, env) {
+                Callee::Func(sig) | Callee::Method(sig) => sig.ret_head,
+                Callee::Ctor(name) => Some(name),
+                Callee::Unknown => None,
+            },
+            _ => None,
+        }
+    }
+
     fn view_source(&self, e: &Expr, env: &Env) -> Option<PlacePath> {
         match e {
             Expr::Call { callee, args } => {
-                let sig = match self.resolve(callee, env) { Callee::Func(sig) | Callee::Method(sig) => sig, _ => return None };
-                let index = sig.from?;
-                place_path(&args.get(index)?.value)
+                let sig = match self.resolve(callee, env) {
+                    Callee::Func(sig) | Callee::Method(sig) => sig,
+                    _ => return None,
+                };
+                if sig.from_self {
+                    if let Expr::Field { obj, .. } = &**callee {
+                        place_path(obj)
+                    } else {
+                        None
+                    }
+                } else {
+                    let index = sig.from?;
+                    place_path(&args.get(index)?.value)
+                }
             }
             Expr::Name(n) => env.loans.iter().find(|loan| loan.holder.as_deref() == Some(n.as_str())).map(|loan| loan.place.clone()),
             Expr::Field { .. } | Expr::Index { .. } => place_path(e),

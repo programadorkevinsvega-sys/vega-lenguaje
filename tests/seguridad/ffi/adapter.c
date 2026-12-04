@@ -34,6 +34,15 @@ lg_unit vega_store_Buffer_bump(lg_store_Buffer *self, int64_t by) {
     return 0;
 }
 
+lg_unit vega_store_Buffer_dispose(lg_store_Buffer self) {
+    vega_store_Buffer_drop(self.ptr);
+    return 0;
+}
+
+int64_t vega_store_identity__Int(const int64_t value) {
+    return value;
+}
+
 lg_unit vega_store_consume(lg_store_Buffer value) {
     vega_store_Buffer_drop(value.ptr);
     return 0;

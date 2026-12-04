@@ -22,7 +22,7 @@ pub struct Attr {
     pub args: Vec<String>,
 }
 
-/// Nombre de tipo con argumentos genéricos: \`List[T]\`, \`db.Conn\`.
+/// Nombre de tipo con argumentos genéricos: `List[T]`, `db.Conn`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeRef {
     pub name: String,
@@ -35,7 +35,7 @@ pub struct GenericParam {
     pub bounds: Vec<TypeRef>,
 }
 
-/// Modo de paso de un parámetro: lectura (por defecto), \`mut\` o \`own\`.
+/// Modo de paso de un parámetro: lectura (por defecto), `mut` o `own`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mode {
     Read,
@@ -43,7 +43,7 @@ pub enum Mode {
     Own,
 }
 
-/// Parámetro de función. Para \`self\`, \`name == "self"\` y \`ty == None\`.
+/// Parámetro de función. Para `self`, `name == "self"` y `ty == None`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Param {
     pub name: String,
@@ -51,7 +51,7 @@ pub struct Param {
     pub ty: Option<TypeRef>,
 }
 
-/// Función. En un trait, \`body == None\` si es solo una firma.
+/// Función. En un trait, `body == None` si es solo una firma.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnDecl {
     pub attrs: Vec<Attr>,
@@ -60,7 +60,7 @@ pub struct FnDecl {
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
     pub ret: Option<TypeRef>,
-    /// Parámetro del que depende la vista devuelta (\`-> str from s\`).
+    /// Parámetro del que depende la vista devuelta (`-> str from s`).
     pub from: Option<String>,
     pub body: Option<Vec<Stmt>>,
 }
@@ -107,8 +107,8 @@ pub struct TraitDecl {
     pub fns: Vec<FnDecl>,
 }
 
-/// \`impl Tipo:\` o \`impl Trait for Tipo:\`. Si \`for_type\` es \`Some\`,
-/// \`target\` es el trait y \`for_type\` el tipo que lo implementa.
+/// `impl Tipo:` o `impl Trait for Tipo:`. Si `for_type` es `Some`,
+/// `target` es el trait y `for_type` el tipo que lo implementa.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImplDecl {
     pub target: TypeRef,
@@ -125,16 +125,16 @@ pub struct Stmt {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum StmtKind {
-    /// \`var x = ...\` o \`x: Tipo = ...\`.
+    /// `var x = ...` o `x: Tipo = ...`.
     Let {
         name: String,
         mutable: bool,
         ty: Option<TypeRef>,
         value: Expr,
     },
-    /// \`lugar = expr\`. Cuando el lugar es un nombre simple sin \`var\` ni tipo,
+    /// `lugar = expr`. Cuando el lugar es un nombre simple sin `var` ni tipo,
     /// el verificador decide si es una declaración nueva (inmutable) o una
-    /// reasignación (válida solo si la variable fue declarada con \`var\`).
+    /// reasignación (válida solo si la variable fue declarada con `var`).
     Assign { target: Expr, value: Expr },
     Return(Option<Expr>),
     If {
@@ -201,7 +201,7 @@ pub enum UnOp {
     Not,
 }
 
-/// Argumento de una llamada; \`mutable\` si se escribió \`mut x\`.
+/// Argumento de una llamada; `mutable` si se escribió `mut x`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arg {
     pub mutable: bool,

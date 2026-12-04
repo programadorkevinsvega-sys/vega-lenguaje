@@ -1229,6 +1229,14 @@ mod tests {
     }
 
     #[test]
+    fn parsea_contratos_externos_con_tipos_y_receptores() {
+        let src = "import db\n\nextern db:\n    type Conn\n    type Row:\n        name: String\n    fn connect(url: String) -> db.Conn\n    fn query(self: mut db.Conn, sql: String) -> db.Row\n";
+        let tokens = Lexer::new(src).tokenize().expect("lexer");
+        let program = Parser::new(tokens).parse_program().expect("extern parse");
+        assert!(matches!(program.items.last(), Some(Item::Extern(ex)) if ex.module == "db" && ex.types.len() == 2 && ex.functions.len() == 2));
+    }
+
+    #[test]
     fn errores_de_sintaxis() {
         assert!(falla("fn f():\n    1 + = 2\n"));
         assert!(falla("fn f(:\n    return\n"));

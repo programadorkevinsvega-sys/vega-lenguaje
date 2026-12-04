@@ -92,7 +92,21 @@ jobs:
           grep -Fq 'rust_math::append_exclamation(&mut (greeting))' /tmp/vega-rust-native.generated.rs
           grep -Fq 'rust_math::consume_text(greeting)' /tmp/vega-rust-native.generated.rs
           grep -Fq '(rust_math::checked_length(("Vega".to_string()).as_str()))?' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'rust_math::TextSource::source_view(&(source))' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'rust_math::count_chars(source_view)' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'rust_math::TextSource::replace_source(&mut (source), "new".to_string())' /tmp/vega-rust-native.generated.rs
           grep -Fq 'Ok(())' /tmp/vega-rust-native.generated.rs
+
+          bad_self_view_source="tests/fixtures/rust-native/view-use-after-self-mutation.lang"
+          if "$compiler" "$bad_self_view_source" > /dev/null 2> /tmp/vega-rust-self-view-escape.txt; then
+            echo "::error::El checker permitió mutar self mientras la vista from self seguía viva"
+            exit 1
+          fi
+          if ! grep -Fq "préstamo compartido" /tmp/vega-rust-self-view-escape.txt; then
+            echo "::error::La vista from self no produjo el diagnóstico de préstamo compartido esperado"
+            cat /tmp/vega-rust-self-view-escape.txt
+            exit 1
+          fi
 
           bad_view_source="tests/fixtures/rust-native/view-use-after-source-mutation.lang"
           if "$compiler" "$bad_view_source" > /dev/null 2> /tmp/vega-rust-view-escape.txt; then
@@ -118,7 +132,7 @@ jobs:
 
           "$compiler" --build --cargo-manifest "$cargo_manifest" -o "$executable" "$source"
           actual="$("$executable")"
-          expected="$(printf '42\n50\n50\n1\nhola\n5\n4')"
+          expected="$(printf '42\n50\n50\n1\nhola\n5\n4\nview\n4\nnew')"
           if [[ "$actual" != "$expected" ]]; then
             echo "::error::Resultado inesperado en la integración Rust nativa"
             printf 'Esperado:\n%s\nObtenido:\n%s\n' "$expected" "$actual"
@@ -146,7 +160,7 @@ jobs:
             exit 1
           fi
 
-          echo "ABI Rust nativo: escalares, préstamos read/mut, movimiento own y Drop comprobados."
+          echo "ABI Rust nativo: String, str from parámetro/self, Result/From/?, préstamos y ownership comprobados."
 
       - name: Validar y compilar todos los ejemplos Vega
         shell: bash

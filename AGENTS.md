@@ -21,23 +21,26 @@ Todos los comandos deben terminar correctamente. No afirmes que una comprobació
 - Si una sugerencia puede cambiar el comportamiento, explica el riesgo y no la apliques sin verificarla.
 - Después de corregir avisos, vuelve a ejecutar toda la secuencia de calidad, no solo Clippy.
 
-## Interoperabilidad C: reglas no negociables
+## Interoperabilidad nativa multi-ABI: reglas no negociables
 
-Antes de crear o modificar compatibilidad con C, leer obligatoriamente:
-- [docs/REGLAS_FFI_C.md](docs/REGLAS_FFI_C.md), reglas normativas de seguridad y rendimiento.
-- [docs/FFI_C_ABI.md](docs/FFI_C_ABI.md), representación y ABI realmente implementados.
+Antes de crear o modificar interoperabilidad con C, Rust o C++, leer obligatoriamente:
+- [docs/REGLAS_FFI_C.md](docs/REGLAS_FFI_C.md), reglas normativas comunes de seguridad y rendimiento para todos los ABI.
+- [docs/FFI_ABI.md](docs/FFI_ABI.md), arquitectura común y especificación normativa de C, Rust y C++.
+- [docs/FFI_C_ABI.md](docs/FFI_C_ABI.md), representación y límites que están realmente implementados para C.
 - La sección 4.6 y siguientes de [docs/ESPECIFICACION_V0.md](docs/ESPECIFICACION_V0.md).
 
 Obligaciones para todo cambio FFI:
-- C es una frontera de confianza; una declaración `extern` no demuestra que el binario cumpla su contrato.
-- Nunca debilitar tipos, ownership, préstamos, exclusividad, movimientos, liberación o límites para hacer compatible una biblioteca C.
-- Rechazar en compilación las capacidades o combinaciones sin contrato/representación segura. No asumir firmas ni inventar garantías.
-- No pasar recursos propietarios como si fueran vistas `read`; `const` en C no demuestra que un puntero no escape. En particular, `read String` requiere una vista ABI sin metadatos de propiedad. Si aún no existe, no declarar esa combinación plenamente segura.
+- C, Rust y C++ son fronteras de confianza; una declaración `extern` no demuestra por sí sola que la biblioteca, runtime o puente cumpla el contrato.
+- Los tres backends deben compartir el mismo contrato intermedio y las mismas reglas de tipos, ownership, préstamos, exclusividad, movimientos y destrucción. No crear verificadores semánticos divergentes.
+- Nunca debilitar las garantías de Vega para hacer compatible una biblioteca externa. Rechazar en compilación las capacidades o combinaciones sin contrato o representación segura.
+- El ABI debe seleccionarse y verificarse explícitamente. No asumir que `extern "Rust"` es estable entre versiones de `rustc`; no asumir que C++ tiene un ABI universal. Comprobar toolchain, target, runtime y perfil ABI.
+- Los puentes Rust/C++ que sean necesarios deben ser generados y administrados por Vega y compilados con el toolchain correspondiente; no exigir una fachada C manual ni inferir nombres/layouts binarios.
+- No pasar recursos propietarios como si fueran vistas `read`. En C, `const` no demuestra que un puntero no escape y `read String` requiere una vista ABI sin metadatos de propiedad (`lg_str_view`). Si una representación segura aún no existe, rechazarla.
 - Todo `mut` debe mantener exclusividad e invariantes; todo `own` debe transferir un único dueño y destructor compatible en todos los caminos.
-- No exponer layouts privados del runtime. Usar la cabecera ABI generada y versionar cambios incompatibles.
+- No exponer layouts privados del runtime. Versionar el ABI C y registrar fingerprints verificables para toolchains/perfiles Rust y C++.
 - El código Vega que no usa FFI no debe pagar costes de FFI. Evitar copias, asignaciones, boxing o despacho innecesarios sin quitar comprobaciones de seguridad.
-- Los cambios de rendimiento deben aportar medidas reproducibles; los cambios semánticos/ABI deben incluir pruebas negativas, adaptador C real y ejecución con sanitizadores aplicables.
-- No afirmar que sanitizadores o tests prueban que una biblioteca C arbitraria sea segura.
+- Los cambios de rendimiento deben aportar medidas reproducibles; los cambios semánticos/ABI deben incluir pruebas negativas e integración real con el toolchain de cada backend modificado.
+- No afirmar que sanitizadores o tests prueban que una biblioteca C, Rust o C++ arbitraria sea segura.
 - Si una biblioteca no confiable necesita aislamiento, usar una frontera de proceso; no presentar FFI in-process como sandbox.
 - Marcar como pendiente cualquier regla que todavía no esté implementada. No documentar una capacidad futura como existente.
 

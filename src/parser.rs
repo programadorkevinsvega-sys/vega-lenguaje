@@ -338,11 +338,24 @@ impl Parser {
         Some(mode)
     }
 
-    /// `extern modulo:` declara tipos y contratos que se pueden verificar.
-    /// Las funciones no llevan cuerpo; los métodos identifican el receptor con
-    /// `self: Tipo` y declaran su modo como cualquier otro parámetro.
+    /// `extern modulo:` conserva el ABI C histórico. La forma explícita
+    /// `extern "Rust" modulo:` selecciona el ABI nativo Rust.
     fn extern_decl(&mut self) -> PResult<Item> {
         self.advance(); // extern (identificador contextual)
+        let abi = match self.peek().clone() {
+            K::Str(name) => {
+                self.advance();
+                match name.as_str() {
+                    "C" => ExternAbi::C,
+                    "Rust" => ExternAbi::Rust,
+                    other => return self.error(format!(
+                        "ABI externo no soportado `{}`; los valores admitidos son \"C\" y \"Rust\"",
+                        other
+                    )),
+                }
+            }
+            _ => ExternAbi::C,
+        };
         let mut module = self.expect_ident()?;
         while self.eat(&K::Dot) {
             module.push('.');
@@ -441,6 +454,7 @@ impl Parser {
             return self.error(format!("el módulo externo `{}` no declara contratos", module));
         }
         Ok(Item::Extern(ExternDecl {
+            abi,
             module,
             types,
             functions,
@@ -1234,6 +1248,31 @@ mod tests {
         let tokens = Lexer::new(src).tokenize().expect("lexer");
         let program = Parser::new(tokens).parse_program().expect("extern parse");
         assert!(matches!(program.items.last(), Some(Item::Extern(ex)) if ex.module == "db" && ex.types.len() == 2 && ex.functions.len() == 2));
+    }
+
+    #[test]
+    fn parsea_abi_rust_explicito_y_mantiene_c_legacy() {
+        let rust = parse(
+            "import mathkit\\n\\nextern \\"Rust\\" mathkit:\\n    fn add(a: Int, b: Int) -> Int\\n",
+        );
+        assert!(matches!(
+            rust.items.last(),
+            Some(Item::Extern(ex)) if ex.abi == ExternAbi::Rust && ex.module == "mathkit"
+        ));
+
+        let c = parse(
+            "import mathkit\\n\\nextern mathkit:\\n    fn add(a: Int, b: Int) -> Int\\n",
+        );
+        assert!(matches!(
+            c.items.last(),
+            Some(Item::Extern(ex)) if ex.abi == ExternAbi::C && ex.module == "mathkit"
+        ));
+    }
+
+    #[test]
+    fn rechaza_abis_externos_desconocidos() {
+        assert!(falla("import mathkit\\n\\nextern \\"C++\\" mathkit:\\n    fn add(a: Int) -> Int\\n"));
+        assert!(falla("import mathkit\\n\\nextern \\"Rust2024\\" mathkit:\\n    fn add(a: Int) -> Int\\n"));
     }
 
     #[test]

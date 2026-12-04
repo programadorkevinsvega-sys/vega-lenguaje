@@ -47,3 +47,25 @@ fn main():
     caja_texto = Caja(identidad("vega" + " seguro"))
     print(to_string(caja_int.valor))
     print(caja_texto.valor)
+
+    var textos: List[String] = []
+    var k = 0
+    while k < 1000:
+        textos.push("texto " + to_string(k))
+        k = k + 1
+    if textos.len() != 1000:
+        print("ERROR: lista de textos")
+    else:
+        print("lista de textos: 1000")
+
+    var diccionario: Map[String, String] = {}
+    var z = 0
+    while z < 1000:
+        diccionario.insert("clave " + to_string(z), "valor " + to_string(z))
+        z = z + 1
+    if diccionario.len() != 1000:
+        print("ERROR: mapa de textos")
+    else:
+        print("mapa de textos: 1000")
+    diccionario.clear()
+    textos.clear()

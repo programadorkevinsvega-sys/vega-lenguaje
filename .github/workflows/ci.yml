@@ -72,7 +72,11 @@ jobs:
 
           "$compiler" --rust-toolchain
           "$compiler" "$source"
-          "$compiler" --emit-rust "$source" > /tmp/vega-rust-native.generated.rs
+          if ! "$compiler" --emit-rust "$source" > /tmp/vega-rust-native.generated.rs 2> /tmp/vega-rust-native-codegen-error.txt; then
+            echo "::error::Falló el backend Rust al generar el programa de integración"
+            cat /tmp/vega-rust-native-codegen-error.txt
+            exit 1
+          fi
 
           if grep -Fq 'extern "C"' /tmp/vega-rust-native.generated.rs; then
             echo "::error::Las llamadas a Rust no deben degradarse a wrappers C"

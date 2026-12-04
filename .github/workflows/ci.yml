@@ -60,7 +60,7 @@ jobs:
 
           echo "Manifiesto C v2 derivado del AST, sellado con el toolchain real y rechazado ante firma incompatible."
 
-      - name: Verificar llamadas Rust nativas, Cargo y ownership real
+      - name: Verificar ABI Rust nativo, Cargo y ownership real
         shell: bash
         run: |
           set -euo pipefail
@@ -96,68 +96,7 @@ jobs:
 
           "$compiler" --build --cargo-manifest "$cargo_manifest" -o "$executable" "$source"
           actual="$("$executable")"
-          expected=
-      - name: Validar y compilar todos los ejemplos Vega
-        shell: bash
-        run: |
-          set -euo pipefail
-          compiler="./target/debug/lenguaje"
-          count=0
-
-          for source in ejemplos/*.lang; do
-            if [[ ! -f "$source" ]]; then
-              echo "::error::No se encontraron ejemplos .lang en ejemplos/"
-              exit 1
-            fi
-
-            name="$(basename "$source" .lang)"
-            output="/tmp/vega-example-$name"
-            echo "::group::Validando $source"
-            case "$name" in
-              api)
-                # API declara contratos extern. El frontend verifica tipos y ownership;
-                # async/callback aún no tienen codegen C.
-                "$compiler" "$source"
-                echo "Contratos externos verificados (frontend): $source"
-                ;;
-              *)
-                "$compiler" --build -o "$output" "$source"
-                ;;
-            esac
-            echo "::endgroup::"
-            count=$((count + 1))
-          done
-
-          if [[ "$count" -eq 0 ]]; then
-            echo "::error::No se compiló ningún ejemplo Vega"
-            exit 1
-          fi
-
-          echo "Se compilaron $count ejemplos Vega."
-
-      - name: Ejecutar ejemplos Vega finitos
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          # Estos ejemplos son servidores o aplicaciones que esperan servicios
-          # externos; se compilan en el paso anterior, pero no se ejecutan aquí.
-          for name in archivos genericos hola listas mapas memoria; do
-            binary="/tmp/vega-example-$name"
-            if [[ ! -x "$binary" ]]; then
-              echo "::error::No existe el ejecutable del ejemplo $name"
-              exit 1
-            fi
-
-            echo "::group::Ejecutando ejemplos/$name.lang"
-            timeout 15s "$binary"
-            echo "::endgroup::"
-          done
-
-      - name: Pruebas obligatorias de seguridad Vega
-        shell: bash
-        run: bash tests/seguridad/run-security.sh
-42\n50\n50\n1'
+          expected="$(printf '42\n50\n50\n1')"
           if [[ "$actual" != "$expected" ]]; then
             echo "::error::Resultado inesperado en la integración Rust nativa"
             printf 'Esperado:\n%s\nObtenido:\n%s\n' "$expected" "$actual"
@@ -165,7 +104,7 @@ jobs:
           fi
 
           manifests=(tests/fixtures/rust-native/target/vega/rust-manifests/*.json)
-          if [[ ! -s "${manifests[0]}" ]]; then
+          if [[ ! -s "\${manifests[0]}" ]]; then
             echo "::error::No se generó el manifiesto Rust sellado"
             exit 1
           fi

@@ -89,14 +89,14 @@ struct Var {
     state: State,
 }
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq)]
 struct Env {
     vars: HashMap<String, Var>,
     loans: Vec<Loan>,
     callables: HashMap<String, FnSig>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 struct FnSig {
     params: Vec<Mode>,
     self_mode: Option<Mode>,

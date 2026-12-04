@@ -4151,7 +4151,7 @@ mod tests {
 
     #[test]
     fn ffi_rechaza_prestamo_de_registro_con_recursos() {
-        let src = "import store\\n\\nextern store:\\n    type Row:\\n        name: String\\n    fn inspect(value: store.Row) -> Int\\n\\nfn main():\\n    print(\\"no debe llegar\\")\\n";
+        let src = "import store\n\nextern store:\n    type Row:\n        name: String\n    fn inspect(value: store.Row) -> Int\n\nfn main():\n    print(\"no debe llegar\")\n";
         let errors = genera(src).expect_err("read de registro propietario debe rechazarse");
         assert!(
             errors.iter().any(|e| e.msg.contains("vista ABI no propietaria")),
@@ -4162,7 +4162,7 @@ mod tests {
 
     #[test]
     fn ffi_rechaza_prestamo_mutable_de_string_propietario() {
-        let src = "import store\\n\\nextern store:\\n    fn mutate(value: mut String) -> Unit\\n\\nfn main():\\n    print(\\"no debe llegar\\")\\n";
+        let src = "import store\n\nextern store:\n    fn mutate(value: mut String) -> Unit\n\nfn main():\n    print(\"no debe llegar\")\n";
         let errors = genera(src).expect_err("mut String debe rechazarse hasta tener vista mutable");
         assert!(
             errors.iter().any(|e| e.msg.contains("vista ABI no propietaria")),

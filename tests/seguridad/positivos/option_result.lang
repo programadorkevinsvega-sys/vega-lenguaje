@@ -1,0 +1,31 @@
+fn primero(xs: List[Int]) -> Option[Int]:
+    return xs.get(0)
+
+fn primero_o_error(xs: List[Int]) -> Result[Int, Error]:
+    n = xs.get(0)?
+    return Ok(n)
+
+fn convertir(s: String) -> Result[Int, Error]:
+    return s.to_int()
+
+fn main():
+    var xs: List[Int] = [7]
+    match primero(xs):
+        Some(n) -> print(to_string(n))
+        None -> print("option ausente")
+    xs.clear()
+    match primero(xs):
+        Some(n) -> print(to_string(n))
+        None -> print("option ausente")
+
+    match convertir("42"):
+        Ok(n) -> print(to_string(n))
+        Err(e) -> print("error de conversion")
+
+    match convertir("no es numero"):
+        Ok(n) -> print(to_string(n))
+        Err(e) -> print("error de conversion")
+
+    match primero_o_error(xs):
+        Ok(n) -> print(to_string(n))
+        Err(e) -> print("propagacion de option ausente")

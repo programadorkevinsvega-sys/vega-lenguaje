@@ -5,7 +5,7 @@ struct Item:
 fn make(ok: Bool) -> Result[Item, Error]:
     if ok:
         return Ok(Item("ready", "nested"))
-    return Err(Error("failed"))
+    return Err(error("failed"))
 
 fn use(ok: Bool) -> Result[String, Error]:
     item = make(ok)?

@@ -7,7 +7,7 @@ mod typeck;
 
 use std::{env, fs, process};
 
-const USO: &str = "uso: lenguaje [--tokens | --ast | --emit-c | --build [-o salida] [--link-arg ARG ...]] <archivo>";
+const USO: &str = "uso: lenguaje [--tokens | --ast | --emit-c | --emit-ffi-header | --build [-o salida] [--link-arg ARG ...]] <archivo>";
 
 fn main() {
     let mut path: Option<String> = None;
@@ -15,6 +15,7 @@ fn main() {
     let mut solo_tokens = false;
     let mut solo_ast = false;
     let mut emitir_c = false;
+    let mut emitir_ffi_header = false;
     let mut compilar = false;
     let mut link_args: Vec<String> = Vec::new();
 
@@ -24,6 +25,7 @@ fn main() {
             "--tokens" => solo_tokens = true,
             "--ast" => solo_ast = true,
             "--emit-c" => emitir_c = true,
+            "--emit-ffi-header" => emitir_ffi_header = true,
             "--build" => compilar = true,
             "-o" => salida = args.next(),
             "--link-arg" => match args.next() {
@@ -102,7 +104,7 @@ fn main() {
         process::exit(1);
     }
 
-    if !emitir_c && !compilar {
+    if !emitir_c && !emitir_ffi_header && !compilar {
         println!("ok: sin errores de tipos ni de ownership");
         return;
     }
@@ -120,6 +122,20 @@ fn main() {
 
     if emitir_c {
         print!("{}", c);
+        return;
+    }
+
+    if emitir_ffi_header {
+        let header = match codegen::generate_ffi_header(&programa) {
+            Ok(header) => header,
+            Err(errs) => {
+                for e in &errs {
+                    eprintln!("{}", e);
+                }
+                process::exit(1);
+            }
+        };
+        print!("{}", header);
         return;
     }
 

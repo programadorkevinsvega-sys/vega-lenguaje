@@ -95,6 +95,8 @@ jobs:
           grep -Fq 'rust_math::TextSource::source_view(&(source))' /tmp/vega-rust-native.generated.rs
           grep -Fq 'rust_math::count_chars(source_view)' /tmp/vega-rust-native.generated.rs
           grep -Fq 'rust_math::TextSource::replace_source(&mut (source), "new".to_string())' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'let rust_owned: String = rust_math::make_text();' /tmp/vega-rust-native.generated.rs
+          grep -Fq '(rust_math::checked_text(("hola".to_string()).as_str()))?' /tmp/vega-rust-native.generated.rs
           grep -Fq 'Ok(())' /tmp/vega-rust-native.generated.rs
 
           bad_self_view_source="tests/fixtures/rust-native/view-use-after-self-mutation.lang"

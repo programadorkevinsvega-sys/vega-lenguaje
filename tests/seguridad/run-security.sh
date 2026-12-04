@@ -110,13 +110,17 @@ echo "::group::Frontera FFI C: ABI, movimientos y destructores externos"
 ffi_source="tests/seguridad/ffi/main.lang"
 ffi_generated="$work/ffi-main.c"
 ffi_binary="$work/ffi-main"
+if ! "$compiler" --emit-ffi-header "$ffi_source" > "$work/ffi.h"; then
+  echo "::error::No se pudo emitir la cabecera ABI para el adaptador nativo"
+  exit 1
+fi
 if ! "$compiler" --emit-c "$ffi_source" > "$ffi_generated"; then
   echo "::error::El fixture FFI debe pasar tipos, ownership y codegen"
   exit 1
 fi
 cc -std=gnu11 -Wall -Wextra -Werror \
   -fsanitize=address,undefined -fno-omit-frame-pointer -g \
-  "$ffi_generated" tests/seguridad/ffi/adapter.c -o "$ffi_binary"
+  -I "$work" "$ffi_generated" tests/seguridad/ffi/adapter.c -o "$ffi_binary"
 timeout 30s "$ffi_binary" > "$work/ffi-main.out"
 if ! diff -u tests/seguridad/ffi/expected "$work/ffi-main.out"; then
   echo "::error::Salida incorrecta o transferencia/liberación FFI no conforme"

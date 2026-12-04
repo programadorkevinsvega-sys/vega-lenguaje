@@ -8,6 +8,8 @@ extern store:
     fn create(value: Int) -> store.Buffer
     fn read(self: store.Buffer) -> Int
     fn bump(self: mut store.Buffer, by: Int) -> Unit
+    fn dispose(self: own store.Buffer) -> Unit
+    fn identity[T](value: T) -> T
     fn consume(value: own store.Buffer) -> Unit
     fn drop_count() -> Int
     fn row() -> store.Row
@@ -20,10 +22,13 @@ fn main():
     print(to_string(handle.read()))
     handle.bump(7)
     print(to_string(handle.read()))
-    liberar(handle)
+    print(to_string(store.identity(5)))
+    handle.dispose()
 
     buffer = store.create(1)
     store.consume(buffer)
+    otro = store.create(2)
+    liberar(otro)
     print(to_string(store.drop_count()))
 
     row = store.row()

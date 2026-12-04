@@ -1043,6 +1043,12 @@ impl Checker {
                     }
                 }
 
+                if matches!(&**obj, Expr::Lit(Literal::Str(_))) {
+                    return Self::builtin_method_signature("String", name)
+                        .map(Callee::Method)
+                        .unwrap_or(Callee::Unknown);
+                }
+
                 // Los métodos se resuelven por el tipo estático del receptor.
                 // No se infiere una firma usando solo el nombre del método:
                 // eso podría aplicar a un tipo externo una firma de otro tipo.
@@ -1469,6 +1475,48 @@ mod tests {
             "el ejemplo API no debe aceptar operaciones externas opacas: {:?}",
             e
         );
+    }
+
+    #[test]
+    fn los_campos_tienen_estado_de_movimiento_independiente() {
+        let src = "struct Buffer:\n    n: Int\n\nstruct Par:\n    a: Buffer\n    b: Buffer\n\nfn consumir(own b: Buffer):\n    return\n\nfn f():\n    var p = Par(Buffer(1), Buffer(2))\n    consumir(p.a)\n    consumir(p.b)\n";
+        let e = errores(src);
+        assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn usar_un_campo_movido_se_rechaza() {
+        let src = "struct Buffer:\n    n: Int\n\nstruct Par:\n    a: Buffer\n\nfn consumir(own b: Buffer):\n    return\n\nfn f():\n    var p = Par(Buffer(1))\n    consumir(p.a)\n    print(p.a)\n";
+        let e = errores(src);
+        assert!(contiene(&e, "campo"), "{:?}", e);
+    }
+
+    #[test]
+    fn reinicializar_un_campo_movido_restaura_su_estado() {
+        let src = "struct Buffer:\n    n: Int\n\nstruct Par:\n    a: Buffer\n\nfn consumir(own b: Buffer):\n    return\n\nfn f():\n    var p = Par(Buffer(1))\n    consumir(p.a)\n    p.a = Buffer(2)\n    consumir(p.a)\n";
+        let e = errores(src);
+        assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn no_se_puede_mover_un_campo_de_un_struct_prestado() {
+        let src = "struct Buffer:\n    n: Int\n\nstruct Par:\n    a: Buffer\n\nfn consumir(own b: Buffer):\n    return\n\nfn f(p: Par):\n    consumir(p.a)\n";
+        let e = errores(src);
+        assert!(contiene(&e, "struct es un préstamo"), "{:?}", e);
+    }
+
+    #[test]
+    fn movimiento_de_campo_en_una_rama_se_une_como_posible() {
+        let src = "struct Buffer:\n    n: Int\n\nstruct Par:\n    a: Buffer\n\nfn consumir(own b: Buffer):\n    return\n\nfn f(c: Bool):\n    var p = Par(Buffer(1))\n    if c:\n        consumir(p.a)\n    consumir(p.a)\n";
+        let e = errores(src);
+        assert!(contiene(&e, "pudo haberse movido"), "{:?}", e);
+    }
+
+    #[test]
+    fn metodos_de_texto_sobre_literales_tienen_contrato() {
+        let src = "fn f():\n    numero = \"42\".to_int()\n";
+        let e = errores(src);
+        assert!(e.is_empty(), "{:?}", e);
     }
 
     #[test]

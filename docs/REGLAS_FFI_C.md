@@ -174,7 +174,7 @@ Una respuesta negativa o desconocida bloquea la integración de la capacidad afe
 ## 10. Estado por backend
 
 - **C:** ABI v2 implementado; consultar [FFI_C_ABI.md](FFI_C_ABI.md) para sus layouts, símbolos, generación de cabecera, límites y pruebas actuales.
-- **Rust:** reglas y arquitectura especificadas en [FFI_ABI.md](FFI_ABI.md), pero el backend/puente nativo y sus pruebas aún no están implementados. No declarar esta capacidad como soportada.
+- **Rust:** existe una base parcial de selector AST/parser y detección de `rustc`/Cargo; el puente, manifiesto Rust, backend y pruebas de integración aún no están implementados. No declarar esta capacidad como soportada.
 - **C++:** reglas y arquitectura especificadas en [FFI_ABI.md](FFI_ABI.md), pero el backend/puente nativo y sus pruebas aún no están implementados. No declarar esta capacidad como soportada.
 
 La suite C no sustituye las pruebas específicas de Rust o C++. Cada backend nuevo debe aportar integración ejecutable en su toolchain y CI antes de anunciarse como soportado.

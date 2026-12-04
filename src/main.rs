@@ -4,13 +4,14 @@ mod codegen;
 mod contracts;
 mod ffi_manifest;
 mod ffi_toolchain;
+mod rust_toolchain;
 mod lexer;
 mod parser;
 mod typeck;
 
 use std::{env, fs, process};
 
-const USO: &str = "uso: lenguaje [--seal-ffi-manifest borrador.json | --check-ffi-manifest archivo.json] [--cc COMPILADOR] <programa.lang> | lenguaje [--tokens | --ast | --emit-c | --emit-ffi-header | --build [-o salida] [--link-arg ARG ...]] [--cc COMPILADOR] <archivo>";
+const USO: &str = "uso: lenguaje --rust-toolchain [--rustc COMPILADOR] [--cargo CARGO] | lenguaje [--seal-ffi-manifest borrador.json | --check-ffi-manifest archivo.json] [--cc COMPILADOR] <programa.lang> | lenguaje [--tokens | --ast | --emit-c | --emit-ffi-header | --build [-o salida] [--link-arg ARG ...]] [--cc COMPILADOR] <archivo>";
 
 fn main() {
     let mut path: Option<String> = None;
@@ -24,6 +25,9 @@ fn main() {
     let mut manifest_path: Option<String> = None;
     let mut seal_manifest_path: Option<String> = None;
     let mut c_compiler: Option<String> = None;
+    let mut show_rust_toolchain = false;
+    let mut rustc_override: Option<String> = None;
+    let mut cargo_override: Option<String> = None;
 
     let mut args = env::args().skip(1);
     while let Some(a) = args.next() {
@@ -33,6 +37,9 @@ fn main() {
             "--emit-c" => emitir_c = true,
             "--emit-ffi-header" => emitir_ffi_header = true,
             "--build" => compilar = true,
+            "--rust-toolchain" => show_rust_toolchain = true,
+            "--rustc" => rustc_override = Some(required_arg(&mut args, "--rustc")),
+            "--cargo" => cargo_override = Some(required_arg(&mut args, "--cargo")),
             "-o" => salida = args.next(),
             "--check-ffi-manifest" => {
                 manifest_path = Some(required_arg(&mut args, "--check-ffi-manifest"));
@@ -57,6 +64,46 @@ fn main() {
             otro => path = Some(otro.to_string()),
         }
     }
+    if show_rust_toolchain {
+        if path.is_some()
+            || salida.is_some()
+            || solo_tokens
+            || solo_ast
+            || emitir_c
+            || emitir_ffi_header
+            || compilar
+            || manifest_path.is_some()
+            || seal_manifest_path.is_some()
+            || c_compiler.is_some()
+            || !link_args.is_empty()
+        {
+            eprintln!("--rust-toolchain no se combina con un programa ni con otros modos\n{}", USO);
+            process::exit(2);
+        }
+        let toolchain = match rust_toolchain::resolve_rust_toolchain(
+            rustc_override.as_deref(),
+            cargo_override.as_deref(),
+        ) {
+            Ok(toolchain) => toolchain,
+            Err(error) => {
+                eprintln!("{error}");
+                process::exit(1);
+            }
+        };
+        println!("rustc: {} {}", toolchain.rustc_command, toolchain.release);
+        println!("rustc commit: {}", toolchain.commit_hash.as_deref().unwrap_or("no disponible"));
+        println!("host/target nativo: {}", toolchain.host);
+        println!("Cargo: {} ({})", toolchain.cargo_version, toolchain.cargo_command);
+        println!("edición del puente Vega: {}", toolchain.bridge_edition);
+        println!("panic strategy solicitada para el puente: {}", toolchain.bridge_panic_strategy);
+        println!("nota: esto identifica el toolchain; no habilita todavía el backend ABI Rust.");
+        return;
+    }
+    if rustc_override.is_some() || cargo_override.is_some() {
+        eprintln!("--rustc y --cargo solo se usan con --rust-toolchain");
+        process::exit(2);
+    }
+
     if manifest_path.is_some() || seal_manifest_path.is_some() {
         if manifest_path.is_some() && seal_manifest_path.is_some() {
             eprintln!("elige --seal-ffi-manifest o --check-ffi-manifest, no ambos");

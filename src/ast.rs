@@ -18,9 +18,18 @@ pub enum Item {
     Extern(ExternDecl),
 }
 
+/// ABI seleccionado por un bloque externo. La forma antigua `extern modulo:`
+/// conserva compatibilidad y equivale a `extern "C" modulo:`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternAbi {
+    C,
+    Rust,
+}
+
 /// Declaraciones que describen de forma verificable una API externa.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExternDecl {
+    pub abi: ExternAbi,
     pub module: String,
     pub types: Vec<ExternType>,
     pub functions: Vec<FnDecl>,

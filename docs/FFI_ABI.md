@@ -11,7 +11,7 @@ Vega tendrá tres backends de interoperabilidad de primera clase:
 | Lenguaje de origen | ABI seleccionado | Estado en el repositorio |
 |---|---|---|
 | C | ABI C versionado de Vega | **Implementado: ABI v2** |
-| Rust | ABI nativo de Rust, sujeto al toolchain y perfil compatibles | **Especificado; no implementado** |
+| Rust | ABI nativo de Rust, sujeto al toolchain y perfil compatibles | **Fundamento parcial: selector y detección de toolchain; puente/backend no implementados** |
 | C++ | ABI nativo de la plataforma/toolchain C++ identificados | **Especificado; no implementado** |
 
 «Primera clase» significa que el usuario declara el lenguaje de la biblioteca en el contrato extern y Vega se ocupa de generar, compilar, validar y enlazar la integración. No significa que Rust o C++ tengan una ABI universal, estable o intercambiable entre compiladores.
@@ -91,7 +91,7 @@ El backend C actual continúa usando la ABI C v2 descrita en [FFI_C_ABI.md](FFI_
 
 ## 4. Forma de las declaraciones
 
-La forma siguiente ilustra el objetivo de diseño; **no es sintaxis implementada todavía** para Rust o C++:
+La forma siguiente ilustra el objetivo de diseño. El parser actual admite la selección `extern "Rust"`; el frontend aplica los contratos compartidos, pero el puente y el backend de llamadas Rust aún no existen. La declaración `extern "C++"` sigue siendo solo diseño y el parser la rechaza:
 
 ~~~vega
 import regex
@@ -111,7 +111,7 @@ extern "C++" geometry:
     fn destroy(self: own geometry.Shape)
 ~~~
 
-La sintaxis final debe permitir identificar inequívocamente el lenguaje y el perfil ABI, así como los metadatos de compilación y enlace necesarios. Los ejemplos no autorizan todavía estas declaraciones en el parser ni en el codegen.
+La sintaxis `extern "Rust" modulo:` ya está reconocida por el parser y se conserva `extern modulo:` como alias histórico del ABI C. También se acepta `extern "C" modulo:`; otros selectores, incluido `"C++"`, se rechazan. Aceptar la declaración no habilita su codegen: el backend C debe rechazar un módulo Rust hasta que exista el puente generado.
 
 No se debe cambiar el significado de los modos existentes de Vega para acomodar una biblioteca externa.
 
@@ -178,6 +178,16 @@ Una actualización del toolchain, del target, de opciones que afecten a la ABI o
 ### 6.3 Panic y errores
 
 Un panic Rust no debe cruzar hacia Vega como si fuera un retorno normal. El puente debe capturarlo y convertirlo a un error Vega solo cuando el crate se compile con una estrategia compatible y el contrato defina esa conversión. Con panic=abort, no se promete recuperación: el contrato debe declarar el comportamiento fatal o rechazar operaciones que requieran recuperación. No se permite continuar usando recursos cuyo estado quede indeterminado tras un panic.
+
+### 6.4 Primera etapa implementada: selector y detección de toolchain
+
+El AST conserva el ABI elegido en cada `ExternDecl`. La sintaxis `extern "Rust" modulo:` selecciona Rust; `extern "C" modulo:` y la sintaxis histórica `extern modulo:` seleccionan C. El parser rechaza selectores desconocidos.
+
+El comando `vega --rust-toolchain` resuelve `RUSTC`/`CARGO` (o `--rustc`/`--cargo`), consulta `rustc -vV`, verifica el target host y que exista su directorio de biblioteca estándar, y consulta `cargo --version`. El hash de commit de rustc se registra solo si el toolchain proporciona un valor conocido. `VEGA_RUST_PANIC_STRATEGY` admite `unwind` o `abort` como política solicitada para un futuro puente.
+
+Este comando es una sonda de herramientas, no un manifiesto Rust ni una prueba de compatibilidad de una biblioteca. Todavía no inspecciona el `Cargo.toml` de una dependencia, `Cargo.lock`, features, perfil real del artefacto, target cruzado, estrategia panic efectiva ni identidad/hash del binario. La edición 2021 mostrada es la edición reservada para el código puente generado, no una inferencia sobre la edición de la biblioteca importada.
+
+El frontend puede validar una declaración Rust usando los contratos de tipos y ownership comunes. El codegen C rechaza explícitamente el bloque Rust para impedir que sus símbolos se emitan como si fueran símbolos C. El sellador del manifiesto C v2 también rechaza bloques Rust. No existe todavía generación/compilación del puente, representación de handles Rust, marshaling de strings, traducción de panic/errores ni enlace de bibliotecas Rust.
 
 ## 7. Requisitos específicos del ABI C++
 
@@ -251,7 +261,7 @@ El archivo de manifiesto es JSON UTF-8, con campos desconocidos rechazados. La v
 
 El campo toolchain.host identifica el host del compilador y target.triple el destino del artefacto; pueden ser distintos en compilación cruzada. toolchain.options se compara como secuencia ordenada porque el orden de algunas opciones modifica el resultado.
 
-El esquema y el validador v1 implementados aceptan exclusivamente `language: c`, `profile: vega-c` y ABI version 2, con GCC o Clang. No existen valores activos ni tipos de manifiesto para Rust o C++; esos lenguajes se mantienen únicamente en la arquitectura de diseño de este documento y requerirán una futura ampliación explícita del esquema. 
+El esquema y el validador v1 implementados aceptan exclusivamente `language: c`, `profile: vega-c` y ABI version 2, con GCC o Clang. La sonda de `rustc`/Cargo no amplía el esquema: todavía no hay campos de manifiesto para Rust. C++ también permanece fuera del esquema.
 
 El manifiesto describe los contratos, pero no inspecciona por sí solo el contenido binario de artifact, ni calcula el hash de la biblioteca. Tampoco demuestra que la biblioteca respete sus declaraciones. El fingerprint es un checksum de metadatos, no una firma digital o mecanismo de confianza.
 
@@ -279,7 +289,7 @@ El parser AST rechaza la verificación automática de funciones externas genéri
 
 ## 10. Pruebas y condiciones de aceptación
 
-El backend C activo debe tener pruebas positivas y negativas ejecutadas con el toolchain C real. Las futuras suites Rust y C++ serán independientes y no forman parte del CI habilitado en esta etapa.
+El backend C activo tiene pruebas positivas y negativas ejecutadas con el toolchain C real. Para Rust, CI comprueba el parseo del selector, la sonda de toolchain y el rechazo explícito del backend C; todavía no compila ni ejecuta un puente Rust. Las pruebas de integración Rust y C++ seguirán siendo suites separadas por backend.
 
 1. Pruebas de parser, resolución, firmas, modos, tipos, movimientos y aliasing.
 2. Pruebas negativas de ABI/target/toolchain incompatible y metadatos incompletos.
@@ -296,9 +306,10 @@ El backend C activo debe tener pruebas positivas y negativas ejecutadas con el t
 
 - **C:** implementado mediante ABI C v2. Su representación y límites actuales están en [FFI_C_ABI.md](FFI_C_ABI.md).
 - **Manifiesto ABI C v1:** el esquema JSON, parser estricto, fingerprint SHA-256, validación estructural y comparación de interfaz derivada del AST están implementados en `src/ffi_manifest.rs`. `--seal-ffi-manifest` recibe un borrador y un programa Vega; `--check-ffi-manifest` recibe el manifiesto y el mismo programa. La CLI resuelve GCC/Clang real a través de `CC`/`--cc`, `--version`, `-v` y `-dumpmachine`, y compara versión, host, target, perfil y opciones ABI. El build C usa ese mismo resolver.
-- **Límites actuales:** solo se acepta C ABI v2. El resolver inicial reconoce GCC y Clang. No verifica el hash/contenido del binario de la biblioteca ni prueba que cumpla el contrato. La verificación automática de manifiesto rechaza funciones externas genéricas hasta disponer de su conjunto real de especializaciones; esto no introduce soporte Rust/C++.
-- **Rust y C++:** permanecen como arquitectura futura descrita en este documento. Sus manifiestos se rechazan; no hay parser de selección, resolver de toolchain, puente, backend ni pruebas de integración habilitantes. No se deben implementar en esta etapa.
+- **Límites actuales del manifiesto C:** solo se acepta C ABI v2. El resolver inicial reconoce GCC y Clang. No verifica el hash/contenido del binario de la biblioteca ni prueba que cumpla el contrato. La verificación automática de manifiesto rechaza funciones externas genéricas hasta disponer de su conjunto real de especializaciones.
+- **Rust:** existe una base parcial: selector explícito en AST/parser, sonda de `rustc`/Cargo y rechazos defensivos en el backend C y el manifiesto C. Todavía no existe manifiesto Rust, puente generado, compilación de crates, marshaling, runtime de handles ni enlace Rust. No declarar el ABI Rust como soportado.
+- **C++:** continúa solo como diseño. No existe selector/parser, resolver, puente, backend ni pruebas de integración.
 
-El siguiente avance después de estabilizar esta integración C será verificar la identidad del artefacto nativo y resolver cómo incluir las especializaciones concretas de funciones externas genéricas. Solo después se considerará iniciar el backend Rust mediante una tarea explícita; C++ seguirá pendiente.
+El siguiente avance del ABI Rust será definir y validar un manifiesto Rust tipado contra un crate y su `Cargo.lock`, y después generar un puente mínimo para tipos escalares y handles opacos. Ese puente deberá compilarse y enlazarse con `rustc`/Cargo reales y demostrar transferencia `own`, préstamos `read`/`mut`, destrucción en el lado Rust y política de panic mediante fixtures positivos y negativos. C++ seguirá pendiente.
 
 **Regla final:** tres backends no significan tres modelos de memoria. Vega conserva un único modelo de seguridad y cada ABI debe demostrar cómo lo representa. Una capacidad imposible de verificar se rechaza; nunca se relajan las garantías para obtener compatibilidad.

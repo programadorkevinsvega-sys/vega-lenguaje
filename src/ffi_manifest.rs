@@ -3,7 +3,7 @@
 //! El fingerprint detecta cambios accidentales o incompatibles en los
 //! metadatos; no es una firma de confianza ni autentica al proveedor.
 
-use crate::ast::{ExternDecl, Field, Item, Mode, Program, TypeRef};
+use crate::ast::{ExternAbi, ExternDecl, Field, Item, Mode, Program, TypeRef};
 use crate::ffi_toolchain::ResolvedCToolchain;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -594,6 +594,11 @@ pub fn interface_from_program(
         ));
     }
     let external = externs[0];
+    if external.abi != ExternAbi::C {
+        return Err(format!(
+            "el manifiesto C v2 no puede sellar el módulo {module}: su bloque extern selecciona ABI Rust"
+        ));
+    }
     let mut symbols = Vec::new();
     let mut types = Vec::new();
 
@@ -1134,6 +1139,15 @@ mod tests {
         });
         manifest.refresh_fingerprint().unwrap();
         assert!(manifest.validate().is_ok());
+    }
+
+    #[test]
+    fn manifiesto_c_rechaza_bloque_extern_rust() {
+        let source = "import mathkit\n\nextern \"Rust\" mathkit:\n    fn add(a: Int, b: Int) -> Int\n";
+        let tokens = crate::lexer::Lexer::new(source).tokenize().unwrap();
+        let program = crate::parser::Parser::new(tokens).parse_program().unwrap();
+        let error = interface_from_program(&program, "mathkit").unwrap_err();
+        assert!(error.contains("manifiesto C v2 no puede sellar"));
     }
 
     #[test]

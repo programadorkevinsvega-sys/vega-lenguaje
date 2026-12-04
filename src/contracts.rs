@@ -164,8 +164,8 @@ fn parse_contract(line: &str) -> Result<ExternalContract, String> {
     if kind == "fn" && self_mode.is_some() {
         return Err("una función no puede declarar modo de receptor".to_string());
     }
-    if let Some(ContractOrigin::Param(index)) = from {
-        if index >= params.len() {
+    if let Some(ContractOrigin::Param(index)) = &from {
+        if *index >= params.len() {
             return Err(format!("from=arg{} no existe en la firma", index));
         }
     }
@@ -176,7 +176,7 @@ fn parse_contract(line: &str) -> Result<ExternalContract, String> {
     if !returns_view && from.is_some() {
         return Err("'from=' solo se permite cuando el retorno es una vista".to_string());
     }
-    if matches!(from, Some(ContractOrigin::SelfValue)) && kind != "method" {
+    if matches!(&from, Some(ContractOrigin::SelfValue)) && kind != "method" {
         return Err("from=self solo se permite en contratos de métodos".to_string());
     }
 

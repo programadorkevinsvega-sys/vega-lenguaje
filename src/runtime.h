@@ -169,7 +169,7 @@ static inline bool lg_str_to_int(lg_str text, int64_t *out, lg_Error *err) {
     errno = 0;
     char *end = NULL;
     long long value = strtoll(p, &end, 10);
-    bool invalid = (end == p) || (*end != '\\0') || (errno == ERANGE);
+    bool invalid = (end == p) || (*end != '\0') || (errno == ERANGE);
     free(p);
     if (invalid) {
         *err = lg_err_lit("texto no es un entero valido");

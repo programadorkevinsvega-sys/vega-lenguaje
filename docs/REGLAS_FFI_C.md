@@ -77,7 +77,7 @@ Los modos del lenguaje mantienen exactamente la misma semántica en una llamada 
 9. Un parámetro `mut` de un tipo con recursos necesita una vista mutable no propietaria o un protocolo de reemplazo explícito. No se debe exponer una bandera de ownership mutable sin una prueba de que todos los invariantes y destructores se conservan.
 10. Los retornos propietarios y parámetros `own` sí pueden usar una representación propietaria si su asignador y destructor están definidos de forma inequívoca.
 
-**Limitación conocida del ABI actual:** la versión implementada documenta `String`/`str` como `lg_str`, que incluye `heap`. Por ello, el prototipo `const lg_str` actual no satisface por sí solo la regla de representación de una vista `read`. Hasta implementar y probar una vista no propietaria, no se debe declarar que esa combinación es segura frente a una implementación C que no respete el contrato. La solución permitida es implementar la vista correcta o rechazar esa combinación; no relajar la regla.
+**Estado de implementación:** los parámetros externos `read String` ya usan `lg_str_view { const char *ptr; int64_t len; }`, sin campo `heap`; el caller proyecta estos dos campos desde un `lg_str` local y libera cualquier temporal Vega después del retorno. Los parámetros `read`/`mut` de registros o contenedores con recursos embebidos, así como `mut String`, se rechazan en codegen hasta que exista una vista ABI recursiva no propietaria o un protocolo mutable que preserve el ownership. Esto no impide que una biblioteca C deliberadamente hostil retenga un `ptr`: esa conducta viola el contrato externo y exige aislamiento de proceso si no se confía en la biblioteca.
 
 ## 5. Rendimiento: sin penalización fuera de la frontera
 

@@ -11,7 +11,7 @@ No se permite borrar, omitir o debilitar un caso para conseguir un CI verde.
 - Result: `Ok`, `Err`, conversión de texto válida/inválida, `unwrap` válido e inválido y propagación `?`.
 - Colecciones: índices inicial/final, índice negativo y fuera de longitud con `get`, claves existentes/ausentes, accesos directos inválidos de List y Map.
 - Estrés: 50.000 elementos en List, 20.000 entradas en Map, crecimiento, lookup, limpieza y monomorfización genérica con más de un tipo.
-- Runtime y C generado: compilación/ejecución con AddressSanitizer y UndefinedBehaviorSanitizer.
+- Runtime, C generado y FFI: compilación/ejecución con AddressSanitizer y UndefinedBehaviorSanitizer; el adaptador FFI verifica ABI, lectura, mutación prestada, transferencia `own`, destructor de handles y liberación de cadenas en registros retornados.
 - ThreadSanitizer: prueba concurrente C sincronizada para verificar que el runner de CI dispone de TSan y que no reporta races en ese escenario.
 
 ## Contrato de los fixtures
@@ -30,7 +30,7 @@ La suite detecta regresiones, pero no es una prueba formal de seguridad. Las lim
 2. **Concurrencia Vega:** el runtime de red es actualmente bloqueante y monohilo. `concurrencia/tsan.c` es una prueba del toolchain y del runtime C sincronizado; no acredita que Vega pueda compartir valores entre hilos sin races. Antes de incorporar hilos se requieren semántica formal de `Send`/compartición, fixtures Vega positivos/negativos y ejecución de todos ellos bajo TSan.
 3. **Colecciones:** los tests verifican los límites expuestos por la API actual. Cada nueva operación, tipo de elemento y camino de crecimiento/eliminación debe añadir casos equivalentes.
 4. **C generado/runtime:** ASan/UBSan solo observan los caminos ejecutados. No garantizan ausencia universal de comportamiento indefinido ni sustituyen el análisis estático.
-5. **FFI y funciones externas:** el frontend ya exige contratos declarados con tipos, retorno y modos de ownership para funciones y receptores externos; `ejemplos/api.lang` debe pasar tipos/ownership con esos contratos. La declaración es una frontera de confianza: el compilador verifica al llamador, no puede demostrar que la biblioteca binaria obedezca el contrato ni que no retenga una vista. El backend C todavía no enlaza ni ejecuta módulos externos, por lo que esta API se valida en frontend y no se compila como binario.
+5. **FFI y funciones externas:** el backend prueba un ABI C síncrono con prototipos generados, cabecera derivada del programa, símbolos deterministas, wrappers opacos, transferencia `own` y destructores. La declaración sigue siendo una frontera de confianza: el compilador verifica al llamador, pero no puede demostrar que la biblioteca binaria obedezca el contrato ni que no retenga una vista. Los contratos externos `async`, futures/await, métodos externos genéricos y callbacks C aún no tienen codegen; por ello `ejemplos/api.lang` sigue validándose en frontend y no se compila como binario. Ver [FFI_C_ABI.md](../../docs/FFI_C_ABI.md).
 
 ## Regla de integración
 

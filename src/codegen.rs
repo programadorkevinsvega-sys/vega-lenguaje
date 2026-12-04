@@ -755,10 +755,16 @@ impl Gen {
         let clonev = self
             .clone_name(&v)
             .map(|f| format!("return {}(v);", f))
-            .unwrap_or_else(|| format!(
-                "lg_panic(\"intento de clonar un valor FFI no clonable\"); return ({}){{0}};",
-                vc
-            ));
+            .unwrap_or_else(|| {
+                if self.cloneable(&v) {
+                    "return v;".to_string()
+                } else {
+                    format!(
+                        "(void)v; lg_panic(\"intento de clonar un valor FFI no clonable\"); return ({}){{0}};",
+                        vc
+                    )
+                }
+            });
         let mut s = String::new();
         s.push_str(&format!("static inline uint64_t {n}_hash({kc} k) {{ {hash} }}\n"));
         s.push_str(&format!("static inline bool {n}_eq({kc} a, {kc} b) {{ {eq} }}\n"));
@@ -803,19 +809,27 @@ impl Gen {
             .clone_name(&et_ty)
             .map(|f| format!("{}(v.ptr[i])", f))
             .unwrap_or_else(|| {
-                format!(
-                    "({{ lg_panic(\"intento de clonar un elemento FFI no clonable\"); ({}){{0}}; }})",
-                    et
-                )
+                if self.cloneable(&et_ty) {
+                    "v.ptr[i]".to_string()
+                } else {
+                    format!(
+                        "({{ lg_panic(\"intento de clonar un elemento FFI no clonable\"); ({}){{0}}; }})",
+                        et
+                    )
+                }
             });
         let get_elem = self
             .clone_name(&et_ty)
             .map(|f| format!("{}(l.ptr[i])", f))
             .unwrap_or_else(|| {
-                format!(
-                    "({{ lg_panic(\"intento de copiar un elemento FFI no clonable\"); ({}){{0}}; }})",
-                    et
-                )
+                if self.cloneable(&et_ty) {
+                    "l.ptr[i]".to_string()
+                } else {
+                    format!(
+                        "({{ lg_panic(\"intento de copiar un elemento FFI no clonable\"); ({}){{0}}; }})",
+                        et
+                    )
+                }
             });
         let eq = match &et_ty {
             Ty::Int | Ty::Float | Ty::Bool => Some("l.ptr[i] == x".to_string()),

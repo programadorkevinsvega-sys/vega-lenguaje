@@ -1099,7 +1099,7 @@ impl Gen {
                 }
                 Item::Extern(ex) => {
                     if ex.abi == ExternAbi::Rust {
-                        self.cur_fn = format!("extern \\"Rust\\" {}", ex.module);
+                        self.cur_fn = format!("extern \"Rust\" {}", ex.module);
                         self.report(format!(
                             "ABI Rust para el módulo `{}` no puede generar C todavía: falta implementar el puente Rust administrado por Vega",
                             ex.module

@@ -13,15 +13,9 @@
 //! - Un `mut` en la llamada cuyo parámetro no es `mut` es error.
 //! - Durante `for x in lista` la `lista` queda congelada (sin mover ni mutar).
 //!
-//! Usa los tipos que infiere `typeck` (clase Copy/Owned de cada variable y tipo
-//! del receptor de un método). Cuando `typeck` no los conoce, cae en heurísticas.
-//!
-//! LIMITACIONES:
-//! - Copy / no-Copy se deduce de literales, tipos declarados y firmas del
-//!   propio programa. Llamadas a funciones o métodos desconocidos se tratan
-//!   como lectura y su resultado como "tipo desconocido" (nunca se mueve).
-//! - Un método sin firma conocida solo cuenta como mutante si su nombre está
-//!   en `MUTATING_METHODS` (provisional, hasta tener la stdlib tipada).
+//! Usa los tipos que infiere `typeck` y firmas declaradas o contratos intrínsecos
+//! explícitos. Toda llamada sin firma verificable se rechaza; nunca se infiere
+//! que una llamada opaca sea de solo lectura.
 //! - El registro de préstamos cubre los parámetros prestados y sus últimos
 //!   usos; las vistas (`slice`, `from`), `Shared`/hilos (`Send`) y mover
 //!   campos fuera de un préstamo requieren análisis adicional.
@@ -36,11 +30,6 @@ use crate::typeck::{builtin_param_modes, builtin_self_mode, TypeFacts, VarKind};
 const COPY_BUILTINS: [&str; 15] = [
     "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
     "Float", "Float32", "Float64", "Bool", "Char",
-];
-
-const MUTATING_METHODS: [&str; 11] = [
-    "push", "pop", "clear", "insert", "remove", "append", "extend", "sort", "reverse", "truncate",
-    "set",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -158,6 +147,49 @@ struct Loan {
     place: PlacePath,
     kind: LoanKind,
     holder: Option<String>,
+}
+
+/// Contratos intrínsecos de funciones incorporadas. No se extienden por
+/// coincidencia de nombre: cada símbolo y modo está enumerado explícitamente.
+fn builtin_fn_sig(name: &str) -> Option<FnSig> {
+    let (params, ret) = match name {
+        "print" => (vec![Mode::Read], Ty::Copy),
+        "env" => (vec![Mode::Read], Ty::Owned),
+        "to_string" => (vec![Mode::Read], Ty::Owned),
+        "error" => (vec![Mode::Read], Ty::Owned),
+        _ => return None,
+    };
+    Some(FnSig { params, self_mode: None, ret, from: None })
+}
+
+/// Contratos intrínsecos completos de métodos de colecciones y String.
+/// Un método que no figure aquí necesita una firma declarada o contrato externo.
+fn builtin_method_sig(head: &str, name: &str) -> Option<FnSig> {
+    let (self_mode, params, ret) = match (head, name) {
+        ("List", "push") => (Mode::Mut, vec![Mode::Own], Ty::Copy),
+        ("List", "contains") => (Mode::Read, vec![Mode::Read], Ty::Copy),
+        ("List", "get") => (Mode::Read, vec![Mode::Read], Ty::Owned),
+        ("List", "len") | ("List", "is_empty") | ("List", "iter") =>
+            (Mode::Read, vec![], Ty::Unknown),
+        ("List", "pop") | ("List", "clear") =>
+            (Mode::Mut, vec![], Ty::Unknown),
+        ("Map", "insert") => (Mode::Mut, vec![Mode::Own, Mode::Own], Ty::Copy),
+        ("Map", "get") | ("Map", "contains_key") =>
+            (Mode::Read, vec![Mode::Read], Ty::Unknown),
+        ("Map", "remove") => (Mode::Mut, vec![Mode::Read], Ty::Unknown),
+        ("Map", "len") => (Mode::Read, vec![], Ty::Copy),
+        ("Map", "clear") => (Mode::Mut, vec![], Ty::Copy),
+        ("String", "push") | ("String", "push_str") =>
+            (Mode::Mut, vec![Mode::Read], Ty::Copy),
+        ("String", "clear") => (Mode::Mut, vec![], Ty::Copy),
+        ("String", "insert") => (Mode::Mut, vec![Mode::Read, Mode::Read], Ty::Copy),
+        ("String", "truncate") => (Mode::Mut, vec![Mode::Read], Ty::Copy),
+        ("String", "len") | ("String", "is_empty") =>
+            (Mode::Read, vec![], Ty::Copy),
+        ("String", "clone") => (Mode::Read, vec![], Ty::Owned),
+        _ => return None,
+    };
+    Some(FnSig { params, self_mode: Some(self_mode), ret, from: None })
 }
 
 fn places_overlap(a: &PlacePath, b: &PlacePath) -> bool {
@@ -793,8 +825,13 @@ impl Checker {
 
     fn call(&mut self, callee: &Expr, args: &[Arg], env: &mut Env) {
         let resolved = self.resolve(callee, env);
-        if matches!(callee, Expr::Name(n) if env.vars.contains_key(n) && !env.callables.contains_key(n)) {
-            self.err("no se puede verificar una llamada indirecta sin una firma de ownership conocida".to_string());
+        if matches!(resolved, Callee::Unknown) {
+            let message = if matches!(callee, Expr::Name(n) if env.vars.contains_key(n)) {
+                "llamada indirecta sin firma de ownership verificable"
+            } else {
+                "llamada sin contrato verificable; no se puede asumir que sea de solo lectura"
+            };
+            self.err(message.to_string());
         }
         let mut uses: Vec<ArgUse> = Vec::new();
 
@@ -813,43 +850,13 @@ impl Checker {
                     });
                 }
                 Callee::Unknown => {
-                    let known_var = root_name(obj).is_some_and(|r| env.vars.contains_key(&r));
-                    let recv_head = match &**obj {
-                        Expr::Name(r) => self.head_of_var(r),
-                        _ => None,
-                    };
-                    let mutating = match recv_head
-                        .as_deref()
-                        .and_then(|h| builtin_self_mode(h, name))
-                    {
-                        Some(m) => m == Mode::Mut,
-                        None => MUTATING_METHODS.contains(&name.as_str()),
-                    };
-                    if known_var && mutating {
-                        uses.push(ArgUse {
-                            expr: obj,
-                            access: Access::Mut,
-                        });
-                    } else {
-                        self.eval(obj, Ctx::Read, env);
-                    }
+                    self.eval(obj, Ctx::Read, env);
                 }
                 _ => {}
             }
         } else if !matches!(callee, Expr::Name(_)) {
             self.eval(callee, Ctx::Read, env);
         }
-
-        // Modos de los parámetros de un método de la stdlib (p. ej. `push` mueve su argumento)
-        let builtin_modes: Option<Vec<Mode>> = match callee {
-            Expr::Field { obj, name } => match &**obj {
-                Expr::Name(r) => self
-                    .head_of_var(r)
-                    .and_then(|h| builtin_param_modes(&h, name)),
-                _ => None,
-            },
-            _ => None,
-        };
 
         // Argumentos y su modo de acceso
         for (i, a) in args.iter().enumerate() {
@@ -860,18 +867,7 @@ impl Checker {
                     _ => Access::Read,
                 },
                 Callee::Ctor(_) => Access::Own,
-                Callee::Unknown => match builtin_modes.as_ref().and_then(|m| m.get(i)) {
-                    Some(Mode::Own) => Access::Own,
-                    Some(Mode::Mut) => Access::Mut,
-                    Some(Mode::Read) => Access::Read,
-                    None => {
-                        if a.mutable {
-                            Access::Mut
-                        } else {
-                            Access::Read
-                        }
-                    }
-                },
+                Callee::Unknown => Access::Read,
             };
             if a.mutable
                 && matches!(resolved, Callee::Func(_) | Callee::Method(_))
@@ -961,6 +957,9 @@ impl Checker {
                 if let Some(sig) = self.fns.get(f) {
                     return Callee::Func(sig.clone());
                 }
+                if let Some(sig) = builtin_fn_sig(f) {
+                    return Callee::Func(sig);
+                }
                 if is_upper(f) {
                     return Callee::Ctor(f.clone());
                 }
@@ -972,11 +971,6 @@ impl Checker {
                         if is_upper(name) {
                             return Callee::Ctor(name.clone());
                         }
-                        if let Some(c) = self.methods.get(name) {
-                            if c.len() == 1 {
-                                return Callee::Func(c[0].clone());
-                            }
-                        }
                         return Callee::Unknown;
                     }
                 }
@@ -984,14 +978,11 @@ impl Checker {
                     if env.vars.contains_key(&root) {
                         if let Expr::Name(_) = &**obj {
                             if let Some(h) = self.head_of_var(&root) {
-                                if let Some(sig) = self.methods_by_type.get(&(h, name.clone())) {
-                                    return Callee::Method(sig.clone());
-                                }
+                            if let Some(sig) = self.methods_by_type.get(&(h.clone(), name.clone())) {
+                                return Callee::Method(sig.clone());
                             }
-                        }
-                        if let Some(c) = self.methods.get(name) {
-                            if c.len() == 1 {
-                                return Callee::Method(c[0].clone());
+                            if let Some(sig) = builtin_method_sig(&h, name) {
+                                return Callee::Method(sig);
                             }
                         }
                     }

@@ -1,0 +1,5 @@
+import rust_math
+
+extern "Rust" rust_math:
+    type Counter
+    fn add(a: Int, b: Int) -> Int

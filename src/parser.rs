@@ -244,7 +244,12 @@ impl Parser {
             ret = Some(self.type_ref()?);
             if matches!(self.peek(), K::Ident(s) if s == "from") {
                 self.advance();
-                from = Some(self.expect_ident()?);
+                let origin = if self.eat(&K::SelfKw) {
+                    "self".to_string()
+                } else {
+                    self.expect_ident()?
+                };
+                from = Some(origin);
             }
         }
 
@@ -1164,6 +1169,16 @@ mod tests {
             }
             otro => panic!("se esperaba un match, llegó {:?}", otro),
         }
+    }
+
+    #[test]
+    fn from_self_se_acepta_como_origen_contextual() {
+        let source = "import rust_math\nextern \"Rust\" rust_math:\n    type TextSource\n    fn view(self: read rust_math.TextSource) -> str from self\n";
+        let program = parse(source);
+        let Some(Item::Extern(external)) = program.items.last() else {
+            panic!("se esperaba extern Rust");
+        };
+        assert_eq!(external.functions[0].from.as_deref(), Some("self"));
     }
 
     #[test]

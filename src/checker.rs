@@ -2027,14 +2027,14 @@ mod tests {
 
     #[test]
     fn mover_un_campo_copy_no_mueve_el_campo() {
-        let src = "struct Pair:\\n    id: Int\\n    name: String\\n\\nfn f(p: own Pair):\\n    id = p.id\\n    print(p.id)\\n";
+        let src = "struct Pair:\n    id: Int\n    name: String\n\nfn f(p: own Pair):\n    id = p.id\n    print(p.id)\n";
         let e = errores(src);
         assert!(e.is_empty(), "{:?}", e);
     }
 
     #[test]
     fn mover_un_campo_anidado_preserva_el_campo_hermano() {
-        let src = "struct Buffer:\\n    value: Int\\n\\nstruct Inner:\\n    left: Buffer\\n    right: Buffer\\n\\nstruct Outer:\\n    inner: Inner\\n    other: Buffer\\n\\nfn f(p: own Outer):\\n    left = p.inner.left\\n    print(p.inner.right.value)\\n";
+        let src = "struct Buffer:\n    value: Int\n\nstruct Inner:\n    left: Buffer\n    right: Buffer\n\nstruct Outer:\n    inner: Inner\n    other: Buffer\n\nfn f(p: own Outer):\n    left = p.inner.left\n    print(p.inner.right.value)\n";
         let e = errores(src);
         assert!(e.is_empty(), "{:?}", e);
     }

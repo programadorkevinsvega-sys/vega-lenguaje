@@ -1,0 +1,23 @@
+struct Persona:
+    nombre: String
+    edad: Int
+
+fn saludo(p: Persona) -> String:
+    return "hola " + p.nombre
+
+fn crear(n: own String, e: Int) -> Persona:
+    return Persona(n, e)
+
+fn consumir(p: own Persona) -> Int:
+    return p.edad
+
+fn main():
+    var p = crear("ana" + "!", 30)
+    print(saludo(p))
+    p.nombre = "bob" + "?"
+    print(saludo(p))
+    n = consumir(p)
+    print(to_string(n))
+    s = "x" + to_string(n)
+    t = s
+    print(t)

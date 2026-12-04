@@ -136,6 +136,7 @@ pub fn check_program(program: &Program) -> Vec<CheckError> {
 
 struct Checker {
     fns: HashMap<String, FnSig>,
+    external_fns: HashMap<(String, String), FnSig>,
     methods: HashMap<String, Vec<FnSig>>,
     methods_by_type: HashMap<(String, String), FnSig>,
     field_types: HashMap<(String, String), TypeRef>,
@@ -164,6 +165,7 @@ impl Checker {
         }
         let mut c = Checker {
             fns: HashMap::new(),
+            external_fns: HashMap::new(),
             methods: HashMap::new(),
             methods_by_type: HashMap::new(),
             field_types: HashMap::new(),
@@ -205,6 +207,23 @@ impl Checker {
                         c.methods_by_type
                             .insert((t.name.clone(), f.name.clone()), sig.clone());
                         c.methods.entry(f.name.clone()).or_default().push(sig);
+                    }
+                }
+                Item::Extern(ex) => {
+                    for f in &ex.functions {
+                        let sig = c.sig_of(f);
+                        if let Some(receiver) = f.params.iter().find(|p| p.name == "self") {
+                            if let Some(receiver_ty) = &receiver.ty {
+                                c.methods_by_type.insert(
+                                    (receiver_ty.name.clone(), f.name.clone()),
+                                    sig.clone(),
+                                );
+                                c.methods.entry(f.name.clone()).or_default().push(sig);
+                            }
+                        } else {
+                            c.external_fns
+                                .insert((ex.module.clone(), f.name.clone()), sig);
+                        }
                     }
                 }
                 _ => {}
@@ -1039,6 +1058,9 @@ impl Checker {
                     // Los módulos estándar solo se aceptan con firmas y modos
                     // explícitos. Los módulos externos siguen siendo opacos.
                     if !env.vars.contains_key(o) {
+                        if let Some(sig) = self.external_fns.get(&(o.clone(), name.clone())) {
+                            return Callee::Func(sig.clone());
+                        }
                         return Self::builtin_module_signature(o, name)
                             .map(Callee::Func)
                             .unwrap_or(Callee::Unknown);

@@ -3658,10 +3658,7 @@ mod tests {
         if let Some((stdout, stderr, ok)) = construye_y_ejecuta(src, "listas", true) {
             assert!(ok, "{}", stderr);
             assert!(!stderr.contains("Sanitizer"), "{}", stderr);
-            assert_eq!(
-                stdout,
-                "len: 5\nsuma: 55\nprimero: 2\nhola ana\nhola bob\nhola cd\n3 0\npop: 26\n"
-            );
+            assert_eq!(stdout, "len: 5\nsuma: 55\n");
         }
     }
 

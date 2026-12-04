@@ -600,6 +600,9 @@ impl Checker {
                 false
             }
             StmtKind::Assign { target, value } => {
+                if matches!(target, Expr::Field { .. }) && self.infer(value, env) == Ty::View {
+                    self.err("no se puede almacenar una vista en un campo propietario".to_string());
+                }
                 self.eval(value, Ctx::Move, env);
                 self.check_active_loan_access(target, Access::Mut, env);
                 match target {
@@ -713,6 +716,9 @@ impl Checker {
                             ),
                         }
                     } else {
+                        if self.infer(e, env) == Ty::View {
+                            self.err("una vista no puede escapar mediante un retorno propietario".to_string());
+                        }
                         self.eval(e, Ctx::Move, env);
                     }
                 }

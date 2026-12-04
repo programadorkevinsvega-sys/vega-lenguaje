@@ -16,7 +16,10 @@ export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
 compile_sanitized() {
   local source="$1" name="$2"
   local generated="$work/$name.c" binary="$work/$name"
-  "$compiler" --emit-c "$source" > "$generated"
+  if ! "$compiler" --emit-c "$source" > "$generated"; then
+    echo "::error::Vega rechazó el fixture positivo: $source"
+    return 1
+  fi
   cc -std=gnu11 -Wall -Wextra -Werror \
     -fsanitize=address,undefined -fno-omit-frame-pointer -g \
     "$generated" -o "$binary"
@@ -120,7 +123,10 @@ for source in ejemplos/*.lang; do
 
   generated="$work/example-$name.c"
   binary="$work/example-$name"
-  "$compiler" --emit-c "$source" > "$generated"
+  if ! "$compiler" --emit-c "$source" > "$generated"; then
+    echo "::error::No se pudo generar C para el ejemplo: $source"
+    exit 1
+  fi
   cc -std=gnu11 -fsanitize=address,undefined \
     -fno-omit-frame-pointer -g "$generated" -o "$binary"
   case "$name" in

@@ -95,6 +95,7 @@ pub struct FfiManifest {
     pub link: LinkDescriptor,
     /// SHA-256 de la representación JSON tipada y determinista de los campos
     /// anteriores. No acredita al proveedor ni sustituye una firma digital.
+    #[serde(default)]
     pub fingerprint: String,
 }
 
@@ -131,7 +132,9 @@ pub struct ToolchainDescriptor {
     pub compiler: String,
     /// Versión exacta relevante para compatibilidad binaria.
     pub version: String,
-    pub host: Option<String>,
+    pub host: String,
+    /// Commit exacto del compilador, obligatorio para Rust y recomendado para C/C++.
+    pub commit: Option<String>,
     /// Obligatorio para Rust.
     pub rust_edition: Option<String>,
     /// Obligatorio para Rust.
@@ -208,6 +211,14 @@ pub struct CompatibilityRequest<'a> {
     pub compiler_version: &'a str,
     pub profile: &'a str,
     pub abi_version: Option<u32>,
+    pub host: &'a str,
+    pub commit: Option<&'a str>,
+    pub rust_edition: Option<&'a str>,
+    pub panic_strategy: Option<PanicStrategy>,
+    pub cpp_standard: Option<&'a str>,
+    pub standard_library: Option<&'a str>,
+    pub standard_library_version: Option<&'a str>,
+    pub options: &'a [String],
 }
 
 impl FfiManifest {
@@ -216,6 +227,16 @@ impl FfiManifest {
             .map_err(|err| format!("JSON de manifiesto FFI inválido: {err}"))?;
         manifest.validate()?;
         Ok(manifest)
+    }
+
+    /// Sella un documento JSON inicial calculando el fingerprint y validándolo.
+    /// El JSON de entrada puede omitir fingerprint o dejarlo vacío.
+    pub fn seal_json(json: &str) -> Result<String, String> {
+        let mut manifest: Self = serde_json::from_str(json)
+            .map_err(|err| format!("JSON de manifiesto FFI inválido: {err}"))?;
+        manifest.refresh_fingerprint()?;
+        manifest.validate()?;
+        manifest.to_json_pretty()
     }
 
     pub fn to_json_pretty(&self) -> Result<String, String> {
@@ -255,6 +276,10 @@ impl FfiManifest {
         }
         validate_target(&self.target.triple)?;
         require_text("toolchain.compiler", &self.toolchain.compiler)?;
+        validate_target(&self.toolchain.host)?;
+        if let Some(commit) = &self.toolchain.commit {
+            require_text("toolchain.commit", commit)?;
+        }
         require_text("toolchain.version", &self.toolchain.version)?;
         require_text("abi.profile", &self.abi.profile)?;
 
@@ -275,7 +300,8 @@ impl FfiManifest {
                         self.toolchain.compiler
                     ));
                 }
-                if self.toolchain.rust_edition.is_some()
+                if self.toolchain.commit.is_some()
+                    || self.toolchain.rust_edition.is_some()
                     || self.toolchain.panic_strategy.is_some()
                     || self.toolchain.cpp_standard.is_some()
                     || self.toolchain.standard_library.is_some()
@@ -296,6 +322,7 @@ impl FfiManifest {
                 if self.toolchain.compiler != "rustc" {
                     return Err("ABI Rust nativo requiere toolchain.compiler rustc".to_string());
                 }
+                require_optional_text("toolchain.commit", self.toolchain.commit.as_deref())?;
                 if !matches!(
                     self.toolchain.rust_edition.as_deref(),
                     Some("2015" | "2018" | "2021" | "2024")
@@ -408,6 +435,54 @@ impl FfiManifest {
             &self.abi.profile,
             expected.profile,
         );
+        compare(
+            &mut mismatches,
+            "toolchain.host",
+            &self.toolchain.host,
+            expected.host,
+        );
+        compare_optional(
+            &mut mismatches,
+            "toolchain.commit",
+            self.toolchain.commit.as_deref(),
+            expected.commit,
+        );
+        compare_optional(
+            &mut mismatches,
+            "toolchain.rust_edition",
+            self.toolchain.rust_edition.as_deref(),
+            expected.rust_edition,
+        );
+        if self.toolchain.panic_strategy != expected.panic_strategy {
+            mismatches.push(format!(
+                "toolchain.panic_strategy: manifiesto {:?}, destino {:?}",
+                self.toolchain.panic_strategy, expected.panic_strategy
+            ));
+        }
+        compare_optional(
+            &mut mismatches,
+            "toolchain.cpp_standard",
+            self.toolchain.cpp_standard.as_deref(),
+            expected.cpp_standard,
+        );
+        compare_optional(
+            &mut mismatches,
+            "toolchain.standard_library",
+            self.toolchain.standard_library.as_deref(),
+            expected.standard_library,
+        );
+        compare_optional(
+            &mut mismatches,
+            "toolchain.standard_library_version",
+            self.toolchain.standard_library_version.as_deref(),
+            expected.standard_library_version,
+        );
+        if self.toolchain.options != expected.options {
+            mismatches.push(format!(
+                "toolchain.options: manifiesto {:?}, destino {:?}",
+                self.toolchain.options, expected.options
+            ));
+        }
 
         match (self.abi.language, self.abi.version, expected.abi_version) {
             (AbiLanguage::C, Some(manifest_version), Some(expected_version))
@@ -439,6 +514,20 @@ impl FfiManifest {
 fn compare(mismatches: &mut Vec<String>, field: &str, actual: &str, expected: &str) {
     if actual != expected {
         mismatches.push(format!("{field}: manifiesto {actual}, destino {expected}"));
+    }
+}
+
+fn compare_optional(
+    mismatches: &mut Vec<String>,
+    field: &str,
+    actual: Option<&str>,
+    expected: Option<&str>,
+) {
+    if actual != expected {
+        mismatches.push(format!(
+            "{field}: manifiesto {:?}, destino {:?}",
+            actual, expected
+        ));
     }
 }
 
@@ -637,7 +726,8 @@ mod tests {
             toolchain: ToolchainDescriptor {
                 compiler: "gcc".into(),
                 version: "13.2.0".into(),
-                host: Some("x86_64-unknown-linux-gnu".into()),
+                host: "x86_64-unknown-linux-gnu".into(),
+                commit: None,
                 rust_edition: None,
                 panic_strategy: None,
                 cpp_standard: None,
@@ -687,6 +777,7 @@ mod tests {
         };
         manifest.toolchain.compiler = "rustc".into();
         manifest.toolchain.version = "1.85.0".into();
+        manifest.toolchain.commit = Some("rustc-commit-abc123".into());
         manifest.toolchain.rust_edition = Some("2021".into());
         manifest.toolchain.panic_strategy = Some(PanicStrategy::Unwind);
         manifest.toolchain.cpp_standard = None;
@@ -723,6 +814,14 @@ mod tests {
                 compiler_version: "13.2.0",
                 profile: "vega-c",
                 abi_version: Some(2),
+                host: "x86_64-unknown-linux-gnu",
+                commit: None,
+                rust_edition: None,
+                panic_strategy: None,
+                cpp_standard: None,
+                standard_library: None,
+                standard_library_version: None,
+                options: &["-O2".into()],
             })
             .is_ok());
     }
@@ -786,6 +885,14 @@ mod tests {
                 compiler_version: "1.86.0",
                 profile: "rust-native",
                 abi_version: None,
+                host: "x86_64-unknown-linux-gnu",
+                commit: Some("rustc-commit-abc123"),
+                rust_edition: Some("2021"),
+                panic_strategy: Some(PanicStrategy::Unwind),
+                cpp_standard: None,
+                standard_library: None,
+                standard_library_version: None,
+                options: &["-O2".into()],
             })
             .unwrap_err();
         assert!(error.contains("toolchain.version"));

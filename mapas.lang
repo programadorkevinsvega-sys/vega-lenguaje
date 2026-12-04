@@ -1,0 +1,22 @@
+fn main():
+    var edades: Map[String, Int] = {}
+    edades["ana"] = 30
+    edades.insert("bob", 25)
+    edades["ana"] = edades["ana"] + 1
+    print("ana: " + to_string(edades["ana"]))
+    print("total: " + to_string(edades.len()))
+    match edades.get("carla"):
+        Some(e) -> print("carla: " + to_string(e))
+        None -> print("carla no esta")
+    if edades.contains_key("bob"):
+        print("bob esta")
+    for nombre in edades.keys():
+        print("- " + nombre)
+    match edades.remove("bob"):
+        Some(e) -> print("quite a bob de " + to_string(e))
+        None -> print("nada")
+    var inv: Map[Int, String] = {1: "uno", 2: "dos" + "!"}
+    print(inv[2])
+    copia = inv.clone()
+    inv.clear()
+    print(to_string(copia.len()) + " " + to_string(inv.len()))

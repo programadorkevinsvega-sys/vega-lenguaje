@@ -66,7 +66,7 @@ static inline void lg_free(void *p) {
 
 static inline void lg_drop_str(lg_str *s) {
     if (s->heap) {
-        lg_free((void *)s->ptr);
+        lg_lg_free((void *)s->ptr);
         s->heap = 0;
     }
 }
@@ -189,7 +189,7 @@ static inline bool lg_str_to_int(lg_str text, int64_t *out, lg_Error *err) {
     char *end = NULL;
     long long value = strtoll(p, &end, 10);
     bool invalid = (end == p) || (*end != '\0') || (errno == ERANGE);
-    free(p);
+    lg_free(p);
     if (invalid) {
         *err = lg_err_lit("texto no es un entero valido");
         return false;
@@ -212,7 +212,7 @@ static inline bool lg_fs_exists(lg_str path) {
     char *p = lg_cstr(path);
     if (!p) return false;
     FILE *f = fopen(p, "rb");
-    free(p);
+    lg_free(p);
     if (!f) return false;
     fclose(f);
     return true;
@@ -227,10 +227,10 @@ static inline bool lg_fs_read_to_string(lg_str path, lg_str *out, lg_Error *err)
     FILE *f = fopen(p, "rb");
     if (!f) {
         *err = lg_err_errno(p);
-        free(p);
+        lg_free(p);
         return false;
     }
-    free(p);
+    lg_free(p);
     size_t cap = 4096, len = 0;
     char *buf = (char *)lg_alloc(cap + 1);
     for (;;) {
@@ -243,7 +243,7 @@ static inline bool lg_fs_read_to_string(lg_str path, lg_str *out, lg_Error *err)
         len += n;
     }
     if (ferror(f)) {
-        free(buf);
+        lg_free(buf);
         fclose(f);
         *err = lg_err_lit("error de lectura");
         return false;
@@ -264,10 +264,10 @@ static inline bool lg_fs_write(lg_str path, lg_str data, lg_Error *err) {
     FILE *f = fopen(p, "wb");
     if (!f) {
         *err = lg_err_errno(p);
-        free(p);
+        lg_free(p);
         return false;
     }
-    free(p);
+    lg_free(p);
     if (data.len && fwrite(data.ptr, 1, (size_t)data.len, f) != (size_t)data.len) {
         fclose(f);
         *err = lg_err_lit("error de escritura");
@@ -329,11 +329,11 @@ static inline bool lg_net_listen(lg_str host, int64_t port, lg_Listener *out, lg
     addr.sin_family = AF_INET;
     addr.sin_port = htons((uint16_t)port);
     if (inet_pton(AF_INET, h, &addr.sin_addr) != 1) {
-        free(h);
+        lg_free(h);
         *err = lg_err_lit("direccion IPv4 invalida");
         return false;
     }
-    free(h);
+    lg_free(h);
     signal(SIGPIPE, SIG_IGN);
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
@@ -416,7 +416,7 @@ static inline bool lg_net_header(lg_str headers, lg_str name, lg_str *out) {
 
 static inline bool lg_net_fail(int fd_unused, char *buf, lg_Error *err, const char *msg) {
     (void)fd_unused;
-    free(buf);
+    lg_free(buf);
     *err = lg_err_lit(msg);
     return false;
 }
@@ -438,7 +438,7 @@ static inline bool lg_net_read_request(lg_Conn c, lg_str *method, lg_str *path, 
         if (n < 0) {
             if (errno == EINTR) continue;
             if (errno == EAGAIN || errno == EWOULDBLOCK) return lg_net_fail(c.fd, buf, err, "tiempo de espera agotado");
-            free(buf);
+            lg_free(buf);
             *err = lg_err_errno("recv");
             return false;
         }
@@ -530,14 +530,14 @@ static inline bool lg_net_read_request(lg_Conn c, lg_str *method, lg_str *path, 
         ssize_t n = recv(c.fd, bb + have, clen - have, 0);
         if (n < 0) {
             if (errno == EINTR) continue;
-            free(bb);
+            lg_free(bb);
             if (errno == EAGAIN || errno == EWOULDBLOCK) return lg_net_fail(c.fd, buf, err, "tiempo de espera agotado");
-            free(buf);
+            lg_free(buf);
             *err = lg_err_errno("recv");
             return false;
         }
         if (n == 0) {
-            free(bb);
+            lg_free(bb);
             return lg_net_fail(c.fd, buf, err, "cuerpo incompleto");
         }
         have += (size_t)n;
@@ -549,7 +549,7 @@ static inline bool lg_net_read_request(lg_Conn c, lg_str *method, lg_str *path, 
     *path = lg_net_copy(tgt, plen);
     *headers = lg_net_copy(buf + hstart, hlen);
     *body = b;
-    free(buf);
+    lg_free(buf);
     return true;
 }
 

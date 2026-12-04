@@ -164,7 +164,7 @@ fn unit() -> Type {
 }
 
 fn is_upper(s: &str) -> bool {
-    s.chars().next().map_or(false, |c| c.is_uppercase())
+    s.chars().next().is_some_and(|c| c.is_uppercase())
 }
 
 fn derives_copy(attrs: &[Attr]) -> bool {
@@ -521,7 +521,7 @@ impl Tc {
                     if kinds.iter().all(|k| *k == VarKind::Copy) {
                         return VarKind::Copy;
                     }
-                    if kinds.iter().any(|k| *k == VarKind::Unknown) {
+                    if kinds.contains(&VarKind::Unknown) {
                         return VarKind::Unknown;
                     }
                     return VarKind::Owned;
@@ -533,7 +533,7 @@ impl Tc {
                     let is_copy = self
                         .bounds
                         .get(&n)
-                        .map_or(false, |b| b.iter().any(|x| x == "Copy"));
+                        .is_some_and(|b| b.iter().any(|x| x == "Copy"));
                     return if is_copy {
                         VarKind::Copy
                     } else {
@@ -1480,7 +1480,7 @@ impl Tc {
                     if !self.traits.contains_key(tr) {
                         continue; // trait estándar: no se comprueba
                     }
-                    let own = self.bounds.get(&n).map_or(false, |b| b.contains(tr));
+                    let own = self.bounds.get(&n).is_some_and(|b| b.contains(tr));
                     if !own && !self.trait_impls.contains(&(tr.clone(), n.clone())) {
                         self.err(format!(
                             "el tipo `{}` no implementa el trait `{}` requerido por `{}`",
@@ -1704,7 +1704,7 @@ impl Tc {
 /// Métodos conocidos de los tipos de la librería estándar. Los que no están
 /// aquí se tratan como `dyn` (sin error) hasta tener la stdlib tipada.
 fn builtin_method(n: &str, targs: &[Type], name: &str) -> Option<(Vec<Type>, Type)> {
-    let t0 = targs.get(0).cloned().unwrap_or(Type::Dyn);
+    let t0 = targs.first().cloned().unwrap_or(Type::Dyn);
     let t1 = targs.get(1).cloned().unwrap_or(Type::Dyn);
     let selfty = Type::Con(n.to_string(), targs.to_vec());
     match (n, name) {

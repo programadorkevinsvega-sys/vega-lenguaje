@@ -166,7 +166,7 @@ pub fn build_native(
         "name": package.get("name"),
         "version": package.get("version"),
         "edition": package.get("edition"),
-        "manifest_path": cargo_manifest,
+        "manifest_path": cargo_manifest.display().to_string(),
         "workspace_root": workspace_root,
     });
     let mut sealed = json!({
@@ -175,7 +175,7 @@ pub fn build_native(
         "package": package_descriptor,
         "cargo": {
             "manifest_sha256": sha256_hex(&manifest_bytes),
-            "lockfile_path": lock_path,
+            "lockfile_path": lock_path.display().to_string(),
             "lockfile_sha256": sha256_hex(&lock_bytes),
             "metadata_sha256": sha256_hex(&metadata_output),
             "locked_resolution": true,

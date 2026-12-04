@@ -103,8 +103,8 @@ jobs:
             exit 1
           fi
 
-          manifests=(tests/fixtures/rust-native/target/vega/rust-manifests/*.json)
-          if [[ ! -s "\${manifests[0]}" ]]; then
+          manifest_path="$(find tests/fixtures/rust-native/target/vega/rust-manifests -maxdepth 1 -type f -name '*.json' -print -quit)"
+          if [[ -z "$manifest_path" || ! -s "$manifest_path" ]]; then
             echo "::error::No se generó el manifiesto Rust sellado"
             exit 1
           fi

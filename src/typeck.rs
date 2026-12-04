@@ -107,48 +107,6 @@ pub fn check_types(program: &Program) -> Vec<TypeError> {
     analyze(program).0
 }
 
-/// Modos de los parámetros (sin el receptor) de un método de la librería
-/// estándar, si se conocen. `push` e `insert` se quedan con lo que reciben.
-pub fn builtin_param_modes(head: &str, name: &str) -> Option<Vec<Mode>> {
-    match (head, name) {
-        ("List", "push") => Some(vec![Mode::Own]),
-        ("List", "contains") | ("List", "get") => Some(vec![Mode::Read]),
-        ("Map", "insert") => Some(vec![Mode::Own, Mode::Own]),
-        ("Map", "get") | ("Map", "contains_key") | ("Map", "remove") => Some(vec![Mode::Read]),
-        _ => None,
-    }
-}
-
-/// Modo con que un método de la librería estándar usa su receptor, si se
-/// conoce. Provisional: crecerá con la stdlib tipada.
-pub fn builtin_self_mode(head: &str, name: &str) -> Option<Mode> {
-    match (head, name) {
-        ("List", "push")
-        | ("List", "pop")
-        | ("List", "clear")
-        | ("List", "insert")
-        | ("List", "remove")
-        | ("List", "append")
-        | ("List", "extend")
-        | ("List", "sort")
-        | ("List", "reverse")
-        | ("List", "truncate") => Some(Mode::Mut),
-        ("List", "len") | ("List", "is_empty") | ("List", "contains") | ("List", "get")
-        | ("List", "iter") => Some(Mode::Read),
-        ("Map", "insert") | ("Map", "remove") | ("Map", "clear") => Some(Mode::Mut),
-        ("Map", "get") | ("Map", "len") | ("Map", "contains_key") => Some(Mode::Read),
-        ("String", "push")
-        | ("String", "push_str")
-        | ("String", "clear")
-        | ("String", "insert")
-        | ("String", "truncate") => Some(Mode::Mut),
-        ("String", "len") | ("String", "is_empty") | ("String", "trim") | ("String", "clone") => {
-            Some(Mode::Read)
-        }
-        _ => None,
-    }
-}
-
 // ---------- utilidades de tipos ----------
 
 fn con(n: &str, args: Vec<Type>) -> Type {

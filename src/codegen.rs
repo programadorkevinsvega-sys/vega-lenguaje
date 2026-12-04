@@ -170,7 +170,7 @@ pub fn generate_ffi_header(program: &Program) -> Result<String, Vec<CodegenError
     let mut g = Gen::new();
     g.run(program);
     g.errors.retain(|e| {
-        !(e.func == "main" && e.msg == "no hay una función `main`".to_string())
+        !(e.func == "main" && e.msg == "no hay una función `main`")
     });
     if !g.errors.is_empty() {
         return Err(g.errors);
@@ -4042,7 +4042,7 @@ mod tests {
             e
         );
         let e2 = genera("import http\n\nfn main():\n    print(\"a\")\n").unwrap_err();
-        assert!(e2.iter().any(|x| x.msg.contains("módulos externos")), "{:?}", e2);
+        assert!(e2.iter().any(|x| x.msg.contains("falta un bloque extern")), "{:?}", e2);
         let e3 = genera("fn f():\n    print(\"a\")\n").unwrap_err();
         assert!(
             e3.iter().any(|x| x.msg.contains("no hay una función `main`")),

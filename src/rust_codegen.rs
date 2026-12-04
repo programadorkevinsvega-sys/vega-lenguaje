@@ -649,7 +649,7 @@ fn main() -> Result[Unit, rust_math.Failure]:
         assert!(generated.contains("rust_math::prefix((text).as_str())"), "{}", generated);
         assert!(generated.contains("rust_math::append(&mut (text))"), "{}", generated);
         assert!(generated.contains("rust_math::consume(text)"), "{}", generated);
-        assert!(generated.contains("rust_math::checked((\"Vega\".to_string()).as_str())?"), "{}", generated);
+        assert!(generated.contains("(rust_math::checked((\"Vega\".to_string()).as_str()))?"), "{}", generated);
         assert!(generated.contains("Ok(())"), "{}", generated);
         assert!(!generated.contains("extern \"C\""), "{}", generated);
     }

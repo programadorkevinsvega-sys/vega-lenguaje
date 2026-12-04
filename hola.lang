@@ -1,0 +1,43 @@
+struct Punto:
+    x: Int
+    y: Int
+
+enum Forma:
+    Circulo(Int)
+    Rect(Int, Int)
+    Nada
+
+fn area(f: Forma) -> Int:
+    match f:
+        Circulo(r) -> 3 * r * r
+        Rect(w, h) -> w * h
+        Nada -> 0
+
+fn dividir(a: Int, b: Int) -> Result[Int, Error]:
+    if b == 0:
+        return Err(error("división por cero"))
+    return Ok(a / b)
+
+fn calcular(a: Int, b: Int) -> Result[Int, Error]:
+    q = dividir(a, b)?
+    return Ok(q + 1)
+
+fn fib(n: Int) -> Int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+fn main():
+    p = Punto(3, 4)
+    print("punto: " + to_string(p.x) + ", " + to_string(p.y))
+    print("area: " + to_string(area(Rect(3, 5))))
+    var i = 0
+    while i < 5:
+        print("fib(" + to_string(i) + ") = " + to_string(fib(i)))
+        i = i + 1
+    match calcular(10, 2):
+        Ok(v) -> print("ok " + to_string(v))
+        Err(e) -> print("error")
+    match calcular(1, 0):
+        Ok(v) -> print("ok " + to_string(v))
+        Err(e) -> print("error: división por cero")

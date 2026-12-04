@@ -60,6 +60,6 @@ lg_store_Row vega_store_row(void) {
     memcpy(owned, name, len + 1);
     return (lg_store_Row){
         .f_id = 42,
-        .f_name = VEGA_OWNED_STRING(owned, len)
+        .f_name = (lg_str){ .ptr = owned, .len = (int64_t)len, .heap = 1 }
     };
 }

@@ -114,10 +114,18 @@ for source in ejemplos/*.lang; do
   }
   name="$(basename "$source" .lang)"
   if [[ "$name" == "api" ]]; then
-    # El ejemplo API usa imports externos y async, todavía no soportados por
-    # codegen. Sí se validan parser, tipos y ownership con el frontend completo.
-    "$compiler" "$source"
-    echo "Frontend (tipos y ownership) correcto: $source"
+    # Los módulos externos no tienen contratos verificables todavía: el
+    # checker debe rechazar sus llamadas en lugar de asumir préstamos de lectura.
+    if "$compiler" "$source" >"$work/api.out" 2>"$work/api.err"; then
+      echo "::error::El ejemplo API fue aceptado sin contratos externos"
+      exit 1
+    fi
+    if ! grep -Fq "sin contrato verificable" "$work/api.err"; then
+      echo "::error::El ejemplo API falló por una causa distinta a la falta de contratos"
+      cat "$work/api.err"
+      exit 1
+    fi
+    echo "Rechazo correcto por falta de contratos externos: $source"
     continue
   fi
 

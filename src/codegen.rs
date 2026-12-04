@@ -163,6 +163,31 @@ pub fn generate(program: &Program) -> Result<String, Vec<CodegenError>> {
     }
 }
 
+/// Emite una cabecera C autocontenida para los adaptadores nativos del ABI FFI.
+/// Incluye los tipos exactos que el backend genera y solo las declaraciones
+/// externas (no los prototipos estáticos de las funciones Vega).
+pub fn generate_ffi_header(program: &Program) -> Result<String, Vec<CodegenError>> {
+    let mut g = Gen::new();
+    g.run(program);
+    g.errors.retain(|e| {
+        !(e.func == "main" && e.msg == "no hay una función `main`".to_string())
+    });
+    if !g.errors.is_empty() {
+        return Err(g.errors);
+    }
+
+    let mut header = String::new();
+    header.push_str("/* Cabecera generada por Vega. No editar a mano. */\\n");
+    header.push_str("#ifndef VEGA_GENERATED_FFI_H\\n#define VEGA_GENERATED_FFI_H\\n");
+    header.push_str(RUNTIME);
+    header.push_str("\\n");
+    header.push_str(&g.type_defs);
+    header.push_str("\\n#ifdef __cplusplus\\nextern \\"C\\" {\\n#endif\\n");
+    header.push_str(&g.ffi_protos);
+    header.push_str("#ifdef __cplusplus\\n}\\n#endif\\n#endif /* VEGA_GENERATED_FFI_H */\\n");
+    Ok(header)
+}
+
 fn is_upper(s: &str) -> bool {
     s.chars().next().is_some_and(|c| c.is_uppercase())
 }
@@ -271,6 +296,8 @@ struct Gen {
     emitted: HashSet<String>,
     type_defs: String,
     protos: String,
+    /// Declaraciones ABI públicas que se replican en la cabecera de adaptadores.
+    ffi_protos: String,
     bodies: String,
     out: String,
     indent: usize,
@@ -320,6 +347,7 @@ impl Gen {
             emitted: HashSet::new(),
             type_defs: String::new(),
             protos: String::new(),
+            ffi_protos: String::new(),
             bodies: String::new(),
             out: String::new(),
             indent: 0,
@@ -1075,7 +1103,10 @@ impl Gen {
                         match self.external_fn_def(f, symbol) {
                             Ok(def) => {
                                 match self.external_proto(&def) {
-                                    Ok(proto) => self.protos.push_str(&proto),
+                                    Ok(proto) => {
+                                        self.protos.push_str(&proto);
+                                        self.ffi_protos.push_str(&proto);
+                                    },
                                     Err(err) => self.push_err(err),
                                 }
                                 if let Some(receiver) = receiver {
@@ -2795,6 +2826,7 @@ impl Gen {
             let def = lowered?;
             let proto = self.external_proto(&def)?;
             self.protos.push_str(&proto);
+            self.ffi_protos.push_str(&proto);
             self.external_instances.insert(key, def.clone());
             def
         };

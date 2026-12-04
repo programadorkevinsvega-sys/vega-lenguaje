@@ -3,7 +3,7 @@
 //! El fingerprint detecta cambios accidentales o incompatibles en los
 //! metadatos; no es una firma de confianza ni autentica al proveedor.
 
-use crate::ast::{EnumDecl, ExternDecl, ExternType, Field, FnDecl, Item, Mode, Program, TypeRef};
+use crate::ast::{ExternDecl, Field, Item, Mode, Program, TypeRef};
 use crate::ffi_toolchain::ResolvedCToolchain;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -1010,6 +1010,7 @@ mod tests {
             schema_version: MANIFEST_SCHEMA_VERSION,
             library: LibraryIdentity {
                 name: "mathkit".into(),
+                module: Some("mathkit".into()),
                 version: "1.4.0".into(),
                 kind: LibraryKind::Static,
                 artifact: Some("libmathkit.a".into()),
@@ -1182,36 +1183,15 @@ mod tests {
     }
 
     #[test]
-    fn valida_perfil_rust_y_rechaza_toolchain_distinto() {
+    fn rechaza_abi_rust_hasta_implementar_su_backend() {
         let manifest = rust_manifest();
-        assert!(manifest.validate().is_ok());
-        let error = manifest
-            .verify_compatibility(CompatibilityRequest {
-                target: "x86_64-unknown-linux-gnu",
-                compiler: "rustc",
-                compiler_version: "1.86.0",
-                profile: "rust-native",
-                abi_version: None,
-                host: "x86_64-unknown-linux-gnu",
-                commit: Some("rustc-commit-abc123"),
-                rust_edition: Some("2021"),
-                panic_strategy: Some(PanicStrategy::Unwind),
-                cpp_standard: None,
-                standard_library: None,
-                standard_library_version: None,
-                options: &["-O2".into()],
-            })
-            .unwrap_err();
-        assert!(error.contains("toolchain.version"));
+        assert!(manifest.validate().unwrap_err().contains("etapa futura"));
     }
 
     #[test]
-    fn valida_familia_abi_cpp_y_rechaza_perfil_incorrecto() {
-        let mut manifest = cpp_manifest();
-        assert!(manifest.validate().is_ok());
-        manifest.abi.profile = "unknown".into();
-        manifest.refresh_fingerprint().unwrap();
-        assert!(manifest.validate().unwrap_err().contains("profile"));
+    fn rechaza_abi_cpp_hasta_implementar_su_backend() {
+        let manifest = cpp_manifest();
+        assert!(manifest.validate().unwrap_err().contains("etapa futura"));
     }
 
     #[test]
@@ -1411,6 +1391,48 @@ mod tests {
         });
         manifest.refresh_fingerprint().unwrap();
         assert!(manifest.validate().is_ok());
+    }
+
+    #[test]
+    fn deriva_interfaz_c_directamente_del_ast() {
+        let source = r#"
+import mathkit
+
+extern mathkit:
+    type Counter
+    type Point:
+        x: Int
+        label: String
+    fn add(a: Int, b: Int) -> Int
+    fn value(self: read mathkit.Counter) -> Int
+    fn set(self: mut mathkit.Counter, value: Int) -> Unit
+    fn consume(self: own mathkit.Counter) -> Unit
+    fn title() -> str from
+"#;
+        // El ejemplo de este test no necesita una función de aplicación.
+        let tokens = crate::lexer::Lexer::new(source).tokenize().unwrap();
+        let program = crate::parser::Parser::new(tokens).parse_program().unwrap();
+        let interface = interface_from_program(&program, "mathkit").unwrap();
+        assert!(interface.symbols.iter().any(|symbol| symbol.name == "vega_mathkit_add"));
+        assert!(interface.symbols.iter().any(|symbol| symbol.name == "vega_mathkit_Counter_drop"));
+        assert!(interface.types.iter().any(|ty| {
+            ty.name == "mathkit.Point" && ty.ownership == ResourceOwnership::Owned
+        }));
+    }
+
+    #[test]
+    fn rechaza_declaraciones_genericas_para_manifiestos_hasta_resolver_especializaciones() {
+        let source = r#"
+import mathkit
+
+extern mathkit:
+    fn convert[T](value: T) -> T
+"#;
+        let tokens = crate::lexer::Lexer::new(source).tokenize().unwrap();
+        let program = crate::parser::Parser::new(tokens).parse_program().unwrap();
+        assert!(interface_from_program(&program, "mathkit")
+            .unwrap_err()
+            .contains("función genérica"));
     }
 
     #[test]

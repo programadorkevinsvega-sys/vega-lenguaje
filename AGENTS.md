@@ -24,3 +24,13 @@ Todos los comandos deben terminar correctamente. No afirmes que una comprobació
 ## Entrega
 
 Resume los archivos modificados, los comandos ejecutados y sus resultados. Si no puedes ejecutar una comprobación, indícalo expresamente y no declares CI exitoso.
+
+## Especificación del lenguaje Vega
+
+Antes de modificar el lenguaje, lee obligatoriamente [docs/ESPECIFICACION_V0.md](docs/ESPECIFICACION_V0.md). Es la referencia normativa de las decisiones de diseño de Vega v0: sintaxis, tipos, ownership, préstamos, mutabilidad, errores, traits, genéricos, concurrencia, codegen y runtime.
+
+- No cambies decisiones de diseño de forma implícita ni adaptes la especificación a una limitación accidental del código.
+- Distingue siempre entre funcionalidad especificada y funcionalidad realmente implementada.
+- Si código, pruebas y especificación discrepan, identifica la discrepancia y resuélvela en todas las capas afectadas; no debilites las garantías para hacer pasar CI.
+- Añade pruebas positivas y negativas para cambios semánticos, incluyendo ejecución del C generado cuando corresponda.
+- Si se aprueba un cambio de diseño, actualiza la especificación en el mismo conjunto de cambios.

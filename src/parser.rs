@@ -1072,9 +1072,9 @@ mod tests {
     #[test]
     fn ejemplo_api_completo() {
         let p = parse(include_str!("../ejemplos/api.lang"));
-        // 3 imports + 1 struct + 3 funciones
-        assert_eq!(p.items.len(), 7);
-        assert!(matches!(p.items[3], Item::Struct(_)));
+        // 2 imports + 2 contratos extern + 1 struct + 3 funciones
+        assert_eq!(p.items.len(), 8);
+        assert!(matches!(p.items[4], Item::Struct(_)));
     }
 
     #[test]

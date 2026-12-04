@@ -38,9 +38,10 @@ Obligaciones para todo cambio FFI:
 - No pasar recursos propietarios como si fueran vistas `read`. En C, `const` no demuestra que un puntero no escape y `read String` requiere una vista ABI sin metadatos de propiedad (`lg_str_view`). Si una representación segura aún no existe, rechazarla.
 - Todo `mut` debe mantener exclusividad e invariantes; todo `own` debe transferir un único dueño y destructor compatible en todos los caminos.
 - No exponer layouts privados del runtime. Versionar el ABI C y registrar fingerprints verificables para toolchains/perfiles Rust y C++.
-- Antes de comenzar un backend, definir el manifiesto en `src/ffi_manifest.rs`; mantener el esquema estricto, recalcular el fingerprint y comprobar target, host, toolchain, perfil, opciones y datos específicos del ABI. No aceptar un manifiesto incompleto o desconocido.
-- Toda modificación del manifiesto debe añadir pruebas positivas/negativas y actualizar `tests/fixtures/ffi-manifest-c-v2.json` y `tests/fixtures/ffi-interface-mathkit.json` o fixtures del backend afectado; probar también `--seal-ffi-manifest` y `--check-ffi-manifest --ffi-interface` en CI.
-- El comando de compatibilidad compara contra valores esperados explícitos. El agente que invoque el verificador debe obtener esos valores del toolchain real; no repetir sin verificar los valores escritos en el manifiesto.
+- La etapa activa del manifiesto es solo C v2. `--seal-ffi-manifest borrador.json programa.lang` y `--check-ffi-manifest manifiesto.json programa.lang` deben obtener firmas y ownership directamente del AST Vega y resolver GCC/Clang reales mediante `CC`/`--cc`. Nunca aceptar un target o versión escritos manualmente como prueba del entorno.
+- Rust y C++ son arquitectura futura; no implementar sus resolvers, parser de ABI, puentes ni backends hasta que exista una tarea explícita para esa etapa.
+- Toda modificación del manifiesto debe añadir pruebas positivas/negativas y fixtures Vega que cubran derivación AST y firma incompatible; probar `--seal-ffi-manifest` y `--check-ffi-manifest` en CI. No mantener un JSON paralelo para las firmas esperadas.
+- `src/ffi_toolchain.rs` es la única fuente del contexto C en tiempo de ejecución; el AST es la única fuente de firmas. No crear una segunda tabla o JSON para esas dos fuentes.
 - El código Vega que no usa FFI no debe pagar costes de FFI. Evitar copias, asignaciones, boxing o despacho innecesarios sin quitar comprobaciones de seguridad.
 - Los cambios de rendimiento deben aportar medidas reproducibles; los cambios semánticos/ABI deben incluir pruebas negativas e integración real con el toolchain de cada backend modificado.
 - No afirmar que sanitizadores o tests prueban que una biblioteca C, Rust o C++ arbitraria sea segura.

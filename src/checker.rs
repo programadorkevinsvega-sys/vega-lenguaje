@@ -1972,49 +1972,49 @@ mod tests {
 
     #[test]
     fn mover_un_campo_no_invalida_sus_hermanos() {
-        let src = "struct Buffer:\\n    value: Int\\n\\nstruct Pair:\\n    left: Buffer\\n    right: Buffer\\n\\nfn f(p: own Pair):\\n    left = p.left\\n    print(p.right.value)\\n";
+        let src = "struct Buffer:\n    value: Int\n\nstruct Pair:\n    left: Buffer\n    right: Buffer\n\nfn f(p: own Pair):\n    left = p.left\n    print(p.right.value)\n";
         let e = errores(src);
         assert!(e.is_empty(), "{:?}", e);
     }
 
     #[test]
     fn leer_un_campo_movido_se_rechaza() {
-        let src = "struct Buffer:\\n    value: Int\\n\\nstruct Pair:\\n    left: Buffer\\n    right: Buffer\\n\\nfn f(p: own Pair):\\n    left = p.left\\n    print(p.left.value)\\n";
+        let src = "struct Buffer:\n    value: Int\n\nstruct Pair:\n    left: Buffer\n    right: Buffer\n\nfn f(p: own Pair):\n    left = p.left\n    print(p.left.value)\n";
         let e = errores(src);
         assert!(contiene(&e, "campo p.left"), "{:?}", e);
     }
 
     #[test]
     fn reinicializar_un_campo_movido_restablece_su_estado() {
-        let src = "struct Buffer:\\n    value: Int\\n\\nstruct Pair:\\n    left: Buffer\\n    right: Buffer\\n\\nfn f(p: own Pair):\\n    left = p.left\\n    p.left = Buffer(9)\\n    print(p.left.value)\\n";
+        let src = "struct Buffer:\n    value: Int\n\nstruct Pair:\n    left: Buffer\n    right: Buffer\n\nfn f(p: own Pair):\n    left = p.left\n    p.left = Buffer(9)\n    print(p.left.value)\n";
         let e = errores(src);
         assert!(e.is_empty(), "{:?}", e);
     }
 
     #[test]
     fn mover_un_campo_a_traves_de_un_prestamo_se_rechaza() {
-        let src = "struct Buffer:\\n    value: Int\\n\\nstruct Pair:\\n    left: Buffer\\n\\nfn f(p: Pair):\\n    left = p.left\\n";
+        let src = "struct Buffer:\n    value: Int\n\nstruct Pair:\n    left: Buffer\n\nfn f(p: Pair):\n    left = p.left\n";
         let e = errores(src);
         assert!(contiene(&e, "a través de un préstamo"), "{:?}", e);
     }
 
     #[test]
     fn mover_un_campo_no_permite_mover_luego_la_raiz_completa() {
-        let src = "struct Buffer:\\n    value: Int\\n\\nstruct Pair:\\n    left: Buffer\\n    right: Buffer\\n\\nfn f(p: own Pair):\\n    left = p.left\\n    whole = p\\n";
+        let src = "struct Buffer:\n    value: Int\n\nstruct Pair:\n    left: Buffer\n    right: Buffer\n\nfn f(p: own Pair):\n    left = p.left\n    whole = p\n";
         let e = errores(src);
         assert!(contiene(&e, "campo p.left"), "{:?}", e);
     }
 
     #[test]
     fn movimiento_parcial_en_una_rama_se_une_como_maybe_moved() {
-        let src = "struct Buffer:\\n    value: Int\\n\\nstruct Pair:\\n    left: Buffer\\n    right: Buffer\\n\\nfn f(p: own Pair, cond: Bool):\\n    if cond:\\n        left = p.left\\n    print(p.left.value)\\n";
+        let src = "struct Buffer:\n    value: Int\n\nstruct Pair:\n    left: Buffer\n    right: Buffer\n\nfn f(p: own Pair, cond: Bool):\n    if cond:\n        left = p.left\n    print(p.left.value)\n";
         let e = errores(src);
         assert!(contiene(&e, "pudo haberse movido"), "{:?}", e);
     }
 
     #[test]
     fn no_se_mueve_un_elemento_con_indice_dinamico_o_desconocido() {
-        let src = "struct Buffer:\\n    value: Int\\n\\nfn f(xs: own List[Buffer]):\\n    x = xs[0]\\n";
+        let src = "struct Buffer:\n    value: Int\n\nfn f(xs: own List[Buffer]):\n    x = xs[0]\n";
         let e = errores(src);
         assert!(contiene(&e, "índice desconocido"), "{:?}", e);
     }

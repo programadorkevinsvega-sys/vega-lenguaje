@@ -187,11 +187,9 @@ fn main() {
         return;
     }
 
-    if c_compiler.is_some() {
-        if !compilar {
-            eprintln!("--cc solo se usa con --build o con comandos de manifiesto");
-            process::exit(2);
-        }
+    if c_compiler.is_some() && !compilar {
+        eprintln!("--cc solo se usa con --build o con comandos de manifiesto");
+        process::exit(2);
     }
 
     let path = match path {

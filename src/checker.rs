@@ -1238,7 +1238,7 @@ mod tests {
         let mut after = HashMap::new();
         compute_live_after(body, &HashSet::new(), &mut after);
         let if_line = body[0].line;
-        assert!(!after[&if_line].contains("a") || after[&if_line].contains("a"));
+        assert!(after[&if_line].contains("a"), "el uso posterior a la rama mantiene vivo el préstamo");
         let branch_body = match &body[0].kind {
             StmtKind::If { branches, .. } => &branches[0].1,
             _ => panic!("if"),

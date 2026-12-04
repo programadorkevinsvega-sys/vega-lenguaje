@@ -1,0 +1,49 @@
+struct Par[T]:
+    a: T
+    b: T
+
+enum Opcion[T]:
+    Alguno(T)
+    Nada
+
+trait Describible:
+    fn describir(self) -> String
+    fn doble(self) -> String:
+        return self.describir() + self.describir()
+
+struct Persona:
+    nombre: String
+
+impl Describible for Persona:
+    fn describir(self) -> String:
+        return "persona " + self.nombre
+
+fn primero[T](xs: List[T]) -> Option[T]:
+    return xs.get(0)
+
+fn intercambiar[T](p: Par[T]) -> Par[T]:
+    return Par(p.b, p.a)
+
+fn mostrar[T: Describible](x: T) -> String:
+    return x.doble()
+
+fn valor_o[T](o: Opcion[T], otro: T) -> T:
+    match o:
+        Alguno(v) -> v
+        Nada -> otro
+
+fn main():
+    p = Par(1, 2)
+    q = intercambiar(p)
+    print(to_string(q.a) + "," + to_string(q.b))
+    s = Par("x" + "1", "y" + "2")
+    t = intercambiar(s)
+    print(t.a + t.b)
+    print(mostrar(Persona("ana")))
+    n = valor_o(Alguno(5), 0)
+    print(to_string(n))
+    m: Opcion[Int] = Nada
+    print(to_string(valor_o(m, 9)))
+    match primero(["a" + "b", "c"]):
+        Some(x) -> print("primero " + x)
+        None -> print("vacia")

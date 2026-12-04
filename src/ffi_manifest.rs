@@ -358,6 +358,15 @@ impl FfiManifest {
                         self.toolchain.compiler
                     ));
                 }
+                if (self.abi.profile == "itanium"
+                    && !matches!(self.toolchain.compiler.as_str(), "g++" | "clang++"))
+                    || (self.abi.profile == "msvc" && self.toolchain.compiler != "cl")
+                {
+                    return Err(format!(
+                        "el compilador {} no corresponde con el perfil ABI C++ {}",
+                        self.toolchain.compiler, self.abi.profile
+                    ));
+                }
                 if !matches!(
                     self.toolchain.cpp_standard.as_deref(),
                     Some("c++17" | "c++20" | "c++23" | "c++26")
@@ -865,10 +874,18 @@ mod tests {
         let error = manifest
             .verify_compatibility(CompatibilityRequest {
                 target: "x86_64-unknown-linux-gnu",
+                host: "x86_64-unknown-linux-gnu",
                 compiler: "gcc",
                 compiler_version: "13.2.0",
+                commit: None,
                 profile: "vega-c",
                 abi_version: Some(2),
+                rust_edition: None,
+                panic_strategy: None,
+                cpp_standard: None,
+                standard_library: None,
+                standard_library_version: None,
+                options: &["-O2".into()],
             })
             .unwrap_err();
         assert!(error.contains("target"));

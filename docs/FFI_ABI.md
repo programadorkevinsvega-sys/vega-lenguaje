@@ -273,6 +273,7 @@ La comprobación de compatibilidad compara los valores esperados seleccionados p
 
 ~~~sh
 vega --check-ffi-manifest mathkit.ffi.json \
+  --ffi-interface contratos-esperados.json \
   --ffi-target x86_64-unknown-linux-gnu \
   --ffi-host x86_64-unknown-linux-gnu \
   --ffi-toolchain gcc \
@@ -282,11 +283,11 @@ vega --check-ffi-manifest mathkit.ffi.json \
   --ffi-toolchain-option -O2
 ~~~
 
-Todos los comandos de comprobación requieren target, host, toolchain, versión y profile esperados. Según el lenguaje, también se comparan commit de compilador, edición y panic strategy Rust, estándar y biblioteca estándar C++, versión ABI numérica C y la secuencia completa de opciones. Una diferencia genera un error y código de salida distinto de cero.
+La comprobación exige un JSON separado de interfaz esperada y compara exactamente símbolos, firmas, receptores, modos de parámetros, retornos, tipos, representaciones, campos y destructores. También requiere target, host, toolchain, versión y profile esperados. Según el lenguaje, también se comparan commit de compilador, edición y panic strategy Rust, estándar y biblioteca estándar C++, versión ABI numérica C y la secuencia completa de opciones. Una diferencia genera un error y código de salida distinto de cero.
 
 Para Rust se añaden --ffi-toolchain-commit, --ffi-rust-edition y --ffi-panic-strategy. Para C++ se añaden --ffi-cpp-standard, --ffi-standard-library y --ffi-standard-library-version. Cada --ffi-toolchain-option debe repetirse para conservar el orden de las opciones.
 
-El comando CLI recibe explícitamente la identidad esperada; no adivina ni ejecuta compiladores externos para inferirla. El futuro resolver de toolchains de Vega debe obtener esos valores del compilador real y pasar el contexto resuelto al mismo verificador. Repetir los valores del manifiesto sin obtenerlos del toolchain no constituye una comprobación del entorno real.
+El comando CLI recibe explícitamente la interfaz esperada y la identidad del entorno; no adivina ni ejecuta compiladores externos para inferirla. El futuro resolver de toolchains de Vega debe obtener esos valores del compilador real y pasar el contexto resuelto al mismo verificador. Repetir los valores del manifiesto sin obtenerlos del toolchain no constituye una comprobación del entorno real.
 
 ## 10. Pruebas y condiciones de aceptación
 

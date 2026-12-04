@@ -56,6 +56,11 @@ impl ContractRegistry {
         Ok(registry)
     }
 
+    pub fn standard() -> Self {
+        Self::parse(include_str!("../contracts/externals.vgc"))
+            .expect("los contratos estándar de Vega deben ser válidos")
+    }
+
     pub fn function(&self, symbol: &str) -> Option<&ExternalContract> {
         self.functions.get(symbol)
     }

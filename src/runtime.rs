@@ -1,0 +1,577 @@
+/* Runtime del lenguaje (v0). Se incluye al inicio de todo programa generado.
+ * Requiere GCC o Clang (usa expresiones de sentencia `({ ... })`).
+ *
+ * Memoria: un lg_str con heap=1 es dueño de su buffer; con heap=0 es una vista
+ * (literal estático o copia prestada). Solo el dueño libera. El compilador
+ * decide quién es el dueño con banderas de dueño por variable (ver backend). */
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <ctype.h>
+#include <signal.h>
+#include <unistd.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+
+typedef struct { const char *ptr; int64_t len; uint8_t heap; } lg_str;
+typedef uint8_t lg_unit;
+typedef struct { lg_str msg; } lg_Error;
+
+static inline lg_str lg_lit(const char *p, int64_t n) {
+    lg_str s = { p, n, 0 };
+    return s;
+}
+
+__attribute__((noreturn)) static inline void lg_panic(const char *m) {
+    fprintf(stderr, "panic: %s\n", m);
+    exit(101);
+}
+
+static inline void *lg_alloc(size_t n) {
+    void *p = malloc(n ? n : 1);
+    if (!p) lg_panic("sin memoria");
+    return p;
+}
+
+static inline void *lg_realloc(void *p, size_t n) {
+    void *q = realloc(p, n ? n : 1);
+    if (!q) lg_panic("sin memoria");
+    return q;
+}
+
+static inline void lg_drop_str(lg_str *s) {
+    if (s->heap) {
+        free((void *)s->ptr);
+        s->heap = 0;
+    }
+}
+
+/* Copia profunda: una vista estática se comparte; un buffer propio se duplica. */
+static inline lg_str lg_clone_str(lg_str s) {
+    if (!s.heap) return s;
+    char *p = (char *)lg_alloc((size_t)s.len + 1);
+    if (s.len) memcpy(p, s.ptr, (size_t)s.len);
+    p[s.len] = 0;
+    lg_str r = { p, s.len, 1 };
+    return r;
+}
+
+static inline lg_str lg_str_concat(lg_str a, lg_str b) {
+    char *p = (char *)lg_alloc((size_t)(a.len + b.len) + 1);
+    if (a.len) memcpy(p, a.ptr, (size_t)a.len);
+    if (b.len) memcpy(p + a.len, b.ptr, (size_t)b.len);
+    p[a.len + b.len] = 0;
+    lg_str s = { p, a.len + b.len, 1 };
+    return s;
+}
+
+static inline bool lg_str_eq(lg_str a, lg_str b) {
+    return a.len == b.len && (a.len == 0 || memcmp(a.ptr, b.ptr, (size_t)a.len) == 0);
+}
+
+static inline lg_unit lg_print_str(lg_str s) {
+    if (s.len) fwrite(s.ptr, 1, (size_t)s.len, stdout);
+    fputc('\n', stdout);
+    return 0;
+}
+static inline lg_unit lg_print_int(int64_t v) { printf("%lld\n", (long long)v); return 0; }
+static inline lg_unit lg_print_float(double v) { printf("%g\n", v); return 0; }
+static inline lg_unit lg_print_bool(bool v) { puts(v ? "true" : "false"); return 0; }
+
+static inline lg_str lg_int_to_str(int64_t v) {
+    char buf[32];
+    int n = snprintf(buf, sizeof buf, "%lld", (long long)v);
+    char *p = (char *)lg_alloc((size_t)n + 1);
+    memcpy(p, buf, (size_t)n + 1);
+    lg_str s = { p, n, 1 };
+    return s;
+}
+static inline lg_str lg_float_to_str(double v) {
+    char buf[64];
+    int n = snprintf(buf, sizeof buf, "%g", v);
+    char *p = (char *)lg_alloc((size_t)n + 1);
+    memcpy(p, buf, (size_t)n + 1);
+    lg_str s = { p, n, 1 };
+    return s;
+}
+static inline lg_str lg_bool_to_str(bool v) {
+    return v ? lg_lit("true", 4) : lg_lit("false", 5);
+}
+
+static inline int64_t lg_idiv(int64_t a, int64_t b) {
+    if (b == 0) lg_panic("division por cero");
+    return a / b;
+}
+static inline int64_t lg_imod(int64_t a, int64_t b) {
+    if (b == 0) lg_panic("modulo por cero");
+    return a % b;
+}
+
+static inline uint64_t lg_hash_int(int64_t v) {
+    uint64_t x = (uint64_t)v;
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdULL;
+    x ^= x >> 33;
+    x *= 0xc4ceb9fe1a85ec53ULL;
+    x ^= x >> 33;
+    return x;
+}
+static inline uint64_t lg_hash_str(lg_str s) {
+    uint64_t h = 1469598103934665603ULL;
+    for (int64_t i = 0; i < s.len; i++) {
+        h ^= (unsigned char)s.ptr[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static inline lg_Error lg_error(lg_str m) {
+    lg_Error e = { m };
+    return e;
+}
+static inline void lg_drop_Error(lg_Error *e) { lg_drop_str(&e->msg); }
+static inline lg_Error lg_clone_Error(lg_Error e) {
+    e.msg = lg_clone_str(e.msg);
+    return e;
+}
+
+/* ---------- Librería estándar de confianza: fs ----------
+ * Todo lo "inseguro" (FILE*, buffers) queda encerrado aquí. El programa en el
+ * lenguaje solo ve valores con tipo y dueño: Result[String, Error], etc. */
+
+/* Copia con NUL final para pasar a la libc. NULL si el texto contiene un NUL
+ * interno (evita rutas truncadas silenciosamente). */
+static inline char *lg_cstr(lg_str s) {
+    if (s.len && memchr(s.ptr, 0, (size_t)s.len)) return NULL;
+    char *p = (char *)lg_alloc((size_t)s.len + 1);
+    if (s.len) memcpy(p, s.ptr, (size_t)s.len);
+    p[s.len] = 0;
+    return p;
+}
+
+static inline lg_Error lg_err_lit(const char *m) {
+    return lg_error(lg_lit(m, (int64_t)strlen(m)));
+}
+
+/* Error con el motivo del sistema: "<ruta>: <strerror>" (buffer propio). */
+static inline lg_Error lg_err_errno(const char *what) {
+    const char *e = strerror(errno);
+    size_t n = strlen(what) + 2 + strlen(e);
+    char *p = (char *)lg_alloc(n + 1);
+    snprintf(p, n + 1, "%s: %s", what, e);
+    lg_str s = { p, (int64_t)n, 1 };
+    return lg_error(s);
+}
+
+static inline bool lg_fs_exists(lg_str path) {
+    char *p = lg_cstr(path);
+    if (!p) return false;
+    FILE *f = fopen(p, "rb");
+    free(p);
+    if (!f) return false;
+    fclose(f);
+    return true;
+}
+
+static inline bool lg_fs_read_to_string(lg_str path, lg_str *out, lg_Error *err) {
+    char *p = lg_cstr(path);
+    if (!p) {
+        *err = lg_err_lit("ruta invalida (contiene un caracter nulo)");
+        return false;
+    }
+    FILE *f = fopen(p, "rb");
+    if (!f) {
+        *err = lg_err_errno(p);
+        free(p);
+        return false;
+    }
+    free(p);
+    size_t cap = 4096, len = 0;
+    char *buf = (char *)lg_alloc(cap + 1);
+    for (;;) {
+        if (len == cap) {
+            cap *= 2;
+            buf = (char *)lg_realloc(buf, cap + 1);
+        }
+        size_t n = fread(buf + len, 1, cap - len, f);
+        if (n == 0) break;
+        len += n;
+    }
+    if (ferror(f)) {
+        free(buf);
+        fclose(f);
+        *err = lg_err_lit("error de lectura");
+        return false;
+    }
+    fclose(f);
+    buf[len] = 0;
+    lg_str s = { buf, (int64_t)len, 1 };
+    *out = s;
+    return true;
+}
+
+static inline bool lg_fs_write(lg_str path, lg_str data, lg_Error *err) {
+    char *p = lg_cstr(path);
+    if (!p) {
+        *err = lg_err_lit("ruta invalida (contiene un caracter nulo)");
+        return false;
+    }
+    FILE *f = fopen(p, "wb");
+    if (!f) {
+        *err = lg_err_errno(p);
+        free(p);
+        return false;
+    }
+    free(p);
+    if (data.len && fwrite(data.ptr, 1, (size_t)data.len, f) != (size_t)data.len) {
+        fclose(f);
+        *err = lg_err_lit("error de escritura");
+        return false;
+    }
+    if (fclose(f) != 0) {
+        *err = lg_err_lit("error al cerrar el archivo");
+        return false;
+    }
+    return true;
+}
+
+/* ---------- Librería estándar de confianza: net (TCP + HTTP/1.1 mínimo) ----------
+ * Solo POSIX (Linux, macOS). Bloqueante y de un solo hilo por ahora.
+ * Protecciones: límites de tamaño, tiempos de espera, validación estricta de la
+ * petición (se rechaza Transfer-Encoding y Content-Length ambiguo para evitar
+ * "request smuggling") y rechazo de saltos de línea en cabeceras de respuesta
+ * (inyección de cabeceras). Ninguna función hace panic por entrada externa. */
+#define LG_NET_MAX_HEAD 65536
+#define LG_NET_MAX_BODY (1 << 20)
+#define LG_NET_TIMEOUT_SEC 5
+
+typedef struct { int fd; } lg_Listener;
+typedef struct { int fd; } lg_Conn;
+
+static inline void lg_drop_Listener(lg_Listener *l) {
+    if (l->fd >= 0) {
+        close(l->fd);
+        l->fd = -1;
+    }
+}
+static inline lg_Listener lg_clone_Listener(lg_Listener l) {
+    (void)l;
+    lg_panic("un Listener no se puede clonar");
+}
+static inline void lg_drop_Conn(lg_Conn *c) {
+    if (c->fd >= 0) {
+        close(c->fd);
+        c->fd = -1;
+    }
+}
+static inline lg_Conn lg_clone_Conn(lg_Conn c) {
+    (void)c;
+    lg_panic("una Conn no se puede clonar");
+}
+
+static inline bool lg_net_listen(lg_str host, int64_t port, lg_Listener *out, lg_Error *err) {
+    if (port < 0 || port > 65535) {
+        *err = lg_err_lit("puerto fuera de rango");
+        return false;
+    }
+    char *h = lg_cstr(host);
+    if (!h) {
+        *err = lg_err_lit("direccion invalida");
+        return false;
+    }
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, h, &addr.sin_addr) != 1) {
+        free(h);
+        *err = lg_err_lit("direccion IPv4 invalida");
+        return false;
+    }
+    free(h);
+    signal(SIGPIPE, SIG_IGN);
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        *err = lg_err_errno("socket");
+        return false;
+    }
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    if (bind(fd, (struct sockaddr *)&addr, sizeof addr) < 0) {
+        *err = lg_err_errno("bind");
+        close(fd);
+        return false;
+    }
+    if (listen(fd, 64) < 0) {
+        *err = lg_err_errno("listen");
+        close(fd);
+        return false;
+    }
+    out->fd = fd;
+    return true;
+}
+
+static inline bool lg_net_accept(lg_Listener l, lg_Conn *out, lg_Error *err) {
+    int fd;
+    do {
+        fd = accept(l.fd, NULL, NULL);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        *err = lg_err_errno("accept");
+        return false;
+    }
+    struct timeval tv;
+    tv.tv_sec = LG_NET_TIMEOUT_SEC;
+    tv.tv_usec = 0;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    out->fd = fd;
+    return true;
+}
+
+static inline lg_str lg_net_copy(const char *p, size_t n) {
+    char *b = (char *)lg_alloc(n + 1);
+    if (n) memcpy(b, p, n);
+    b[n] = 0;
+    lg_str s = { b, (int64_t)n, 1 };
+    return s;
+}
+
+static inline bool lg_net_ieq(const char *a, size_t an, const char *b, size_t bn) {
+    if (an != bn) return false;
+    for (size_t i = 0; i < an; i++) {
+        if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) return false;
+    }
+    return true;
+}
+
+/* Busca una cabecera (sin distinguir mayúsculas) en el bloque "Nombre: valor\r\n...".
+ * Devuelve una copia propia del valor, sin espacios en los extremos. */
+static inline bool lg_net_header(lg_str headers, lg_str name, lg_str *out) {
+    const char *p = headers.ptr;
+    const char *end = headers.ptr + headers.len;
+    while (p < end) {
+        const char *eol = (const char *)memchr(p, '\n', (size_t)(end - p));
+        const char *line_end = eol ? eol : end;
+        const char *le = line_end;
+        if (le > p && le[-1] == '\r') le--;
+        const char *colon = (const char *)memchr(p, ':', (size_t)(le - p));
+        if (colon && lg_net_ieq(p, (size_t)(colon - p), name.ptr, (size_t)name.len)) {
+            const char *v = colon + 1;
+            while (v < le && (*v == ' ' || *v == '\t')) v++;
+            const char *ve = le;
+            while (ve > v && (ve[-1] == ' ' || ve[-1] == '\t')) ve--;
+            *out = lg_net_copy(v, (size_t)(ve - v));
+            return true;
+        }
+        p = eol ? eol + 1 : end;
+    }
+    return false;
+}
+
+static inline bool lg_net_fail(int fd_unused, char *buf, lg_Error *err, const char *msg) {
+    (void)fd_unused;
+    free(buf);
+    *err = lg_err_lit(msg);
+    return false;
+}
+
+/* Lee y valida una petición HTTP/1.x. method, path (sin query), headers (texto
+ * crudo "Nombre: valor\r\n...") y body salen como textos con dueño. */
+static inline bool lg_net_read_request(lg_Conn c, lg_str *method, lg_str *path, lg_str *headers,
+                                       lg_str *body, lg_Error *err) {
+    size_t cap = 4096, len = 0, head_end = 0;
+    bool have_head = false;
+    char *buf = (char *)lg_alloc(cap + 1);
+    while (!have_head) {
+        if (len >= LG_NET_MAX_HEAD) return lg_net_fail(c.fd, buf, err, "cabeceras demasiado grandes");
+        if (len == cap) {
+            cap *= 2;
+            buf = (char *)lg_realloc(buf, cap + 1);
+        }
+        ssize_t n = recv(c.fd, buf + len, cap - len, 0);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) return lg_net_fail(c.fd, buf, err, "tiempo de espera agotado");
+            free(buf);
+            *err = lg_err_errno("recv");
+            return false;
+        }
+        if (n == 0) return lg_net_fail(c.fd, buf, err, len ? "peticion incompleta" : "conexion cerrada");
+        size_t from = len >= 3 ? len - 3 : 0;
+        len += (size_t)n;
+        for (size_t i = from; i + 3 < len; i++) {
+            if (buf[i] == '\r' && buf[i + 1] == '\n' && buf[i + 2] == '\r' && buf[i + 3] == '\n') {
+                head_end = i;
+                have_head = true;
+                break;
+            }
+        }
+    }
+    if (memchr(buf, 0, head_end)) return lg_net_fail(c.fd, buf, err, "peticion invalida (byte nulo)");
+
+    /* Línea de petición: METODO SP destino SP HTTP/1.x */
+    char *line_end = (char *)memchr(buf, '\r', head_end + 1);
+    size_t rl = line_end ? (size_t)(line_end - buf) : head_end;
+    char *sp1 = (char *)memchr(buf, ' ', rl);
+    if (!sp1) return lg_net_fail(c.fd, buf, err, "linea de peticion invalida");
+    char *sp2 = (char *)memchr(sp1 + 1, ' ', rl - (size_t)(sp1 + 1 - buf));
+    if (!sp2) return lg_net_fail(c.fd, buf, err, "linea de peticion invalida");
+    size_t mlen = (size_t)(sp1 - buf);
+    if (mlen == 0 || mlen > 16) return lg_net_fail(c.fd, buf, err, "metodo invalido");
+    for (size_t i = 0; i < mlen; i++) {
+        if (!(buf[i] >= 'A' && buf[i] <= 'Z')) return lg_net_fail(c.fd, buf, err, "metodo invalido");
+    }
+    const char *tgt = sp1 + 1;
+    size_t tlen = (size_t)(sp2 - tgt);
+    if (tlen == 0 || tlen > 8192 || tgt[0] != '/') return lg_net_fail(c.fd, buf, err, "destino invalido");
+    for (size_t i = 0; i < tlen; i++) {
+        unsigned char ch = (unsigned char)tgt[i];
+        if (ch < 0x21 || ch == 0x7f) return lg_net_fail(c.fd, buf, err, "destino invalido");
+    }
+    const char *ver = sp2 + 1;
+    size_t vlen = rl - (size_t)(ver - buf);
+    if (!(vlen == 8 && (memcmp(ver, "HTTP/1.1", 8) == 0 || memcmp(ver, "HTTP/1.0", 8) == 0)))
+        return lg_net_fail(c.fd, buf, err, "version HTTP no soportada");
+    const char *q = (const char *)memchr(tgt, '?', tlen);
+    size_t plen = q ? (size_t)(q - tgt) : tlen;
+
+    /* Cabeceras (todo lo que sigue a la línea de petición) */
+    size_t hstart = rl + 2 <= head_end + 2 ? rl + 2 : head_end;
+    if (hstart > head_end) hstart = head_end;
+    size_t hlen = head_end > hstart ? head_end - hstart : 0;
+    lg_str hs = { buf + hstart, (int64_t)hlen, 0 };
+
+    lg_str te;
+    if (lg_net_header(hs, lg_lit("Transfer-Encoding", 17), &te)) {
+        lg_drop_str(&te);
+        return lg_net_fail(c.fd, buf, err, "Transfer-Encoding no soportado");
+    }
+    size_t clen = 0;
+    lg_str cl;
+    if (lg_net_header(hs, lg_lit("Content-Length", 14), &cl)) {
+        bool bad = cl.len == 0 || cl.len > 9;
+        for (int64_t i = 0; !bad && i < cl.len; i++) {
+            if (cl.ptr[i] < '0' || cl.ptr[i] > '9') bad = true;
+        }
+        if (!bad) {
+            for (int64_t i = 0; i < cl.len; i++) clen = clen * 10 + (size_t)(cl.ptr[i] - '0');
+            if (clen > LG_NET_MAX_BODY) bad = true;
+        }
+        lg_drop_str(&cl);
+        if (bad) return lg_net_fail(c.fd, buf, err, "Content-Length invalido o demasiado grande");
+        /* una segunda Content-Length distinta sería ambigua */
+        const char *p2 = hs.ptr;
+        int count = 0;
+        const char *e2 = hs.ptr + hs.len;
+        while (p2 < e2) {
+            const char *eol = (const char *)memchr(p2, '\n', (size_t)(e2 - p2));
+            const char *le = eol ? eol : e2;
+            if (le > p2 && le[-1] == '\r') le--;
+            const char *colon = (const char *)memchr(p2, ':', (size_t)(le - p2));
+            if (colon && lg_net_ieq(p2, (size_t)(colon - p2), "Content-Length", 14)) count++;
+            p2 = eol ? eol + 1 : e2;
+        }
+        if (count > 1) return lg_net_fail(c.fd, buf, err, "Content-Length repetido");
+    }
+
+    /* Cuerpo */
+    size_t body_start = head_end + 4;
+    size_t have = len > body_start ? len - body_start : 0;
+    if (have > clen) have = clen;
+    char *bb = (char *)lg_alloc(clen + 1);
+    if (have) memcpy(bb, buf + body_start, have);
+    while (have < clen) {
+        ssize_t n = recv(c.fd, bb + have, clen - have, 0);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            free(bb);
+            if (errno == EAGAIN || errno == EWOULDBLOCK) return lg_net_fail(c.fd, buf, err, "tiempo de espera agotado");
+            free(buf);
+            *err = lg_err_errno("recv");
+            return false;
+        }
+        if (n == 0) {
+            free(bb);
+            return lg_net_fail(c.fd, buf, err, "cuerpo incompleto");
+        }
+        have += (size_t)n;
+    }
+    bb[clen] = 0;
+    lg_str b = { bb, (int64_t)clen, 1 };
+
+    *method = lg_net_copy(buf, mlen);
+    *path = lg_net_copy(tgt, plen);
+    *headers = lg_net_copy(buf + hstart, hlen);
+    *body = b;
+    free(buf);
+    return true;
+}
+
+static inline const char *lg_net_reason(int64_t s) {
+    switch (s) {
+        case 200: return "OK";
+        case 201: return "Created";
+        case 204: return "No Content";
+        case 301: return "Moved Permanently";
+        case 302: return "Found";
+        case 400: return "Bad Request";
+        case 401: return "Unauthorized";
+        case 403: return "Forbidden";
+        case 404: return "Not Found";
+        case 405: return "Method Not Allowed";
+        case 409: return "Conflict";
+        case 500: return "Internal Server Error";
+        default: return "Status";
+    }
+}
+
+static inline bool lg_net_send_all(int fd, const char *p, size_t n) {
+    while (n > 0) {
+        ssize_t k = send(fd, p, n, MSG_NOSIGNAL);
+        if (k < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        p += k;
+        n -= (size_t)k;
+    }
+    return true;
+}
+
+static inline bool lg_net_respond_with(lg_Conn c, int64_t status, lg_str ctype, lg_str body, lg_Error *err) {
+    if (status < 100 || status > 599) {
+        *err = lg_err_lit("codigo de estado invalido");
+        return false;
+    }
+    for (int64_t i = 0; i < ctype.len; i++) {
+        if (ctype.ptr[i] == '\r' || ctype.ptr[i] == '\n' || ctype.ptr[i] == 0) {
+            *err = lg_err_lit("Content-Type invalido (contiene saltos de linea)");
+            return false;
+        }
+    }
+    char head[512];
+    int hn = snprintf(head, sizeof head,
+                      "HTTP/1.1 %d %s\r\nContent-Type: %.*s\r\nContent-Length: %lld\r\nConnection: close\r\n\r\n",
+                      (int)status, lg_net_reason(status), (int)ctype.len, ctype.ptr, (long long)body.len);
+    if (hn < 0 || (size_t)hn >= sizeof head) {
+        *err = lg_err_lit("Content-Type demasiado largo");
+        return false;
+    }
+    if (!lg_net_send_all(c.fd, head, (size_t)hn) ||
+        (body.len > 0 && !lg_net_send_all(c.fd, body.ptr, (size_t)body.len))) {
+        *err = lg_err_errno("send");
+        return false;
+    }
+    return true;
+}
+
+static inline bool lg_net_respond(lg_Conn c, int64_t status, lg_str body, lg_Error *err) {
+    return lg_net_respond_with(c, status, lg_lit("text/plain; charset=utf-8", 25), body, err);
+}

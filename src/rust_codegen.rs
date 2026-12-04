@@ -44,6 +44,14 @@ pub fn generate(program: &Program) -> Result<String, String> {
                         ));
                     }
                 }
+                let opaque_types = external.types.iter()
+                    .map(|ty| format!("{}.{}", external.module, ty.name))
+                    .collect::<Vec<_>>();
+                for external_type in &external.types {
+                    if !is_rust_ident(&external_type.name) {
+                        return Err(format!("el nombre de tipo Rust {}.{} no es un identificador válido", external.module, external_type.name));
+                    }
+                }
                 for function in &external.functions {
                     if function.is_async {
                         return Err(format!("la función Rust {}.{} es async; solo se admiten llamadas síncronas", external.module, function.name));
@@ -51,8 +59,28 @@ pub fn generate(program: &Program) -> Result<String, String> {
                     if !function.generics.is_empty() {
                         return Err(format!("la función Rust {}.{} es genérica; falta especialización explícita", external.module, function.name));
                     }
-                    if function.ret.is_none() {
-                        return Err(format!("la función Rust {}.{} debe declarar retorno", external.module, function.name));
+                    if function.from.is_some() {
+                        return Err(format!("la función Rust {}.{} devuelve una vista prestada; los retornos con lifetime explícito aún no están implementados", external.module, function.name));
+                    }
+                    let return_type = function.ret.as_ref().ok_or_else(|| {
+                        format!("la función Rust {}.{} debe declarar retorno", external.module, function.name)
+                    })?;
+                    if !is_supported_abi_type(return_type, &opaque_types) {
+                        return Err(format!(
+                            "el retorno {} de {}.{} no pertenece al subconjunto Rust soportado (escalares y handles opacos)",
+                            return_type.name, external.module, function.name
+                        ));
+                    }
+                    for param in &function.params {
+                        let parameter_type = param.ty.as_ref().ok_or_else(|| {
+                            format!("el parámetro Rust {}.{} debe tener tipo", external.module, function.name)
+                        })?;
+                        if !is_supported_abi_type(parameter_type, &opaque_types) {
+                            return Err(format!(
+                                "el parámetro {} de {}.{} usa el tipo {} fuera del subconjunto Rust soportado",
+                                param.name, external.module, function.name, parameter_type.name
+                            ));
+                        }
                     }
                 }
                 externs.push(external);
@@ -270,7 +298,7 @@ impl<'a> Generator<'a> {
                 Ok(format!("({} {} {})", left, operator, right))
             }
             Expr::Call { callee, args } => self.gen_call(callee, args),
-            Expr::Try(inner) => Ok(format!("({})?", self.gen_expr(inner)?)),
+            Expr::Try(_) => Err("el operador ? no está disponible en main Rust de retorno Unit; los contratos Result se habilitarán con propagación de errores explícita".to_string()),
             Expr::Field { .. } => Err("no se permite acceder a campos de un handle Rust opaco".to_string()),
             Expr::Index { .. } => Err("el backend Rust inicial todavía no soporta indexación".to_string()),
             Expr::Await(_) => Err("el backend Rust inicial solo admite llamadas síncronas".to_string()),
@@ -343,6 +371,17 @@ impl<'a> Generator<'a> {
             Mode::Read => format!("&({})", value),
         })
     }
+}
+
+fn is_supported_abi_type(ty: &TypeRef, opaque_types: &[String]) -> bool {
+    if !ty.args.is_empty() {
+        return false;
+    }
+    matches!(
+        ty.name.as_str(),
+        "Int" | "Int32" | "Int64" | "UInt" | "UInt32" | "UInt64"
+            | "Float" | "Float32" | "Float64" | "Bool" | "Unit"
+    ) || opaque_types.iter().any(|opaque| opaque == &ty.name)
 }
 
 fn plain_type(name: &str) -> TypeRef {

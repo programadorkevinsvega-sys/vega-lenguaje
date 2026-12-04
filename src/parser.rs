@@ -135,7 +135,11 @@ impl Parser {
                 self.expect(&K::Newline, "salto de línea tras el import")?;
                 Ok(Item::Import(path))
             }
-            K::Fn | K::Async => Ok(Item::Fn(self.fn_decl(attrs, true)?)),
+            K::Fn | K::Async => Ok(Item::Fn(self.fn_decl(attrs, true, false)?)),
+            K::Ident(ref s) if s == "extern" => {
+                self.no_attrs(&attrs)?;
+                self.extern_decl()
+            },
             K::Struct => self.struct_decl(attrs),
             K::Enum => self.enum_decl(attrs),
             K::Trait => {
@@ -221,13 +225,18 @@ impl Parser {
         Ok(TypeRef { name, args })
     }
 
-    fn fn_decl(&mut self, attrs: Vec<Attr>, require_body: bool) -> PResult<FnDecl> {
+    fn fn_decl(
+        &mut self,
+        attrs: Vec<Attr>,
+        require_body: bool,
+        allow_typed_self: bool,
+    ) -> PResult<FnDecl> {
         let is_async = self.eat(&K::Async);
         self.expect(&K::Fn, "'fn'")?;
         let name = self.expect_ident()?;
         let generics = self.generics_opt()?;
         self.expect(&K::LParen, "'('")?;
-        let params = self.params()?;
+        let params = self.params(allow_typed_self)?;
 
         let mut ret = None;
         let mut from = None;
@@ -262,22 +271,42 @@ impl Parser {
     }
 
     /// Lee los parámetros y consume el `)` final.
-    fn params(&mut self) -> PResult<Vec<Param>> {
+    fn params(&mut self, allow_typed_self: bool) -> PResult<Vec<Param>> {
         let mut params = Vec::new();
         while !self.check(&K::RParen) {
-            let self_mode = match (self.peek(), self.peek_at(1)) {
-                (K::Mut, K::SelfKw) => Some(Mode::Mut),
-                (K::Own, K::SelfKw) => Some(Mode::Own),
-                (K::SelfKw, _) => Some(Mode::Read),
-                _ => None,
-            };
-            if let Some(mode) = self.self_mode_advance(self_mode) {
+            if allow_typed_self
+                && self.check(&K::SelfKw)
+                && self.peek_at(1) == &K::Colon
+            {
+                self.advance(); // self
+                self.advance(); // :
+                let mode = if self.eat(&K::Mut) {
+                    Mode::Mut
+                } else if self.eat(&K::Own) {
+                    Mode::Own
+                } else {
+                    Mode::Read
+                };
+                let ty = Some(self.type_ref()?);
                 params.push(Param {
                     name: "self".to_string(),
                     mode,
-                    ty: None,
+                    ty,
                 });
             } else {
+                let self_mode = match (self.peek(), self.peek_at(1)) {
+                    (K::Mut, K::SelfKw) => Some(Mode::Mut),
+                    (K::Own, K::SelfKw) => Some(Mode::Own),
+                    (K::SelfKw, _) => Some(Mode::Read),
+                    _ => None,
+                };
+                if let Some(mode) = self.self_mode_advance(self_mode) {
+                    params.push(Param {
+                        name: "self".to_string(),
+                        mode,
+                        ty: None,
+                    });
+                } else {
                 let name = self.expect_ident()?;
                 self.expect(&K::Colon, "':' después del nombre del parámetro")?;
                 let mode = if self.eat(&K::Mut) {
@@ -288,7 +317,8 @@ impl Parser {
                     Mode::Read
                 };
                 let ty = Some(self.type_ref()?);
-                params.push(Param { name, mode, ty });
+                    params.push(Param { name, mode, ty });
+                }
             }
             if !self.eat(&K::Comma) {
                 break;
@@ -306,6 +336,115 @@ impl Parser {
         }
         self.advance(); // self
         Some(mode)
+    }
+
+    /// `extern modulo:` declara tipos y contratos que se pueden verificar.
+    /// Las funciones no llevan cuerpo; los métodos identifican el receptor con
+    /// `self: Tipo` y declaran su modo como cualquier otro parámetro.
+    fn extern_decl(&mut self) -> PResult<Item> {
+        self.advance(); // extern (identificador contextual)
+        let mut module = self.expect_ident()?;
+        while self.eat(&K::Dot) {
+            module.push('.');
+            module.push_str(&self.expect_ident()?);
+        }
+        self.expect(&K::Colon, "`:` después del módulo externo")?;
+        self.expect(&K::Newline, "salto de línea después del módulo externo")?;
+        self.expect(&K::Indent, "bloque indentado de contratos externos")?;
+
+        let mut types = Vec::new();
+        let mut functions = Vec::new();
+        while !self.check(&K::Dedent) && !self.check(&K::Eof) {
+            if matches!(self.peek(), K::Ident(s) if s == "type") {
+                self.advance();
+                let name = self.expect_ident()?;
+                let mut fields = Vec::new();
+                if self.eat(&K::Colon) {
+                    self.expect(&K::Newline, "salto de línea antes de los campos externos")?;
+                    self.expect(&K::Indent, "bloque indentado de campos externos")?;
+                    while !self.check(&K::Dedent) && !self.check(&K::Eof) {
+                        let field_name = self.expect_ident()?;
+                        self.expect(&K::Colon, "`:` después del campo externo")?;
+                        let ty = self.type_ref()?;
+                        self.expect(&K::Newline, "salto de línea después del campo externo")?;
+                        fields.push(Field {
+                            name: field_name,
+                            ty,
+                        });
+                    }
+                    self.expect(&K::Dedent, "fin de los campos externos")?;
+                } else {
+                    self.expect(&K::Newline, "salto de línea después del tipo externo")?;
+                }
+                if types.iter().any(|t: &ExternType| t.name == name) {
+                    return self.error(format!("tipo externo duplicado `{}` en `{}`", name, module));
+                }
+                types.push(ExternType { name, fields });
+                continue;
+            }
+
+            let attrs = self.attrs(true)?;
+            if !self.check(&K::Fn) && !self.check(&K::Async) {
+                return self.error(
+                    "un bloque extern solo admite declaraciones `type` y firmas `fn`",
+                );
+            }
+            let f = self.fn_decl(attrs, false, true)?;
+            if f.ret.is_none() {
+                return self.error(format!(
+                    "el contrato externo `{}` debe declarar su tipo de retorno con `->`",
+                    f.name
+                ));
+            }
+            let self_positions: Vec<usize> = f
+                .params
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| (p.name == "self").then_some(i))
+                .collect();
+            if self_positions.len() > 1
+                || self_positions.first().is_some_and(|i| *i != 0)
+            {
+                return self.error(format!(
+                    "el receptor `self` del contrato externo `{}` debe aparecer una sola vez y como primer parámetro",
+                    f.name
+                ));
+            }
+            if let Some(receiver) = f.params.iter().find(|p| p.name == "self") {
+                let ty = receiver.ty.as_ref().ok_or_else(|| ParseError {
+                    msg: format!(
+                        "el receptor `self` del contrato externo `{}` debe declarar su tipo",
+                        f.name
+                    ),
+                    line: self.tokens[self.pos.saturating_sub(1)].line,
+                    col: self.tokens[self.pos.saturating_sub(1)].col,
+                })?;
+                if !ty.name.starts_with(&format!("{}.", module)) {
+                    return self.error(format!(
+                        "el receptor del contrato `{}` debe ser un tipo declarado por el módulo `{}`",
+                        f.name, module
+                    ));
+                }
+            }
+            if functions.iter().any(|existing: &FnDecl| existing.name == f.name) {
+                // La sobrecarga externa por nombre no se admite: impedir que
+                // una llamada ambigua herede el contrato equivocado.
+                return self.error(format!(
+                    "función externa duplicada `{}` en `{}`",
+                    f.name, module
+                ));
+            }
+            functions.push(f);
+        }
+        self.expect(&K::Dedent, "fin del bloque de contratos externos")?;
+        if types.is_empty() && functions.is_empty() {
+            return self.error(format!("el módulo externo `{}` no declara contratos", module));
+        }
+        Ok(Item::Extern(ExternDecl {
+            module,
+            types,
+            functions,
+        }))
     }
 
     fn struct_decl(&mut self, attrs: Vec<Attr>) -> PResult<Item> {
@@ -389,7 +528,7 @@ impl Parser {
         let mut fns = Vec::new();
         while !self.check(&K::Dedent) && !self.check(&K::Eof) {
             let attrs = self.attrs(true)?;
-            fns.push(self.fn_decl(attrs, false)?);
+            fns.push(self.fn_decl(attrs, false, false)?);
         }
         self.expect(&K::Dedent, "fin del bloque")?;
         Ok(Item::Trait(TraitDecl { name, generics, fns }))
@@ -409,7 +548,7 @@ impl Parser {
         let mut fns = Vec::new();
         while !self.check(&K::Dedent) && !self.check(&K::Eof) {
             let attrs = self.attrs(true)?;
-            fns.push(self.fn_decl(attrs, true)?);
+            fns.push(self.fn_decl(attrs, true, false)?);
         }
         self.expect(&K::Dedent, "fin del bloque")?;
         Ok(Item::Impl(ImplDecl {

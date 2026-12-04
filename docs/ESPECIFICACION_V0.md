@@ -168,22 +168,25 @@ Reglas obligatorias:
 
 No se permite inferir contratos a partir del nombre de una función, de un import o del tipo dinámico de una expresión.
 
-### 4.7 Reglas no negociables de interoperabilidad C
+### 4.7 Reglas no negociables de interoperabilidad C, Rust y C++
 
-La interoperabilidad C debe preservar completamente la semántica y las garantías de Vega; C se adapta a Vega, nunca al revés. Estas reglas son normativas para parser, checker, codegen, ABI, runtime, adaptadores y CI:
+La interoperabilidad nativa debe preservar completamente la semántica y las garantías de Vega; cada ABI se adapta a Vega, nunca al revés. Estas reglas son normativas para parser, checker, codegen, ABI, runtime, puentes generados, adaptadores y CI. La arquitectura y los requisitos específicos de cada backend están definidos en [FFI_ABI.md](FFI_ABI.md); las reglas comunes obligatorias están en [REGLAS_FFI_C.md](REGLAS_FFI_C.md).
 
-- Una declaración `extern` es una frontera de confianza: el checker valida al llamador, pero no prueba que el binario C respete el contrato. Cada implementación debe revisarse. Una biblioteca C no confiable requiere aislamiento de proceso; FFI dentro del mismo proceso no es una sandbox.
+- Una declaración `extern` de C, Rust o C++ es una frontera de confianza: el checker valida al llamador, pero no prueba que la biblioteca binaria ni su puente respeten el contrato. Cada implementación debe revisarse. Una biblioteca nativa no confiable requiere aislamiento de proceso; FFI dentro del mismo proceso no es una sandbox.
 - Ninguna llamada externa puede relajar las reglas de tipos, ownership, préstamos, movimientos, exclusividad, mutabilidad, límites o liberación de Vega. Si falta un contrato o una representación segura, se rechaza la combinación; nunca se asume.
-- `read` es un préstamo temporal de solo lectura: C no puede modificar, liberar, retener, almacenar ni usar el puntero después del retorno. La representación ABI de una vista debe omitir indicadores/metadatos de ownership. Un `const` C superficial no demuestra que el préstamo no escape.
+- `read` es un préstamo temporal de solo lectura: la biblioteca externa no puede modificar, liberar, retener, almacenar ni usar el préstamo después del retorno. La representación ABI de una vista debe omitir indicadores/metadatos de ownership. En C, un `const` superficial no demuestra que el préstamo no escape; Rust y C++ deben imponer el mismo alcance mediante sus puentes y contratos.
 - `mut` es exclusivo y temporal; no transfiere ownership. La representación debe preservar las invariantes y el destructor del valor. Si no es demostrable, se rechaza.
 - `own` transfiere un único dueño. Asignador, destructor y comportamiento en todos los caminos de retorno/error deben estar definidos; no se permiten dobles liberaciones, fugas por contrato ambiguo ni mezcla de asignadores.
 - Retornos, handles opacos, registros con recursos y punteros deben definir layout, validez, nulabilidad, alineación, vida útil, longitud/capacidad, ownership y destructor. No se exponen layouts privados del runtime.
 - `read String` requiere una vista no propietaria (por ejemplo `lg_str_view` con puntero constante y longitud, sin `heap`). Los registros prestados deben respetar la misma regla recursivamente. Si esa representación no está implementada, la combinación debe quedar rechazada o marcada como limitación; no se declara segura por usar `const`.
-- El código Vega que no utiliza FFI no debe pagar costes añadidos por el soporte C. En llamadas FFI se prefieren llamadas directas, préstamos sin copia y conversiones solo cuando sean necesarias. No se eliminan comprobaciones ni destructores por rendimiento; los costes deben medirse.
+- El código Vega que no utiliza FFI no debe pagar costes añadidos por el soporte C, Rust o C++. En llamadas FFI se prefieren llamadas directas o puentes generados mínimos, préstamos sin copia y conversiones solo cuando sean necesarias. No se eliminan comprobaciones ni destructores por rendimiento; los costes deben medirse.
 - Callbacks, async/futures, reentrada y concurrencia requieren contratos explícitos de vida útil, cancelación, hilo, sincronización, errores y destrucción. Sin ellos se rechazan.
-- Todo cambio de layout/prototipo/ownership debe versionar el ABI y probar la cabecera generada con un adaptador C real.
+- Todo cambio de layout/prototipo/ownership debe versionar el ABI o invalidar el manifiesto de compatibilidad del toolchain y probar una integración real con el backend correspondiente.
 
-**Estado implementado y límite pendiente:** `read String` externo ya usa `lg_str_view`, sin campo `heap`, y la llamada solo proyecta `ptr` + `len` desde un descriptor local. La vista sigue siendo un préstamo y el adaptador C debe respetar su duración: el lenguaje no puede impedir que un binario C hostil retenga un puntero. Los préstamos `read`/`mut` de registros con recursos embebidos, contenedores propietarios y `mut String` se rechazan en codegen hasta diseñar e implementar vistas ABI recursivas o un protocolo de mutación propietario seguro. Véase [REGLAS_FFI_C.md](REGLAS_FFI_C.md) y [FFI_C_ABI.md](FFI_C_ABI.md).
+- Rust nativo (extern "Rust") no ofrece garantías de estabilidad entre versiones de rustc; su integración debe fijar e identificar el toolchain, target, perfil, estrategia de panic y dependencias. No confundirlo con Rust exportando extern "C".
+- C++ no tiene una única ABI binaria universal. Cada importación debe identificar plataforma, familia ABI (por ejemplo Itanium o MSVC), compilador, biblioteca estándar, opciones relevantes y runtime.
+
+**Estado implementado y límite pendiente del backend C:** `read String` externo ya usa `lg_str_view`, sin campo `heap`, y la llamada solo proyecta `ptr` + `len` desde un descriptor local. La vista sigue siendo un préstamo y el adaptador C debe respetar su duración: el lenguaje no puede impedir que un binario C hostil retenga un puntero. Los préstamos `read`/`mut` de registros con recursos embebidos, contenedores propietarios y `mut String` se rechazan en codegen hasta diseñar e implementar vistas ABI recursivas o un protocolo de mutación propietario seguro. Véase [REGLAS_FFI_C.md](REGLAS_FFI_C.md), [FFI_ABI.md](FFI_ABI.md) y [FFI_C_ABI.md](FFI_C_ABI.md).
 
 ## 5. Compartición y concurrencia
 

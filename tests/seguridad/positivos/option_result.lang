@@ -12,6 +12,10 @@ fn convertir_mas_uno(s: String) -> Result[Int, Error]:
     return Ok(n + 1)
 
 fn main():
+    presente: Option[Int] = Some(8)
+    correcto: Result[Int, Error] = Ok(9)
+    print(to_string(presente.unwrap()))
+    print(to_string(correcto.unwrap()))
     var xs: List[Int] = [7]
     match primero(xs):
         Some(n) -> print(to_string(n))

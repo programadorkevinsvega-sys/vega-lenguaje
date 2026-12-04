@@ -91,7 +91,7 @@ def check(source: str, mode: str, expected_accept: bool, work: Path, label: str)
 
 
 def reference_lex(source: str) -> list[str]:
-    pattern = r"[A-Za-z_][A-Za-z0-9_]*|[0-9]+\\.[0-9]+|[0-9]+|==|[+\\-*=/()\\[\\],:.]"
+    pattern = r"[A-Za-z_][A-Za-z0-9_]*|[0-9]+(?:\.[0-9]+)?|==|[-+*=()/,\[\].:]"
     return re.findall(pattern, source)
 
 

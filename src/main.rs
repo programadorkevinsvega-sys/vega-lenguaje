@@ -8,7 +8,7 @@ mod typeck;
 
 use std::{env, fs, process};
 
-const USO: &str = "uso: lenguaje [--seal-ffi-manifest borrador.json | --check-ffi-manifest archivo.json --ffi-target TRIPLE --ffi-host TRIPLE --ffi-toolchain ID --ffi-toolchain-version VERSION --ffi-profile PERFIL [opciones --ffi-*] | --tokens | --ast | --emit-c | --emit-ffi-header | --build [-o salida] [--link-arg ARG ...]] <archivo>";
+const USO: &str = "uso: lenguaje [--seal-ffi-manifest borrador.json | --check-ffi-manifest archivo.json --ffi-interface interfaz.json --ffi-target TRIPLE --ffi-host TRIPLE --ffi-toolchain ID --ffi-toolchain-version VERSION --ffi-profile PERFIL [opciones --ffi-*] | --tokens | --ast | --emit-c | --emit-ffi-header | --build [-o salida] [--link-arg ARG ...]] <archivo>";
 
 fn main() {
     let mut path: Option<String> = None;
@@ -22,6 +22,7 @@ fn main() {
     let mut manifest_path: Option<String> = None;
     let mut seal_manifest_path: Option<String> = None;
     let mut ffi_target: Option<String> = None;
+    let mut ffi_interface_path: Option<String> = None;
     let mut ffi_host: Option<String> = None;
     let mut ffi_toolchain: Option<String> = None;
     let mut ffi_toolchain_version: Option<String> = None;
@@ -52,6 +53,9 @@ fn main() {
             }
             "--ffi-target" => {
                 ffi_target = Some(required_arg(&mut args, "--ffi-target"));
+            }
+            "--ffi-interface" => {
+                ffi_interface_path = Some(required_arg(&mut args, "--ffi-interface"));
             }
             "--ffi-host" => {
                 ffi_host = Some(required_arg(&mut args, "--ffi-host"));
@@ -132,6 +136,7 @@ fn main() {
 
     if let Some(seal_path) = seal_manifest_path {
         if ffi_target.is_some()
+            || ffi_interface_path.is_some()
             || ffi_host.is_some()
             || ffi_toolchain.is_some()
             || ffi_toolchain_version.is_some()
@@ -199,6 +204,21 @@ fn main() {
             }
         };
 
+        let interface_path = match ffi_interface_path.as_deref() {
+            Some(path) => path,
+            None => {
+                eprintln!("--check-ffi-manifest requiere --ffi-interface con las firmas y tipos esperados");
+                process::exit(2);
+            }
+        };
+        let interface_json = match fs::read_to_string(interface_path) {
+            Ok(json) => json,
+            Err(err) => {
+                eprintln!("no pude leer la interfaz FFI {}: {}", interface_path, err);
+                process::exit(1);
+            }
+        };
+
         let json = match fs::read_to_string(&manifest_path) {
             Ok(json) => json,
             Err(err) => {
@@ -213,6 +233,10 @@ fn main() {
                 process::exit(1);
             }
         };
+        if let Err(err) = manifest.verify_interface_json(&interface_json) {
+            eprintln!("{err}");
+            process::exit(1);
+        }
         if let Err(err) = manifest.verify_compatibility(expected) {
             eprintln!("{err}");
             process::exit(1);

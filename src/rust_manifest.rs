@@ -93,6 +93,30 @@ pub fn build_native(
         }))
         .ok_or_else(|| "Cargo no devolvió el nodo resuelto del paquete raíz".to_string())?;
 
+    let mut local_packages = Vec::new();
+    for local_package in packages.iter().filter(|candidate| {
+        candidate.get("source").is_none_or(Value::is_null)
+            && candidate.get("id").and_then(Value::as_str) != Some(root_id)
+    }) {
+        let id = local_package.get("id").and_then(Value::as_str)
+            .ok_or_else(|| "Cargo devolvió un paquete local sin id".to_string())?;
+        let package_manifest = local_package.get("manifest_path").and_then(Value::as_str)
+            .ok_or_else(|| format!("el paquete local {} no tiene Cargo.toml", id))?;
+        let content_sha256 = package_tree_sha256(Path::new(package_manifest).parent().ok_or_else(|| {
+            format!("no se pudo resolver el directorio del paquete {}", id)
+        })?)?;
+        local_packages.push(json!({
+            "id": id,
+            "name": local_package.get("name"),
+            "version": local_package.get("version"),
+            "manifest_path": package_manifest,
+            "content_sha256": content_sha256,
+        }));
+    }
+    local_packages.sort_by(|left, right| {
+        left.get("id").and_then(Value::as_str).cmp(&right.get("id").and_then(Value::as_str))
+    });
+
     let mut module_descriptors = Vec::new();
     for external in program.items.iter().filter_map(|item| match item {
         crate::ast::Item::Extern(external) => Some(external),
@@ -196,6 +220,7 @@ pub fn build_native(
             "cargo_version": toolchain.cargo_version,
         },
         "modules": module_descriptors,
+        "local_packages": local_packages,
     });
     let canonical = serde_json::to_vec(&sealed).map_err(|error| {
         format!("no se pudo normalizar el manifiesto Rust: {}", error)
@@ -399,6 +424,61 @@ fn mode_name(mode: Mode) -> &'static str {
         Mode::Mut => "mut",
         Mode::Own => "own",
     }
+}
+
+fn package_tree_sha256(root: &Path) -> Result<String, String> {
+    let mut pending = vec![root.to_path_buf()];
+    let mut files = Vec::new();
+    while let Some(directory) = pending.pop() {
+        let entries = fs::read_dir(&directory).map_err(|error| {
+            format!("no se pudo recorrer el crate Rust local {}: {}", directory.display(), error)
+        })?;
+        for entry in entries {
+            let entry = entry.map_err(|error| format!("entrada de crate Rust local inválida: {}", error))?;
+            let path = entry.path();
+            let file_type = entry.file_type().map_err(|error| {
+                format!("no se pudo inspeccionar {}: {}", path.display(), error)
+            })?;
+            if file_type.is_dir() {
+                let name = entry.file_name();
+                if name == "target" || name == ".git" {
+                    continue;
+                }
+                pending.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+
+    let mut digest = Sha256::new();
+    for path in files {
+        let relative = path.strip_prefix(root).map_err(|error| {
+            format!("ruta de crate Rust local fuera de su raíz: {}", error)
+        })?;
+        digest.update(relative.to_string_lossy().as_bytes());
+        digest.update([0]);
+        let metadata = fs::symlink_metadata(&path).map_err(|error| {
+            format!("no se pudo inspeccionar {}: {}", path.display(), error)
+        })?;
+        if metadata.file_type().is_symlink() {
+            let target = fs::read_link(&path).map_err(|error| {
+                format!("no se pudo leer el enlace {}: {}", path.display(), error)
+            })?;
+            digest.update(b"symlink:");
+            digest.update(target.to_string_lossy().as_bytes());
+        } else {
+            let bytes = fs::read(&path).map_err(|error| {
+                format!("no se pudo leer fuente del crate Rust local {}: {}", path.display(), error)
+            })?;
+            digest.update((bytes.len() as u64).to_le_bytes());
+            digest.update(bytes);
+        }
+        digest.update([0xff]);
+    }
+    let bytes = digest.finalize();
+    Ok(bytes.iter().map(|byte| format!("{:02x}", byte)).collect())
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {

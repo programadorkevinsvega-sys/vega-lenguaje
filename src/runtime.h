@@ -66,7 +66,7 @@ static inline void lg_free(void *p) {
 
 static inline void lg_drop_str(lg_str *s) {
     if (s->heap) {
-        lg_lg_free((void *)s->ptr);
+        lg_free((void *)s->ptr);
         s->heap = 0;
     }
 }

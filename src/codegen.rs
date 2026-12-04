@@ -31,8 +31,8 @@
 //! comparar structs/enums, números de otros tamaños y mover un campo temporal.
 //!
 //! MEMORIA (liberación determinista, sin recolector):
-//! - Cada tipo que contiene texto o Error tiene funciones `lg_drop_T` y
-//!   `lg_clone_T` generadas.
+//! - Cada tipo propietario tiene `lg_drop_T`; solo los tipos clonables
+//!   reciben `lg_clone_T`. Los handles opacos externos tienen solo destructor.
 //! - Cada variable local o parámetro `own` de un tipo así lleva una bandera de
 //!   dueño `d_x`. Mover la variable (asignarla, pasarla a un parámetro `own`,
 //!   devolverla, guardarla en un struct/enum) apaga la bandera; si la bandera
@@ -4084,6 +4084,7 @@ mod tests {
         let header = generate_ffi_header(&parse(src)).expect("cabecera FFI");
         assert!(header.contains("lg_store_Row"), "{}", header);
         assert!(header.contains("vega_store_create"), "{}", header);
+        assert!(header.contains("vega_store_identity__Int"), "{}", header);
         assert!(header.contains("vega_store_Buffer_drop"), "{}", header);
     }
 

@@ -303,6 +303,8 @@ struct Tc {
     external_fns: HashMap<(String, String), FnInfo>,
     /// Tipos externos que solo pueden nombrarse si tienen declaración.
     external_types: HashSet<String>,
+    /// Handles externos opacos: recursos cuyo interior administra la biblioteca.
+    external_opaque_types: HashSet<String>,
     /// trait -> método -> (firma, tiene cuerpo por defecto)
     traits: HashMap<String, HashMap<String, (FnInfo, bool)>>,
     /// tipo -> método -> firma (impls propios y de traits)
@@ -333,6 +335,7 @@ impl Tc {
             fns: HashMap::new(),
             external_fns: HashMap::new(),
             external_types: HashSet::new(),
+            external_opaque_types: HashSet::new(),
             traits: HashMap::new(),
             methods: HashMap::new(),
             trait_impls: HashSet::new(),
@@ -625,6 +628,101 @@ impl Tc {
         None
     }
 
+    /// Determina si un tipo contiene almacenamiento/recursos que no se pueden
+    /// exponer por valor en un préstamo C sin una vista ABI recursiva.
+    fn ffi_has_owned_resources(
+        &self,
+        ty: &Type,
+        generics: &[String],
+        seen: &mut HashSet<String>,
+    ) -> bool {
+        match ty {
+            Type::Con(name, args) => {
+                if args.is_empty() && generics.iter().any(|g| g == name) {
+                    // El tipo concreto se comprobará en la especialización backend.
+                    return false;
+                }
+                match name.as_str() {
+                    "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "UInt8"
+                    | "UInt16" | "UInt32" | "UInt64" | "Float" | "Bool" | "Unit" => false,
+                    "String" | "str" | "Error" | "List" | "Map" => true,
+                    "Option" | "Result" => args
+                        .iter()
+                        .any(|arg| self.ffi_has_owned_resources(arg, generics, seen)),
+                    _ => {
+                        if self.external_opaque_types.contains(name) {
+                            return true;
+                        }
+                        if let Some(info) = self.structs.get(name) {
+                            if !seen.insert(name.clone()) {
+                                return true;
+                            }
+                            let contains = info.fields.iter().any(|(_, field_ty)| {
+                                self.ffi_has_owned_resources(field_ty, generics, seen)
+                            });
+                            seen.remove(name);
+                            return contains;
+                        }
+                        if let Some(info) = self.enums.get(name) {
+                            if !seen.insert(name.clone()) {
+                                return true;
+                            }
+                            let contains = info.variants.iter().any(|(_, fields)| {
+                                fields.iter().any(|field_ty| {
+                                    self.ffi_has_owned_resources(field_ty, generics, seen)
+                                })
+                            });
+                            seen.remove(name);
+                            return contains;
+                        }
+                        // Tipo desconocido: no asumir que su representación es trivial.
+                        true
+                    }
+                }
+            }
+            Type::Fn(_, _) | Type::Var(_) | Type::Dyn => true,
+            Type::Never => false,
+        }
+    }
+
+    /// Los contratos externos no pueden exponer descriptores propietarios como
+    /// préstamos. Se ejecuta en typeck para que también falle el modo de chequeo
+    /// normal, sin depender de que el usuario solicite codegen.
+    fn validate_external_ffi_params(&mut self, ex: &ExternDecl) {
+        for f in &ex.functions {
+            self.cur_fn = format!("{}::{}", ex.module, f.name);
+            let generics = names_of(&f.generics);
+            for param in &f.params {
+                let Some(type_ref) = &param.ty else {
+                    continue;
+                };
+                let ty = self.lower(type_ref, &generics);
+                let is_direct_string = matches!(
+                    &ty,
+                    Type::Con(name, args) if args.is_empty() && (name == "String" || name == "str")
+                );
+                let is_opaque = matches!(
+                    &ty,
+                    Type::Con(name, args) if args.is_empty() && self.external_opaque_types.contains(name)
+                );
+                if (param.mode == Mode::Read && (is_direct_string || is_opaque))
+                    || (param.mode == Mode::Mut && is_opaque)
+                {
+                    continue;
+                }
+                let mut seen = HashSet::new();
+                if matches!(param.mode, Mode::Read | Mode::Mut)
+                    && self.ffi_has_owned_resources(&ty, &generics, &mut seen)
+                {
+                    self.err(format!(
+                        "el parámetro externo `{}` usa {:?} sobre un tipo con recursos; no existe una vista ABI no propietaria recursiva para esa firma",
+                        param.name, param.mode
+                    ));
+                }
+            }
+        }
+    }
+
     // ---------- declaraciones ----------
 
     fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
@@ -724,6 +822,9 @@ impl Tc {
                         let full_name = format!("{}.{}", ex.module, external_type.name);
                         if !self.external_types.insert(full_name.clone()) {
                             self.err(format!("tipo externo duplicado `{}`", full_name));
+                        }
+                        if external_type.fields.is_empty() {
+                            self.external_opaque_types.insert(full_name.clone());
                         }
                         self.type_names.insert(full_name);
                     }
@@ -862,6 +963,13 @@ impl Tc {
                     }
                 }
                 Item::Import(_) => {}
+            }
+        }
+
+        // Validar las representaciones de préstamo FFI con todos los layouts ya conocidos.
+        for item in &program.items {
+            if let Item::Extern(ex) = item {
+                self.validate_external_ffi_params(ex);
             }
         }
 

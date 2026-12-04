@@ -272,13 +272,13 @@ El comando no sobrescribe el archivo de entrada: imprime el JSON validado y sell
 La comprobación de compatibilidad compara los valores esperados seleccionados por el build:
 
 ~~~sh
-vega --check-ffi-manifest mathkit.ffi.json \\
-  --ffi-target x86_64-unknown-linux-gnu \\
-  --ffi-host x86_64-unknown-linux-gnu \\
-  --ffi-toolchain gcc \\
-  --ffi-toolchain-version 13.2.0 \\
-  --ffi-profile vega-c \\
-  --ffi-abi-version 2 \\
+vega --check-ffi-manifest mathkit.ffi.json \
+  --ffi-target x86_64-unknown-linux-gnu \
+  --ffi-host x86_64-unknown-linux-gnu \
+  --ffi-toolchain gcc \
+  --ffi-toolchain-version 13.2.0 \
+  --ffi-profile vega-c \
+  --ffi-abi-version 2 \
   --ffi-toolchain-option -O2
 ~~~
 

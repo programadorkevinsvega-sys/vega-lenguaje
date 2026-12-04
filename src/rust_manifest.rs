@@ -436,6 +436,36 @@ mod tests {
     }
 
     #[test]
+    fn el_manifiesto_conserva_genericos_y_origen_from() {
+        let source = r#"
+import rust_math
+extern "Rust" rust_math:
+    type Failure
+    fn prefix(text: read String) -> str from text
+    fn checked(text: read String) -> Result[Int, rust_math.Failure]
+fn main():
+    return
+"#;
+        let tokens = crate::lexer::Lexer::new(source).tokenize().expect("lexer");
+        let program = crate::parser::Parser::new(tokens).parse_program().expect("parser");
+        let external = program.items.iter().find_map(|item| match item {
+            crate::ast::Item::Extern(external) => Some(external),
+            _ => None,
+        }).expect("extern");
+        let descriptor = interface_descriptor(external);
+        let functions = descriptor.get("functions").and_then(Value::as_array).expect("functions");
+        assert_eq!(functions[0].get("from").and_then(Value::as_str), Some("text"));
+        assert_eq!(
+            functions[1].get("return_type")
+                .and_then(|ty| ty.get("arguments"))
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            Some(2)
+        );
+        assert!(descriptor.to_string().contains("rust_math.Failure"));
+    }
+
+    #[test]
     fn el_manifiesto_registra_modos_de_ownership() {
         let source = r#"
 import rust_math

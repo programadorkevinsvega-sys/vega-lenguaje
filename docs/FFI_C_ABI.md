@@ -31,6 +31,12 @@ Los argumentos `--link-arg` se pasan a `cc` después del C generado y pueden rep
 
 `include/vega_ffi.h` contiene los tipos base y macros para adaptadores pequeños que no necesitan un layout generado. No debe incluirse junto con una cabecera ABI generada en la misma unidad de traducción porque esta última ya incluye el runtime y los tipos base.
 
+## Manifiesto de compatibilidad
+
+El esquema común está en [FFI_ABI.md](FFI_ABI.md). Para C se declara el perfil `vega-c` y la versión 2. El fixture mínimo de referencia es [tests/fixtures/ffi-manifest-c-v2.json](../tests/fixtures/ffi-manifest-c-v2.json). Se puede sellar con `--seal-ffi-manifest` y verificar con `--check-ffi-manifest`; ambos comandos están cubiertos por CI.
+
+La comprobación actual compara los metadatos contra valores esperados explícitos y valida el fingerprint. No verifica el contenido del archivo de biblioteca ni demuestra que el binario respete el contrato C. Tampoco extrae por sí sola los valores del compilador; el responsable del build debe aportar el contexto real.
+
 ## Nombres de símbolos
 
 Se usa enlace C con nombres deterministas:

@@ -2232,10 +2232,10 @@ mod tests {
     }
 
     #[test]
-    fn api_opaca_sin_contratos_se_rechaza() {
+    fn api_con_declaraciones_extern_pasa_typeck_y_ownership() {
         let src = include_str!("../ejemplos/api.lang");
         let e = errores(src);
-        assert!(contiene(&e, "sin contrato verificable"), "{:?}", e);
+        assert!(e.is_empty(), "{:?}", e);
     }
 
     #[test]

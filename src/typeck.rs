@@ -631,7 +631,9 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
         }
         if t.name.contains('.') {
             let head = t.name.split('.').next().unwrap_or("").to_string();
-            if !self.modules.contains(&head) || !self.external_types.contains(&t.name) {
+            if !self.modules.contains(&head)
+                || (!self.external_types.contains(&t.name) && !self.contracts.has_receiver_type(&t.name))
+            {
                 self.err(format!("tipo externo `{}` sin declaración verificable en un bloque `extern`", t.name));
                 return Type::Dyn;
             }

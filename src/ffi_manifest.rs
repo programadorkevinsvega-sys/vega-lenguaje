@@ -712,7 +712,7 @@ fn validate_parameter(
 ) -> Result<(), String> {
     require_text("parameter.name", &parameter.name)?;
     require_text("parameter.ty", &parameter.ty)?;
-    if !seen.insert(&parameter.name) {
+    if !seen.insert(parameter.name.clone()) {
         return Err(format!(
             "parámetro duplicado {} en símbolo {symbol}",
             parameter.name

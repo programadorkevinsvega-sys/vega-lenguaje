@@ -1280,6 +1280,7 @@ impl Checker {
         match expr {
             Expr::Name(name) => self.head_of_var(name),
             Expr::Lit(Literal::Str(_)) => Some("String".to_string()),
+            Expr::Field { .. } => self.infer_place_ty(e, env),
             Expr::Call { callee, .. } => match self.resolve(callee, env) {
                 Callee::Func(sig) | Callee::Method(sig) => sig.ret_head,
                 Callee::Ctor(name) => Some(name),
@@ -1311,6 +1312,32 @@ impl Checker {
             Expr::Field { .. } | Expr::Index { .. } => place_path(e),
             _ => None,
         }
+    }
+
+    fn infer_place_ty(&self, expr: &Expr, _env: &Env) -> Ty {
+        let path = match place_path(expr) {
+            Some(path) => path,
+            None => return Ty::Unknown,
+        };
+        let mut head = match self.facts.heads.get(&(self.cur_fn.clone(), path.root.clone())) {
+            Some(head) if head != "?" => head.clone(),
+            _ => return Ty::Unknown,
+        };
+        let mut result = Ty::Unknown;
+        for projection in &path.projections {
+            match projection {
+                Projection::Field(name) => {
+                    let field_ty = match self.field_types.get(&(head.clone(), name.clone())) {
+                        Some(field_ty) => field_ty,
+                        None => return Ty::Unknown,
+                    };
+                    result = self.ty_of(field_ty);
+                    head = field_ty.name.clone();
+                }
+                Projection::IndexUnknown => return Ty::Unknown,
+            }
+        }
+        result
     }
 
     fn infer(&self, e: &Expr, env: &Env) -> Ty {

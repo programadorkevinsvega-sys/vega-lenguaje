@@ -17,6 +17,7 @@ struct Generator<'a> {
     scopes: Vec<HashMap<String, TypeRef>>,
     output: String,
     indent: usize,
+    main_returns_result: bool,
 }
 
 pub fn generate(program: &Program) -> Result<String, String> {
@@ -59,15 +60,30 @@ pub fn generate(program: &Program) -> Result<String, String> {
                     if !function.generics.is_empty() {
                         return Err(format!("la función Rust {}.{} es genérica; falta especialización explícita", external.module, function.name));
                     }
-                    if function.from.is_some() {
-                        return Err(format!("la función Rust {}.{} devuelve una vista prestada; los retornos con lifetime explícito aún no están implementados", external.module, function.name));
-                    }
                     let return_type = function.ret.as_ref().ok_or_else(|| {
                         format!("la función Rust {}.{} debe declarar retorno", external.module, function.name)
                     })?;
+                    if return_type.name == "str" {
+                        let origin = function.from.as_deref().ok_or_else(|| {
+                            format!("la función Rust {}.{} retorna str y debe declarar from", external.module, function.name)
+                        })?;
+                        let valid_origin = if origin == "self" {
+                            function.params.first().is_some_and(|param| param.name == "self" && param.mode == Mode::Read)
+                        } else {
+                            function.params.iter().any(|param| {
+                                param.name == origin && param.mode == Mode::Read
+                                    && param.ty.as_ref().is_some_and(|ty| ty.name == "String" || ty.name == "str")
+                            })
+                        };
+                        if !valid_origin {
+                            return Err(format!("el origen from {} de {}.{} no es un préstamo read verificable", origin, external.module, function.name));
+                        }
+                    } else if function.from.is_some() {
+                        return Err(format!("{}::{} declara from pero no devuelve str", external.module, function.name));
+                    }
                     if !is_supported_abi_type(return_type, &opaque_types) {
                         return Err(format!(
-                            "el retorno {} de {}.{} no pertenece al subconjunto Rust soportado (escalares y handles opacos)",
+                            "el retorno {} de {}.{} no pertenece al subconjunto Rust soportado (escalares, String, str, Result y handles opacos)",
                             return_type.name, external.module, function.name
                         ));
                     }
@@ -81,6 +97,9 @@ pub fn generate(program: &Program) -> Result<String, String> {
                                 param.name, external.module, function.name, parameter_type.name
                             ));
                         }
+                        if parameter_type.name == "str" && param.mode != Mode::Read {
+                            return Err(format!("el parámetro str {}::{} solo admite read", external.module, function.name));
+                        }
                     }
                 }
                 externs.push(external);
@@ -89,11 +108,16 @@ pub fn generate(program: &Program) -> Result<String, String> {
                 if main.is_some() {
                     return Err("hay más de una función main".to_string());
                 }
-                if !function.params.is_empty()
-                    || !function.generics.is_empty()
-                    || function.ret.as_ref().is_some_and(|ret| ret.name != "Unit" || !ret.args.is_empty())
-                {
-                    return Err("main debe tener la firma fn main() -> Unit".to_string());
+                if !function.params.is_empty() || !function.generics.is_empty() {
+                    return Err("main no admite parámetros ni genéricos en el backend Rust inicial".to_string());
+                }
+                let result_main = function.ret.as_ref().is_some_and(|ret| {
+                    ret.name == "Result" && ret.args.len() == 2
+                        && ret.args[0].name == "Unit" && ret.args[0].args.is_empty()
+                });
+                let unit_main = function.ret.as_ref().is_none_or(|ret| ret.name == "Unit" && ret.args.is_empty());
+                if !unit_main && !result_main {
+                    return Err("main debe devolver Unit o Result[Unit, ErrorRust]".to_string());
                 }
                 main = Some(function);
             }
@@ -120,11 +144,23 @@ pub fn generate(program: &Program) -> Result<String, String> {
     }
     let main = main.ok_or_else(|| "no hay una función main".to_string())?;
 
+    let all_opaque_types = program.items.iter().filter_map(|item| match item {
+        Item::Extern(external) if external.abi == ExternAbi::Rust => Some(external),
+        _ => None,
+    }).flat_map(|external| external.types.iter().filter(|ty| ty.fields.is_empty())
+        .map(move |ty| format!("{}.{}", external.module, ty.name))).collect::<Vec<_>>();
+    let main_returns_result = main.ret.as_ref().is_some_and(|ret| ret.name == "Result");
+    let main_signature = if main_returns_result {
+        format!(" -> {}", rust_type(main.ret.as_ref().expect("Result main"), &all_opaque_types)?)
+    } else {
+        String::new()
+    };
     let mut generator = Generator {
         externs,
         scopes: vec![HashMap::new()],
-        output: String::from("// Generado por Vega: llamadas Rust nativas a las dependencias Cargo.\nfn main() {\n"),
+        output: format!("// Generado por Vega: llamadas Rust nativas a las dependencias Cargo.\nfn main(){} {{\n", main_signature),
         indent: 1,
+        main_returns_result,
     };
     let body = main.body.as_deref().ok_or_else(|| "main no tiene cuerpo".to_string())?;
     generator.gen_block(body, false)?;
@@ -159,6 +195,13 @@ impl<'a> Generator<'a> {
 
     fn lookup(&self, name: &str) -> Option<TypeRef> {
         self.scopes.iter().rev().find_map(|scope| scope.get(name).cloned())
+    }
+
+    fn opaque_type_names(&self) -> Vec<String> {
+        self.externs.iter().flat_map(|external| {
+            external.types.iter().filter(|ty| ty.fields.is_empty())
+                .map(move |ty| format!("{}.{}", external.module, ty.name))
+        }).collect()
     }
 
     fn external_function(&self, module: &str, name: &str) -> Option<&'a FnDecl> {
@@ -202,7 +245,9 @@ impl<'a> Generator<'a> {
                 Expr::Name(name) if name == "print" => Some(plain_type("Unit")),
                 _ => None,
             },
-            Expr::Try(inner) => self.expr_type(inner),
+            Expr::Try(inner) => self.expr_type(inner).and_then(|ty| {
+                if ty.name == "Result" && ty.args.len() == 2 { Some(ty.args[0].clone()) } else { None }
+            }),
             Expr::Field { .. } | Expr::Index { .. } | Expr::Await(_) | Expr::Lambda { .. }
             | Expr::List(_) | Expr::Map(_) => None,
         }
@@ -222,7 +267,7 @@ impl<'a> Generator<'a> {
             StmtKind::Let { name, mutable, ty, value } => {
                 let inferred = ty.clone().or_else(|| self.expr_type(value))
                     .ok_or_else(|| format!("no se pudo determinar el tipo Rust de {}", name))?;
-                let rendered_type = rust_type(&inferred)?;
+                let rendered_type = rust_type(&inferred, &self.opaque_type_names())?;
                 let expression = self.gen_expr(value)?;
                 self.line(&format!("let {}{}: {} = {};", if *mutable { "mut " } else { "" }, rust_ident(name), rendered_type, expression));
                 self.bind(name, inferred);
@@ -312,7 +357,16 @@ impl<'a> Generator<'a> {
                 Ok(format!("({} {} {})", left, operator, right))
             }
             Expr::Call { callee, args } => self.gen_call(callee, args),
-            Expr::Try(_) => Err("el operador ? no está disponible en main Rust de retorno Unit; los contratos Result se habilitarán con propagación de errores explícita".to_string()),
+            Expr::Try(inner) => {
+                if !self.main_returns_result {
+                    return Err("el operador ? requiere que main devuelva Result[Unit, E] en el backend Rust".to_string());
+                }
+                let ty = self.expr_type(inner).ok_or_else(|| "no se pudo determinar el tipo del valor al que se aplica ?".to_string())?;
+                if ty.name != "Result" || ty.args.len() != 2 {
+                    return Err("el operador ? del backend Rust solo admite Result[T, E], no Option".to_string());
+                }
+                Ok(format!("({})?", self.gen_expr(inner)?))
+            },
             Expr::Field { .. } => Err("no se permite acceder a campos de un handle Rust opaco".to_string()),
             Expr::Index { .. } => Err("el backend Rust inicial todavía no soporta indexación".to_string()),
             Expr::Await(_) => Err("el backend Rust inicial solo admite llamadas síncronas".to_string()),
@@ -328,6 +382,12 @@ impl<'a> Generator<'a> {
                     return Err("print recibe exactamente un argumento en el backend Rust inicial".to_string());
                 }
                 Ok(format!("println!(\"{{}}\", {})", self.gen_expr(&args[0].value)?))
+            }
+            Expr::Name(name) if name == "Ok" || name == "Err" => {
+                if args.len() != 1 {
+                    return Err(format!("{} recibe exactamente un argumento", name));
+                }
+                Ok(format!("{}({})", name, self.gen_expr(&args[0].value)?))
             }
             Expr::Field { obj, name } => {
                 if let Expr::Name(module) = obj.as_ref() {
@@ -377,7 +437,24 @@ impl<'a> Generator<'a> {
 
     fn gen_argument(&self, expr: &Expr, mode: Mode, parameter_type: Option<&TypeRef>) -> Result<String, String> {
         let value = self.gen_expr(expr)?;
-        let is_copy = parameter_type.is_some_and(is_copy_type);
+        let parameter_type = parameter_type.ok_or_else(|| "falta el tipo del parámetro Rust".to_string())?;
+        let actual_type = self.expr_type(expr);
+        if parameter_type.name == "String" || parameter_type.name == "str" {
+            return match (parameter_type.name.as_str(), mode) {
+                ("String", Mode::Read) | ("str", Mode::Read) => {
+                    if actual_type.as_ref().is_some_and(|ty| ty.name == "str") {
+                        Ok(value)
+                    } else {
+                        Ok(format!("({}).as_str()", value))
+                    }
+                }
+                ("String", Mode::Mut) => Ok(format!("&mut ({})", value)),
+                ("String", Mode::Own) => Ok(value),
+                ("str", _) => Err("una vista str solo puede pasarse como read".to_string()),
+                _ => unreachable!(),
+            };
+        }
+        let is_copy = is_copy_type(parameter_type);
         Ok(match mode {
             Mode::Own => value,
             Mode::Mut => format!("&mut ({})", value),
@@ -388,14 +465,15 @@ impl<'a> Generator<'a> {
 }
 
 fn is_supported_abi_type(ty: &TypeRef, opaque_types: &[String]) -> bool {
-    if !ty.args.is_empty() {
-        return false;
-    }
-    matches!(
-        ty.name.as_str(),
+    match ty.name.as_str() {
+        "Result" => ty.args.len() == 2
+            && is_supported_abi_type(&ty.args[0], opaque_types)
+            && is_supported_abi_type(&ty.args[1], opaque_types),
+        "String" | "str" => ty.args.is_empty(),
         "Int" | "Int32" | "Int64" | "UInt" | "UInt32" | "UInt64"
-            | "Float" | "Float32" | "Float64" | "Bool" | "Unit"
-    ) || opaque_types.iter().any(|opaque| opaque == &ty.name)
+        | "Float" | "Float32" | "Float64" | "Bool" | "Unit" => ty.args.is_empty(),
+        _ => ty.args.is_empty() && opaque_types.iter().any(|opaque| opaque == &ty.name),
+    }
 }
 
 fn plain_type(name: &str) -> TypeRef {
@@ -409,7 +487,15 @@ fn is_copy_type(ty: &TypeRef) -> bool {
         | "Bool" | "Char" | "Unit")
 }
 
-fn rust_type(ty: &TypeRef) -> Result<String, String> {
+fn rust_type(ty: &TypeRef, opaque_types: &[String]) -> Result<String, String> {
+    if ty.name == "Result" {
+        if ty.args.len() != 2 || !is_supported_abi_type(ty, opaque_types) {
+            return Err("Result Rust requiere exactamente dos tipos admitidos".to_string());
+        }
+        return Ok(format!("Result<{}, {}>",
+            rust_type(&ty.args[0], opaque_types)?,
+            rust_type(&ty.args[1], opaque_types)?));
+    }
     if !ty.args.is_empty() {
         return Err(format!("el tipo genérico Rust {} no está soportado", ty.name));
     }
@@ -424,7 +510,9 @@ fn rust_type(ty: &TypeRef) -> Result<String, String> {
         "Char" => Ok("char".to_string()),
         "Unit" => Ok("()".to_string()),
         "String" => Ok("String".to_string()),
-        name if name.contains('.') => Ok(rust_path(name)),
+        "str" => Ok("&str".to_string()),
+        name if opaque_types.iter().any(|opaque| opaque == name) => Ok(rust_path(name)),
+        name if name.contains('.') => Err(format!("el tipo externo {} no fue declarado como opaco en extern Rust", name)),
         name if is_rust_ident(name) => Ok(name.to_string()),
         _ => Err(format!("no se puede representar {} en el backend Rust", ty.name)),
     }

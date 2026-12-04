@@ -99,9 +99,10 @@ Cualquier etapa fallida bloquea el job. No se omiten suites por plataforma sin u
 - Los contratos externos se parsean desde `contracts/externals.vgc`, con símbolo exacto, tipos de parámetros/retorno, modos `read`/`mut`/`own`, modo de receptor y origen de vistas.
 - Typeck comprueba los tipos declarados por esos contratos y ownership aplica sus modos. Los contratos sin tipos/modos completos, ambiguos o con comodines se rechazan.
 - La suite incluye regresiones para consumo `own` externo y vistas cuyo origen es el receptor, tanto antes como después del último uso.
+- Los movimientos parciales de campos se rastrean por proyección, se unen en ramas y bucles, permiten reinicialización y rechazan índices dinámicos y movimientos a través de préstamos.
+- El backend C materializa actualmente una proyección propietaria mediante clonación: el checker invalida lógicamente el campo origen y el destructor del struct sigue liberando el original; reinicializar el campo reemplaza y destruye el original una sola vez. No es todavía una transferencia física zero-copy.
 
 **Pendiente de implementación y evidencia:**
-- Movimientos parciales de campos y estado independiente por campo.
 - Cierre exhaustivo de escapes de vistas en todos los contenedores, ramas, bucles, errores y transferencias.
 - Destrucción exactamente una vez, incluyendo valores parcialmente inicializados en el backend C.
 - Fuzzing diferencial y reducción para lexer, parser, typeck y checker.

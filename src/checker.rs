@@ -656,7 +656,7 @@ impl Checker {
         // Fail closed: una llamada opaca no puede presumir que los argumentos
         // son préstamos de lectura. Se analiza su interior sin mover valores,
         // pero el programa queda rechazado por falta de contrato verificable.
-        if matches!(resolved, Callee::Unknown) {
+        if matches!(&resolved, Callee::Unknown) {
             let label = match callee {
                 Expr::Name(name) => name.clone(),
                 Expr::Field { name, .. } => name.clone(),
@@ -711,7 +711,7 @@ impl Checker {
                 Callee::Unknown => unreachable!("las llamadas sin contrato se rechazaron arriba"),
             };
             if arg.mutable
-                && matches!(resolved, Callee::Func(_) | Callee::Method(_))
+                && matches!(&resolved, Callee::Func(_) | Callee::Method(_))
                 && access != Access::Mut
             {
                 self.err(format!(

@@ -101,10 +101,11 @@ Cualquier etapa fallida bloquea el job. No se omiten suites por plataforma sin u
 - La suite incluye regresiones para consumo `own` externo y vistas cuyo origen es el receptor, tanto antes como después del último uso.
 - Los movimientos parciales de campos se rastrean por proyección, se unen en ramas y bucles, permiten reinicialización y rechazan índices dinámicos y movimientos a través de préstamos.
 - El backend C materializa actualmente una proyección propietaria mediante clonación: el checker invalida lógicamente el campo origen y el destructor del struct sigue liberando el original; reinicializar el campo reemplaza y destruye el original una sola vez. No es todavía una transferencia física zero-copy.
+- El runtime usa un contador de asignaciones/liberaciones activable con `LG_TEST_MEMORY_ACCOUNTING`; el runner comprueba saldo cero con ASan/UBSan tras `?`, retornos tempranos, ramas, structs, List y Map.
 
 **Pendiente de implementación y evidencia:**
 - Cierre exhaustivo de escapes de vistas en todos los contenedores, ramas, bucles, errores y transferencias.
-- Destrucción exactamente una vez, incluyendo valores parcialmente inicializados en el backend C.
+- Auditoría exhaustiva de destrucción exactamente una vez en todos los caminos de control, tipos y recursos de red/archivos; el contador actual cubre un corpus representativo, no todos los caminos.
 - Fuzzing diferencial y reducción para lexer, parser, typeck y checker.
 - Concurrencia Vega end-to-end con Send, propiedad compartida, sincronización y TSan.
 

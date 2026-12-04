@@ -1,13 +1,14 @@
 mod ast;
 mod checker;
 mod codegen;
+mod ffi_manifest;
 mod lexer;
 mod parser;
 mod typeck;
 
 use std::{env, fs, process};
 
-const USO: &str = "uso: lenguaje [--tokens | --ast | --emit-c | --emit-ffi-header | --build [-o salida] [--link-arg ARG ...]] <archivo>";
+const USO: &str = "uso: lenguaje [--check-ffi-manifest archivo.json --ffi-target TRIPLE --ffi-toolchain ID --ffi-toolchain-version VERSION --ffi-profile PERFIL [--ffi-abi-version N] | --tokens | --ast | --emit-c | --emit-ffi-header | --build [-o salida] [--link-arg ARG ...]] <archivo>";
 
 fn main() {
     let mut path: Option<String> = None;
@@ -18,6 +19,12 @@ fn main() {
     let mut emitir_ffi_header = false;
     let mut compilar = false;
     let mut link_args: Vec<String> = Vec::new();
+    let mut manifest_path: Option<String> = None;
+    let mut ffi_target: Option<String> = None;
+    let mut ffi_toolchain: Option<String> = None;
+    let mut ffi_toolchain_version: Option<String> = None;
+    let mut ffi_profile: Option<String> = None;
+    let mut ffi_abi_version: Option<u32> = None;
 
     let mut args = env::args().skip(1);
     while let Some(a) = args.next() {
@@ -28,6 +35,31 @@ fn main() {
             "--emit-ffi-header" => emitir_ffi_header = true,
             "--build" => compilar = true,
             "-o" => salida = args.next(),
+            "--check-ffi-manifest" => {
+                manifest_path = Some(required_arg(&mut args, "--check-ffi-manifest"));
+            }
+            "--ffi-target" => {
+                ffi_target = Some(required_arg(&mut args, "--ffi-target"));
+            }
+            "--ffi-toolchain" => {
+                ffi_toolchain = Some(required_arg(&mut args, "--ffi-toolchain"));
+            }
+            "--ffi-toolchain-version" => {
+                ffi_toolchain_version = Some(required_arg(&mut args, "--ffi-toolchain-version"));
+            }
+            "--ffi-profile" => {
+                ffi_profile = Some(required_arg(&mut args, "--ffi-profile"));
+            }
+            "--ffi-abi-version" => {
+                let value = required_arg(&mut args, "--ffi-abi-version");
+                ffi_abi_version = match value.parse::<u32>() {
+                    Ok(version) => Some(version),
+                    Err(_) => {
+                        eprintln!("versión ABI inválida: {value}");
+                        process::exit(2);
+                    }
+                };
+            }
             "--link-arg" => match args.next() {
                 Some(arg) => link_args.push(arg),
                 None => {
@@ -42,6 +74,73 @@ fn main() {
             otro => path = Some(otro.to_string()),
         }
     }
+    if let Some(manifest_path) = manifest_path {
+        if path.is_some() || solo_tokens || solo_ast || emitir_c || emitir_ffi_header || compilar {
+            eprintln!("--check-ffi-manifest no se combina con la compilación de archivos Vega");
+            process::exit(2);
+        }
+        let expected = match (
+            ffi_target.as_deref(),
+            ffi_toolchain.as_deref(),
+            ffi_toolchain_version.as_deref(),
+            ffi_profile.as_deref(),
+        ) {
+            (Some(target), Some(compiler), Some(version), Some(profile)) => {
+                ffi_manifest::CompatibilityRequest {
+                    target,
+                    compiler,
+                    compiler_version: version,
+                    profile,
+                    abi_version: ffi_abi_version,
+                }
+            }
+            _ => {
+                eprintln!(
+                    "--check-ffi-manifest requiere --ffi-target, --ffi-toolchain, --ffi-toolchain-version y --ffi-profile\n{}",
+                    USO
+                );
+                process::exit(2);
+            }
+        };
+
+        let json = match fs::read_to_string(&manifest_path) {
+            Ok(json) => json,
+            Err(err) => {
+                eprintln!("no pude leer el manifiesto {}: {}", manifest_path, err);
+                process::exit(1);
+            }
+        };
+        let manifest = match ffi_manifest::FfiManifest::parse_and_validate(&json) {
+            Ok(manifest) => manifest,
+            Err(err) => {
+                eprintln!("{err}");
+                process::exit(1);
+            }
+        };
+        if let Err(err) = manifest.verify_compatibility(expected) {
+            eprintln!("{err}");
+            process::exit(1);
+        }
+        println!(
+            "manifiesto FFI compatible: {} {} [{}] para {}",
+            manifest.library.name,
+            manifest.library.version,
+            manifest.abi.language,
+            manifest.target.triple
+        );
+        return;
+    }
+
+    if ffi_target.is_some()
+        || ffi_toolchain.is_some()
+        || ffi_toolchain_version.is_some()
+        || ffi_profile.is_some()
+        || ffi_abi_version.is_some()
+    {
+        eprintln!("las opciones --ffi-* solo se usan con --check-ffi-manifest");
+        process::exit(2);
+    }
+
     let path = match path {
         Some(p) => p,
         None => {
@@ -163,6 +262,16 @@ fn main() {
         Err(e) => {
             eprintln!("no pude ejecutar `cc` ({}); el C está en {}", e, cfile);
             process::exit(1);
+        }
+    }
+}
+
+fn required_arg(args: &mut impl Iterator<Item = String>, flag: &str) -> String {
+    match args.next() {
+        Some(value) if !value.is_empty() => value,
+        _ => {
+            eprintln!("falta el argumento de {flag}\n{USO}");
+            process::exit(2);
         }
     }
 }

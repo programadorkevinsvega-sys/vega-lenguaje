@@ -1906,6 +1906,24 @@ mod tests {
     }
 
     #[test]
+    fn contratos_externos_tipan_funciones_metodos_y_campos() {
+        let src = "import store\n\nextern store:\n    type Handle\n    type Row:\n        value: String\n    fn connect(url: String) -> store.Handle\n    fn read(self: mut store.Handle, key: String) -> Result[store.Row, Error]\n\nfn use_store(handle: mut store.Handle) -> Result[String, Error]:\n    row = handle.read(\"name\")?\n    return Ok(row.value)\n";
+        let tokens = Lexer::new(src).tokenize().expect("lexer");
+        let program = Parser::new(tokens).parse_program().expect("parser");
+        let errors = check_types(&program);
+        assert!(errors.is_empty(), "{:?}", errors);
+    }
+
+    #[test]
+    fn tipo_cualificado_sin_declaracion_externa_es_error() {
+        let src = "import store\n\nfn bad(handle: store.Handle):\n    return\n";
+        let tokens = Lexer::new(src).tokenize().expect("lexer");
+        let program = Parser::new(tokens).parse_program().expect("parser");
+        let errors = check_types(&program);
+        assert!(errors.iter().any(|e| e.msg.contains("sin declaración verificable")), "{:?}", errors);
+    }
+
+    #[test]
     fn el_ejemplo_de_la_api_no_da_errores() {
         let e = tipos(include_str!("../ejemplos/api.lang"));
         assert!(e.is_empty(), "{:?}", e);

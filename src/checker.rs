@@ -583,11 +583,18 @@ impl Checker {
                     if let Some(sig) = self.fns.get(function).cloned() { env.callables.insert(name.clone(), sig); }
                 }
                 if inferred == Ty::View {
-                    if let Some(place) = self.view_source(value, env) {
-                        env.loans.retain(|loan| loan.holder.as_deref() != Some(name.as_str()));
-                        env.loans.push(Loan { place, kind: LoanKind::Shared, holder: Some(name.clone()) });
-                    } else {
+                    let sources = self.view_sources(value, env);
+                    if sources.is_empty() {
                         self.err(format!("no se puede demostrar el origen de la vista `{}`", name));
+                    } else {
+                        env.loans.retain(|loan| loan.holder.as_deref() != Some(name.as_str()));
+                        for place in sources {
+                            env.loans.push(Loan {
+                                place,
+                                kind: LoanKind::Shared,
+                                holder: Some(name.clone()),
+                            });
+                        }
                     }
                 }
                 false
@@ -667,11 +674,18 @@ impl Checker {
                         else { env.callables.remove(n); }
                     } else { env.callables.remove(n); }
                     if env.vars.get(n).is_some_and(|var| var.ty == Ty::View) {
+                        let sources = self.view_sources(value, env);
                         env.loans.retain(|loan| loan.holder.as_deref() != Some(n.as_str()));
-                        if let Some(place) = self.view_source(value, env) {
-                            env.loans.push(Loan { place, kind: LoanKind::Shared, holder: Some(n.clone()) });
-                        } else {
+                        if sources.is_empty() {
                             self.err(format!("no se puede demostrar el nuevo origen de la vista `{}`", n));
+                        } else {
+                            for place in sources {
+                                env.loans.push(Loan {
+                                    place,
+                                    kind: LoanKind::Shared,
+                                    holder: Some(n.clone()),
+                                });
+                            }
                         }
                     }
                 }
@@ -681,11 +695,22 @@ impl Checker {
                 if let Some(e) = v {
                     if self.cur_return_view {
                         let expected = self.cur_return_from.clone();
-                        let source = self.view_source(e, env).or_else(|| place_path(e));
-                        match (expected, source) {
-                            (Some(name), Some(place)) if place.root == name => self.eval(e, Ctx::Read, env),
-                            (Some(name), _) => self.err(format!("la vista retornada debe provenir del parámetro declarado en `from {}`", name)),
-                            (None, _) => self.err("una función que retorna una vista debe declarar su origen con `from`".to_string()),
+                        let sources = self.view_sources(e, env);
+                        match expected {
+                            Some(name)
+                                if !sources.is_empty()
+                                    && sources.iter().all(|place| place.root == name) =>
+                            {
+                                self.eval(e, Ctx::Read, env)
+                            }
+                            Some(name) => self.err(format!(
+                                "todas las rutas de la vista retornada deben provenir del parámetro declarado en `from {}`",
+                                name
+                            )),
+                            None => self.err(
+                                "una función que retorna una vista debe declarar su origen con `from`"
+                                    .to_string(),
+                            ),
                         }
                     } else {
                         self.eval(e, Ctx::Move, env);
@@ -1303,27 +1328,35 @@ impl Checker {
         }
     }
 
-    fn view_source(&self, e: &Expr, env: &Env) -> Option<PlacePath> {
-        match e {
+    fn view_sources(&self, expr: &Expr, env: &Env) -> Vec<PlacePath> {
+        match expr {
             Expr::Call { callee, args } => {
                 let sig = match self.resolve(callee, env) {
                     Callee::Func(sig) | Callee::Method(sig) => sig,
-                    _ => return None,
+                    _ => return Vec::new(),
                 };
                 if sig.from_self {
                     if let Expr::Field { obj, .. } = &**callee {
-                        place_path(obj)
+                        place_path(obj).into_iter().collect()
                     } else {
-                        None
+                        Vec::new()
                     }
                 } else {
-                    let index = sig.from?;
-                    place_path(&args.get(index)?.value)
+                    sig.from
+                        .and_then(|index| args.get(index))
+                        .and_then(|arg| place_path(&arg.value))
+                        .into_iter()
+                        .collect()
                 }
             }
-            Expr::Name(n) => env.loans.iter().find(|loan| loan.holder.as_deref() == Some(n.as_str())).map(|loan| loan.place.clone()),
-            Expr::Field { .. } | Expr::Index { .. } => place_path(e),
-            _ => None,
+            Expr::Name(name) => env
+                .loans
+                .iter()
+                .filter(|loan| loan.holder.as_deref() == Some(name.as_str()))
+                .map(|loan| loan.place.clone())
+                .collect(),
+            Expr::Field { .. } | Expr::Index { .. } => place_path(expr).into_iter().collect(),
+            _ => Vec::new(),
         }
     }
 

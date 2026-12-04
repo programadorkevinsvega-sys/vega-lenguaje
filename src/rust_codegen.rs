@@ -278,7 +278,7 @@ impl<'a> Generator<'a> {
                 Literal::Int(value) => value.to_string(),
                 Literal::Float(value) => format!("{:?}", value),
                 Literal::Bool(value) => value.to_string(),
-                Literal::Str(value) => format!("{:?}", value),
+                Literal::Str(value) => format!("{:?}.to_string()", value),
             }),
             Expr::Name(name) => Ok(rust_ident(name)),
             Expr::Unary { op, expr } => {

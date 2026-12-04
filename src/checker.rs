@@ -1295,7 +1295,6 @@ impl Checker {
         match expr {
             Expr::Name(name) => self.head_of_var(name),
             Expr::Lit(Literal::Str(_)) => Some("String".to_string()),
-            Expr::Field { .. } => self.infer_place_ty(e, env),
             Expr::Call { callee, .. } => match self.resolve(callee, env) {
                 Callee::Func(sig) | Callee::Method(sig) => sig.ret_head,
                 Callee::Ctor(name) => Some(name),
@@ -1365,6 +1364,7 @@ impl Checker {
             },
             Expr::Name(n) => env.vars.get(n).map(|v| v.ty).unwrap_or(Ty::Unknown),
             Expr::List(_) | Expr::Map(_) => Ty::Owned,
+            Expr::Field { .. } => self.infer_place_ty(e, env),
             Expr::Call { callee, .. } => match self.resolve(callee, env) {
                 Callee::Func(sig) | Callee::Method(sig) => sig.ret,
                 Callee::Ctor(n) => {

@@ -234,6 +234,60 @@ Cada importación nativa debe tener un manifiesto verificable que identifique bi
 - Los artefactos puente deben poder reconstruirse de manera reproducible desde fuentes, manifiestos y toolchains declarados.
 - El compilador debe fallar ante manifiestos faltantes, incompletos o incompatibles. No debe inferir una ABI a partir de nombres o de la biblioteca estándar instalada.
 
+### 9.1 Formato de manifiesto FFI v1
+
+El archivo de manifiesto es JSON UTF-8, con campos desconocidos rechazados. La versión inicial del esquema es 1. No se debe reutilizar el número del esquema como versión de un ABI nativo.
+
+| Campo | Contenido y regla |
+|---|---|
+| schema_version | Debe ser 1 para este verificador. |
+| library | name, version, kind (static/shared) y artifact opcional. |
+| abi | language (c/rust/c++), profile y version. Solo C usa versión numérica ABI; C actual es 2. |
+| target | target triple exacto del artefacto. |
+| toolchain | compiler, version y host obligatorios; commit opcional salvo Rust. También contiene los campos específicos del lenguaje y options ordenadas. |
+| interface | symbols y types: firmas, receptor, modos read/mut/own, retorno, representación, ownership, campos y destructores. |
+| link | libraries, search_paths y arguments. Son metadatos; validar el manifiesto no ejecuta argumentos del linker. |
+| fingerprint | SHA-256 del manifiesto tipado con fingerprint vacío. Detecta alteraciones de metadatos, pero no autentica al proveedor. |
+
+El campo toolchain.host identifica el host del compilador y target.triple el destino del artefacto; pueden ser distintos en compilación cruzada. toolchain.options se compara como secuencia ordenada porque el orden de algunas opciones modifica el resultado.
+
+Los perfiles admitidos por el validador v1 son:
+
+- C: language c, profile vega-c, version 2. El compilador declarado es gcc, clang o msvc.
+- Rust: language rust, profile rust-native, sin version numérica. Requiere rustc, commit exacto, edición y panic_strategy (unwind o abort). La versión y commit del compilador se comparan exactamente.
+- C++: language c++, profile itanium o msvc, sin version numérica. Itanium exige g++ o clang++; msvc exige cl. Requiere estándar C++ soportado y nombre/versión de la biblioteca estándar.
+
+El manifiesto describe los contratos, pero no inspecciona por sí solo el contenido binario de artifact, ni calcula el hash de la biblioteca. Tampoco demuestra que la biblioteca respete sus declaraciones. El fingerprint es un checksum de metadatos, no una firma digital o mecanismo de confianza.
+
+### 9.2 Sellado y comprobación
+
+Un manifiesto nuevo puede omitir fingerprint. Se sella y valida estructuralmente con:
+
+~~~sh
+vega --seal-ffi-manifest tests/fixtures/ffi-manifest-c-v2.json > mathkit.ffi.json
+~~~
+
+El comando no sobrescribe el archivo de entrada: imprime el JSON validado y sellado por stdout. Rechaza versiones de esquema, perfiles, campos, firmas o contratos de recursos inválidos.
+
+La comprobación de compatibilidad compara los valores esperados seleccionados por el build:
+
+~~~sh
+vega --check-ffi-manifest mathkit.ffi.json \\
+  --ffi-target x86_64-unknown-linux-gnu \\
+  --ffi-host x86_64-unknown-linux-gnu \\
+  --ffi-toolchain gcc \\
+  --ffi-toolchain-version 13.2.0 \\
+  --ffi-profile vega-c \\
+  --ffi-abi-version 2 \\
+  --ffi-toolchain-option -O2
+~~~
+
+Todos los comandos de comprobación requieren target, host, toolchain, versión y profile esperados. Según el lenguaje, también se comparan commit de compilador, edición y panic strategy Rust, estándar y biblioteca estándar C++, versión ABI numérica C y la secuencia completa de opciones. Una diferencia genera un error y código de salida distinto de cero.
+
+Para Rust se añaden --ffi-toolchain-commit, --ffi-rust-edition y --ffi-panic-strategy. Para C++ se añaden --ffi-cpp-standard, --ffi-standard-library y --ffi-standard-library-version. Cada --ffi-toolchain-option debe repetirse para conservar el orden de las opciones.
+
+El comando CLI recibe explícitamente la identidad esperada; no adivina ni ejecuta compiladores externos para inferirla. El futuro resolver de toolchains de Vega debe obtener esos valores del compilador real y pasar el contexto resuelto al mismo verificador. Repetir los valores del manifiesto sin obtenerlos del toolchain no constituye una comprobación del entorno real.
+
 ## 10. Pruebas y condiciones de aceptación
 
 Cada backend debe tener pruebas positivas y negativas en su propio toolchain. La aceptación de Rust o C++ no queda cubierta por la suite C.

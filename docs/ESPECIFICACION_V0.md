@@ -119,6 +119,19 @@ El verificador de ownership debe analizar cada función mediante un grafo de flu
 
 No aceptar programas inseguros solo porque un caso todavía no esté cubierto por el checker.
 
+### 4.5 Contrato obligatorio para cada llamada
+
+Toda llamada debe resolverse a una firma declarada en el programa o a un contrato integrado explícito y verificable.
+
+- La firma determina aridad, tipos y modo de cada parámetro: lectura, préstamo mutable o transferencia `own`.
+- El modo del receptor de un método también forma parte del contrato.
+- Una llamada a función, método, valor invocable o módulo externo sin firma verificable es un error de ownership.
+- Está prohibido asumir que un argumento es de solo lectura por no conocer la firma. La llamada no se acepta aunque los argumentos sean variables prestadas o parezcan inofensivos.
+- Los contratos integrados de la biblioteca estándar son una lista explícita y revisable del compilador. Un método que no figure en ella no hereda el contrato de otro método por compartir nombre.
+- Los imports externos y los tipos opacos no adquieren un contrato por estar importados ni porque el type checker represente su tipo como `dyn`. Deben aportar declaraciones externas con firma y modos de ownership antes de poder llamarse.
+
+La sintaxis y el mecanismo declarativo para contratos externos se implementarán como una función separada. Mientras no exista, el comportamiento seguro es rechazar la llamada; no se deben incorporar firmas supuestas para hacer pasar ejemplos.
+
 ## 5. Compartición y concurrencia
 
 - Shared[T] representa propiedad compartida con conteo de referencias e inmutabilidad por defecto.

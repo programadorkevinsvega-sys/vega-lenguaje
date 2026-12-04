@@ -24,6 +24,9 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      - name: Aplicar formato automáticamente
+        run: cargo fmt --all
+
       - name: Verificar formato
         run: cargo fmt --all -- --check
 

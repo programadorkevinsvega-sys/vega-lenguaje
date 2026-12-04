@@ -993,8 +993,16 @@ impl Checker {
                     if self.infer(key, env) == Ty::View || self.infer(value, env) == Ty::View {
                         self.err("una vista no puede almacenarse en una Map".to_string());
                     }
-                    self.eval(key, Ctx::Read, env);
-                    self.eval(value, Ctx::Read, env);
+                    self.eval(
+                        key,
+                        if self.infer(key, env) == Ty::View { Ctx::Read } else { Ctx::Move },
+                        env,
+                    );
+                    self.eval(
+                        value,
+                        if self.infer(value, env) == Ty::View { Ctx::Read } else { Ctx::Move },
+                        env,
+                    );
                 }
             }
             Expr::Call { callee, args } => self.call(callee, args, env),
@@ -2192,7 +2200,7 @@ mod tests {
 
     #[test]
     fn todas_las_rutas_de_un_alias_de_vista_deben_respetar_from() {
-        let src = "fn vista(s: String) -> str from s:\n    return s\n\nfn f(cond: Bool, a: String, b: String) -> str from a:\n    v = vista(a)\n    if cond:\n        v = vista(b)\n    return v\n";
+        let src = "fn vista(s: String) -> str from s:\n    return s\n\nfn f(cond: Bool, a: String, b: String) -> str from a:\n    var v = vista(a)\n    if cond:\n        v = vista(b)\n    return v\n";
         let e = errores(src);
         assert!(contiene(&e, "todas las rutas de la vista retornada"), "{:?}", e);
     }

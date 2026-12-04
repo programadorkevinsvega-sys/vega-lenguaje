@@ -6,7 +6,7 @@ No se permite borrar, omitir o debilitar un caso para conseguir un CI verde.
 ## Cobertura ejecutada en cada CI
 
 - Rust: `cargo check --all-targets`, `cargo test --all-targets` y Clippy con `-D warnings`.
-- Ownership/préstamos: fixtures positivos de lectura y movimiento parcial de campos con reinicialización bajo ASan/UBSan; negativos de mover un préstamo, extraer campos de structs prestados, uso después de mover, reasignación inmutable, aliasing mutable y llamadas sin contrato verificable.
+- Ownership/préstamos: fixtures positivos de lectura, movimiento parcial/reinicialización y contratos externos `read`/`mut`/`own`; negativos de mover un préstamo, extraer campos de structs prestados, uso después de mover, reasignación inmutable, aliasing mutable, llamadas externas sin firma y transferencias desde préstamos.
 - Option: `Some`, `None`, `get` presente/ausente, `unwrap` válido e inválido y propagación `?`.
 - Result: `Ok`, `Err`, conversión de texto válida/inválida, `unwrap` válido e inválido y propagación `?`.
 - Colecciones: índices inicial/final, índice negativo y fuera de longitud con `get`, claves existentes/ausentes, accesos directos inválidos de List y Map.
@@ -30,7 +30,7 @@ La suite detecta regresiones, pero no es una prueba formal de seguridad. Las lim
 2. **Concurrencia Vega:** el runtime de red es actualmente bloqueante y monohilo. `concurrencia/tsan.c` es una prueba del toolchain y del runtime C sincronizado; no acredita que Vega pueda compartir valores entre hilos sin races. Antes de incorporar hilos se requieren semántica formal de `Send`/compartición, fixtures Vega positivos/negativos y ejecución de todos ellos bajo TSan.
 3. **Colecciones:** los tests verifican los límites expuestos por la API actual. Cada nueva operación, tipo de elemento y camino de crecimiento/eliminación debe añadir casos equivalentes.
 4. **C generado/runtime:** ASan/UBSan solo observan los caminos ejecutados. No garantizan ausencia universal de comportamiento indefinido ni sustituyen el análisis estático.
-5. **FFI y funciones externas:** las llamadas a módulos/tipos opacos se rechazan hasta que exista una firma acompañada de modos de ownership verificables. El ejemplo `ejemplos/api.lang` permanece como diseño ilustrativo y CI comprueba que no se acepte sin esos contratos.
+5. **FFI y funciones externas:** el frontend ya exige contratos declarados con tipos, retorno y modos de ownership para funciones y receptores externos; `ejemplos/api.lang` debe pasar tipos/ownership con esos contratos. La declaración es una frontera de confianza: el compilador verifica al llamador, no puede demostrar que la biblioteca binaria obedezca el contrato ni que no retenga una vista. El backend C todavía no enlaza ni ejecuta módulos externos, por lo que esta API se valida en frontend y no se compila como binario.
 
 ## Regla de integración
 

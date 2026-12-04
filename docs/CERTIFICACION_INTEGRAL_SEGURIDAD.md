@@ -91,8 +91,20 @@ El job obligatorio de calidad debe ejecutar, en este orden:
 
 Cualquier etapa fallida bloquea el job. No se omiten suites por plataforma sin un motivo documentado y una alternativa equivalente. No se marca un frente como completado por tener solo documentación o tests aislados.
 
-## Estado inicial
+## Estado de implementación
 
-A la fecha de apertura de esta hoja de ruta, los siguientes frentes requieren implementación y evidencia adicional: rechazo estricto de llamadas opacas, movimientos parciales de campos, contratos externos completos, cierre exhaustivo de escapes de vistas, destrucción exactamente una vez, fuzzing diferencial de las cuatro fases y concurrencia Vega end-to-end.
+**Implementado en código, pendiente de ampliar cobertura:**
+- El checker rechaza llamadas sin firma verificable; ya no asume lectura ni decide mutación por el nombre del método.
+- Los métodos propios se resuelven por tipo concreto; las llamadas indirectas requieren alias con firma conocida.
+- Los contratos externos se parsean desde `contracts/externals.vgc`, con símbolo exacto, tipos de parámetros/retorno, modos `read`/`mut`/`own`, modo de receptor y origen de vistas.
+- Typeck comprueba los tipos declarados por esos contratos y ownership aplica sus modos. Los contratos sin tipos/modos completos, ambiguos o con comodines se rechazan.
+- La suite incluye regresiones para consumo `own` externo y vistas cuyo origen es el receptor, tanto antes como después del último uso.
+
+**Pendiente de implementación y evidencia:**
+- Movimientos parciales de campos y estado independiente por campo.
+- Cierre exhaustivo de escapes de vistas en todos los contenedores, ramas, bucles, errores y transferencias.
+- Destrucción exactamente una vez, incluyendo valores parcialmente inicializados en el backend C.
+- Fuzzing diferencial y reducción para lexer, parser, typeck y checker.
+- Concurrencia Vega end-to-end con Send, propiedad compartida, sincronización y TSan.
 
 La suite existente de ownership y TSan C se conserva, pero no sustituye ninguna de estas obligaciones. La certificación global solo se declara cuando cada frente tiene implementación, regresiones positivas/negativas, generación de casos y ejecución en la misma pasada obligatoria de CI.

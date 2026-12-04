@@ -881,7 +881,7 @@ impl Checker {
         let mut uses: Vec<ArgUse> = Vec::new();
 
         // Receptor del método
-        if let Expr::Field { obj, name } = callee {
+        if let Expr::Field { obj, .. } = callee {
             match &resolved {
                 Callee::Method(sig) => {
                     let access = match sig.self_mode {

@@ -1,0 +1,14 @@
+fn suma(xs: List[Int]) -> Int:
+    var total = 0
+    for x in xs:
+        total = total + x
+    return total
+
+fn main():
+    var xs: List[Int] = []
+    var i = 1
+    while i <= 5:
+        xs.push(i * i)
+        i = i + 1
+    print("len: " + to_string(xs.len()))
+    print("suma: " + to_string(suma(xs)))

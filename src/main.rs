@@ -31,7 +31,7 @@ fn main() {
             "--link-arg" => match args.next() {
                 Some(arg) => link_args.push(arg),
                 None => {
-                    eprintln!("falta el argumento de --link-arg\\n{}", USO);
+                    eprintln!("falta el argumento de --link-arg\n{}", USO);
                     process::exit(2);
                 }
             },

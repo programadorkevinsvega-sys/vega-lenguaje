@@ -60,9 +60,18 @@ jobs:
             echo "::group::Validando $source"
             case "$name" in
               api)
-                # API es un ejemplo de diseño con imports externos y async:
-                # validar tipos/ownership, pero aún no tiene backend C.
-                "$compiler" "$source"
+                # Las APIs importadas aún no tienen contratos de ownership.
+                # El comportamiento correcto es rechazarlas, no asumir lectura.
+                if "$compiler" "$source" > /tmp/vega-api.out 2> /tmp/vega-api.err; then
+                  echo "::error::El ejemplo API opaco fue aceptado sin contratos verificables"
+                  exit 1
+                fi
+                if ! grep -q "sin contrato verificable" /tmp/vega-api.err; then
+                  echo "::error::El ejemplo API falló por una razón distinta a la falta de contrato"
+                  cat /tmp/vega-api.err
+                  exit 1
+                fi
+                echo "API externa rechazada correctamente por falta de contratos."
                 ;;
               *)
                 "$compiler" --build -o "$output" "$source"

@@ -9,7 +9,7 @@ fn atender(c: own Conn) -> Result[Unit, Error]:
     return Ok(unit)
 
 fn main() -> Result[Unit, Error]:
-    servidor = net.listen("127.0.0.1", 18080)?
+    var servidor = net.listen("127.0.0.1", 18080)?
     print("Servidor de prueba iniciado")
     for _ in [1, 2]:
         conn = servidor.accept()?

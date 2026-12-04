@@ -25,6 +25,12 @@ Todos los comandos deben terminar correctamente. No afirmes que una comprobació
 
 Resume los archivos modificados, los comandos ejecutados y sus resultados. Si no puedes ejecutar una comprobación, indícalo expresamente y no declares CI exitoso.
 
+## Certificación integral de seguridad
+
+Antes de modificar ownership, typeck, codegen, runtime, APIs externas, fuzzing o concurrencia, leer también [docs/CERTIFICACION_INTEGRAL_SEGURIDAD.md](docs/CERTIFICACION_INTEGRAL_SEGURIDAD.md). Sus siete frentes y la pasada única de CI son criterios obligatorios de aceptación; no se debe marcar un frente como completado solo por documentarlo o probarlo de forma aislada.
+
+Los contratos externos se declaran en `contracts/externals.vgc`. Antes de añadir o cambiar llamadas externas, revisar ese manifiesto y `src/contracts.rs`; no introducir whitelists por nombre ni asumir modos. Todo contrato debe declarar firma tipada completa, modos de parámetros y receptor, y `from` cuando retorne una vista.
+
 ## Especificación del lenguaje Vega
 
 Antes de modificar el lenguaje, lee obligatoriamente [docs/ESPECIFICACION_V0.md](docs/ESPECIFICACION_V0.md). Es la referencia normativa de las decisiones de diseño de Vega v0: sintaxis, tipos, ownership, préstamos, mutabilidad, errores, traits, genéricos, concurrencia, codegen y runtime.

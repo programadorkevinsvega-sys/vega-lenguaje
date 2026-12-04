@@ -94,6 +94,8 @@ Se permiten múltiples préstamos de lectura. Un préstamo mutable es exclusivo.
 
 ### 4.3 Vistas de segunda clase
 
+Estado del verificador: las firmas que retornan `str` o `Slice[T]` deben declarar `from` con un parámetro de origen. Una variable local inicializada con una llamada así conserva un préstamo compartido de ese argumento hasta el último uso comprobable. Las asignaciones a esa variable dentro de ramas conservan la unión de todos los orígenes posibles. Las firmas de funciones declaradas se conservan cuando se asignan a alias locales y se aplican también en la llamada indirecta. Las llamadas a variables función sin firma de ownership conocida se rechazan; no se asume que sus argumentos sean solo de lectura. La sintaxis de Vega no cambia.
+
 Se prevén vistas como str y Slice[T]:
 - Pueden usarse como variables locales.
 - Congelan el origen mientras la vista siga viva.

@@ -45,8 +45,8 @@ static inline void @N@_rebuild(@N@ *m, int64_t new_ecap) {
         ni[s] = k;
         k++;
     }
-    free(m->ents);
-    free(m->idx);
+    lg_free(m->ents);
+    lg_free(m->idx);
     m->ents = ne;
     m->idx = ni;
     m->n = k;
@@ -147,8 +147,8 @@ static inline void @N@_clear(@N@ *m) {
             @N@_dropv(&m->ents[i].val);
         }
     }
-    free(m->ents);
-    free(m->idx);
+    lg_free(m->ents);
+    lg_free(m->idx);
     m->ents = 0;
     m->idx = 0;
     m->n = 0;

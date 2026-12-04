@@ -1,0 +1,15 @@
+# Contratos verificables de la biblioteca estándar de Vega.
+# Formato: fn módulo.función(Tipos...) -> Retorno ; modes=read|mut|own
+#          method Tipo.método(Tipos...) -> Retorno ; self=read|mut|own ; modes=...
+# Los símbolos y tipos son exactos. No se permiten comodines.
+
+fn fs.read_to_string(String) -> Result[String, Error] ; modes=read
+fn fs.write(String, String) -> Result[Unit, Error] ; modes=read,read
+fn fs.exists(String) -> Bool ; modes=read
+fn net.listen(String, Int) -> Result[Listener, Error] ; modes=read,read
+
+method Listener.accept() -> Result[Conn, Error] ; self=mut ; modes=
+method Conn.read_request() -> Result[Request, Error] ; self=mut ; modes=
+method Conn.respond(Int, String) -> Result[Unit, Error] ; self=mut ; modes=read,read
+method Conn.respond_with(Int, String, String) -> Result[Unit, Error] ; self=mut ; modes=read,read,read
+method Request.header(String) -> Option[String] ; self=read ; modes=read

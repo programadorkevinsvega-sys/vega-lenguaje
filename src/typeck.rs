@@ -27,11 +27,16 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::ast::*;
+use crate::contracts::ContractRegistry;
 
-const BUILTIN_TYPES: [&str; 25] = [
+fn type_ref_contains_view(ty: &TypeRef) -> bool {
+    ty.name == "str" || ty.name == "Slice" || ty.args.iter().any(type_ref_contains_view)
+}
+
+const BUILTIN_TYPES: [&str; 26] = [
     "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
     "Float", "Float32", "Float64", "Bool", "Char", "String", "str", "Unit", "List", "Map",
-    "Option", "Result", "Shared", "Weak", "Mutex",
+    "Option", "Result", "Shared", "Weak", "Mutex", "Slice",
 ];
 
 const COPY_NAMES: [&str; 17] = [
@@ -94,59 +99,27 @@ pub struct TypeFacts {
     pub kinds: HashMap<(String, String), VarKind>,
     /// Nombre del tipo ("List", "User", ...) o "?" si no se conoce.
     pub heads: HashMap<(String, String), String>,
+    /// Contratos exactos usados para verificar las llamadas externas.
+    pub contracts: ContractRegistry,
 }
 
 pub fn analyze(program: &Program) -> (Vec<TypeError>, TypeFacts) {
-    let mut tc = Tc::new();
+    analyze_with_contracts(program, ContractRegistry::standard())
+}
+
+pub fn analyze_with_contracts(
+    program: &Program,
+    contracts: ContractRegistry,
+) -> (Vec<TypeError>, TypeFacts) {
+    let mut tc = Tc::new(contracts);
     tc.run(program);
+    tc.facts.contracts = tc.contracts.clone();
     (tc.errors, tc.facts)
 }
 
 #[allow(dead_code)]
 pub fn check_types(program: &Program) -> Vec<TypeError> {
     analyze(program).0
-}
-
-/// Modos de los parámetros (sin el receptor) de un método de la librería
-/// estándar, si se conocen. `push` e `insert` se quedan con lo que reciben.
-pub fn builtin_param_modes(head: &str, name: &str) -> Option<Vec<Mode>> {
-    match (head, name) {
-        ("List", "push") => Some(vec![Mode::Own]),
-        ("List", "contains") | ("List", "get") => Some(vec![Mode::Read]),
-        ("Map", "insert") => Some(vec![Mode::Own, Mode::Own]),
-        ("Map", "get") | ("Map", "contains_key") | ("Map", "remove") => Some(vec![Mode::Read]),
-        _ => None,
-    }
-}
-
-/// Modo con que un método de la librería estándar usa su receptor, si se
-/// conoce. Provisional: crecerá con la stdlib tipada.
-pub fn builtin_self_mode(head: &str, name: &str) -> Option<Mode> {
-    match (head, name) {
-        ("List", "push")
-        | ("List", "pop")
-        | ("List", "clear")
-        | ("List", "insert")
-        | ("List", "remove")
-        | ("List", "append")
-        | ("List", "extend")
-        | ("List", "sort")
-        | ("List", "reverse")
-        | ("List", "truncate") => Some(Mode::Mut),
-        ("List", "len") | ("List", "is_empty") | ("List", "contains") | ("List", "get")
-        | ("List", "iter") => Some(Mode::Read),
-        ("Map", "insert") | ("Map", "remove") | ("Map", "clear") => Some(Mode::Mut),
-        ("Map", "get") | ("Map", "len") | ("Map", "contains_key") => Some(Mode::Read),
-        ("String", "push")
-        | ("String", "push_str")
-        | ("String", "clear")
-        | ("String", "insert")
-        | ("String", "truncate") => Some(Mode::Mut),
-        ("String", "len") | ("String", "is_empty") | ("String", "trim") | ("String", "clone") => {
-            Some(Mode::Read)
-        }
-        _ => None,
-    }
 }
 
 // ---------- utilidades de tipos ----------
@@ -286,10 +259,11 @@ struct Tc {
     copy_types: HashSet<String>,
     bounds: HashMap<String, Vec<String>>,
     scopes: Vec<HashMap<String, Type>>,
+    contracts: ContractRegistry,
 }
 
 impl Tc {
-    fn new() -> Self {
+    fn new(contracts: ContractRegistry) -> Self {
         let mut tc = Tc {
             subst: Vec::new(),
             type_names: HashSet::new(),
@@ -312,6 +286,7 @@ impl Tc {
             copy_types: HashSet::new(),
             bounds: HashMap::new(),
             scopes: vec![HashMap::new()],
+            contracts,
         };
         for n in BUILTIN_TYPES.iter() {
             tc.type_names.insert(n.to_string());
@@ -588,7 +563,14 @@ impl Tc {
 
     // ---------- declaraciones ----------
 
-    fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
+fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
+        if t.args.iter().any(type_ref_contains_view) {
+            self.err(format!(
+                "una vista no puede almacenarse dentro del tipo propietario {}",
+                t.name
+            ));
+            return Type::Dyn;
+        }
         let args: Vec<Type> = t.args.iter().map(|a| self.lower(a, generics)).collect();
         if args.is_empty() && generics.contains(&t.name) {
             return con0(&t.name);
@@ -614,6 +596,14 @@ impl Tc {
 
     fn fn_info(&mut self, f: &FnDecl) -> FnInfo {
         self.cur_fn = f.name.clone();
+        if f.is_async
+            && (f.ret.as_ref().is_some_and(type_ref_contains_view)
+                || f.params.iter().any(|param| {
+                    param.ty.as_ref().is_some_and(type_ref_contains_view)
+                }))
+        {
+            self.err("una función async no puede recibir ni retornar vistas".to_string());
+        }
         let generics = names_of(&f.generics);
         let mut bounds = Vec::new();
         for g in &f.generics {
@@ -669,6 +659,38 @@ impl Tc {
                 }
                 Item::Trait(t) => {
                     self.traits.entry(t.name.clone()).or_default();
+                }
+                _ => {}
+            }
+        }
+
+        // Las vistas son de segunda clase: no se almacenan en campos de
+        // structs/enums, ni directa ni indirectamente en tipos propietarios.
+        for item in &program.items {
+            match item {
+                Item::Struct(structure) => {
+                    for field in &structure.fields {
+                        if type_ref_contains_view(&field.ty) {
+                            self.errors.push(TypeError {
+                                func: structure.name.clone(),
+                                line: 0,
+                                msg: format!("el campo {} no puede almacenar una vista", field.name),
+                            });
+                        }
+                    }
+                }
+                Item::Enum(enumeration) => {
+                    for variant in &enumeration.variants {
+                        for field in &variant.fields {
+                            if type_ref_contains_view(&field.ty) {
+                                self.errors.push(TypeError {
+                                    func: enumeration.name.clone(),
+                                    line: 0,
+                                    msg: format!("la variante {} no puede almacenar vistas", variant.name),
+                                });
+                            }
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -1469,22 +1491,102 @@ impl Tc {
         (ps, r, map)
     }
 
+    fn is_send_type(&mut self, ty: &Type, seen: &mut HashSet<String>) -> bool {
+        match self.resolve(ty) {
+            Type::Fn(_, _) | Type::Never => true,
+            Type::Con(name, args) => {
+                if matches!(name.as_str(), "str" | "Slice" | "Shared" | "Weak" | "Mutex" | "Future") {
+                    return false;
+                }
+                if matches!(
+                    name.as_str(),
+                    "Int" | "Int8" | "Int16" | "Int32" | "Int64"
+                        | "UInt" | "UInt8" | "UInt16" | "UInt32" | "UInt64"
+                        | "Float" | "Float32" | "Float64" | "Bool" | "Char"
+                        | "Unit" | "String" | "Error"
+                ) {
+                    return true;
+                }
+                let key = format!("{}<{:?}>", name, args);
+                if !seen.insert(key.clone()) {
+                    return true;
+                }
+                let result = match name.as_str() {
+                    "List" | "Option" => {
+                        args.len() == 1 && self.is_send_type(&args[0], seen)
+                    }
+                    "Map" | "Result" => {
+                        args.len() == 2
+                            && self.is_send_type(&args[0], seen)
+                            && self.is_send_type(&args[1], seen)
+                    }
+                    _ => {
+                        if let Some(info) = self.structs.get(&name).cloned() {
+                            let substitutions: HashMap<String, Type> = info
+                                .generics
+                                .iter()
+                                .cloned()
+                                .zip(args.iter().cloned())
+                                .collect();
+                            let fields: Vec<Type> = info
+                                .fields
+                                .iter()
+                                .map(|(_, field)| subst_names(field, &substitutions))
+                                .collect();
+                            fields.iter().all(|field| self.is_send_type(field, seen))
+                        } else if let Some(info) = self.enums.get(&name).cloned() {
+                            let substitutions: HashMap<String, Type> = info
+                                .generics
+                                .iter()
+                                .cloned()
+                                .zip(args.iter().cloned())
+                                .collect();
+                            let fields: Vec<Type> = info
+                                .variants
+                                .iter()
+                                .flat_map(|(_, fields)| fields.iter())
+                                .map(|field| subst_names(field, &substitutions))
+                                .collect();
+                            fields.iter().all(|field| self.is_send_type(field, seen))
+                        } else {
+                            // Tipos externos u opacos no son Send sin contrato explícito.
+                            false
+                        }
+                    }
+                };
+                seen.remove(&key);
+                result
+            }
+            Type::Var(_) | Type::Dyn => false,
+        }
+    }
+
     fn check_bounds(&mut self, what: &str, info: &FnInfo, map: &HashMap<String, Type>) {
-        for (g, traits) in &info.bounds {
-            let t = match map.get(g) {
-                Some(t) => t.clone(),
+        for (generic, traits) in &info.bounds {
+            let ty = match map.get(generic) {
+                Some(ty) => ty.clone(),
                 None => continue,
             };
-            if let Type::Con(n, _) = self.resolve(&t) {
-                for tr in traits {
-                    if !self.traits.contains_key(tr) {
-                        continue; // trait estándar: no se comprueba
+            for tr in traits {
+                if tr == "Send" {
+                    if !self.is_send_type(&ty, &mut HashSet::new()) {
+                        let resolved = self.resolve(&ty);
+                        self.err(format!(
+                            "el tipo {:?} no implementa Send y no puede transferirse entre hilos en {}",
+                            resolved, what
+                        ));
                     }
-                    let own = self.bounds.get(&n).is_some_and(|b| b.contains(tr));
-                    if !own && !self.trait_impls.contains(&(tr.clone(), n.clone())) {
+                    continue;
+                }
+                if let Type::Con(name, _) = self.resolve(&ty) {
+                    if !self.traits.contains_key(tr) {
+                        continue;
+                    }
+                    let own = self.bounds.get(&name).is_some_and(|bounds| bounds.contains(tr));
+                    if !own && !self.trait_impls.contains(&(tr.clone(), name.clone())) {
                         self.err(format!(
                             "el tipo `{}` no implementa el trait `{}` requerido por `{}`",
-                            n, tr, what
+                            name, tr, what
                         ));
                     }
                 }
@@ -1634,6 +1736,17 @@ impl Tc {
                     };
                 }
                 if self.modules.contains(o) {
+                    if let Some(contract) =
+                        self.contracts.function(&format!("{}.{}", o, name)).cloned()
+                    {
+                        let params = contract
+                            .params
+                            .iter()
+                            .map(|param| self.lower_here(param))
+                            .collect::<Vec<_>>();
+                        let ret = self.lower_here(&contract.ret);
+                        return self.apply(name, &params, ret, args);
+                    }
                     if let Some((ps, ret)) = std_module_fn(o, name) {
                         return self.apply(name, &ps, ret, args);
                     }
@@ -1662,6 +1775,15 @@ impl Tc {
         let r = self.resolve(&rt);
         match &r {
             Type::Con(n, targs) => {
+                if let Some(contract) = self.contracts.method(n, name).cloned() {
+                    let params = contract
+                        .params
+                        .iter()
+                        .map(|param| self.lower_here(param))
+                        .collect::<Vec<_>>();
+                    let ret = self.lower_here(&contract.ret);
+                    return self.apply(name, &params, ret, args);
+                }
                 if let Some(info) = self.methods.get(n).and_then(|m| m.get(name)).cloned() {
                     return self.call_fn(name, &info, args);
                 }
@@ -1773,6 +1895,42 @@ mod tests {
 
     fn contiene(errs: &[String], trozo: &str) -> bool {
         errs.iter().any(|e| e.contains(trozo))
+    }
+
+    #[test]
+    fn rechaza_vistas_en_campos_de_struct_y_enum() {
+        let src = "struct Caja:\n    texto: str\n\nenum Dato:\n    Vacio\n    Texto(str)\n";
+        let errs = tipos(src);
+        assert!(contiene(&errs, "no puede almacenar una vista"), "{:?}", errs);
+        assert!(contiene(&errs, "no puede almacenar vistas"), "{:?}", errs);
+    }
+
+    #[test]
+    fn rechaza_vistas_anidadas_en_contenedores_propietarios() {
+        let src = "struct Caja:\n    textos: List[str]\n\nfn f(xs: Option[Slice[Int]]):\n    return\n";
+        let errs = tipos(src);
+        assert!(contiene(&errs, "vista"), "{:?}", errs);
+    }
+
+    #[test]
+    fn send_se_calcula_estructuralmente_para_tipos_propietarios() {
+        let src = "struct Wrapper:\n    value: String\n\nfn exigir_send[T: Send](value: T):\n    return\n\nfn f(value: Wrapper, xs: List[String]):\n    exigir_send(value)\n    exigir_send(xs)\n";
+        let errs = tipos(src);
+        assert!(errs.is_empty(), "{:?}", errs);
+    }
+
+    #[test]
+    fn tipos_externos_opacos_no_son_send_sin_contrato() {
+        let src = "import db\n\nfn exigir_send[T: Send](value: T):\n    return\n\nfn f(conn: db.Conn):\n    exigir_send(conn)\n";
+        let errs = tipos(src);
+        assert!(contiene(&errs, "no implementa Send"), "{:?}", errs);
+    }
+
+    #[test]
+    fn rechaza_parametros_y_retornos_de_vista_en_async() {
+        let src = "async fn tarea(texto: str) -> str:\n    return texto\n";
+        let errs = tipos(src);
+        assert!(contiene(&errs, "async no puede recibir ni retornar vistas"), "{:?}", errs);
     }
 
     #[test]

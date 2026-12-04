@@ -1407,7 +1407,7 @@ extern mathkit:
     fn value(self: read mathkit.Counter) -> Int
     fn set(self: mut mathkit.Counter, value: Int) -> Unit
     fn consume(self: own mathkit.Counter) -> Unit
-    fn title() -> str from
+    fn title(text: String) -> str from text
 "#;
         // El ejemplo de este test no necesita una función de aplicación.
         let tokens = crate::lexer::Lexer::new(source).tokenize().unwrap();

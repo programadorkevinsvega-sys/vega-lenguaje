@@ -276,6 +276,7 @@ struct Checker {
     trait_methods: HashMap<(String, String), FnSig>,
     generic_traits: HashMap<(String, String), Vec<String>>,
     copy_types: HashSet<String>,
+    field_types: HashMap<(String, String), TypeRef>,
     errors: Vec<CheckError>,
     cur_fn: String,
     cur_line: usize,
@@ -303,12 +304,24 @@ impl Checker {
             }
         }
         let contracts = facts.contracts.clone();
+        let mut field_types = HashMap::new();
+        for item in &program.items {
+            if let Item::Struct(structure) = item {
+                for field in &structure.fields {
+                    field_types.insert(
+                        (structure.name.clone(), field.name.clone()),
+                        field.ty.clone(),
+                    );
+                }
+            }
+        }
         let mut c = Checker {
             fns: HashMap::new(),
             methods_by_type: HashMap::new(),
             trait_methods: HashMap::new(),
             generic_traits: HashMap::new(),
             copy_types,
+            field_types,
             errors: Vec::new(),
             cur_fn: String::new(),
             cur_line: 0,

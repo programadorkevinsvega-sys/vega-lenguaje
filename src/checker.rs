@@ -98,7 +98,6 @@ struct Env {
 #[derive(Clone, Debug)]
 struct FnSig {
     params: Vec<Mode>,
-    param_names: Vec<String>,
     self_mode: Option<Mode>,
     ret: Ty,
     from: Option<usize>,
@@ -194,6 +193,8 @@ struct Checker {
     cur_line: usize,
     frozen: Vec<String>,
     live_after: HashMap<usize, HashSet<String>>,
+    cur_return_from: Option<String>,
+    cur_return_view: bool,
     facts: TypeFacts,
 }
 
@@ -222,6 +223,8 @@ impl Checker {
             cur_line: 0,
             frozen: Vec::new(),
             live_after: HashMap::new(),
+            cur_return_from: None,
+            cur_return_view: false,
             facts,
         };
         for item in &program.items {
@@ -254,7 +257,6 @@ impl Checker {
     fn sig_of(&self, f: &FnDecl) -> FnSig {
         FnSig {
             params: f.params.iter().filter(|p| p.name != "self").map(|p| p.mode).collect(),
-            param_names: f.params.iter().filter(|p| p.name != "self").map(|p| p.name.clone()).collect(),
             self_mode: f.params.iter().find(|p| p.name == "self").map(|p| p.mode),
             ret: match &f.ret { Some(t) => self.ty_of(t), None => Ty::Copy },
             from: f.from.as_ref().and_then(|name| f.params.iter().filter(|p| p.name != "self").position(|p| &p.name == name)),
@@ -293,6 +295,8 @@ impl Checker {
         self.cur_line = 0;
         self.frozen.clear();
         self.live_after.clear();
+        self.cur_return_from = f.from.clone();
+        self.cur_return_view = f.ret.as_ref().is_some_and(|t| t.name == "str" || t.name == "Slice");
         compute_live_after(body, &HashSet::new(), &mut self.live_after);
         let mut env = Env::default();
         for p in &f.params {
@@ -496,7 +500,17 @@ impl Checker {
             }
             StmtKind::Return(v) => {
                 if let Some(e) = v {
-                    self.eval(e, Ctx::Move, env);
+                    if self.cur_return_view {
+                        let expected = self.cur_return_from.clone();
+                        let source = self.view_source(e, env).or_else(|| place_path(e));
+                        match (expected, source) {
+                            (Some(name), Some(place)) if place.root == name => self.eval(e, Ctx::Read, env),
+                            (Some(name), _) => self.err(format!("la vista retornada debe provenir del parámetro declarado en `from {}`", name)),
+                            (None, _) => self.err("una función que retorna una vista debe declarar su origen con `from`".to_string()),
+                        }
+                    } else {
+                        self.eval(e, Ctx::Move, env);
+                    }
                 }
                 true
             }

@@ -497,6 +497,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn el_fingerprint_cubre_el_contenido_de_crates_path() {
+        let root = std::env::temp_dir().join(format!(
+            "vega-rust-manifest-{}",
+            std::process::id()
+        ));
+        let source_dir = root.join("src");
+        fs::create_dir_all(&source_dir).expect("create source tree");
+        let source = source_dir.join("lib.rs");
+        fs::write(&source, "pub fn value() -> i32 { 1 }").expect("write source");
+        let first = package_tree_sha256(&root).expect("first fingerprint");
+        fs::write(&source, "pub fn value() -> i32 { 2 }").expect("change source");
+        let second = package_tree_sha256(&root).expect("second fingerprint");
+        let _ = fs::remove_dir_all(&root);
+        assert_ne!(first, second, "un cambio en un crate path debe invalidar su fingerprint");
+    }
+
+    #[test]
     fn calcula_fingerprint_sha256_estable() {
         assert_eq!(
             sha256_hex(b"abc"),

@@ -308,7 +308,8 @@ El manifiesto Rust se genera desde el AST Vega y el metadata real de Cargo; no r
 
 - identidad y edición del paquete Cargo, rutas de manifiesto/workspace;
 - SHA-256 de `Cargo.toml`, `Cargo.lock`, salida de `cargo metadata` y unidad Rust generada;
-- archivos `.cargo/config`/`.cargo/config.toml` encontrados en los ancestros relevantes y Cargo home;
+- fingerprint del árbol de archivos de todos los crates locales de ruta que aparecen en el grafo resuelto (excluyendo solo `.git` y `target`), porque Cargo.lock no contiene hashes de contenido para dependencias `path`;
+- archivos `.cargo/config`/`.cargo/config.toml` encontrados en los ancestros relevantes, directorio de trabajo y Cargo home;
 - huellas de variables de compilación relevantes (`RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `RUSTC`, wrappers, panic profile, target y target dir);
 - versión y commit de `rustc`, target host fijado explícitamente y versión de Cargo;
 - dependencia normal de cada módulo `extern "Rust"`, package id, versión, fuente y features activas;

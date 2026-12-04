@@ -8,6 +8,7 @@ reduce el programa por eliminación de líneas e imprime el caso mínimo.
 from __future__ import annotations
 
 import random
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -89,6 +90,36 @@ def check(source: str, mode: str, expected_accept: bool, work: Path, label: str)
         raise SystemExit(1)
 
 
+def reference_lex(source: str) -> list[str]:
+    pattern = r"[A-Za-z_][A-Za-z0-9_]*|[0-9]+\\.[0-9]+|[0-9]+|==|[+\\-*=/()\\[\\],:.]"
+    return re.findall(pattern, source)
+
+
+def lexer_count_mismatch(source: str, work: Path) -> bool:
+    status, out, _err, crashed = invoke(source, "--tokens", work, "lexer-reduce")
+    return crashed or status != 0 or len(out.splitlines()) != len(reference_lex(source)) + 2
+
+
+def reduce_lexer(source: str, work: Path) -> str:
+    tokens = source.split()
+    granularity = 2
+    while len(tokens) > 1:
+        chunk = max(1, (len(tokens) + granularity - 1) // granularity)
+        reduced = False
+        for start in range(0, len(tokens), chunk):
+            candidate = tokens[:start] + tokens[start + chunk :]
+            if candidate and lexer_count_mismatch(" ".join(candidate), work):
+                tokens = candidate
+                granularity = max(2, granularity - 1)
+                reduced = True
+                break
+        if not reduced:
+            if granularity >= len(tokens):
+                break
+            granularity = min(len(tokens), granularity * 2)
+    return " ".join(tokens)
+
+
 def fuzz_lexer(work: Path) -> int:
     count = 0
     atoms = ["alpha", "beta_2", "17", "0", "3.5", "+", "-", "*", "=", "==", "(", ")", "[", "]", ",", ":", "."]
@@ -97,8 +128,9 @@ def fuzz_lexer(work: Path) -> int:
         source = " ".join(tokens)
         status, out, err, crashed = invoke(source, "--tokens", work, f"lexer-valid-{index}")
         token_lines = len(out.splitlines())
-        if crashed or status != 0 or token_lines < len(tokens) or token_lines > len(tokens) + 1:
-            minimal = reduce_case(source, "--tokens", True, work)
+        expected_tokens = len(reference_lex(source)) + 2  # Newline final y Eof.
+        if crashed or status != 0 or token_lines != expected_tokens:
+            minimal = reduce_lexer(source, work)
             print(f"FALLO diferencial lexer: lexer-valid-{index}")
             print(minimal)
             print(out)

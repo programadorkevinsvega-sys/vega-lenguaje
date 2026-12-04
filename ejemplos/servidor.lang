@@ -3,14 +3,15 @@ import net
 fn atender(c: own Conn) -> Result[Unit, Error]:
     req = c.read_request()?
     if req.path == "/hola":
-        c.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nHola desde Vega")
+        c.respond(200, "hola " + req.method)?
     else:
-        c.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
-    return Ok(())
+        c.respond(404, "no encontrado")?
+    return Ok(unit)
 
-fn main():
-    servidor = Server.bind("127.0.0.1:8080")?
-    print("Servidor en http://127.0.0.1:8080")
-    while true:
+fn main() -> Result[Unit, Error]:
+    servidor = net.listen("127.0.0.1", 18080)?
+    print("Servidor de prueba iniciado")
+    for _ in [1, 2]:
         conn = servidor.accept()?
         atender(conn)?
+    return Ok(unit)

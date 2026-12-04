@@ -158,7 +158,13 @@ Reglas obligatorias:
 - Se rechazan receptores duplicados, receptores que no sean el primer parámetro, funciones duplicadas y llamadas a funciones/métodos no declarados. No hay sobrecarga externa por nombre.
 - El type checker usa las mismas firmas para aridad, tipos, genéricos y retorno. El checker de ownership usa sus modos de parámetros y receptor; no mantiene una segunda tabla de firmas supuestas.
 - Una declaración `extern` es una frontera de confianza: el compilador verifica el cumplimiento del llamador, pero no puede demostrar que la biblioteca binaria respete lo declarado. El autor del contrato debe auditar que la implementación externa no retenga préstamos, no libere valores prestados y respete los modos `mut`/`own`.
-- Los contratos habilitan la validación frontend. El backend C todavía no genera enlaces ni llamadas para módulos externos; `api.lang` se valida con lexer, parser, tipos y ownership, pero no se compila ni ejecuta como binario.
+- El backend C genera llamadas para contratos externos síncronos. Conserva exactamente la firma y el modo del frontend: lectura se pasa por valor como préstamo `const`, `mut` como puntero y `own` por valor con transferencia previa de la bandera de dueño.
+- Los tipos opacos se representan como wrappers `void *` con destructor obligatorio `vega_<módulo>_<tipo>_drop(void *)`. Los tipos externos con campos se pasan por valor con layout emitido en la cabecera ABI; sus campos propietarios se liberan recursivamente.
+- Los símbolos siguen `vega_<módulo>_<función>` y `vega_<módulo>_<tipo>_<método>`. `--emit-ffi-header` emite la cabecera exacta del programa y `--link-arg` permite proporcionar fuentes, objetos o bibliotecas al enlazador.
+- Los handles opacos no son clonables. La biblioteca externa asume ownership únicamente para parámetros `own`; los préstamos `read`/ `mut` no pueden almacenarse ni liberarse después de retornar. El destructor del wrapper pone el puntero en null tras liberar.
+- El ABI C v0 implementado es síncrono. Las declaraciones externas `async` siguen siendo válidas para el frontend, pero el backend las rechaza explícitamente; no se simula `await` mediante una llamada síncrona. Los métodos externos genéricos y callbacks C de valores función también están fuera del backend actual.
+- `api.lang` sigue validándose en el frontend, pero no compila como binario porque contiene funciones/await async y un callback de función que aún no tienen codegen C. La limitación no afecta a los contratos síncronos FFI que sí admite el backend.
+- La implementación C es una frontera de confianza: el compilador no puede probar que un binario externo respete el ABI o los contratos de préstamo/ownership. La especificación completa de la representación, los símbolos y los ejemplos de enlace está en [FFI_C_ABI.md](FFI_C_ABI.md).
 
 No se permite inferir contratos a partir del nombre de una función, de un import o del tipo dinámico de una expresión.
 
@@ -287,7 +293,7 @@ NEWLINE, INDENT y DEDENT los genera el lexer.
 
 ## 9. Fuera de alcance de v0
 
-Se dejan fuera deliberadamente: closures con bloques, unsafe, enlace/ejecución de FFI en el backend C, módulos anidados y visibilidad pub. El frontend sí admite contratos `extern` declarativos y los verifica en tipos y ownership; la ejecución externa real requiere completar el backend.
+Se dejan fuera deliberadamente: closures con bloques, unsafe, ABI FFI asíncrono/futures, métodos externos genéricos, callbacks C con valores función, módulos anidados y visibilidad pub. El ABI C síncrono para funciones y métodos externos declarados, tipos opacos, registros externos, transferencia `own` y destructores está implementado y se especifica en [FFI_C_ABI.md](FFI_C_ABI.md).
 
 ## 10. Obligaciones del compilador y runtime
 

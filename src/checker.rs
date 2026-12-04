@@ -718,7 +718,7 @@ impl Checker {
         }
     }
 
-    fn field_ty(&self, expr: &Expr, env: &Env) -> Ty {
+    fn field_ty(&self, expr: &Expr) -> Ty {
         match expr {
             Expr::Field { obj, name } => self
 .field_head(obj)
@@ -779,7 +779,7 @@ impl Checker {
             }
         }
 
-        if ctx == Ctx::Move && self.field_ty(expr, env) != Ty::Copy {
+        if ctx == Ctx::Move && self.field_ty(expr) != Ty::Copy {
             if var.borrowed {
                 self.err(format!(
                     "no se puede mover el campo `{}` de `{}` porque el struct es un préstamo; usa .clone() o recibe el struct como `own`",

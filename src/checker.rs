@@ -399,8 +399,10 @@ impl Checker {
             self_mode: f.params.iter().find(|p| p.name == "self").map(|p| p.mode),
             ret: match &f.ret { Some(t) => self.ty_of(t), None => Ty::Copy },
             ret_head: f.ret.as_ref().map(|t| t.name.clone()),
-            from: f.from.as_ref().and_then(|name| f.params.iter().filter(|p| p.name != "self").position(|p| &p.name == name)),
-            from_self: false,
+            from: f.from.as_ref().and_then(|name| {
+                f.params.iter().filter(|p| p.name != "self").position(|p| &p.name == name)
+            }),
+            from_self: f.from.as_deref() == Some("self"),
         }
     }
 

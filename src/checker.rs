@@ -816,7 +816,7 @@ impl Checker {
             State::Live => {}
         }
         let parent = &path[..path.len().saturating_sub(1)];
-        if let Some(state) = field_state(&var.fields, parent) {
+        if let Some(state) = field_ancestor_state(&var.fields, parent) {
             if state != State::Live {
                 self.err(format!(
                     "no se puede reinicializar `{}` porque un campo contenedor ya fue movido",
@@ -1186,6 +1186,32 @@ fn merge(base: &Env, envs: &[Env]) -> Env {
 
 fn path_is_prefix(prefix: &[String], path: &[String]) -> bool {
     prefix.len() <= path.len() && prefix.iter().zip(path).all(|(a, b)| a == b)
+}
+
+/// Solo consulta ancestros del lugar; permite reinicializar un hermano de
+/// otro campo movido sin permitir escribir dentro de un campo padre movido.
+fn field_ancestor_state(
+    fields: &HashMap<Vec<String>, State>,
+    path: &[String],
+) -> Option<State> {
+    let mut moved = false;
+    let mut maybe_moved = false;
+    for (stored, state) in fields {
+        if path_is_prefix(stored, path) {
+            match state {
+                State::Moved => moved = true,
+                State::MaybeMoved => maybe_moved = true,
+                State::Live => {}
+            }
+        }
+    }
+    if moved {
+        Some(State::Moved)
+    } else if maybe_moved {
+        Some(State::MaybeMoved)
+    } else {
+        None
+    }
 }
 
 /// Devuelve el estado de un lugar considerando movimientos de sus ancestros o

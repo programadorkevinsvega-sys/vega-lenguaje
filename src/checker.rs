@@ -1246,6 +1246,13 @@ mod tests {
     }
 
     #[test]
+    fn vista_str_usa_contrato_de_metodos_de_texto() {
+        let src = "fn f(texto: str):\n    numero = texto.to_int()\n";
+        let e = errores(src);
+        assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
     fn metodo_integrado_desconocido_no_se_asume_de_lectura() {
         let src = "fn f():\n    texto = \"hola\"\n    texto.metodo_opaco()\n";
         let e = errores(src);

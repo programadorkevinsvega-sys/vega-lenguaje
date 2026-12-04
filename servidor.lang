@@ -1,0 +1,16 @@
+import net
+
+fn atender(c: own Conn) -> Result[Unit, Error]:
+    req = c.read_request()?
+    if req.path == "/hola":
+        c.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nHola desde Vega")
+    else:
+        c.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+    return Ok(())
+
+fn main():
+    servidor = Server.bind("127.0.0.1:8080")?
+    print("Servidor en http://127.0.0.1:8080")
+    while true:
+        conn = servidor.accept()?
+        atender(conn)?

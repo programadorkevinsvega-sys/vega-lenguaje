@@ -79,7 +79,7 @@ enum State {
     MaybeMoved,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Var {
     mutable: bool,
     ty: Ty,
@@ -87,9 +87,10 @@ struct Var {
     state: State,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 struct Env {
     vars: HashMap<String, Var>,
+    loans: Vec<Loan>,
 }
 
 #[derive(Clone, Debug)]
@@ -146,13 +147,13 @@ enum LoanKind {
     Owned,
 }
 
-/// Préstamo temporal creado al evaluar una llamada. En esta primera etapa su
-/// duración es la expresión de llamada completa; los préstamos locales se
-/// incorporarán con el análisis de último uso.
-#[derive(Clone, Debug)]
+/// Préstamo registrado en el entorno. `holder` identifica el binding cuya
+/// última utilización determina el fin del préstamo.
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Loan {
     place: PlacePath,
     kind: LoanKind,
+    holder: Option<String>,
 }
 
 fn places_overlap(a: &PlacePath, b: &PlacePath) -> bool {
@@ -188,6 +189,7 @@ struct Checker {
     cur_fn: String,
     cur_line: usize,
     frozen: Vec<String>,
+    live_after: HashMap<usize, HashSet<String>>,
     facts: TypeFacts,
 }
 
@@ -215,6 +217,7 @@ impl Checker {
             cur_fn: String::new(),
             cur_line: 0,
             frozen: Vec::new(),
+            live_after: HashMap::new(),
             facts,
         };
         for item in &program.items {
@@ -293,6 +296,8 @@ impl Checker {
         self.cur_fn = label;
         self.cur_line = 0;
         self.frozen.clear();
+        self.live_after.clear();
+        compute_live_after(body, &HashSet::new(), &mut self.live_after);
         let mut env = Env::default();
         for p in &f.params {
             let ty = if p.name == "self" {
@@ -312,6 +317,13 @@ impl Checker {
                     state: State::Live,
                 },
             );
+            if p.mode != Mode::Own {
+                env.loans.push(Loan {
+                    place: PlacePath { root: p.name.clone(), projections: Vec::new() },
+                    kind: if p.mode == Mode::Mut { LoanKind::Mutable } else { LoanKind::Shared },
+                    holder: Some(p.name.clone()),
+                });
+            }
         }
         self.block(body, &mut env);
     }
@@ -349,6 +361,15 @@ impl Checker {
             .cloned()
     }
 
+    fn release_dead_loans(&self, line: usize, env: &mut Env) {
+        if let Some(live) = self.live_after.get(&line) {
+            env.loans.retain(|loan| match &loan.holder {
+                Some(holder) => live.contains(holder),
+                None => true,
+            });
+        }
+    }
+
     fn check_frozen(&mut self, n: &str) {
         if self.frozen.iter().any(|f| f == n) {
             self.err(format!(
@@ -365,7 +386,9 @@ impl Checker {
         let before: HashSet<String> = env.vars.keys().cloned().collect();
         let mut diverged = false;
         for s in stmts {
-            if self.stmt(s, env) {
+            let terminates = self.stmt(s, env);
+            self.release_dead_loans(s.line, env);
+            if terminates {
                 diverged = true;
                 break;
             }
@@ -572,8 +595,8 @@ impl Checker {
         }
     }
 
-    /// Recorre el cuerpo dos veces: la segunda parte del estado unido de la
-    /// primera, así un movimiento dentro del bucle se detecta en la vuelta.
+    /// Analiza el bucle hasta alcanzar un punto fijo del estado de entrada.
+    /// La salida une la ruta de cero iteraciones con todas las rutas de vuelta.
     fn run_loop(
         &mut self,
         env: &mut Env,
@@ -585,32 +608,38 @@ impl Checker {
         if let Some(f) = &frozen {
             self.frozen.push(f.clone());
         }
-        let base = env.clone();
-        let mut cur = env.clone();
-        for _ in 0..2 {
-            let mut inner = cur.clone();
+        let entry = env.clone();
+        let mut head = entry.clone();
+
+        loop {
+            let mut backedge = head.clone();
             if let Some(c) = cond {
-                self.eval(c, Ctx::Read, &mut inner);
+                self.eval(c, Ctx::Read, &mut backedge);
             }
             for (n, v) in binds {
-                inner.vars.insert(n.clone(), v.clone());
+                backedge.vars.insert(n.clone(), v.clone());
             }
-            let diverged = self.block(body, &mut inner);
+            let diverged = self.block(body, &mut backedge);
+
             for (n, _) in binds {
-                match base.vars.get(n) {
-                    Some(v) => {
-                        inner.vars.insert(n.clone(), v.clone());
-                    }
-                    None => {
-                        inner.vars.remove(n);
-                    }
+                match entry.vars.get(n) {
+                    Some(v) => { backedge.vars.insert(n.clone(), v.clone()); }
+                    None => { backedge.vars.remove(n); }
                 }
             }
-            if !diverged {
-                cur = merge(&base, &[base.clone(), inner]);
+
+            let next = if diverged {
+                entry.clone()
+            } else {
+                merge(&entry, &[entry.clone(), backedge])
+            };
+            if next == head {
+                break;
             }
+            head = next;
         }
-        *env = cur;
+
+        *env = head;
         if frozen.is_some() {
             self.frozen.pop();
         }
@@ -802,7 +831,7 @@ impl Checker {
                     Access::Mut => LoanKind::Mutable,
                     Access::Own => LoanKind::Owned,
                 };
-                Some(Loan { place, kind })
+                Some(Loan { place, kind, holder: None })
             })
             .collect();
 
@@ -929,12 +958,147 @@ impl Checker {
     }
 }
 
+
+fn expr_uses(expr: &Expr, out: &mut HashSet<String>) {
+    match expr {
+        Expr::Lit(_) => {}
+        Expr::Name(name) => { out.insert(name.clone()); }
+        Expr::Unary { expr, .. } | Expr::Try(expr) | Expr::Await(expr) => expr_uses(expr, out),
+        Expr::Binary { lhs, rhs, .. } => { expr_uses(lhs, out); expr_uses(rhs, out); }
+        Expr::Call { callee, args } => {
+            expr_uses(callee, out);
+            for arg in args { expr_uses(&arg.value, out); }
+        }
+        Expr::Field { obj, .. } => expr_uses(obj, out),
+        Expr::Index { obj, index } => { expr_uses(obj, out); expr_uses(index, out); }
+        Expr::Lambda { params, body } => {
+            let mut captured = HashSet::new();
+            expr_uses(body, &mut captured);
+            for param in params { captured.remove(param); }
+            out.extend(captured);
+        }
+        Expr::List(items) => { for item in items { expr_uses(item, out); } }
+        Expr::Map(items) => {
+            for (key, value) in items { expr_uses(key, out); expr_uses(value, out); }
+        }
+    }
+}
+
+fn pattern_bound_names(pattern: &Pattern) -> HashSet<String> {
+    let mut names = Vec::new();
+    pattern_names(pattern, &mut names);
+    names.into_iter().collect()
+}
+
+/// Calcula live-in y registra live-out por línea. Las ramas unen sus
+/// necesidades; los bucles resuelven su ecuación hasta estabilizarse.
+fn compute_live_after(
+    stmts: &[Stmt],
+    live_out: &HashSet<String>,
+    after: &mut HashMap<usize, HashSet<String>>,
+) -> HashSet<String> {
+    let mut live = live_out.clone();
+    for stmt in stmts.iter().rev() {
+        after.insert(stmt.line, live.clone());
+        live = match &stmt.kind {
+            StmtKind::Let { name, value, .. } => {
+                let mut uses = HashSet::new();
+                expr_uses(value, &mut uses);
+                live.remove(name);
+                live.extend(uses);
+                live
+            }
+            StmtKind::Assign { target, value } => {
+                let mut uses = HashSet::new();
+                expr_uses(value, &mut uses);
+                if let Expr::Name(name) = target { live.remove(name); }
+                else { expr_uses(target, &mut uses); }
+                live.extend(uses);
+                live
+            }
+            StmtKind::Return(value) => {
+                let mut uses = HashSet::new();
+                if let Some(value) = value { expr_uses(value, &mut uses); }
+                uses
+            }
+            StmtKind::Expr(expr) => {
+                let mut uses = HashSet::new();
+                expr_uses(expr, &mut uses);
+                live.extend(uses);
+                live
+            }
+            StmtKind::If { branches, else_body } => {
+                let mut incoming = live.clone();
+                if let Some(body) = else_body {
+                    incoming.extend(compute_live_after(body, &live, after));
+                }
+                for (condition, body) in branches {
+                    incoming.extend(compute_live_after(body, &live, after));
+                    expr_uses(condition, &mut incoming);
+                }
+                incoming
+            }
+            StmtKind::While { cond, body } => {
+                let mut head = live.clone();
+                loop {
+                    let body_in = compute_live_after(body, &head, after);
+                    let mut next = live.clone();
+                    next.extend(body_in);
+                    expr_uses(cond, &mut next);
+                    if next == head { break; }
+                    head = next;
+                }
+                head
+            }
+            StmtKind::For { pattern, iter, body, .. } => {
+                let bound = pattern_bound_names(pattern);
+                let mut head = live.clone();
+                loop {
+                    let mut body_out = head.clone();
+                    for name in &bound { body_out.remove(name); }
+                    let mut body_in = compute_live_after(body, &body_out, after);
+                    for name in &bound { body_in.remove(name); }
+                    let mut next = live.clone();
+                    next.extend(body_in);
+                    expr_uses(iter, &mut next);
+                    if next == head { break; }
+                    head = next;
+                }
+                head
+            }
+            StmtKind::Match { scrutinee, arms } => {
+                let mut incoming = live.clone();
+                expr_uses(scrutinee, &mut incoming);
+                for arm in arms {
+                    let bound = pattern_bound_names(&arm.pattern);
+                    let mut arm_out = live.clone();
+                    for name in &bound { arm_out.remove(name); }
+                    let mut arm_in = compute_live_after(&arm.body, &arm_out, after);
+                    for name in &bound { arm_in.remove(name); }
+                    incoming.extend(arm_in);
+                }
+                incoming
+            }
+            StmtKind::Break | StmtKind::Continue => live,
+        };
+    }
+    live
+}
+
 // ---------- utilidades ----------
 
 fn merge(base: &Env, envs: &[Env]) -> Env {
     let mut out = base.clone();
     if envs.is_empty() {
         return out;
+    }
+    out.loans.clear();
+    for e in envs {
+        for loan in &e.loans {
+            if !out.loans.contains(loan) {
+                out.loans.push(loan.clone());
+            }
+        }
     }
     for (name, var) in out.vars.iter_mut() {
         let mut live = false;

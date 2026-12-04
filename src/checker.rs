@@ -949,37 +949,43 @@ impl Checker {
 
     fn resolve(&self, callee: &Expr, env: &Env) -> Callee {
         match callee {
-            Expr::Name(f) => {
-                if let Some(sig) = env.callables.get(f) { return Callee::Func(sig.clone()); }
-                if let Some(sig) = self.fns.get(f) {
+            Expr::Name(function) => {
+                if let Some(sig) = env.callables.get(function) {
                     return Callee::Func(sig.clone());
                 }
-                if let Some(sig) = builtin_fn_sig(f) {
+                if let Some(sig) = self.fns.get(function) {
+                    return Callee::Func(sig.clone());
+                }
+                if let Some(sig) = builtin_fn_sig(function) {
                     return Callee::Func(sig);
                 }
-                if is_upper(f) {
-                    return Callee::Ctor(f.clone());
+                if is_upper(function) {
+                    return Callee::Ctor(function.clone());
                 }
                 Callee::Unknown
             }
             Expr::Field { obj, name } => {
-                if let Expr::Name(o) = &**obj {
-                    if is_upper(o) {
+                if let Expr::Name(module_or_type) = &**obj {
+                    if is_upper(module_or_type) {
                         if is_upper(name) {
                             return Callee::Ctor(name.clone());
                         }
                         return Callee::Unknown;
                     }
                 }
+
                 if let Some(root) = root_name(obj) {
                     if env.vars.contains_key(&root) {
                         if let Expr::Name(_) = &**obj {
-                            if let Some(h) = self.head_of_var(&root) {
-                            if let Some(sig) = self.methods_by_type.get(&(h.clone(), name.clone())) {
-                                return Callee::Method(sig.clone());
-                            }
-                            if let Some(sig) = builtin_method_sig(&h, name) {
-                                return Callee::Method(sig);
+                            if let Some(head) = self.head_of_var(&root) {
+                                if let Some(sig) =
+                                    self.methods_by_type.get(&(head.clone(), name.clone()))
+                                {
+                                    return Callee::Method(sig.clone());
+                                }
+                                if let Some(sig) = builtin_method_sig(&head, name) {
+                                    return Callee::Method(sig);
+                                }
                             }
                         }
                     }

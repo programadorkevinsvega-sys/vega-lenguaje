@@ -2,14 +2,14 @@
 
 Este documento define la frontera síncrona entre Vega y un adaptador C nativo. El ABI es explícito y versionado; no depende de convenciones privadas del backend.
 
-Las reglas de seguridad y rendimiento obligatorias están en [REGLAS_FFI_C.md](REGLAS_FFI_C.md). Este documento describe la ABI que está implementada; no convierte por sí mismo una declaración `extern` en una prueba de que una biblioteca C respete el contrato.
+La arquitectura común y los requisitos normativos para C, Rust y C++ están en [FFI_ABI.md](FFI_ABI.md); las reglas obligatorias están en [REGLAS_FFI_C.md](REGLAS_FFI_C.md). Este documento describe exclusivamente la ABI C que está implementada. No especifica ni implica soporte nativo Rust/C++, y una declaración `extern` no demuestra por sí misma que una biblioteca C respete el contrato.
 
 ## Estado y limitaciones de seguridad
 
 - El checker valida tipos, modos y movimientos del lado Vega. No puede verificar el comportamiento interno de un binario C.
 - El prototipo C `const` no impide conservar un puntero ni demuestra que una biblioteca no lo libere o lo use después del retorno.
 - Los parámetros externos `read String` se representan como `lg_str_view { const char *ptr; int64_t len; }`, sin bandera `heap`, y la llamada generada proyecta el descriptor propietario local a esa vista.
-- Los parámetros `read` o `mut` de registros/contendedores que contienen recursos se rechazan en typeck y codegen hasta implementar vistas ABI recursivas. También se rechaza `mut String`, porque un puntero a `lg_str` expondría el estado de propiedad. Los parámetros genéricos se validan de nuevo al especializar el tipo concreto en codegen.
+- Los parámetros `read` o `mut` de registros/contenedores que contienen recursos se rechazan en typeck y codegen hasta implementar vistas ABI recursivas. También se rechaza `mut String`, porque un puntero a `lg_str` expondría el estado de propiedad. Los parámetros genéricos se validan de nuevo al especializar el tipo concreto en codegen.
 - ASan/UBSan detectan defectos en los caminos ejecutados; no sustituyen la revisión del adaptador ni garantizan que una biblioteca arbitraria cumpla el contrato.
 - Una biblioteca C no confiable debe aislarse fuera del proceso Vega. El ABI in-process no es una sandbox.
 

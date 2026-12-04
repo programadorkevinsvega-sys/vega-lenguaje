@@ -410,11 +410,11 @@ impl Checker {
                             }
                         }
                     }
-                    Expr::Field { .. } => {
-                        if let Some((root, path)) = place_path(other) {
+                    field @ Expr::Field { .. } => {
+                        if let Some((root, path)) = place_path(field) {
                             self.reinitialize_field(&root, &path, env);
                         } else {
-                            self.eval(other, Ctx::Read, env);
+                            self.eval(field, Ctx::Read, env);
                         }
                     }
                     other => {

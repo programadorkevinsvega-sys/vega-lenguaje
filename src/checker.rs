@@ -1768,7 +1768,7 @@ mod tests {
 
     #[test]
     fn contrato_externo_verifica_tipos_y_mueve_argumento_own() {
-        let src = "import db\n\nstruct Caja:\n    valor: Int\n\nfn f(conn: db.Conn, caja: Caja):\n    conn.consume(caja)\n    print(caja.valor)\n";
+        let src = "import db\n\nstruct Caja:\n    valor: Int\n\nfn f(conn: db.Conn, caja: own Caja):\n    conn.consume(caja)\n    print(caja.valor)\n";
         let tokens = Lexer::new(src).tokenize().expect("lexer");
         let program = Parser::new(tokens).parse_program().expect("parser");
         let contracts = ContractRegistry::parse(
@@ -1783,7 +1783,7 @@ mod tests {
 
     #[test]
     fn contrato_externo_de_vista_congela_receptor_hasta_ultimo_uso() {
-        let src = "import db\n\nfn f(req: db.Request):\n    v = req.param(\"id\")\n    req.touch()\n    print(v)\n";
+        let src = "import db\n\nfn f(req: mut db.Request):\n    v = req.param(\"id\")\n    req.touch()\n    print(v)\n";
         let tokens = Lexer::new(src).tokenize().expect("lexer");
         let program = Parser::new(tokens).parse_program().expect("parser");
         let contracts = ContractRegistry::parse(

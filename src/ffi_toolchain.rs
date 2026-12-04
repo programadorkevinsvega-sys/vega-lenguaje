@@ -44,7 +44,7 @@ pub fn resolve_c_toolchain(override_command: Option<&str>) -> Result<ResolvedCTo
     }
 
     let version_output = run(&command, &["--version"])?;
-    let verbose_output = run(&command, &["-v"])?;
+    let verbose_output = run(&command, &["-v", "-fsyntax-only", "/dev/null"])?;
     let mut diagnostic = String::from_utf8_lossy(&version_output.stdout).into_owned();
     diagnostic.push_str(&String::from_utf8_lossy(&version_output.stderr));
     diagnostic.push_str(&String::from_utf8_lossy(&verbose_output.stdout));

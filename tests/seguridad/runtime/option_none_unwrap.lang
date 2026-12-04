@@ -1,0 +1,3 @@
+fn main():
+    vacio: Option[Int] = None
+    print(to_string(vacio.unwrap()))

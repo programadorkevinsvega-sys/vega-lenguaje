@@ -1,6 +1,6 @@
-# Reglas normativas de interoperabilidad C para Vega
+# Reglas normativas de interoperabilidad ABI para Vega
 
-**Estado: normativa de diseño.** Estas reglas son obligatorias para cualquier cambio presente o futuro en `extern`, el ABI C, el codegen C, el runtime, los adaptadores, los bindings o las bibliotecas enlazadas. Complementan [la especificación de Vega v0](ESPECIFICACION_V0.md) y [el ABI C](FFI_C_ABI.md). Si una implementación actual contradice estas reglas, la discrepancia debe quedar documentada y la capacidad afectada no puede presentarse como una garantía de seguridad completa.
+**Estado: normativa de diseño.** Estas reglas son obligatorias para cualquier cambio presente o futuro en `extern`, los ABI C/Rust/C++, sus backends y puentes generados, el runtime, los bindings y las bibliotecas enlazadas. Se conservó el nombre `REGLAS_FFI_C.md` por compatibilidad con los agentes y documentos existentes, pero su alcance es toda la interoperabilidad nativa de Vega. Complementan [la especificación de Vega v0](ESPECIFICACION_V0.md), la [especificación general multi-ABI](FFI_ABI.md) y la [implementación del ABI C](FFI_C_ABI.md). Si una implementación actual contradice estas reglas, la discrepancia debe quedar documentada y la capacidad afectada no puede presentarse como una garantía de seguridad completa.
 
 ## 1. Principio rector: C se adapta a Vega
 
@@ -10,19 +10,33 @@ La interoperabilidad existe para ampliar las capacidades de Vega, no para reduci
 2. Ninguna llamada C puede hacer que el checker acepte una operación que sería inválida en una llamada Vega equivalente.
 3. La ausencia de una comprobación implementada no autoriza a asumir seguridad. La opción predeterminada ante un contrato incompleto o una capacidad no soportada es rechazar la compilación.
 4. Ninguna limitación accidental del backend, de C o de una biblioteca externa cambia la semántica especificada de Vega.
-5. Las reglas se aplican de extremo a extremo: parser, resolución de símbolos, tipos, ownership, codegen, ABI, runtime, adaptador y pruebas.
+5. Las reglas se aplican de extremo a extremo: parser, resolución de símbolos, tipos, ownership, codegen, ABI, runtime, puente/adaptador y pruebas.
 
-## 2. La frontera C es una frontera de confianza
+## 1.1 Arquitectura multi-ABI obligatoria
 
-C permite operaciones que Vega no puede verificar estáticamente. Una declaración `extern` es, por tanto, una declaración de confianza: describe lo que el compilador puede comprobar en el lado Vega, pero no demuestra que el binario C cumpla el contrato.
+Vega tendrá un único modelo semántico de interoperabilidad y backends separados para C, Rust y C++. No se permite que cada backend defina reglas distintas de tipos, ownership, préstamos o destrucción.
 
-- Cada contrato externo debe corresponder a una implementación C identificada, revisada y documentada.
-- La revisión debe comprobar firmas, tipos, orden y layout de campos, modos de ownership, duración de préstamos, errores, callbacks, asignadores y destructores.
+- **ABI C:** ABI explícito y versionado de Vega; la versión implementada actualmente es la 2.
+- **ABI Rust nativo:** backend específico para la convención nativa Rust, con compatibilidad ligada al toolchain, al target y al perfil de compilación identificados. No se debe confundir con la ABI C que Rust también puede exportar.
+- **ABI C++ nativo:** backend específico para la ABI C++ de la plataforma y toolchain concretos. Debe identificar la familia ABI y las opciones del runtime; no existe una única ABI binaria universal de C++.
+
+Todas las declaraciones deben resolverse a un contrato FFI intermedio común que incluya lenguaje, perfil ABI, firma, tipos, modos de ownership, layout, vida útil, asignador/destructor, errores, toolchain y requisitos de enlace. El parser, el verificador de tipos y el checker de ownership aplican las reglas comunes una sola vez. Cada backend valida además sus propias restricciones y rechaza cualquier combinación que no pueda representar fielmente.
+
+Cuando sea necesario, Vega generará puentes en Rust o C++ y los compilará con sus toolchains. Estos puentes son artefactos administrados por Vega: no deben exigir que el usuario escriba manualmente una fachada C ni permitir conversiones o ownership implícitos. No se debe degradar silenciosamente de Rust/C++ a C ni inferir una ABI por el nombre de un símbolo.
+
+La sintaxis propuesta y el diseño detallado están en [FFI_ABI.md](FFI_ABI.md). Esa especificación es normativa para el diseño, pero no convierte un backend pendiente en una capacidad implementada.
+
+## 2. Todo ABI externo es una frontera de confianza
+
+C permite operaciones que Vega no puede verificar estáticamente. Una declaración `extern` de C, Rust o C++ es, por tanto, una declaración de confianza: describe lo que el compilador puede comprobar en el lado Vega, pero no demuestra por sí sola que la biblioteca binaria, el runtime anfitrión o el puente cumplan el contrato.
+
+- Cada contrato externo debe corresponder a una biblioteca y una implementación/puente identificados, revisados y documentados.
+- La revisión debe comprobar firmas, tipos, orden y layout de campos, modos de ownership, duración de préstamos, errores, callbacks, asignadores, destructores y compatibilidad del ABI/toolchain.
 - No se pueden inferir contratos por el nombre de una función, por un `import`, por la firma de otra función ni por convenciones no documentadas.
 - No se permite convertir automáticamente una declaración no verificada en una operación confiable.
 - Los contratos externos deben considerarse código de frontera privilegiada, aunque la sintaxis actual de Vega no tenga todavía un bloque `unsafe` explícito. No se debe afirmar que el código C queda verificado por el checker de Vega.
-- ASan, UBSan, TSan, fuzzing y pruebas de integración ayudan a detectar defectos, pero no prueban que una biblioteca C arbitraria sea segura.
-- Una biblioteca C no confiable no debe ejecutarse dentro del mismo proceso esperando que el sistema de tipos la aísle. Para aislarla se necesita otra frontera de proceso, por ejemplo IPC, permisos del sistema operativo y validación del protocolo.
+- ASan, UBSan, TSan, fuzzing y pruebas de integración ayudan a detectar defectos, pero no prueban que una biblioteca C, Rust o C++ arbitraria sea segura.
+- Una biblioteca nativa no confiable no debe ejecutarse dentro del mismo proceso esperando que el sistema de tipos la aísle. Para aislarla se necesita otra frontera de proceso, por ejemplo IPC, permisos del sistema operativo y validación del protocolo.
 
 ## 3. Contratos de ownership obligatorios
 
@@ -94,7 +108,7 @@ La seguridad no se obtiene añadiendo trabajo indiscriminado ni se sacrifica par
 
 ## 6. Capacidades que requieren contrato adicional
 
-No habilitar callbacks, funciones retenidas, async/futures, hilos, reentrada o cancelación desde C hasta definir y probar, como mínimo:
+No habilitar callbacks, funciones retenidas, async/futures, hilos, reentrada o cancelación desde ningún ABI externo hasta definir y probar, como mínimo:
 
 - quién conserva y libera el contexto/callback;
 - cuánto dura cada préstamo y qué ocurre al cancelar;
@@ -120,7 +134,7 @@ Todo cambio de interoperabilidad debe incluir, según corresponda:
 
 1. Pruebas positivas y negativas del parser, resolución, tipos y ownership.
 2. Pruebas de rechazo para llamadas sin contrato, tipos/modos incompatibles, aliasing mutable y transferencias inválidas.
-3. Compilación y ejecución de un adaptador C contra la cabecera generada por esa misma versión del compilador.
+3. Compilación y ejecución de una integración real por cada backend habilitado: adaptador C contra la cabecera generada, puente Rust con el toolchain Rust declarado y puente C++ con el compilador/ABI C++ declarado.
 4. Pruebas de destrucción exacta, transferencia `own`, retorno propietario, rutas de error y ausencia de dobles liberaciones.
 5. ASan y UBSan para los fixtures C ejecutados; TSan cuando se introduzca concurrencia.
 6. Fuzzing de parser/ABI y pruebas diferenciales cuando se modifiquen esas capas.
@@ -147,6 +161,14 @@ Antes de integrar un cambio, el agente debe poder responder afirmativamente:
 
 Una respuesta negativa o desconocida bloquea la integración de la capacidad afectada. No se puede sustituir por una advertencia en README ni por la promesa de corregirla después.
 
-## 10. Regla final
+## 10. Estado por backend
 
-**Vega nunca debilita su seguridad ni su rendimiento para aceptar C.** Si una integración no puede respetar los contratos de Vega, se rediseña mediante una vista/adaptador con garantías explícitas, se aísla en otro proceso o no se admite.
+- **C:** ABI v2 implementado; consultar [FFI_C_ABI.md](FFI_C_ABI.md) para sus layouts, símbolos, generación de cabecera, límites y pruebas actuales.
+- **Rust:** reglas y arquitectura especificadas en [FFI_ABI.md](FFI_ABI.md), pero el backend/puente nativo y sus pruebas aún no están implementados. No declarar esta capacidad como soportada.
+- **C++:** reglas y arquitectura especificadas en [FFI_ABI.md](FFI_ABI.md), pero el backend/puente nativo y sus pruebas aún no están implementados. No declarar esta capacidad como soportada.
+
+La suite C no sustituye las pruebas específicas de Rust o C++. Cada backend nuevo debe aportar integración ejecutable en su toolchain y CI antes de anunciarse como soportado.
+
+## 11. Regla final
+
+**Vega nunca debilita su seguridad ni su rendimiento para aceptar una biblioteca nativa.** Si una integración no puede respetar los contratos de Vega, se rediseña mediante una vista o puente generado con garantías explícitas, se aísla en otro proceso o no se admite.

@@ -1,0 +1,8 @@
+fn main():
+    texto = "valor"
+    if true:
+        consumir(texto)
+    print(texto)
+
+fn consumir(valor: own String):
+    print(valor)

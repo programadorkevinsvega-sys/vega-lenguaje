@@ -2171,7 +2171,7 @@ mod tests {
 
     #[test]
     fn una_vista_no_escapa_capturada_por_lambda() {
-        let src = "fn vista(s: String) -> str from s:\n    return s\n\nfn f():\n    var texto = \"hola\"\n    v = vista(texto)\n    captura = || v\n";
+        let src = "fn vista(s: String) -> str from s:\n    return s\n\nfn f():\n    var texto = \"hola\"\n    v = vista(texto)\n    captura = |x| v\n";
         let e = errores(src);
         assert!(contiene(&e, "vista no puede escapar capturada"), "{:?}", e);
     }

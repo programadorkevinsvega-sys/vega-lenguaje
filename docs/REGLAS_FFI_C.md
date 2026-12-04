@@ -1,0 +1,152 @@
+# Reglas normativas de interoperabilidad C para Vega
+
+**Estado: normativa de diseño.** Estas reglas son obligatorias para cualquier cambio presente o futuro en `extern`, el ABI C, el codegen C, el runtime, los adaptadores, los bindings o las bibliotecas enlazadas. Complementan [la especificación de Vega v0](ESPECIFICACION_V0.md) y [el ABI C](FFI_C_ABI.md). Si una implementación actual contradice estas reglas, la discrepancia debe quedar documentada y la capacidad afectada no puede presentarse como una garantía de seguridad completa.
+
+## 1. Principio rector: C se adapta a Vega
+
+La interoperabilidad existe para ampliar las capacidades de Vega, no para reducir sus garantías.
+
+1. Ninguna característica FFI puede debilitar las reglas de tipos, ownership, préstamos, movimientos, aliasing, mutabilidad, límites o liberación de memoria de Vega.
+2. Ninguna llamada C puede hacer que el checker acepte una operación que sería inválida en una llamada Vega equivalente.
+3. La ausencia de una comprobación implementada no autoriza a asumir seguridad. La opción predeterminada ante un contrato incompleto o una capacidad no soportada es rechazar la compilación.
+4. Ninguna limitación accidental del backend, de C o de una biblioteca externa cambia la semántica especificada de Vega.
+5. Las reglas se aplican de extremo a extremo: parser, resolución de símbolos, tipos, ownership, codegen, ABI, runtime, adaptador y pruebas.
+
+## 2. La frontera C es una frontera de confianza
+
+C permite operaciones que Vega no puede verificar estáticamente. Una declaración `extern` es, por tanto, una declaración de confianza: describe lo que el compilador puede comprobar en el lado Vega, pero no demuestra que el binario C cumpla el contrato.
+
+- Cada contrato externo debe corresponder a una implementación C identificada, revisada y documentada.
+- La revisión debe comprobar firmas, tipos, orden y layout de campos, modos de ownership, duración de préstamos, errores, callbacks, asignadores y destructores.
+- No se pueden inferir contratos por el nombre de una función, por un `import`, por la firma de otra función ni por convenciones no documentadas.
+- No se permite convertir automáticamente una declaración no verificada en una operación confiable.
+- Los contratos externos deben considerarse código de frontera privilegiada, aunque la sintaxis actual de Vega no tenga todavía un bloque `unsafe` explícito. No se debe afirmar que el código C queda verificado por el checker de Vega.
+- ASan, UBSan, TSan, fuzzing y pruebas de integración ayudan a detectar defectos, pero no prueban que una biblioteca C arbitraria sea segura.
+- Una biblioteca C no confiable no debe ejecutarse dentro del mismo proceso esperando que el sistema de tipos la aísle. Para aislarla se necesita otra frontera de proceso, por ejemplo IPC, permisos del sistema operativo y validación del protocolo.
+
+## 3. Contratos de ownership obligatorios
+
+Los modos del lenguaje mantienen exactamente la misma semántica en una llamada externa que en una llamada Vega.
+
+### `read` — préstamo de solo lectura
+
+- La biblioteca puede leer el valor únicamente durante la duración documentada de la llamada.
+- No puede modificarlo, liberarlo, transferirlo, guardarlo para uso posterior ni capturarlo en una tarea, hilo o callback que sobreviva a la llamada.
+- El ABI no debe exponer a un parámetro prestado indicadores o metadatos que permitan confundirlo con un propietario.
+- Una vista prestada debe contener únicamente los datos necesarios para leer, por ejemplo puntero constante y longitud; no debe incluir el indicador de propiedad, capacidad de liberar ni destructor.
+- Un calificador C `const` por sí solo no demuestra que el préstamo sea seguro: no impide conservar un puntero, quitar const mediante casts ni usarlo después del retorno.
+- Si el ABI no puede representar el préstamo sin exponer la propiedad o sin permitir que escape, el compilador debe rechazar esa combinación hasta que exista una representación segura.
+
+### `mut` — préstamo mutable exclusivo
+
+- Durante toda la llamada debe existir un único acceso mutable compatible con el contrato.
+- La biblioteca no puede conservar el puntero, crear alias que sobrevivan al retorno ni acceder concurrentemente al mismo objeto.
+- El préstamo no transfiere la propiedad. La biblioteca no puede liberar ni asumir ownership del recurso.
+- La representación debe limitar las operaciones a las mutaciones declaradas y preservar las invariantes del valor y su destructor.
+- Si una mutación puede reemplazar un recurso o cambiar su representación, el contrato debe definir cómo se transfiere/libera el recurso anterior y cómo queda un único propietario válido en todos los caminos de retorno y error.
+- Si no se puede preservar la exclusividad y las invariantes, se rechaza la llamada.
+
+### `own` — transferencia de propiedad
+
+- La propiedad se transfiere una sola vez antes de entrar en C; el lado Vega deja de poder usar o liberar ese valor.
+- El contrato especifica quién destruye el valor, con qué función/asignador y bajo qué condiciones.
+- El recurso transferido se libera exactamente una vez en todos los caminos, incluidos errores, retornos tempranos y fallos documentados.
+- Si la función retorna el recurso, la transferencia de vuelta debe estar definida explícitamente y producir un único dueño válido.
+- Nunca se debe mezclar `malloc/free`, asignadores de bibliotecas distintas o destructores incompatibles.
+- No se permite asumir que una función consume su argumento si la firma no declara `own`.
+
+### Retornos, handles y registros
+
+- Todo recurso retornado desde C debe especificar representación, propiedad inicial, validez, asignador y destructor.
+- Todo handle opaco propietario debe tener un destructor identificado y un único camino de liberación.
+- Los handles opacos no se copian ni clonan implícitamente.
+- Los registros que contienen recursos deben definir la propiedad y destrucción de cada campo; recibirlos por valor no convierte automáticamente sus campos en valores triviales.
+- No se permite devolver punteros prestados desde una llamada si su origen y vida útil no pueden representarse y verificarse en Vega.
+- Ningún camino de error puede dejar recursos sin dueño, con doble dueño o con destructor ambiguo.
+
+## 4. Representación de datos y ABI
+
+1. La cabecera FFI generada por Vega es la fuente de verdad para prototipos y layouts que el compilador declara compatibles. Los adaptadores no deben reconstruirlos manualmente.
+2. No se deben exponer estructuras privadas del runtime ni depender de layouts accidentales del codegen.
+3. Los tipos C deben tener correspondencia explícita en tamaño, signo, alineación, layout, representación, nulabilidad y validez.
+4. Todo puntero que cruce la frontera debe tener longitud/capacidad cuando corresponda, alineación válida, duración definida y reglas de acceso explícitas.
+5. No se debe tratar una cadena como una cadena C terminada en NUL cuando Vega usa puntero más longitud. Las conversiones a NUL deben validar NUL interno y longitud.
+6. Todo texto o buffer recibido desde C debe validarse o copiarse a una representación Vega válida cuando el contrato no pueda garantizar sus invariantes.
+7. Un parámetro `read String` requiere una vista ABI no propietaria (por ejemplo `lg_str_view { const char *ptr; int64_t len; }`) sin campo `heap`. Un `lg_str` propietario no es una representación equivalente para ese préstamo.
+8. La misma regla aplica recursivamente a registros prestados que contengan strings, colecciones, handles u otros recursos: no exponer metadatos de propiedad por el mero hecho de pasar el registro por valor.
+9. Un parámetro `mut` de un tipo con recursos necesita una vista mutable no propietaria o un protocolo de reemplazo explícito. No se debe exponer una bandera de ownership mutable sin una prueba de que todos los invariantes y destructores se conservan.
+10. Los retornos propietarios y parámetros `own` sí pueden usar una representación propietaria si su asignador y destructor están definidos de forma inequívoca.
+
+**Limitación conocida del ABI actual:** la versión implementada documenta `String`/`str` como `lg_str`, que incluye `heap`. Por ello, el prototipo `const lg_str` actual no satisface por sí solo la regla de representación de una vista `read`. Hasta implementar y probar una vista no propietaria, no se debe declarar que esa combinación es segura frente a una implementación C que no respete el contrato. La solución permitida es implementar la vista correcta o rechazar esa combinación; no relajar la regla.
+
+## 5. Rendimiento: sin penalización fuera de la frontera
+
+La seguridad no se obtiene añadiendo trabajo indiscriminado ni se sacrifica para evitarlo.
+
+- El código Vega que no utiliza FFI no debe pagar costes de runtime, memoria, indirección o validación añadidos únicamente por existir soporte C.
+- Las llamadas FFI admitidas deben ser directas cuando la ABI lo permita; no introducir despacho dinámico, reflexión ni capas de ejecución innecesarias.
+- Los préstamos compatibles deben ser de coste mínimo y sin copia. Preferir vistas y transferencias explícitas antes que copias profundas automáticas.
+- Las copias, conversiones, validaciones y asignaciones se hacen solo cuando son necesarias para preservar una invariante o adaptar representaciones incompatibles; deben quedar identificadas y justificadas.
+- No añadir boxing, heap allocation, refcounting, locks o conversiones de cadenas implícitas en cada llamada sin necesidad demostrada.
+- No eliminar comprobaciones, ownership o destructores para mejorar benchmarks.
+- Cada cambio que pueda afectar al rendimiento del compilador, runtime o ABI debe incluir una comparación reproducible antes/después en escenarios relevantes. Informar costes de llamadas, copias, asignaciones y tamaño generado cuando sean relevantes.
+- No declarar una abstracción «zero-cost» sin evidencia medible. Tampoco prometer coste cero para la transición entre lenguajes: sí se exige que no haya costes ocultos evitables y que el código Vega puro no pague por FFI no utilizado.
+
+## 6. Capacidades que requieren contrato adicional
+
+No habilitar callbacks, funciones retenidas, async/futures, hilos, reentrada o cancelación desde C hasta definir y probar, como mínimo:
+
+- quién conserva y libera el contexto/callback;
+- cuánto dura cada préstamo y qué ocurre al cancelar;
+- qué hilo puede ejecutar el callback;
+- si hay reentrada al runtime o al mismo objeto;
+- cómo se propagan errores, panic y excepciones C++;
+- cómo se sincronizan accesos y cómo se garantiza `Send`/compartición;
+- cómo se resuelve la destrucción cuando el registro o tarea termina tarde.
+
+Si falta cualquiera de estos contratos, esa capacidad debe rechazarse explícitamente. No simular una capacidad asíncrona como síncrona ni permitir que un préstamo local escape.
+
+## 7. Versionado y compatibilidad
+
+- Los cambios de layout, prototipos, representación de ownership, convención de nombres o reglas de destrucción deben tratarse como cambios del ABI.
+- Todo cambio incompatible debe incrementar la versión del ABI y actualizar cabeceras, documentación, fixtures y diagnósticos.
+- No cambiar silenciosamente un layout usado por adaptadores ya compilados.
+- El compilador debe detectar una versión incompatible cuando sea posible y fallar con un diagnóstico claro, en vez de continuar con comportamiento indefinido.
+- Mantener ejemplos de adaptadores C reales; una prueba que solo inspecciona texto generado no sustituye compilar y ejecutar el ABI.
+
+## 8. Pruebas y condiciones de aceptación
+
+Todo cambio de interoperabilidad debe incluir, según corresponda:
+
+1. Pruebas positivas y negativas del parser, resolución, tipos y ownership.
+2. Pruebas de rechazo para llamadas sin contrato, tipos/modos incompatibles, aliasing mutable y transferencias inválidas.
+3. Compilación y ejecución de un adaptador C contra la cabecera generada por esa misma versión del compilador.
+4. Pruebas de destrucción exacta, transferencia `own`, retorno propietario, rutas de error y ausencia de dobles liberaciones.
+5. ASan y UBSan para los fixtures C ejecutados; TSan cuando se introduzca concurrencia.
+6. Fuzzing de parser/ABI y pruebas diferenciales cuando se modifiquen esas capas.
+7. Pruebas de rendimiento comparables si el cambio afecta al codegen, runtime o representación.
+8. CI completo aprobado. No retirar ni rebajar pruebas para conseguir un resultado verde.
+
+Los sanitizadores solo cubren los caminos ejecutados. La revisión del contrato y del adaptador sigue siendo obligatoria.
+
+## 9. Lista de verificación obligatoria para cada PR FFI
+
+Antes de integrar un cambio, el agente debe poder responder afirmativamente:
+
+- [ ] ¿Se preservan todas las reglas de Vega sin excepciones implícitas?
+- [ ] ¿Cada llamada externa tiene una firma y modos de ownership verificables?
+- [ ] ¿Los préstamos no exponen propiedad ni pueden escapar?
+- [ ] ¿Los préstamos mutables son exclusivos y no transfieren ownership?
+- [ ] ¿Cada transferencia/retorno tiene un único dueño y destructor compatible?
+- [ ] ¿Los punteros, longitudes, layouts, asignadores y errores están definidos?
+- [ ] ¿Se rechazan las combinaciones todavía no soportadas?
+- [ ] ¿El código Vega sin FFI conserva el mismo coste?
+- [ ] ¿Se midieron los costes añadidos en el camino FFI?
+- [ ] ¿Hay pruebas negativas y una integración C real ejecutada en CI?
+- [ ] ¿La versión ABI y todos los documentos están actualizados?
+
+Una respuesta negativa o desconocida bloquea la integración de la capacidad afectada. No se puede sustituir por una advertencia en README ni por la promesa de corregirla después.
+
+## 10. Regla final
+
+**Vega nunca debilita su seguridad ni su rendimiento para aceptar C.** Si una integración no puede respetar los contratos de Vega, se rediseña mediante una vista/adaptador con garantías explícitas, se aísla en otro proceso o no se admite.

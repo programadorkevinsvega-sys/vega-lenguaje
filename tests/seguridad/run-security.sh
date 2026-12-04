@@ -106,6 +106,25 @@ cc -std=gnu11 -Wall -Wextra -Werror \
 echo "Pruebas del runtime C superadas."
 echo "::endgroup::"
 
+echo "::group::Frontera FFI C: ABI, movimientos y destructores externos"
+ffi_source="tests/seguridad/ffi/main.lang"
+ffi_generated="$work/ffi-main.c"
+ffi_binary="$work/ffi-main"
+if ! "$compiler" --emit-c "$ffi_source" > "$ffi_generated"; then
+  echo "::error::El fixture FFI debe pasar tipos, ownership y codegen"
+  exit 1
+fi
+cc -std=gnu11 -Wall -Wextra -Werror \
+  -fsanitize=address,undefined -fno-omit-frame-pointer -g \
+  "$ffi_generated" tests/seguridad/ffi/adapter.c -o "$ffi_binary"
+timeout 30s "$ffi_binary" > "$work/ffi-main.out"
+if ! diff -u tests/seguridad/ffi/expected "$work/ffi-main.out"; then
+  echo "::error::Salida incorrecta o transferencia/liberación FFI no conforme"
+  exit 1
+fi
+echo "ABI FFI correcto: read/mut/own, movimientos y destructores externos verificados."
+echo "::endgroup::"
+
 echo "::group::Todos los ejemplos Vega bajo ASan y UBSan"
 for source in ejemplos/*.lang; do
   [[ -f "$source" ]] || {

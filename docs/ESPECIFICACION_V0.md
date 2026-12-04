@@ -1,0 +1,266 @@
+# Especificación de diseño de Vega v0
+
+> Documento normativo para el desarrollo. Todo agente debe leerlo antes de modificar lexer, parser, AST, type checker, ownership checker, codegen, runtime, ejemplos o pruebas.
+>
+> La especificación describe el lenguaje previsto, no afirma que todas sus funciones estén implementadas. Una limitación del compilador actual no cambia por sí sola el diseño.
+
+## 1. Objetivo
+
+Vega busca combinar la seguridad de memoria y ownership de Rust con una sintaxis sencilla y legible, cercana a Python. Se compila a código nativo mediante generación de C y está orientado especialmente a backend, APIs y librerías.
+
+La sencillez sintáctica nunca debe debilitar silenciosamente las garantías de tipos, memoria o runtime.
+
+## 2. Decisiones fundamentales
+
+| Área | Decisión |
+|---|---|
+| Variables locales | Inferencia de tipos cuando sea posible |
+| Mutabilidad | Inmutable por defecto; mutación explícita |
+| Parámetros | Préstamo de solo lectura por defecto |
+| Préstamo mutable | Marcador mut |
+| Transferencia de propiedad | Marcador own |
+| Ownership | Un dueño por valor no-Copy; transferirlo lo mueve |
+| Tipos Copy | Se copian en lugar de moverse |
+| Clone | Copia explícita mediante .clone() |
+| Ausencia | Option[T], sin null |
+| Errores | Result[T, E] explícito, sin excepciones |
+| Propagación | Operador ? |
+| Tipos compuestos | struct y enum con datos |
+| Polimorfismo | Traits sencillos |
+| Genéricos | Monomorfización en compilación |
+| Compartición | Shared[T] y Weak[T] |
+| Concurrencia | Transferencia solo de valores seguros (Send) |
+| Reflexión | Sin reflexión en runtime; derivaciones en compilación |
+
+## 3. Sistema de tipos
+
+### 3.1 Tipos
+
+Tipos previstos: Int, Float, Bool, String, str (vista), List[T], Map[K, V], Option[T], Result[T, E] y enteros de tamaño fijo como Int32 y UInt8.
+
+Las firmas de funciones y los campos de structs llevan tipos explícitos. Los tipos locales pueden inferirse.
+
+### 3.2 Structs, enums y match
+
+Los structs agrupan campos tipados. Los enums admiten variantes unitarias y variantes con campos nombrados o posicionales. El compilador debe validar constructores y campos. Los match deben ser exhaustivos.
+
+### 3.3 Funciones, métodos y self
+
+Los métodos se declaran mediante impl. self sigue los mismos modos que cualquier parámetro:
+- self: préstamo de lectura.
+- mut self: préstamo mutable.
+- own self: toma de propiedad.
+
+### 3.4 Traits y genéricos
+
+Los traits de v0 son sencillos: declaran funciones requeridas y pueden permitir cuerpos por defecto. No hay herencia entre traits ni tipos asociados complejos en el núcleo inicial. Los genéricos pueden tener límites de traits y se compilan por monomorfización, sin coste de despacho dinámico por sí mismo.
+
+### 3.5 Traits especiales y derivaciones
+
+- Copy permite copiar implícitamente valores que cumplen sus reglas.
+- Clone permite duplicación explícita.
+- Send indica que un valor puede transferirse de forma segura a otro hilo.
+- La derivación automática solo es válida si todos los campos y las invariantes del tipo lo permiten.
+- Se prevén atributos como @derive(Json, Eq, Clone), resueltos en compilación y sin reflexión en runtime.
+
+### 3.6 Errores
+
+La decisión de diseño es Result[T, E] explícito, no un tipo de error global implícito. Se prevén estas ayudas:
+1. Alias de tipos, por ejemplo un Result especializado para un módulo.
+2. Conversión mediante From[Origen].
+3. El operador ? propaga errores y puede convertirlos mediante From.
+4. @derive(Error) genera comportamiento repetitivo, como describir errores.
+5. @from genera implementaciones From.
+
+Estas ayudas solo se consideran implementadas cuando parser, type checker, codegen/runtime y pruebas las soporten de extremo a extremo. La gramática inicial no formaliza todavía todos los alias y atributos.
+
+## 4. Ownership y préstamos
+
+### 4.1 Un dueño por valor
+
+Cada valor no-Copy tiene un único dueño. Asignarlo a otra variable o pasarlo como propiedad lo mueve. Los tipos Copy se copian; Clone se invoca explícitamente.
+
+### 4.2 Modos de parámetros
+
+- Sin marcador: préstamo de solo lectura.
+- mut: préstamo mutable exclusivo.
+- own: transferencia de propiedad al callee.
+
+El llamador marca explícitamente el argumento mutable, por ejemplo renombrar(mut usuario, "Ana").
+
+Un parámetro prestado no puede moverse ni pasarse como own. No puede guardarse en un struct, retornarse ni capturarse en async/hilos, salvo la regla explícita de vistas retornadas con from. No se puede extraer/mover un campo no-Copy de un valor prestado; se debe clonar explícitamente si procede.
+
+Se permiten múltiples préstamos de lectura. Un préstamo mutable es exclusivo. El checker debe rechazar aliasing mutable incompatible, incluso si aparece mediante varios argumentos de una misma llamada.
+
+### 4.3 Vistas de segunda clase
+
+Se prevén vistas como str y Slice[T]:
+- Pueden usarse como variables locales.
+- Congelan el origen mientras la vista siga viva.
+- El préstamo termina en el último uso comprobable de la vista.
+- No pueden almacenarse en structs o Shared, ni capturarse en async/hilos.
+- No pueden devolverse, salvo mediante from.
+
+Ejemplo conceptual: crear p como una vista de texto, usar p y luego modificar texto es válido si p ya no vuelve a usarse. Modificar texto antes del último uso de p es un error.
+
+Para retornar una vista se permite indicar su origen: una función puede devolver str from s. Con un único parámetro compatible, la dependencia puede inferirse; con varios parámetros debe indicarse from. Esta es la única anotación de lifetime prevista para el diseño normal.
+
+### 4.4 Análisis de flujo
+
+El verificador de ownership debe analizar cada función mediante un grafo de flujo (CFG):
+1. Representar secuencias, ramas, match y bucles.
+2. Mantener estado por variable: viva, movida (con origen del movimiento) o posiblemente movida.
+3. Rechazar lecturas de valores movidos o posiblemente movidos.
+4. Permitir reasignar una variable movida para inicializarla de nuevo, respetando la regla de mutabilidad.
+5. Liberar al salir del alcance solo valores inicializados que pertenezcan al alcance.
+6. Unir los estados de todas las ramas; si solo algunas mueven una variable, queda posiblemente movida.
+7. Analizar bucles hasta estabilizar el estado. No permitir mover en un bucle un valor externo que se necesite en otra iteración, salvo reinicialización correcta.
+8. En cada llamada, comprobar aliasing y exclusividad entre todos los argumentos.
+
+No aceptar programas inseguros solo porque un caso todavía no esté cubierto por el checker.
+
+## 5. Compartición y concurrencia
+
+- Shared[T] representa propiedad compartida con conteo de referencias e inmutabilidad por defecto.
+- Para mutación compartida se usa una primitiva de sincronización, por ejemplo Shared[Mutex[T]].
+- Weak[T] permite referencias débiles y ayuda a evitar ciclos.
+- Un hilo solo puede recibir valores transferidos como own que sean Send, o valores compartidos cuya API garantice acceso seguro.
+- No se pueden enviar préstamos locales ni vistas a otros hilos.
+- No declarar Vega seguro frente a data races hasta tener APIs de concurrencia Vega, reglas verificadas por el compilador y pruebas de extremo a extremo con herramientas adecuadas (incluido ThreadSanitizer cuando sea compatible).
+
+## 6. Colecciones, iteradores y vistas
+
+- for x in lista presta la colección durante la iteración y evita modificaciones incompatibles.
+- for x in mut lista permite mutar elementos conforme a las reglas de préstamo mutable.
+- Las cadenas perezosas iter().filter(...).map(...) se consumen en la misma expresión y no se guardan en variables o structs en el diseño inicial.
+- Para conservar resultados se usa collect() o índices/colecciones propietarias.
+- El runtime debe comprobar límites y errores de acceso; el codegen nunca debe convertir un acceso inválido en comportamiento indefinido.
+
+## 7. Mutabilidad local: regla y pendiente sintáctica
+
+La decisión es inmutabilidad por defecto. Una variable no debe poder modificarse libremente después de inicializarse; la mutación requiere declaración/marcador explícito y comprobación del compilador.
+
+La EBNF inicial incluida abajo no expresa inequívocamente cómo declarar una variable local mutable: su producción de asignación no incluye un marcador de declaración. Por tanto:
+- No inferir que todas las variables son mutables por defecto.
+- No inventar sintaxis en parser o ejemplos sin actualizar esta especificación.
+- Resolver y documentar la forma sintáctica de declarar/reinicializar variables mutables antes de implementar esa parte.
+- Distinguir mutabilidad del binding de un préstamo mutable de argumento.
+
+## 8. Gramática inicial (EBNF)
+
+NEWLINE, INDENT y DEDENT los genera el lexer.
+
+    programa   = { item } ;
+    item       = import | fn | struct | enum | trait | impl ;
+
+    import     = "import" ruta NEWLINE ;
+    ruta       = IDENT { "." IDENT } ;
+
+    fn         = { attr } [ "async" ] "fn" IDENT [ generics ]
+                 "(" [ params ] ")" [ "->" tipo [ "from" IDENT ] ]
+                 ":" bloque ;
+    params     = param { "," param } ;
+    param      = ( [ "mut" | "own" ] "self" )
+               | ( IDENT ":" [ "mut" | "own" ] tipo ) ;
+
+    struct     = { attr } "struct" IDENT [ generics ] ":"
+                 NEWLINE INDENT { campo } DEDENT ;
+    campo      = IDENT ":" tipo NEWLINE ;
+
+    enum       = { attr } "enum" IDENT [ generics ] ":"
+                 NEWLINE INDENT { variante } DEDENT ;
+    variante   = { attr } IDENT [ "(" vcampo { "," vcampo } ")" ] NEWLINE ;
+    vcampo     = [ IDENT ":" ] tipo ;
+
+    trait      = "trait" IDENT [ generics ] ":"
+                 NEWLINE INDENT { fn | firma } DEDENT ;
+    firma      = "fn" IDENT "(" [ params ] ")" [ "->" tipo ] NEWLINE ;
+
+    impl       = "impl" tipo [ "for" tipo ] ":"
+                 NEWLINE INDENT { fn } DEDENT ;
+
+    attr       = "@" IDENT [ "(" IDENT { "," IDENT } ")" ] NEWLINE ;
+    generics   = "[" gparam { "," gparam } "]" ;
+    gparam     = IDENT [ ":" tipo { "+" tipo } ] ;
+
+    tipo       = IDENT [ "[" tipo { "," tipo } "]" ] ;
+
+    bloque     = NEWLINE INDENT { sentencia } DEDENT ;
+    sentencia  = asignacion | retorno | si | mientras | para
+               | match | "break" NEWLINE | "continue" NEWLINE
+               | expr NEWLINE ;
+
+    asignacion = lugar [ ":" tipo ] "=" expr NEWLINE ;
+    lugar      = IDENT { "." IDENT | "[" expr "]" } ;
+    retorno    = "return" [ expr ] NEWLINE ;
+
+    si         = "if" expr ":" bloque
+                 { "elif" expr ":" bloque }
+                 [ "else" ":" bloque ] ;
+    mientras   = "while" expr ":" bloque ;
+    para       = "for" patron "in" [ "mut" ] expr ":" bloque ;
+
+    match      = "match" expr ":" NEWLINE INDENT { brazo } DEDENT ;
+    brazo      = patron "->" ( expr NEWLINE | bloque ) ;
+
+    patron     = "_" | LITERAL | IDENT
+               | IDENT "(" patron { "," patron } ")" ;
+
+    expr       = lambda | or ;
+    lambda     = "|" [ IDENT { "," IDENT } ] "|" expr ;
+    or         = and { "or" and } ;
+    and        = no { "and" no } ;
+    no         = [ "not" ] comparacion ;
+    comparacion= suma [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) suma ] ;
+    suma       = mult { ( "+" | "-" ) mult } ;
+    mult       = unario { ( "*" | "/" | "%" ) unario } ;
+    unario     = [ "-" ] postfijo ;
+    postfijo   = primario { "." IDENT | "[" expr "]"
+                          | "(" [ args ] ")" | "?" } ;
+    args       = arg { "," arg } ;
+    arg        = [ "mut" ] expr ;
+    primario   = LITERAL | IDENT | "(" expr ")"
+               | "await" postfijo
+               | "[" [ expr { "," expr } ] "]"
+               | "{" [ expr ":" expr { "," expr ":" expr } ] "}" ;
+
+### Reglas del lexer
+
+- INDENT y DEDENT se generan con una pila de niveles.
+- Cuatro espacios por nivel; rechazar tabs y mezclas ambiguas.
+- Dentro de (), [] y {}, los saltos de línea se ignoran para la estructura sintáctica.
+- Los comentarios comienzan con #.
+- Literales: enteros (incluido 1_000), flotantes, strings con comillas dobles y true/false.
+- Reservadas: fn struct enum trait impl import if elif else while for in match return break continue async await mut own self from and or not true false.
+
+## 9. Fuera de alcance de v0
+
+Se dejan fuera deliberadamente: closures con bloques, unsafe, extern/FFI, módulos anidados y visibilidad pub. Se incorporarán después de estabilizar y probar el núcleo.
+
+## 10. Obligaciones del compilador y runtime
+
+La especificación se aplica a todas las capas, no solo al frontend Rust:
+
+1. Lexer/parser: reconocer la gramática y producir diagnósticos precisos.
+2. Type checker: comprobar tipos, genéricos, traits, constructores y exhaustividad.
+3. Ownership checker: aplicar movimientos, préstamos, mutabilidad, aliasing y flujo de control.
+4. Codegen C: preservar la semántica validada; nunca emitir C que use memoria liberada, salte límites o invalide exclusividad.
+5. Runtime: definir operaciones seguras para colecciones, strings, Option/Result, memoria y errores.
+6. Pruebas: positivos y negativos, ejecución del C generado, límites, liberación y estrés. Validar comportamiento observable, no solo aceptación del parser.
+7. CI: cualquier fallo de formato, compilación, lint, pruebas del compilador o suite de seguridad debe bloquear la validación.
+
+ASan/UBSan solo detectan problemas en caminos ejecutados; no son prueba formal. Un harness C con ThreadSanitizer valida el detector/toolchain, pero no demuestra por sí mismo que Vega sea seguro en concurrencia.
+
+## 11. Protocolo obligatorio para agentes
+
+Antes de cambiar el lenguaje:
+1. Leer este documento y AGENTS.md.
+2. Identificar qué reglas de diseño afecta el cambio.
+3. Revisar la implementación y las pruebas reales; no asumir que una función está completa por estar especificada aquí.
+4. Si código y diseño discrepan, informar la discrepancia y corregir coherentemente todas las capas necesarias.
+5. Añadir pruebas positivas y negativas para cada cambio semántico.
+6. Si se modifica codegen/runtime, probar también el C generado y los caminos de error relevantes.
+7. Actualizar esta especificación cuando se apruebe un cambio de diseño.
+8. No afirmar que una garantía existe hasta que esté implementada y probada.
+
+Nunca cambiar silenciosamente la sintaxis, debilitar ownership, aceptar errores de tipos, omitir pruebas, confundir pruebas C con garantías de Vega ni declarar CI exitoso sin evidencia.

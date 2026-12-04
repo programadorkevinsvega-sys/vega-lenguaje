@@ -1,0 +1,7 @@
+fn robar(texto: String) -> String:
+    return texto
+
+fn main():
+    texto = "prestado"
+    resultado = robar(texto)
+    print(resultado)

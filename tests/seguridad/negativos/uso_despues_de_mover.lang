@@ -1,0 +1,7 @@
+fn consumir(x: own String):
+    print(x)
+
+fn main():
+    x = "memoria"
+    consumir(x)
+    print(x)

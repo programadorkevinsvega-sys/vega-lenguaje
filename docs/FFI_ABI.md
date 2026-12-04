@@ -241,7 +241,7 @@ El archivo de manifiesto es JSON UTF-8, con campos desconocidos rechazados. La v
 | Campo | Contenido y regla |
 |---|---|
 | schema_version | Debe ser 1 para este verificador. |
-| library | name, version, kind (static/shared) y artifact opcional. |
+| library | name, module (opcional; por defecto name), version, kind (static/shared) y artifact opcional. |
 | abi | language (c/rust/c++), profile y version. Solo C usa versión numérica ABI; C actual es 2. |
 | target | target triple exacto del artefacto. |
 | toolchain | compiler, version y host obligatorios; commit opcional salvo Rust. También contiene los campos específicos del lenguaje y options ordenadas. |
@@ -251,11 +251,7 @@ El archivo de manifiesto es JSON UTF-8, con campos desconocidos rechazados. La v
 
 El campo toolchain.host identifica el host del compilador y target.triple el destino del artefacto; pueden ser distintos en compilación cruzada. toolchain.options se compara como secuencia ordenada porque el orden de algunas opciones modifica el resultado.
 
-Los perfiles admitidos por el validador v1 son:
-
-- C: language c, profile vega-c, version 2. El compilador declarado es gcc, clang o msvc.
-- Rust: language rust, profile rust-native, sin version numérica. Requiere rustc, commit exacto, edición y panic_strategy (unwind o abort). La versión y commit del compilador se comparan exactamente.
-- C++: language c++, profile itanium o msvc, sin version numérica. Itanium exige g++ o clang++; msvc exige cl. Requiere estándar C++ soportado y nombre/versión de la biblioteca estándar.
+El esquema reserva valores para C, Rust y C++, pero **el validador y el CLI actuales solo aceptan C**. El perfil activo es language c, profile vega-c, version 2, con GCC o Clang. Los valores Rust/C++ se rechazan expresamente como capacidades futuras; no hay resolver, puente ni backend nativo de esos lenguajes en esta etapa.
 
 El manifiesto describe los contratos, pero no inspecciona por sí solo el contenido binario de artifact, ni calcula el hash de la biblioteca. Tampoco demuestra que la biblioteca respete sus declaraciones. El fingerprint es un checksum de metadatos, no una firma digital o mecanismo de confianza.
 
@@ -264,30 +260,22 @@ El manifiesto describe los contratos, pero no inspecciona por sí solo el conten
 Un manifiesto nuevo puede omitir fingerprint. Se sella y valida estructuralmente con:
 
 ~~~sh
-vega --seal-ffi-manifest tests/fixtures/ffi-manifest-c-v2.json > mathkit.ffi.json
+vega --seal-ffi-manifest mathkit.draft.json programa.lang > mathkit.ffi.json
 ~~~
 
 El comando no sobrescribe el archivo de entrada: imprime el JSON validado y sellado por stdout. Rechaza versiones de esquema, perfiles, campos, firmas o contratos de recursos inválidos.
 
-La comprobación de compatibilidad compara los valores esperados seleccionados por el build:
+El mismo programa Vega es la fuente de verdad al comprobarlo:
 
 ~~~sh
-vega --check-ffi-manifest mathkit.ffi.json \
-  --ffi-interface contratos-esperados.json \
-  --ffi-target x86_64-unknown-linux-gnu \
-  --ffi-host x86_64-unknown-linux-gnu \
-  --ffi-toolchain gcc \
-  --ffi-toolchain-version 13.2.0 \
-  --ffi-profile vega-c \
-  --ffi-abi-version 2 \
-  --ffi-toolchain-option -O2
+vega --check-ffi-manifest mathkit.ffi.json programa.lang
 ~~~
 
-La comprobación exige un JSON separado de interfaz esperada y compara exactamente símbolos, firmas, receptores, modos de parámetros, retornos, tipos, representaciones, campos y destructores. También requiere target, host, toolchain, versión y profile esperados. Según el lenguaje, también se comparan commit de compilador, edición y panic strategy Rust, estándar y biblioteca estándar C++, versión ABI numérica C y la secuencia completa de opciones. Una diferencia genera un error y código de salida distinto de cero.
+El CLI vuelve a derivar la interfaz desde el AST y la compara exactamente con el manifiesto: símbolos C, firmas, receptores, modos de parámetros, retornos, ownership, tipos, representaciones, campos y destructores. Después resuelve el compilador activo mediante --cc o la variable de entorno CC (por defecto cc), consulta su identidad/versión y target con el propio driver, identifica el host y compara esos datos con el manifiesto. El perfil C usa además VEGA_C_ABI_OPTIONS para declarar opciones que pueden afectar al ABI; esas mismas opciones se aplican al compilar C generado por Vega.
 
-Para Rust se añaden --ffi-toolchain-commit, --ffi-rust-edition y --ffi-panic-strategy. Para C++ se añaden --ffi-cpp-standard, --ffi-standard-library y --ffi-standard-library-version. Cada --ffi-toolchain-option debe repetirse para conservar el orden de las opciones.
+El resolver actual reconoce GCC y Clang y usa sus consultas --version, -v y -dumpmachine. Un compilador no reconocido, una versión no interpretable o un target no verificable produce un error, no una suposición. --cc permite seleccionar otro ejecutable compatible sin repetir manualmente su versión o target.
 
-El comando CLI recibe explícitamente la interfaz esperada y la identidad del entorno; no adivina ni ejecuta compiladores externos para inferirla. El futuro resolver de toolchains de Vega debe obtener esos valores del compilador real y pasar el contexto resuelto al mismo verificador. Repetir los valores del manifiesto sin obtenerlos del toolchain no constituye una comprobación del entorno real.
+El parser AST rechaza la verificación automática de funciones externas genéricas por ahora, porque sus nombres C dependen de especializaciones concretas. Las llamadas genéricas siguen sujetas a los límites del backend; la verificación del manifiesto requiere firmas concretas. El verificador no calcula todavía el hash del archivo binario ni demuestra que la biblioteca respete el contrato: el fingerprint autentica los metadatos contra cambios accidentales, no al proveedor.
 
 ## 10. Pruebas y condiciones de aceptación
 
@@ -307,11 +295,10 @@ Cada backend debe tener pruebas positivas y negativas en su propio toolchain. La
 ## 11. Estado de implementación y criterio de avance
 
 - **C:** implementado mediante ABI C v2. Su representación y límites actuales están en [FFI_C_ABI.md](FFI_C_ABI.md).
-- **Manifiesto común:** el esquema JSON v1, parser estricto, fingerprint SHA-256, validación estructural y comparación explícita de target/host/toolchain/perfil están implementados en `src/ffi_manifest.rs`. La CLI ofrece `--seal-ffi-manifest` y `--check-ffi-manifest`. Hay pruebas unitarias de C/Rust/C++ y un fixture C v2 ejecutado por CI.
-- **Límite actual del verificador:** compara metadatos y estructura interna del manifiesto con el contexto esperado que recibe explícitamente. No autodetecta toolchains, no verifica el contenido/hash del archivo binario, no enlaza ni ejecuta la biblioteca y todavía no compara automáticamente los bloques `extern` del programa Vega contra `interface.symbols/types` del manifiesto. El fingerprint detecta cambios accidentales de metadatos, no autentica al proveedor.
-- **Rust:** la arquitectura y los requisitos son normativos, pero todavía no hay parser de selección Rust, importador de metadatos, backend/puente Rust ni pruebas de integración Rust. No declarar bibliotecas Rust nativas como soportadas.
-- **C++:** la arquitectura y los requisitos son normativos, pero todavía no hay parser de selección C++, importador de declaraciones, backend/puente C++ ni pruebas de integración C++. No declarar bibliotecas C++ nativas como soportadas.
+- **Manifiesto ABI C v1:** el esquema JSON, parser estricto, fingerprint SHA-256, validación estructural y comparación de interfaz derivada del AST están implementados en `src/ffi_manifest.rs`. `--seal-ffi-manifest` recibe un borrador y un programa Vega; `--check-ffi-manifest` recibe el manifiesto y el mismo programa. La CLI resuelve GCC/Clang real a través de `CC`/`--cc`, `--version`, `-v` y `-dumpmachine`, y compara versión, host, target, perfil y opciones ABI. El build C usa ese mismo resolver.
+- **Límites actuales:** solo se acepta C ABI v2. El resolver inicial reconoce GCC y Clang. No verifica el hash/contenido del binario de la biblioteca ni prueba que cumpla el contrato. La verificación automática de manifiesto rechaza funciones externas genéricas hasta disponer de su conjunto real de especializaciones; esto no introduce soporte Rust/C++.
+- **Rust y C++:** permanecen como arquitectura futura descrita en este documento. Sus manifiestos se rechazan; no hay parser de selección, resolver de toolchain, puente, backend ni pruebas de integración habilitantes. No se deben implementar en esta etapa.
 
-Antes de comenzar el backend Rust, el siguiente trabajo requerido es conectar el verificador con el resolver real de toolchains/build y comparar las declaraciones externas Vega con la interfaz descrita en el manifiesto; el contexto esperado no debe ser repetido manualmente por el usuario a partir del propio manifiesto. Después deberán generarse y probarse los puentes Rust con una biblioteca real. La misma disciplina se aplica al backend C++.
+El siguiente avance después de estabilizar esta integración C será verificar la identidad del artefacto nativo y resolver cómo incluir las especializaciones concretas de funciones externas genéricas. Solo después se considerará iniciar el backend Rust mediante una tarea explícita; C++ seguirá pendiente.
 
 **Regla final:** tres backends no significan tres modelos de memoria. Vega conserva un único modelo de seguridad y cada ABI debe demostrar cómo lo representa. Una capacidad imposible de verificar se rechaza; nunca se relajan las garantías para obtener compatibilidad.

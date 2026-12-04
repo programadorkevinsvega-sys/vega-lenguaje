@@ -1059,4 +1059,66 @@ mod tests {
         manifest.refresh_fingerprint().unwrap();
         assert!(manifest.validate().unwrap_err().contains("target triple inválido"));
     }
+
+    #[test]
+    fn admite_metodos_records_y_bibliotecas_compartidas() {
+        let mut manifest = c_manifest();
+        manifest.library.kind = LibraryKind::Shared;
+        manifest.interface.types.push(TypeDescriptor {
+            name: "Counter".into(),
+            representation: TypeRepresentation::Record,
+            ownership: ResourceOwnership::Trivial,
+            destructor: None,
+            fields: vec![FieldDescriptor {
+                name: "value".into(),
+                ty: "Int".into(),
+            }],
+        });
+        manifest.interface.symbols.push(SymbolDescriptor {
+            name: "counter_update".into(),
+            kind: SymbolKind::Method,
+            receiver: Some(ParameterDescriptor {
+                name: "self".into(),
+                ty: "Counter".into(),
+                mode: ParameterMode::Mut,
+            }),
+            parameters: vec![ParameterDescriptor {
+                name: "replacement".into(),
+                ty: "Counter".into(),
+                mode: ParameterMode::Own,
+            }],
+            return_type: Some("Counter".into()),
+            return_ownership: ReturnOwnership::Owned,
+        });
+        manifest.refresh_fingerprint().unwrap();
+        assert!(manifest.validate().is_ok());
+    }
+
+    #[test]
+    fn los_retornos_prestados_y_propietarios_exigen_tipo() {
+        for ownership in [ReturnOwnership::Owned, ReturnOwnership::Borrowed] {
+            let mut manifest = c_manifest();
+            manifest.interface.symbols[0].return_type = None;
+            manifest.interface.symbols[0].return_ownership = ownership;
+            manifest.refresh_fingerprint().unwrap();
+            assert!(manifest
+                .validate()
+                .unwrap_err()
+                .contains("sin return_type"));
+        }
+    }
+
+    #[test]
+    fn admite_recurso_opaco_prestado_sin_destructor() {
+        let mut manifest = c_manifest();
+        manifest.interface.types.push(TypeDescriptor {
+            name: "BorrowedHandle".into(),
+            representation: TypeRepresentation::Opaque,
+            ownership: ResourceOwnership::Borrowed,
+            destructor: None,
+            fields: vec![],
+        });
+        manifest.refresh_fingerprint().unwrap();
+        assert!(manifest.validate().is_ok());
+    }
 }

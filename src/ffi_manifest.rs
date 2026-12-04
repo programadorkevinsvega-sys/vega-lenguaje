@@ -1247,50 +1247,15 @@ mod tests {
     }
 
     #[test]
-    fn verifica_estrategia_panic_de_rust() {
+    fn rechaza_perfiles_panic_de_rust_en_la_etapa_actual() {
         let manifest = rust_manifest();
-        let error = manifest
-            .verify_compatibility(CompatibilityRequest {
-                target: "x86_64-unknown-linux-gnu",
-                host: "x86_64-unknown-linux-gnu",
-                compiler: "rustc",
-                compiler_version: "1.85.0",
-                commit: Some("rustc-commit-abc123"),
-                profile: "rust-native",
-                abi_version: None,
-                rust_edition: Some("2021"),
-                panic_strategy: Some(PanicStrategy::Abort),
-                cpp_standard: None,
-                standard_library: None,
-                standard_library_version: None,
-                options: &["-O2".into()],
-            })
-            .unwrap_err();
-        assert!(error.contains("panic_strategy"));
+        assert!(manifest.validate().unwrap_err().contains("etapa futura"));
     }
 
     #[test]
-    fn verifica_biblioteca_estandar_cpp() {
+    fn rechaza_bibliotecas_estandar_cpp_en_la_etapa_actual() {
         let manifest = cpp_manifest();
-        assert!(manifest.validate().is_ok());
-        let error = manifest
-            .verify_compatibility(CompatibilityRequest {
-                target: "x86_64-unknown-linux-gnu",
-                host: "x86_64-unknown-linux-gnu",
-                compiler: "clang++",
-                compiler_version: "18.1.0",
-                commit: None,
-                profile: "itanium",
-                abi_version: None,
-                rust_edition: None,
-                panic_strategy: None,
-                cpp_standard: Some("c++20"),
-                standard_library: Some("libstdc++"),
-                standard_library_version: Some("13.2.0"),
-                options: &["-O2".into()],
-            })
-            .unwrap_err();
-        assert!(error.contains("standard_library"));
+        assert!(manifest.validate().unwrap_err().contains("etapa futura"));
     }
 
     #[test]
@@ -1388,7 +1353,7 @@ extern mathkit:
         x: Int
         label: String
     fn add(a: Int, b: Int) -> Int
-    fn value(self: read mathkit.Counter) -> Int
+    fn value(self: mathkit.Counter) -> Int
     fn set(self: mut mathkit.Counter, value: Int) -> Unit
     fn consume(self: own mathkit.Counter) -> Unit
     fn title(text: String) -> str from text

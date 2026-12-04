@@ -120,8 +120,16 @@ for source in ejemplos/*.lang; do
   if [[ "$name" == "api" ]]; then
     # El ejemplo API usa imports externos y async, todavía no soportados por
     # codegen. Sí se validan parser, tipos y ownership con el frontend completo.
-    "$compiler" "$source"
-    echo "Frontend (tipos y ownership) correcto: $source"
+    if "$compiler" "$source" >"$work/api.out" 2>"$work/api.err"; then
+      echo "::error::El ejemplo API opaco fue aceptado sin contratos verificables"
+      exit 1
+    fi
+    if ! grep -q "sin contrato verificable" "$work/api.err"; then
+      echo "::error::El ejemplo API falló por una razón distinta a la falta de contrato"
+      cat "$work/api.err"
+      exit 1
+    fi
+    echo "API externa rechazada correctamente por falta de contratos: $source"
     continue
   fi
 

@@ -1287,7 +1287,7 @@ mod tests {
 
     #[test]
     fn un_prestamo_activo_bloquea_acceso_mutable_solapado() {
-        let src = "fn f(data: Buffer):\\n    return\\n";
+        let src = "fn f(data: Buffer):\n    return\n";
         let tokens = Lexer::new(src).tokenize().expect("lexer");
         let program = Parser::new(tokens).parse_program().expect("parser");
         let (_, facts) = crate::typeck::analyze(&program);

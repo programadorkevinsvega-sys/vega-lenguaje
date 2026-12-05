@@ -493,7 +493,7 @@ impl TargetDataLayout {
         }
     }
 
-    fn verify(&self) -> Result<(), String> {
+    pub(crate) fn verify(&self) -> Result<(), String> {
         for (name, size, align) in [
             ("pointer", self.pointer_size, self.pointer_align),
             ("usize", self.usize_size, self.usize_align),

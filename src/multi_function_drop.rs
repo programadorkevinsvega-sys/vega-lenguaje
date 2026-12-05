@@ -1463,6 +1463,86 @@ mod tests {
     }
 
     #[test]
+    fn own_method_receiver_moves_into_self_and_is_dropped_by_the_callee() {
+        let method = function(
+            "Token::consume",
+            vec![FrontendParameter {
+                local: LocalId(0),
+                mode: ParamMode::Own,
+            }],
+            Type::Unit,
+            vec![local(
+                0,
+                "self",
+                Type::Resource("Token".into()),
+                Some(ParamMode::Own),
+            )],
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+
+        let call = FrontendExpression {
+            id: ValueId(1),
+            ty: Type::Unit,
+            access: FrontendAccess::Read,
+            kind: FrontendExpressionKind::Call {
+                callee: FrontendCallable::Method {
+                    receiver: ValueId(0),
+                    name: "consume".into(),
+                },
+                arguments: Vec::new(),
+                argument_modes: Vec::new(),
+                expected_argument_types: Vec::new(),
+                receiver_mode: Some(ParamMode::Own),
+            },
+        };
+        let entry = function(
+            "entry",
+            vec![FrontendParameter {
+                local: LocalId(0),
+                mode: ParamMode::Own,
+            }],
+            Type::Unit,
+            vec![local(
+                0,
+                "token",
+                Type::Resource("Token".into()),
+                Some(ParamMode::Own),
+            )],
+            vec![local_owner_expression(0, 0), call],
+            vec![FrontendStatement {
+                kind: FrontendStatementKind::Evaluate(ValueId(1)),
+            }],
+            Vec::new(),
+        );
+
+        let functions = lower_all(vec![entry, method]);
+        let module = module(functions);
+        let paths = selected_paths(&module.functions);
+        let (token_type, token_glue) = token_plan();
+        let plans = BTreeMap::from([(token_type, token_glue)]);
+        let mut runtime = CountingRuntime::default();
+
+        let result = execute_verified_drop_program_path(
+            &module,
+            "entry",
+            BTreeMap::from([(LocalId(0), Some(DropValue::External(111)))]),
+            &paths,
+            &plans,
+            &mut runtime,
+        ).expect("el receptor own self debe transferirse al método");
+
+        assert_eq!(runtime.dropped, vec![111]);
+        assert_eq!(result.calls.len(), 1);
+        let trace = &result.calls[0];
+        assert_eq!(trace.callee, "Token::consume");
+        assert!(trace.argument_owners.is_empty());
+        let owner = trace.receiver_owner.expect("el receptor conserva identidad");
+        assert_eq!(result.destroyed_owners, vec![owner]);
+    }
+
+    #[test]
     fn generic_callee_is_rejected_until_its_layout_is_specialized() {
         let mut generic = function(
             "generic_consume",

@@ -33,6 +33,44 @@ pub fn verify_type_layouts(
     let mut by_name = BTreeMap::new();
 
     for layout in layouts {
+        if layout.derives_copy {
+            let parameter_bounds = layout.generic_params.iter()
+                .map(|parameter| (parameter.name.as_str(), parameter.bounds.iter().any(|bound| bound == "Copy")))
+                .collect::<BTreeMap<_, _>>();
+            match &layout.kind {
+                FrontendTypeLayoutKind::Struct { fields } => {
+                    for field in fields {
+                        if !layout_type_is_copy(&field.ty, &parameter_bounds, &by_name) {
+                            errors.push(format!(
+                                "layout '{}': deriva Copy pero el campo '{}' no es Copy",
+                                layout.name, field.name
+                            ));
+                        }
+                    }
+                }
+                FrontendTypeLayoutKind::Enum { variants } => {
+                    for variant in variants {
+                        for field in &variant.fields {
+                            if !layout_type_is_copy(&field.ty, &parameter_bounds, &by_name) {
+                                errors.push(format!(
+                                    "layout '{}': deriva Copy pero '{}.{}' no es Copy",
+                                    layout.name, variant.name, field.name
+                                ));
+                            }
+                        }
+                    }
+                }
+                FrontendTypeLayoutKind::Opaque { .. } => {
+                    errors.push(format!(
+                        "tipo opaco '{}' no puede derivar Copy",
+                        layout.name
+                    ));
+                }
+            }
+        }
+    }
+
+    for layout in layouts {
         if layout.name.trim().is_empty() {
             errors.push("layout con nombre vacío".to_string());
             continue;
@@ -107,41 +145,7 @@ pub fn verify_type_layouts(
             }
         }
 
-        if layout.derives_copy {
-            let parameter_bounds = layout.generic_params.iter()
-                .map(|parameter| (parameter.name.as_str(), parameter.bounds.iter().any(|bound| bound == "Copy")))
-                .collect::<BTreeMap<_, _>>();
-            match &layout.kind {
-                FrontendTypeLayoutKind::Struct { fields } => {
-                    for field in fields {
-                        if !layout_type_is_copy(&field.ty, &parameter_bounds, &by_name) {
-                            errors.push(format!(
-                                "layout '{}': deriva Copy pero el campo '{}' no es Copy",
-                                layout.name, field.name
-                            ));
-                        }
-                    }
-                }
-                FrontendTypeLayoutKind::Enum { variants } => {
-                    for variant in variants {
-                        for field in &variant.fields {
-                            if !layout_type_is_copy(&field.ty, &parameter_bounds, &by_name) {
-                                errors.push(format!(
-                                    "layout '{}': deriva Copy pero '{}.{}' no es Copy",
-                                    layout.name, variant.name, field.name
-                                ));
-                            }
-                        }
-                    }
-                }
-                FrontendTypeLayoutKind::Opaque { .. } => {
-                    errors.push(format!(
-                        "tipo opaco '{}' no puede derivar Copy",
-                        layout.name
-                    ));
-                }
-            }
-        }
+
     }
 
     for layout in layouts {
@@ -197,7 +201,7 @@ fn verify_fields(
         if field.name.trim().is_empty() || !names.insert(field.name.clone()) {
             errors.push(format!("campo vacío o duplicado en layout '{}'", owner));
         }
-        if matches!(field.ty, LayoutType::View) {
+        if matches!(&field.ty, LayoutType::View) {
             errors.push(format!(
                 "layout '{}': el campo '{}' almacena una vista/referencia",
                 owner, field.name
@@ -218,14 +222,6 @@ fn valid_c_symbol(symbol: &str) -> bool {
     let mut chars = symbol.chars();
     matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-fn is_builtin_primitive(name: &str) -> bool {
-    matches!(
-        name,
-        "Unit" | "Bool" | "Int" | "Int64" | "UInt" | "UInt64" |
-        "Char" | "Float" | "Float64" | "String" | "Error"
-    )
 }
 
 fn builtin_arity(name: &str) -> Option<usize> {
@@ -333,7 +329,7 @@ fn verify_no_inline_recursion(
             return;
         }
         match ty {
-            LayoutType::Named { name, args } if name == "List" || name == "Map" => {
+            LayoutType::Named { name, args: _ } if name == "List" || name == "Map" => {
                 // Estos contenedores almacenan sus elementos fuera del layout
                 // inline. La recursión de elementos se destruye en runtime.
                 return;
@@ -724,9 +720,10 @@ fn execute_type(
                     variant, active.field_count, fields.len()
                 ));
             }
+            let mut fields = fields;
             for (index, field_ty) in &active.fields {
-                if let Some(value) = fields[*index].as_ref() {
-                    execute_type(field_ty, *value.clone(), functions, runtime)?;
+                if let Some(value) = fields[*index].take() {
+                    execute_type(field_ty, *value, functions, runtime)?;
                 }
             }
         }
@@ -934,7 +931,18 @@ mod tests {
             released_lists: Arc::new(AtomicUsize::new(0)),
             order: Vec::new(),
         };
-        execute_drop_glue(&plan, struct_value(vec![]), &mut moved_runtime).unwrap_err();
+        execute_drop_glue(&plan, DropValue::Enum {
+            variant: "Data".into(),
+            fields: vec![
+                Some(Box::new(DropValue::Struct(BTreeMap::from([
+                    ("token".into(), None),
+                    ("text".into(), None),
+                ])))),
+                None,
+            ],
+        }, &mut moved_runtime).unwrap();
+        assert_eq!(moved_runtime.external_drops.load(Ordering::SeqCst), 0);
+        assert_eq!(moved_runtime.strings_dropped.load(Ordering::SeqCst), 0);
     }
 
     #[test]

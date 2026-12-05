@@ -139,13 +139,15 @@ Hay que distinguir el progreso del CFG frontend de la IR low-level SSA:
 - El backend C existente continúa generando desde el AST verificado. Los backends Rust/FFI también conservan sus generadores actuales. Por tanto, **ASM ya consume el CFG frontend verificado, pero C todavía no consume esa misma representación**.
 - La IR low-level SSA de `Module.functions` sigue siendo un modelo separado y todavía no se llena desde programas fuente. El CFG frontend ejecutable es el consumidor actual de ASM; no debemos afirmar que la migración completa a SSA común está terminada.
 
-El CFG v0 ya modela proyecciones de campos y payloads de variantes, movimientos parciales, uniones y análisis de liveness con punto fijo. Siguen pendientes los layouts verificados completos, la resolución recursiva de destructores, Drop glue ejecutable por tipo/campo, contratos ABI/FFI materializados en la IR y la integración de esos destructores en los backends.
+El CFG v0 modela proyecciones de campos y payloads de variantes, movimientos parciales, uniones y análisis de liveness con punto fijo. `FrontendModule.layouts` conserva los layouts de structs, enums y tipos externos; el verificador comprueba su forma y materializa tamaños, alineaciones y offsets para x86-64 Linux/System V. `DropGluePlan` genera el grafo recursivo por tipo/variante y el verificador exige un plan para cada evento Drop. Hay pruebas instrumentadas y un probe C compilado/ejecutado que cuenta llamadas reales. Los opacos Rust nativos conservan su destructor Rust, pero no reciben un layout C inventado.
+
+Este avance todavía no conecta el glue con los generadores de producción: ASM sigue en escalares Copy y C sigue generando desde AST. Faltan especialización genérica completa, integración de liberación de contenedores/FFI en runtime y pruebas de exactamente una destrucción por camino del CFG completo.
 
 La transición se hará por etapas pequeñas y verificables:
 
 1. **Lowering frontend y gate obligatorio:** implementados.
 2. **CFG, operaciones y eventos de ownership:** implementada la secuencia ordenada y la unión conservadora de préstamos persistentes por titular/modo. Sigue pendiente endurecer ramas anidadas, patrones, loops y caminos de terminación, además de las pruebas exhaustivas.
-3. **Completar layouts y destrucción:** registrar layouts tipados, resolver destructores recursivos, validar recursos externos y probar liberación exactamente una vez.
+3. **Layouts y Drop glue verificados:** implementados los descriptores fuente, el cálculo x86-64, los planes recursivos, el ejecutor instrumentable y el probe C ejecutado. Pendientes especialización genérica completa, runtime de producción y cobertura exactly-once de todos los caminos.
 4. **Ampliar ASM sobre el CFG verificado:** implementado para escalares Copy, llamadas directas y control `if/while`; quedan `for`, `match`, recursos y tipos compuestos.
 5. **Portar C a la misma representación:** migrar el generador C desde AST de forma independiente, sin reducir las capacidades existentes ni omitir los eventos verificados.
 6. **Consolidar consumidores:** unificar C y ASM en una IR semántica común y retirar las rutas temporales tras demostrar paridad por familias de características.

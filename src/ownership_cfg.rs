@@ -100,7 +100,6 @@ struct PersistentLoan {
     id: LoanId,
     holder: LocalId,
     block: u32,
-    event: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -931,8 +930,7 @@ impl<'a> Builder<'a> {
             }),
         }
         if let Some(block) = self.current {
-            let event = self.cfg.blocks[block as usize].events.len() - 1;
-            self.persistent_loans.push(PersistentLoan { id: loan, holder, block, event });
+            self.persistent_loans.push(PersistentLoan { id: loan, holder, block });
         }
         self.view_origins.entry(holder).or_default().insert(origin);
     }
@@ -1918,7 +1916,7 @@ mod tests {
             ownership_checked: true,
         };
 
-        let cfg = lower_function(&caller, &[], &[borrow_contract.clone()]).expect("CFG lowering for persistent borrow");
+        let cfg = lower_function(&caller, &[], std::slice::from_ref(&borrow_contract)).expect("CFG lowering for persistent borrow");
         let events: Vec<&OwnershipEvent> = cfg.blocks.iter().flat_map(|block| block.events.iter()).collect();
         let borrow_index = events.iter().position(|event| matches!(
             event,
@@ -1953,7 +1951,7 @@ mod tests {
         mutable_caller.expressions[1].ty = mutable_view_ty.clone();
         mutable_caller.expressions[2].ty = mutable_view_ty.clone();
         mutable_caller.expressions[3].ty = mutable_view_ty;
-        let mutable_cfg = lower_function(&mutable_caller, &[], &[borrow_contract.clone()])
+        let mutable_cfg = lower_function(&mutable_caller, &[], std::slice::from_ref(&borrow_contract))
             .expect("CFG lowering for persistent mutable borrow");
         assert!(mutable_cfg.blocks.iter().any(|block| block.events.iter().any(|event| {
             matches!(event, OwnershipEvent::BorrowMut { holder: Some(LocalId(1)), .. })

@@ -1495,16 +1495,20 @@ fn frontend_matches(actual: &Type, expected: &Type) -> bool {
 }
 
 fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnostic>) {
-    if let Err(errors) = crate::drop_glue::verify_type_layouts(&module.layouts) {
-        for error in errors {
-            diagnostics.push(Diagnostic {
-                function: "<layouts>".to_string(),
-                block: None,
-                instruction: None,
-                message: error,
-            });
+    let verified_layouts = match crate::drop_glue::verify_type_layouts(&module.layouts) {
+        Ok(layouts) => Some(layouts),
+        Err(errors) => {
+            for error in errors {
+                diagnostics.push(Diagnostic {
+                    function: "<layouts>".to_string(),
+                    block: None,
+                    instruction: None,
+                    message: error,
+                });
+            }
+            None
         }
-    }
+    };
 
     let mut declaration_names = BTreeSet::new();
     for declaration in &module.declarations {
@@ -1565,6 +1569,22 @@ fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnos
         }
         if let Err(errors) = crate::ownership_cfg::verify(function, &function.ownership_cfg) {
             for error in errors { diagnostics.push(frontend_error(function, error)); }
+        }
+        if let Some(layouts) = &verified_layouts {
+            for block in &function.ownership_cfg.blocks {
+                for event in block.events() {
+                    if let crate::ownership_cfg::OwnershipEvent::Drop { ty, .. } = event {
+                        if let Err(errors) = crate::drop_glue::build_drop_glue_for_type(layouts, ty) {
+                            for error in errors {
+                                diagnostics.push(frontend_error(
+                                    function,
+                                    format!("Drop sin layout/glue verificable: {error}"),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

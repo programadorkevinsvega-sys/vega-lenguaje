@@ -204,6 +204,17 @@ Los handles externos siguen siendo opacos: `read` se genera como préstamo compa
 
 **Compatibilidad del ABI:** el ABI nativo `extern "Rust"` no es estable entre versiones de `rustc`, targets, perfiles o configuraciones. Vega no asume que un `.rlib`, dylib o símbolo generado por una versión pueda enlazarse de forma compatible con otra. En esta arquitectura el programa Vega se compila como fuente Rust dentro del mismo paquete Cargo y en la misma invocación que sus dependencias, con el mismo toolchain. El manifiesto liga la interfaz a la versión/commit de `rustc`, host, Cargo, lockfile, metadata, features, archivos de configuración y variables de compilación registradas. Cualquier cambio de esas entradas cambia el fingerprint y obliga a regenerar/compilar. No es una promesa de estabilidad binaria: es una compilación de fuente controlada por toolchain.
 
+### 6.5 Límites iniciales con rechazo obligatorio
+
+La primera etapa no debe aceptar ni simular capacidades que todavía no tengan una representación y un contrato verificables:
+
+- **Funciones y métodos genéricos Rust:** se rechazan en el backend, aunque una llamada concreta parezca permitir monomorfización. No se infieren especializaciones ni se generan instancias implícitas.
+- **Funciones Rust asíncronas:** cualquier firma async declarada en extern "Rust" se rechaza. Tampoco se permite transformar una llamada asíncrona en una llamada bloqueante; el backend no implementa Future, ejecutores ni cancelación.
+- **Programas mixtos C/Rust:** se rechazan los programas que declaren ambos ABI. --emit-rust no interpreta bloques C como Rust y el backend C no emite bloques Rust. No se enlazan dos backends automáticamente ni se inventa una frontera C para las llamadas Rust.
+- **Panic a errores Vega:** no hay captura ni traducción automática de panic a Error o Result. Un panic conserva el comportamiento nativo del binario Rust y la estrategia de panic del perfil compilado. El operador ? solo propaga un Result que la función Rust haya devuelto explícitamente; no captura panics.
+
+Estos rechazos deben conservar diagnósticos concretos y pruebas negativas en CI. La prueba de panic debe ejecutar una dependencia Rust que provoque deliberadamente un panic y comprobar que el proceso termina con el diagnóstico nativo, en lugar de aceptar un Err Vega inventado por el compilador.
+
 ## 7. Requisitos específicos del ABI C++
 
 ### 7.1 Selección y compatibilidad

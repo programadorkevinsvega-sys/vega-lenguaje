@@ -208,6 +208,11 @@ pub enum InstructionKind {
         callee: String,
         args: Vec<ValueId>,
     },
+    /// Built-in scalar output is an explicit low-level side effect, not an
+    /// implicit frontend-only call that a backend has to rediscover.
+    Print {
+        value: ValueId,
+    },
     Drop {
         local: LocalId,
     },
@@ -1091,6 +1096,7 @@ fn instruction_uses(kind: &InstructionKind) -> Vec<ValueId> {
         InstructionKind::Unary { operand, .. } => vec![*operand],
         InstructionKind::Binary { left, right, .. } => vec![*left, *right],
         InstructionKind::Call { args, .. } => args.clone(),
+        InstructionKind::Print { value } => vec![*value],
     }
 }
 
@@ -1405,6 +1411,29 @@ fn verify_instruction_types(
                                 block.id,
                                 Some(index),
                                 format!("llamada a '{}' sin firma verificada", callee),
+                            ));
+                            None
+                        }
+                    }
+                }
+                InstructionKind::Print { value } => {
+                    match value_type(context, *value) {
+                        Some(Type::I64 | Type::Bool) => None,
+                        Some(other) => {
+                            diagnostics.push(Diagnostic::at(
+                                context.function,
+                                block.id,
+                                Some(index),
+                                format!("Print requiere Int o Bool; recibió {:?}", other),
+                            ));
+                            None
+                        }
+                        None => {
+                            diagnostics.push(Diagnostic::at(
+                                context.function,
+                                block.id,
+                                Some(index),
+                                format!("Print referencia ValueId inexistente {}", value.0),
                             ));
                             None
                         }
@@ -2405,6 +2434,7 @@ fn verify_owned_temporaries(
                 | InstructionKind::EndBorrow { .. }
                 | InstructionKind::Unary { .. }
                 | InstructionKind::Binary { .. }
+                | InstructionKind::Print { .. }
                 | InstructionKind::Drop { .. } => {}
             }
         }
@@ -2817,7 +2847,8 @@ fn transfer_instruction(
                 }
             }
         }
-        InstructionKind::Unary { .. } | InstructionKind::Binary { .. } => {}
+        InstructionKind::Unary { .. } | InstructionKind::Binary { .. }
+        | InstructionKind::Print { .. } => {}
     }
 }
 

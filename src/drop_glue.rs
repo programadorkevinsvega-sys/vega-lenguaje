@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::verified_ir::{
     DestructorContract, FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField,
-    LayoutType, LayoutVariant,
+    LayoutType,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -359,7 +359,6 @@ fn verify_no_inline_recursion(
             LayoutType::Named { name, args: _ } if name == "List" || name == "Map" => {
                 // Estos contenedores almacenan sus elementos fuera del layout
                 // inline. La recursión de elementos se destruye en runtime.
-                return;
             }
             LayoutType::Named { name, args } if name == "Option" || name == "Result" => {
                 for argument in args {
@@ -1273,7 +1272,7 @@ pub fn emit_c_drop_glue_probe(
                     out.push_str("    } as;\n");
                 }
                 out.push_str(&format!("}} vdl_{};\n", ident(name)));
-                out.push_str(&format!("enum {{\n"));
+                out.push_str("enum {\n");
                 for (index, variant) in variants.iter().enumerate() {
                     out.push_str(&format!(
                         "    VDL_{}_TAG_{} = {},\n",

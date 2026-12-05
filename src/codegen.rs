@@ -4569,8 +4569,8 @@ mod tests {
         let asm_path = directory.join("shared_ssa.s");
         let c_executable = directory.join("shared_ssa_c");
         let asm_executable = directory.join("shared_ssa_asm");
-        std::fs::write(&c_path, c).unwrap();
-        std::fs::write(&asm_path, assembly).unwrap();
+        std::fs::write(&c_path, &c).unwrap();
+        std::fs::write(&asm_path, &assembly).unwrap();
 
         let c_compile = Command::new("cc")
             .args(["-std=gnu11", "-O1", "-o"])

@@ -26,7 +26,8 @@ pub struct SpecializationOutput {
     pub instances: Vec<SpecializationInfo>,
 }
 
-pub fn specialize_functions(
+#[cfg(test)]
+fn specialize_functions(
     functions: Vec<FrontendFunction>,
 ) -> Result<Vec<FrontendFunction>, Vec<String>> {
     Ok(specialize_functions_with_metadata(functions)?.functions)

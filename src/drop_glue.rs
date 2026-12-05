@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::verified_ir::{
-    DestructorContract, FrontendFunction, FrontendTypeLayout, FrontendTypeLayoutKind,
+    DestructorContract, FrontendFunction, FrontendModule, FrontendTypeLayout, FrontendTypeLayoutKind,
     LayoutField, LayoutType, LocalId,
 };
 
@@ -1008,6 +1008,84 @@ pub fn build_drop_glue_for_type(
 ) -> Result<Option<DropGluePlan>, Vec<String>> {
     let root = layout_type_from_ir_type(ty).map_err(|message| vec![message])?;
     DropGluePlan::build(layouts, root)
+}
+
+/// Builds concrete recursive Drop plans for every owner that survives
+/// monomorphization in a frontend module. This is the bridge from the
+/// compiler's concrete local/parameter types to verified layouts and plans;
+/// backend-specific emission still has to consume the returned plans.
+pub fn build_module_drop_plans(
+    module: &FrontendModule,
+    target: &TargetDataLayout,
+) -> Result<BTreeMap<LayoutType, DropGluePlan>, Vec<String>> {
+    let verified_layouts = verify_type_layouts(&module.layouts)?;
+    target.verify().map_err(|error| vec![error])?;
+
+    let mut roots = BTreeSet::new();
+    for function in &module.functions {
+        let mut types = Vec::new();
+        types.push(&function.return_type);
+        types.extend(function.locals.iter().map(|local| &local.ty));
+        types.extend(function.expressions.iter().map(|expression| &expression.ty));
+
+        for ty in types {
+            if !ty.is_resource() {
+                continue;
+            }
+            let root = layout_type_from_ir_type(ty).map_err(|message| {
+                vec![format!("Drop glue en '{}': {}", function.name, message)]
+            })?;
+            if root == LayoutType::View {
+                return Err(vec![format!(
+                    "Drop glue: '{}' contiene una vista clasificada erróneamente como propietaria",
+                    function.name
+                )]);
+            }
+            roots.insert(root);
+        }
+    }
+
+    let mut plans = BTreeMap::new();
+    let mut errors = Vec::new();
+    for root in roots {
+        let plan = match DropGluePlan::build(&verified_layouts, root.clone()) {
+            Ok(Some(plan)) => plan,
+            Ok(None) => {
+                errors.push(format!(
+                    "el tipo propietario {:?} no produjo un DropGluePlan",
+                    root
+                ));
+                continue;
+            }
+            Err(mut plan_errors) => {
+                errors.append(&mut plan_errors);
+                continue;
+            }
+        };
+
+        // Rust-native opaque resources and generated Future state machines are
+        // deliberately not assigned a guessed C/ASM physical layout.
+        if !layout_contains_rust_native_abi(&verified_layouts, &root)
+            && !layout_contains_deferred_async(&verified_layouts, &root)
+        {
+            if let Err(error) = compute_type_layout(&verified_layouts, &root, target) {
+                errors.push(format!(
+                    "layout físico de {:?} no verificable para el destino: {}",
+                    root, error
+                ));
+                continue;
+            }
+        }
+        plans.insert(root, plan);
+    }
+
+    if errors.is_empty() {
+        Ok(plans)
+    } else {
+        errors.sort();
+        errors.dedup();
+        Err(errors)
+    }
 }
 
 impl DropGluePlan {

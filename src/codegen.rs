@@ -208,7 +208,14 @@ pub fn generate_verified(
                             func: function.name.clone(),
                             msg: message,
                         }])?;
-                    if !plans.contains_key(&root) {
+                    let requires_drop = crate::drop_glue::DropGluePlan::build(
+                        &verified_layouts,
+                        root.clone(),
+                    ).map_err(|errors| errors.into_iter().map(|message| CodegenError {
+                        func: function.name.clone(),
+                        msg: message,
+                    }).collect::<Vec<_>>())?.is_some();
+                    if requires_drop && !plans.contains_key(&root) {
                         return Err(vec![CodegenError {
                             func: function.name.clone(),
                             msg: format!("falta DropGluePlan concreto para {:?}", root),

@@ -333,6 +333,10 @@ impl<'a> CfgEmitter<'a> {
                 }
                 self.line(&format!("    movq %rax, {}(%rbp)", Self::local_offset(*local)));
             }
+            // Invoke es un punto de secuencia para el harness de ownership.
+            // ASM sigue emitiendo llamadas escalares desde la expresión tipada
+            // cuando baja la operación envolvente; no amplía aquí su alcance.
+            Op::Invoke { .. } => {}
             Op::Evaluate(value) => { self.emit_expression(*value)?; }
             Op::AssignPlace { .. } => {
                 return Err(format!("backend ASM: asignación proyectada no soportada en '{}'", self.function.name));

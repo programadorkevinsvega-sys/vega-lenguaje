@@ -1418,6 +1418,7 @@ pub enum DropValue {
     I64(i64),
     F64(f64),
     String(String),
+    Error(String),
     External(u64),
     Struct(BTreeMap<String, Option<Box<DropValue>>>),
     Enum {
@@ -1460,7 +1461,7 @@ fn execute_type(
     };
     match (body, value) {
         (DropGlueBody::String, DropValue::String(value)) => runtime.drop_string(value),
-        (DropGlueBody::Error, DropValue::String(value)) => runtime.drop_string(value),
+        (DropGlueBody::Error, DropValue::Error(message)) => runtime.drop_string(message),
         (DropGlueBody::External(DestructorContract::C { symbol }), DropValue::External(handle)) => {
             runtime.drop_external(symbol, handle);
         }
@@ -1544,6 +1545,7 @@ fn value_kind(value: &DropValue) -> &'static str {
         DropValue::I64(_) => "Int",
         DropValue::F64(_) => "Float",
         DropValue::String(_) => "String",
+        DropValue::Error(_) => "Error",
         DropValue::External(_) => "External",
         DropValue::Struct(_) => "Struct",
         DropValue::Enum { .. } => "Enum",
@@ -2054,6 +2056,21 @@ int main(void) {
             },
         }];
         assert!(verify_type_layouts(&unknown_field).is_err());
+    }
+
+    #[test]
+    fn builtin_error_drop_releases_its_owned_message_once() {
+        let verified = verify_type_layouts(&[]).unwrap();
+        let root = LayoutType::Named { name: "Error".into(), args: vec![] };
+        let plan = DropGluePlan::build(&verified, root).unwrap().unwrap();
+        let mut runtime = CountingRuntime {
+            external_drops: Arc::new(AtomicUsize::new(0)),
+            strings_dropped: Arc::new(AtomicUsize::new(0)),
+            released_lists: Arc::new(AtomicUsize::new(0)),
+            order: Vec::new(),
+        };
+        execute_drop_glue(&plan, DropValue::Error("owned error".into()), &mut runtime).unwrap();
+        assert_eq!(runtime.strings_dropped.load(Ordering::SeqCst), 1);
     }
 
     #[test]

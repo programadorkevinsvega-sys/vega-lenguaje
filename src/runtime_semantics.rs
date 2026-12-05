@@ -86,6 +86,7 @@ pub enum ConcreteType {
     I64,
     F64,
     String,
+    Ref { mutable: bool, pointee: Box<ConcreteType> },
     Named { path: String, args: Vec<ConcreteType> },
 }
 
@@ -101,6 +102,7 @@ impl ConcreteType {
                 }
                 Ok(())
             }
+            Self::Ref { pointee, .. } => pointee.verify_concrete(),
             _ => Ok(()),
         }
     }

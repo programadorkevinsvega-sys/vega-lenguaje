@@ -1696,8 +1696,38 @@ fn verify_frontend_function(function: &FrontendFunction, diagnostics: &mut Vec<D
             FrontendExpressionKind::Index { base, index: index_value } => {
                 check_frontend_child(function, index, *base, diagnostics);
                 check_frontend_child(function, index, *index_value, diagnostics);
-                if frontend_expr(function, *index_value).is_none_or(|value| frontend_head(&value.ty) != Some("Int")) {
-                    diagnostics.push(frontend_error(function, "índice de colección no es Int"));
+                match (
+                    frontend_expr(function, *base),
+                    frontend_expr(function, *index_value),
+                ) {
+                    (Some(base), Some(index_value)) => {
+                        let valid_key = match &base.ty {
+                            Type::Vega { head, .. } if head == "List" => {
+                                frontend_head(&index_value.ty) == Some("Int")
+                            }
+                            Type::Vega { head, args, .. } if head == "Map" => {
+                                args.first().is_some_and(|key_type| {
+                                    !frontend_type_has_unknown(key_type)
+                                        && !frontend_type_has_unknown(&index_value.ty)
+                                        && frontend_matches(&index_value.ty, key_type)
+                                })
+                            }
+                            _ => false,
+                        };
+                        if !valid_key {
+                            diagnostics.push(frontend_error(
+                                function,
+                                format!(
+                                    "la clave {:?} no coincide con el tipo de índice de {:?}",
+                                    index_value.ty, base.ty
+                                ),
+                            ));
+                        }
+                    }
+                    _ => diagnostics.push(frontend_error(
+                        function,
+                        "el índice frontend referencia una expresión inexistente",
+                    )),
                 }
             }
             FrontendExpressionKind::Try(inner) | FrontendExpressionKind::Await(inner) => check_frontend_child(function, index, *inner, diagnostics),

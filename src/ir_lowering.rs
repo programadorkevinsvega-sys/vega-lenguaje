@@ -1155,6 +1155,12 @@ fn main():
 
 
     #[test]
+    fn lowers_the_repository_maps_example_with_typed_keys() {
+        let source = include_str!("../ejemplos/mapas.lang");
+        verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
     fn lowers_the_repository_hola_example_with_copy_parameters() {
         let source = include_str!("../ejemplos/hola.lang");
         verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));

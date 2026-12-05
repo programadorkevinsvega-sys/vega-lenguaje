@@ -2,17 +2,21 @@
 //! desde la IR tipada; nunca genera ni analiza código C.
 use std::collections::HashMap;
 
-#[cfg(test)]
-use crate::ast::{BinOp, UnOp};
-#[cfg(test)]
-use crate::ir::{self, Expression, ExpressionKind, Function, Module, ScalarType, Statement};
-
 const ARG_REGS: [&str; 6] = ["%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"];
 
-#[cfg(test)]
-pub fn generate(program: &crate::ast::Program) -> Result<String, Vec<String>> {
-    let module = ir::lower(program)?;
-    generate_ir(&module)
+fn symbol(name: &str) -> String {
+    if name == "main" {
+        return "main".into();
+    }
+    let suffix = name
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() || ch == '_' { ch } else { '_' })
+        .collect::<String>();
+    format!("vega_{suffix}")
+}
+
+fn offset(slot: usize) -> isize {
+    -8 * (slot as isize + 1)
 }
 
 
@@ -219,10 +223,11 @@ fn generate_low_level_verified(
                         let result = instruction.result.as_ref().ok_or_else(|| {
                             vec![format!("backend ASM: Binary sin resultado en '{}'", function.name)]
                         })?;
+                        // Los dos operandos viven en spill slots SSA. No se
+                        // usa push/pop: el operando derecho podría contener una
+                        // llamada y romper la alineación ABI de la pila.
                         emit(&format!("    movq {}(%rbp), %rax", value_offset(*left)));
-                        emit("    pushq %rax");
                         emit(&format!("    movq {}(%rbp), %rcx", value_offset(*right)));
-                        emit("    popq %rax");
                         match op {
                             crate::verified_ir::BinaryOp::Add
                             | crate::verified_ir::BinaryOp::Subtract
@@ -411,12 +416,10 @@ mod tests {
     }
 
     #[test]
-    fn emite_asm_nativo_desde_ir() {
+    fn emits_assembly_from_the_common_verified_ssa_ir() {
         let source = "fn add(a: Int, b: Int) -> Int:\n    return a + b\n\nfn main() -> Int:\n    print(add(19, 23))\n    return 0\n";
-        let program = Parser::new(Lexer::new(source).tokenize().unwrap())
-            .parse_program()
-            .unwrap();
-        let assembly = generate(&program).unwrap();
+        let module = lower_verified_source(source).unwrap();
+        let assembly = generate_verified(&module).unwrap();
         assert!(assembly.contains(".globl main"));
         assert!(assembly.contains("addq %rcx, %rax"));
         assert!(assembly.contains("call vega_add"));
@@ -425,12 +428,10 @@ mod tests {
     }
 
     #[test]
-    fn rechaza_strings_sin_tratarles_como_escalars() {
+    fn rejects_strings_in_the_verified_ssa_subset() {
         let source = "fn main():\n    print(\"hola\")\n";
-        let program = Parser::new(Lexer::new(source).tokenize().unwrap())
-            .parse_program()
-            .unwrap();
-        assert!(generate(&program)
+        let module = lower_verified_source(source).unwrap();
+        assert!(generate_verified(&module)
             .unwrap_err()
             .iter()
             .any(|error| error.contains("String")));

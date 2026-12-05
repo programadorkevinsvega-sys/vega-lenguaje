@@ -3340,6 +3340,54 @@ mod tests {
     }
 
     #[test]
+    fn aarch64_linux_lp64_profile_computes_verified_storage_layouts() {
+        let verified = verify_type_layouts(&layouts_fixture())
+            .expect("layouts de prueba verificables");
+        let target = TargetDataLayout::aarch64_linux_aapcs64();
+        target.verify().expect("perfil AAPCS64 válido");
+
+        assert_eq!(
+            (
+                target.pointer_size,
+                target.pointer_align,
+                target.usize_size,
+                target.usize_align,
+                target.bool_size,
+                target.bool_align,
+                target.enum_tag_size,
+                target.enum_tag_align,
+                target.file_descriptor_size,
+                target.file_descriptor_align,
+            ),
+            (8, 8, 8, 8, 1, 1, 4, 4, 4, 4),
+        );
+
+        let envelope = compute_type_layout(
+            &verified,
+            &LayoutType::Named {
+                name: "Envelope".into(),
+                args: Vec::new(),
+            },
+            &target,
+        ).expect("layout AArch64 de Envelope");
+        assert_eq!((envelope.size, envelope.align), (48, 8));
+
+        let string = compute_type_layout(&verified, &LayoutType::String, &target)
+            .expect("layout AArch64 de String");
+        assert_eq!((string.size, string.align), (24, 8));
+
+        let list = compute_type_layout(
+            &verified,
+            &LayoutType::Named {
+                name: "List".into(),
+                args: vec![LayoutType::String],
+            },
+            &target,
+        ).expect("layout AArch64 de List[String]");
+        assert_eq!((list.size, list.align), (24, 8));
+    }
+
+    #[test]
     fn generated_c_drop_glue_executes_real_destructors_exactly_once() {
         use std::process::Command;
 

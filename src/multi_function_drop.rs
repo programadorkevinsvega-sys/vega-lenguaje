@@ -1016,14 +1016,12 @@ pub fn execute_verified_drop_program_path(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drop_glue::{
-        verify_type_layouts, ContainerKind, DestructorContract, FrontendTypeLayout,
-        FrontendTypeLayoutKind,
-    };
+    use crate::drop_glue::{verify_type_layouts, ContainerKind};
     use crate::ownership_cfg::OwnershipCfg;
     use crate::verified_ir::{
-        FrontendAccess, FrontendExpression, FrontendLocal, FrontendParameter,
-        FrontendStatement, FrontendStatementKind,
+        DestructorContract, FrontendAccess, FrontendExpression, FrontendLocal,
+        FrontendParameter, FrontendStatement, FrontendStatementKind,
+        FrontendTypeLayout, FrontendTypeLayoutKind,
     };
 
     #[derive(Default)]

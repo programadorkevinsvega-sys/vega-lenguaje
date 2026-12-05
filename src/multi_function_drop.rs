@@ -1,0 +1,620 @@
+//! Multi-function ownership/Drop conformance executor.
+//!
+//! This deterministic harness runs selected paths through verified frontend
+//! CFGs. It executes ordered calls, transfers owned values between isolated
+//! frames, and preserves owner identity across parameters and return slots.
+//! Branch decisions are supplied by tests; this is not a source interpreter,
+//! a production runtime, an FFI executor, or a backend.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::drop_glue::{
+    execute_drop_glue, infer_drop_path_move_destination, layout_type_from_ir_type,
+    put_drop_value_at_path, take_drop_value_at_path, DropGluePlan, DropPathDestination,
+    DropPathExit, DropPathSlots, DropRuntime, DropValue,
+};
+use crate::ownership_cfg::{
+    self, OwnershipEvent, OwnershipInstruction, OwnershipOperation, OwnershipTerminator,
+    PlacePath, Projection,
+};
+use crate::verified_ir::{
+    FrontendCallable, FrontendExpression, FrontendExpressionKind, FrontendFunction,
+    FrontendModule, LayoutType, LocalId, ParamMode, Type, ValueId,
+};
+
+const MAX_CALL_DEPTH: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DropOwnerId(pub u64);
+
+#[derive(Debug)]
+pub struct DropProgramOwnedValue {
+    pub identity: DropOwnerId,
+    pub value: DropValue,
+    pub child_identities: Vec<(Vec<Projection>, DropOwnerId)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DropCallTrace {
+    pub caller: String,
+    pub call: ValueId,
+    pub callee: String,
+    pub receiver_owner: Option<DropOwnerId>,
+    pub argument_owners: Vec<(usize, DropOwnerId)>,
+    pub returned_owner: Option<DropOwnerId>,
+}
+
+#[derive(Debug)]
+pub struct DropProgramResult {
+    pub exit: DropPathExit,
+    pub returned: Option<DropProgramOwnedValue>,
+    pub calls: Vec<DropCallTrace>,
+    pub destroyed_owners: Vec<DropOwnerId>,
+    pub max_call_depth: usize,
+}
+
+pub type DropProgramPaths = BTreeMap<String, Vec<u32>>;
+
+#[derive(Debug)]
+struct PendingValue {
+    source: PlacePath,
+    value: DropValue,
+    owners: BTreeMap<Vec<Projection>, DropOwnerId>,
+}
+
+#[derive(Default)]
+struct PendingCallTransfers {
+    receiver: Option<PendingValue>,
+    arguments: BTreeMap<usize, PendingValue>,
+}
+
+struct FrameOutcome {
+    exit: DropPathExit,
+    returned: Option<PendingValue>,
+}
+
+#[derive(Default)]
+struct ExecutionState {
+    next_owner_id: u64,
+    active: BTreeSet<DropOwnerId>,
+    in_transit: BTreeSet<DropOwnerId>,
+    destroyed: BTreeSet<DropOwnerId>,
+    escaped: BTreeSet<DropOwnerId>,
+    calls: Vec<DropCallTrace>,
+    max_call_depth: usize,
+}
+
+impl ExecutionState {
+    fn new_id(&mut self) -> DropOwnerId {
+        let id = DropOwnerId(self.next_owner_id);
+        self.next_owner_id = self.next_owner_id.checked_add(1)
+            .expect("DropOwnerId exhausted");
+        id
+    }
+
+    fn register_owner_tree(
+        &mut self,
+        place: &PlacePath,
+        value: &DropValue,
+        owners: &mut BTreeMap<PlacePath, DropOwnerId>,
+    ) {
+        let id = self.new_id();
+        self.active.insert(id);
+        owners.insert(place.clone(), id);
+        self.register_nested_owners(place, value, owners);
+    }
+
+    fn register_nested_owners(
+        &mut self,
+        place: &PlacePath,
+        value: &DropValue,
+        owners: &mut BTreeMap<PlacePath, DropOwnerId>,
+    ) {
+        match value {
+            DropValue::Struct(fields) => {
+                for (name, child) in fields {
+                    let Some(child) = child.as_deref() else { continue };
+                    if !drop_value_contains_owner(child) {
+                        continue;
+                    }
+                    let mut child_place = place.clone();
+                    child_place.projections.push(Projection::Field(name.clone()));
+                    let id = self.new_id();
+                    self.active.insert(id);
+                    owners.insert(child_place.clone(), id);
+                    self.register_nested_owners(&child_place, child, owners);
+                }
+            }
+            DropValue::Enum { variant, fields } => {
+                for (index, child) in fields.iter().enumerate() {
+                    let Some(child) = child.as_deref() else { continue };
+                    if !drop_value_contains_owner(child) {
+                        continue;
+                    }
+                    let mut child_place = place.clone();
+                    child_place.projections.push(Projection::VariantField {
+                        variant: variant.clone(),
+                        index: index as u32,
+                    });
+                    let id = self.new_id();
+                    self.active.insert(id);
+                    owners.insert(child_place.clone(), id);
+                    self.register_nested_owners(&child_place, child, owners);
+                }
+            }
+            // Option/Result/List/Map have no statically addressable child
+            // projection in PlacePath v0; retain their aggregate identity.
+            DropValue::Unit
+            | DropValue::Bool(_)
+            | DropValue::I64(_)
+            | DropValue::F64(_)
+            | DropValue::String(_)
+            | DropValue::Error(_)
+            | DropValue::External(_)
+            | DropValue::Future { .. }
+            | DropValue::Option(_)
+            | DropValue::Result(_)
+            | DropValue::List(_)
+            | DropValue::Map(_) => {}
+        }
+    }
+
+    fn take_owner_subtree(
+        &mut self,
+        source: &PlacePath,
+        owners: &mut BTreeMap<PlacePath, DropOwnerId>,
+    ) -> Result<BTreeMap<Vec<Projection>, DropOwnerId>, String> {
+        let matching: Vec<(PlacePath, DropOwnerId)> = owners.iter()
+            .filter(|(place, _)| place_is_within(place, source))
+            .map(|(place, id)| (place.clone(), *id))
+            .collect();
+        let mut relative = BTreeMap::new();
+        for (place, id) in &matching {
+            owners.remove(place);
+            relative.insert(
+                place.projections[source.projections.len()..].to_vec(),
+                *id,
+            );
+        }
+        if !relative.contains_key(&Vec::new()) {
+            let id = self.new_id();
+            self.active.insert(id);
+            relative.insert(Vec::new(), id);
+        }
+        for id in relative.values() {
+            if !self.active.remove(id) {
+                return Err(format!(
+                    "identidad de propietario {:?} no estaba activa al mover {:?}",
+                    id, source
+                ));
+            }
+            if !self.in_transit.insert(*id) {
+                return Err(format!(
+                    "identidad de propietario {:?} ya estaba en tránsito",
+                    id
+                ));
+            }
+        }
+        Ok(relative)
+    }
+
+    fn install_owner_subtree(
+        &mut self,
+        destination: &PlacePath,
+        relative: BTreeMap<Vec<Projection>, DropOwnerId>,
+        owners: &mut BTreeMap<PlacePath, DropOwnerId>,
+    ) -> Result<(), String> {
+        for (suffix, id) in relative {
+            if !self.in_transit.remove(&id) {
+                return Err(format!(
+                    "identidad de propietario {:?} no estaba pendiente de transferencia",
+                    id
+                ));
+            }
+            if self.destroyed.contains(&id) || !self.active.insert(id) {
+                return Err(format!(
+                    "la identidad de propietario {:?} ya está destruida o instalada",
+                    id
+                ));
+            }
+            let mut place = destination.clone();
+            place.projections.extend(suffix);
+            if owners.insert(place.clone(), id).is_some() {
+                return Err(format!(
+                    "el destino {:?} ya contiene una identidad de propietario",
+                    place
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn mark_destroyed(
+        &mut self,
+        place: &PlacePath,
+        owners: &mut BTreeMap<PlacePath, DropOwnerId>,
+    ) -> Result<(), String> {
+        let relative = self.take_owner_subtree(place, owners)?;
+        for id in relative.values() {
+            if !self.in_transit.remove(id) {
+                return Err(format!(
+                    "el propietario {:?} no estaba en tránsito para Drop",
+                    id
+                ));
+            }
+            if !self.destroyed.insert(*id) {
+                return Err(format!("doble destrucción detectada para {:?}", id));
+            }
+        }
+        Ok(())
+    }
+
+    fn escape_returned(&mut self, value: &PendingValue) -> Result<(), String> {
+        for id in value.owners.values() {
+            if !self.in_transit.remove(id) {
+                return Err(format!(
+                    "el propietario retornado {:?} no estaba en tránsito",
+                    id
+                ));
+            }
+            self.escaped.insert(*id);
+        }
+        Ok(())
+    }
+}
+
+fn drop_value_contains_owner(value: &DropValue) -> bool {
+    match value {
+        DropValue::String(_)
+        | DropValue::Error(_)
+        | DropValue::External(_)
+        | DropValue::Future { .. }
+        | DropValue::List(_)
+        | DropValue::Map(_) => true,
+        DropValue::Struct(fields) => fields.values()
+            .any(|value| value.as_deref().is_some_and(drop_value_contains_owner)),
+        DropValue::Enum { fields, .. } => fields.iter()
+            .any(|value| value.as_deref().is_some_and(drop_value_contains_owner)),
+        DropValue::Option(value) => value.as_deref().is_some_and(drop_value_contains_owner),
+        DropValue::Result(value) => match value {
+            Ok(value) | Err(value) => drop_value_contains_owner(value),
+        },
+        DropValue::Unit | DropValue::Bool(_) | DropValue::I64(_) | DropValue::F64(_) => false,
+    }
+}
+
+fn place_is_within(place: &PlacePath, prefix: &PlacePath) -> bool {
+    place.local == prefix.local
+        && place.projections.len() >= prefix.projections.len()
+        && place.projections[..prefix.projections.len()] == prefix.projections
+}
+
+fn local_declaration(
+    function: &FrontendFunction,
+    local: LocalId,
+) -> Result<&crate::verified_ir::FrontendLocal, String> {
+    function.locals.get(local.0 as usize)
+        .filter(|declaration| declaration.id == local)
+        .ok_or_else(|| format!(
+            "la función '{}' no declara LocalId {}",
+            function.name, local.0
+        ))
+}
+
+fn empty_frame_slots(function: &FrontendFunction) -> DropPathSlots {
+    function.locals.iter().map(|local| (local.id, None)).collect()
+}
+
+fn pending_root_identity(value: &PendingValue) -> Result<DropOwnerId, String> {
+    value.owners.get(&Vec::new()).copied()
+        .ok_or_else(|| format!(
+            "la transferencia desde {:?} no conserva una identidad raíz",
+            value.source
+        ))
+}
+
+fn take_pending(
+    source: &PlacePath,
+    slots: &mut DropPathSlots,
+    owners: &mut BTreeMap<PlacePath, DropOwnerId>,
+    state: &mut ExecutionState,
+) -> Result<PendingValue, String> {
+    let slot = slots.get_mut(&source.local).ok_or_else(|| {
+        format!("falta el slot origen LocalId {}", source.local.0)
+    })?;
+    let value = take_drop_value_at_path(slot, &source.projections)?
+        .ok_or_else(|| format!("Move sin valor vivo en {:?}", source))?;
+    let owners = state.take_owner_subtree(source, owners)?;
+    Ok(PendingValue { source: source.clone(), value, owners })
+}
+
+fn install_pending(
+    pending: PendingValue,
+    destination: &PlacePath,
+    slots: &mut DropPathSlots,
+    owners: &mut BTreeMap<PlacePath, DropOwnerId>,
+    state: &mut ExecutionState,
+) -> Result<(), String> {
+    let slot = slots.get_mut(&destination.local).ok_or_else(|| {
+        format!("falta el slot de destino LocalId {}", destination.local.0)
+    })?;
+    if destination.projections.is_empty() {
+        if slot.is_some() {
+            return Err(format!(
+                "se intentó sobrescribir un propietario vivo en {:?}",
+                destination
+            ));
+        }
+        *slot = Some(pending.value);
+    } else {
+        put_drop_value_at_path(slot, &destination.projections, pending.value)?;
+    }
+    state.install_owner_subtree(destination, pending.owners, owners)
+}
+
+fn resolve_function<'a>(
+    module: &'a FrontendModule,
+    caller: &FrontendFunction,
+    call: &FrontendExpression,
+) -> Result<(&'a FrontendFunction, Option<ValueId>), String> {
+    let FrontendExpressionKind::Call { callee, .. } = &call.kind else {
+        return Err(format!("ValueId {} no contiene Call", call.id.0));
+    };
+    match callee {
+        FrontendCallable::Named(name) => {
+            let mut matches = module.functions.iter()
+                .filter(|function| function.name == *name);
+            let function = matches.next().ok_or_else(|| format!(
+                "la llamada '{}' no tiene un cuerpo Vega verificable",
+                name
+            ))?;
+            if matches.next().is_some() {
+                return Err(format!("la llamada '{}' es ambigua", name));
+            }
+            Ok((function, None))
+        }
+        FrontendCallable::Method { receiver, name } => {
+            let receiver_type = caller.expressions.get(receiver.0 as usize)
+                .filter(|expression| expression.id == *receiver)
+                .map(|expression| &expression.ty)
+                .ok_or_else(|| format!("receptor ValueId {} inexistente", receiver.0))?;
+            let mut candidates = module.functions.iter().filter(|function| {
+                function.name.rsplit("::").next() == Some(name.as_str())
+                    && function.params.first().is_some_and(|parameter| {
+                        local_declaration(function, parameter.local).is_ok_and(|local| {
+                            local.name == "self" && &local.ty == receiver_type
+                        })
+                    })
+            });
+            let function = candidates.next().ok_or_else(|| format!(
+                "el método '{}::{}' no tiene cuerpo Vega compatible",
+                receiver_type_name(receiver_type), name
+            ))?;
+            if candidates.next().is_some() {
+                return Err(format!("el método '{}' es ambiguo", name));
+            }
+            Ok((function, Some(*receiver)))
+        }
+        FrontendCallable::Value(value) => Err(format!(
+            "la llamada indirecta ValueId {} no tiene identidad ejecutable en el harness",
+            value.0
+        )),
+    }
+}
+
+fn receiver_type_name(ty: &Type) -> String {
+    match ty {
+        Type::Vega { head, .. } => head.clone(),
+        Type::Resource(name) => name.clone(),
+        Type::String => "String".into(),
+        _ => format!("{ty:?}"),
+    }
+}
+
+fn validate_call_shape(
+    caller: &FrontendFunction,
+    call: &FrontendExpression,
+    callee: &FrontendFunction,
+    receiver: Option<ValueId>,
+) -> Result<(), String> {
+    if callee.is_async {
+        return Err(format!(
+            "no se puede ejecutar '{}': async/cancelación no está modelado",
+            callee.name
+        ));
+    }
+    if !callee.generic_params.is_empty() {
+        return Err(format!(
+            "no se puede ejecutar '{}': genéricos sin especialización de layouts",
+            callee.name
+        ));
+    }
+    if !callee.ownership_checked {
+        return Err(format!(
+            "callee '{}' no tiene hecho de ownership verificado",
+            callee.name
+        ));
+    }
+    let FrontendExpressionKind::Call {
+        arguments,
+        argument_modes,
+        expected_argument_types,
+        receiver_mode,
+        ..
+    } = &call.kind else {
+        return Err("Invoke no referencia una expresión Call".into());
+    };
+    if arguments.len() != argument_modes.len()
+        || arguments.len() != expected_argument_types.len()
+    {
+        return Err(format!("metadata de argumentos incompleta en ValueId {}", call.id.0));
+    }
+
+    let offset = usize::from(receiver.is_some());
+    if callee.params.len() != arguments.len() + offset {
+        return Err(format!(
+            "la llamada a '{}' pasa {} parámetros, pero la firma requiere {}",
+            callee.name, arguments.len() + offset, callee.params.len()
+        ));
+    }
+
+    if let Some(receiver) = receiver {
+        let parameter = callee.params.first().ok_or_else(|| {
+            format!("el método '{}' no declara self", callee.name)
+        })?;
+        let declaration = local_declaration(callee, parameter.local)?;
+        let expression = caller.expressions.get(receiver.0 as usize)
+            .filter(|expression| expression.id == receiver)
+            .ok_or_else(|| "receptor ausente al validar método".to_string())?;
+        if declaration.name != "self"
+            || Some(parameter.mode) != *receiver_mode
+            || declaration.ty != expression.ty
+        {
+            return Err(format!(
+                "tipo o modo del receptor incompatible en '{}'",
+                callee.name
+            ));
+        }
+    } else if receiver_mode.is_some() {
+        return Err(format!(
+            "la llamada directa a '{}' declara receptor inesperado",
+            callee.name
+        ));
+    }
+
+    for (index, argument) in arguments.iter().enumerate() {
+        let parameter = &callee.params[index + offset];
+        let declaration = local_declaration(callee, parameter.local)?;
+        let expression = caller.expressions.get(argument.0 as usize)
+            .filter(|expression| expression.id == *argument)
+            .ok_or_else(|| format!("argumento ValueId {} inexistente", argument.0))?;
+        if parameter.mode != argument_modes[index]
+            || declaration.ty != expected_argument_types[index]
+            || expression.ty != expected_argument_types[index]
+        {
+            return Err(format!(
+                "tipo o modo del argumento {} incompatible con '{}'",
+                index, callee.name
+            ));
+        }
+    }
+    if call.ty != callee.return_type {
+        return Err(format!(
+            "tipo de resultado de la llamada a '{}' no coincide con su firma",
+            callee.name
+        ));
+    }
+    Ok(())
+}
+
+fn prepare_callee_frame(
+    caller: &FrontendFunction,
+    call: &FrontendExpression,
+    callee: &FrontendFunction,
+    receiver: Option<ValueId>,
+    mut transfers: PendingCallTransfers,
+    state: &mut ExecutionState,
+) -> Result<(
+    DropPathSlots,
+    BTreeMap<PlacePath, DropOwnerId>,
+    Option<DropOwnerId>,
+    Vec<(usize, DropOwnerId)>,
+), String> {
+    validate_call_shape(caller, call, callee, receiver)?;
+    let mut slots = empty_frame_slots(callee);
+    let mut owners = BTreeMap::new();
+    let mut receiver_owner = None;
+    let mut argument_owners = Vec::new();
+    let offset = usize::from(receiver.is_some());
+
+    for (index, parameter) in callee.params.iter().enumerate() {
+        let declaration = local_declaration(callee, parameter.local)?;
+        let transfer = if receiver.is_some() && index == 0 {
+            transfers.receiver.take()
+        } else {
+            transfers.arguments.remove(&(index - offset))
+        };
+
+        if declaration.ty.is_resource() && parameter.mode != ParamMode::Own {
+            return Err(format!(
+                "el harness no representa préstamos de recursos entre frames: '{}.{}'",
+                callee.name, declaration.name
+            ));
+        }
+        if parameter.mode == ParamMode::Own && declaration.ty.is_resource() {
+            let pending = transfer.ok_or_else(|| format!(
+                "falta transferencia own para '{}.{}'",
+                callee.name, declaration.name
+            ))?;
+            let id = pending_root_identity(&pending)?;
+            install_pending(
+                pending,
+                &PlacePath::root(parameter.local),
+                &mut slots,
+                &mut owners,
+                state,
+            )?;
+            if receiver.is_some() && index == 0 {
+                receiver_owner = Some(id);
+            } else {
+                argument_owners.push((index - offset, id));
+            }
+        } else if transfer.is_some() {
+            return Err(format!(
+                "Move recibido por parámetro no propietario '{}.{}'",
+                callee.name, declaration.name
+            ));
+        }
+    }
+    if transfers.receiver.is_some() || !transfers.arguments.is_empty() {
+        return Err(format!(
+            "la llamada a '{}' contiene transferencias own fuera de su firma",
+            callee.name
+        ));
+    }
+    Ok((slots, owners, receiver_owner, argument_owners))
+}
+
+fn finish_frame(
+    function: &FrontendFunction,
+    exit: DropPathExit,
+    mut outgoing: Vec<PendingValue>,
+    owners: &BTreeMap<PlacePath, DropOwnerId>,
+    pending_local: &[(PlacePath, PendingValue)],
+    pending_calls: &BTreeMap<ValueId, PendingCallTransfers>,
+) -> Result<FrameOutcome, String> {
+    if !pending_local.is_empty() || !pending_calls.is_empty() {
+        return Err(format!(
+            "la función '{}' termina con transferencias sin consumir",
+            function.name
+        ));
+    }
+    if !owners.is_empty() {
+        return Err(format!(
+            "la función '{}' termina con {} propietarios locales vivos",
+            function.name, owners.len()
+        ));
+    }
+    let returns_owner = function.return_type.is_resource()
+        && matches!(exit, DropPathExit::Return | DropPathExit::Propagate);
+    if returns_owner {
+        if outgoing.len() != 1 {
+            return Err(format!(
+                "'{}' debe transferir exactamente un propietario al salir; encontró {}",
+                function.name, outgoing.len()
+            ));
+        }
+        return Ok(FrameOutcome {
+            exit,
+            returned: outgoing.pop(),
+        });
+    }
+    if !outgoing.is_empty() {
+        return Err(format!(
+            "'{}' transfirió un propietario pero su retorno no lo posee",
+            function.name
+        ));
+    }
+    Ok(FrameOutcome { exit, returned: None })
+}
+

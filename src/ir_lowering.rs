@@ -1533,6 +1533,26 @@ fn main():
         assert!(frontend.functions.iter().any(|function| function.name.starts_with("primero__")));
         assert!(frontend.functions.iter().any(|function| function.name.starts_with("valor_o__")));
 
+        let int_instance = frontend.monomorphized_instances.iter()
+            .find(|instance| instance.function == "intercambiar__Int")
+            .expect("instancia concreta intercambiar[Int]");
+        assert_eq!(
+            int_instance.type_args,
+            vec![crate::runtime_semantics::ConcreteType::I64],
+        );
+        assert!(!int_instance.requires_drop_glue());
+        assert!(!int_instance.layout_fingerprint.is_empty());
+
+        let string_instance = frontend.monomorphized_instances.iter()
+            .find(|instance| instance.function == "intercambiar__Str")
+            .expect("instancia concreta intercambiar[String]");
+        assert_eq!(
+            string_instance.type_args,
+            vec![crate::runtime_semantics::ConcreteType::String],
+        );
+        assert!(string_instance.requires_drop_glue());
+        assert!(string_instance.drop_fingerprint.as_deref().is_some_and(|value| !value.is_empty()));
+
         let plans = crate::drop_glue::build_module_drop_plans(
             &frontend,
             &crate::drop_glue::TargetDataLayout::x86_64_sysv(),

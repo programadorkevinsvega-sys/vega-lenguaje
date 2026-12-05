@@ -71,11 +71,34 @@ pub enum OwnershipOperation {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OwnershipInstruction {
+    Event(OwnershipEvent),
+    Operation(OwnershipOperation),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnershipBlock {
     pub id: u32,
-    pub events: Vec<OwnershipEvent>,
-    pub operations: Vec<OwnershipOperation>,
+    /// Secuencia única: los efectos de ownership y las operaciones que los
+    /// materializan conservan el orden de evaluación del programa fuente.
+    pub instructions: Vec<OwnershipInstruction>,
     pub terminator: OwnershipTerminator,
+}
+
+impl OwnershipBlock {
+    pub fn events(&self) -> impl Iterator<Item = &OwnershipEvent> {
+        self.instructions.iter().filter_map(|instruction| match instruction {
+            OwnershipInstruction::Event(event) => Some(event),
+            OwnershipInstruction::Operation(_) => None,
+        })
+    }
+
+    pub fn operations(&self) -> impl Iterator<Item = &OwnershipOperation> {
+        self.instructions.iter().filter_map(|instruction| match instruction {
+            OwnershipInstruction::Operation(operation) => Some(operation),
+            OwnershipInstruction::Event(_) => None,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,6 +157,8 @@ struct ActiveLoan {
     origins: BTreeSet<PlacePath>,
     kind: LoanKind,
     holder: Option<LocalId>,
+    /// IDs creados en ramas distintas que convergieron en la misma vista.
+    ids: BTreeSet<LoanId>,
 }
 
 #[derive(Clone, Copy)]
@@ -172,18 +197,10 @@ impl FlowState {
 
         for key in keys {
             let left = self.places.get(&key).copied().unwrap_or_else(|| {
-                if key.projections.is_empty() {
-                    PlaceState::Uninitialized
-                } else {
-                    self.root_state(key.local)
-                }
+                if key.projections.is_empty() { PlaceState::Uninitialized } else { self.root_state(key.local) }
             });
             let right = other.places.get(&key).copied().unwrap_or_else(|| {
-                if key.projections.is_empty() {
-                    PlaceState::Uninitialized
-                } else {
-                    other.root_state(key.local)
-                }
+                if key.projections.is_empty() { PlaceState::Uninitialized } else { other.root_state(key.local) }
             });
             places.insert(key, join_place_state(left, right));
         }
@@ -195,44 +212,78 @@ impl FlowState {
             }
         }
 
+        // Fusiona IDs comunes. IDs distintos solo convergen cuando existe
+        // exactamente un préstamo por camino con el mismo titular y modo.
         let mut loans = BTreeMap::new();
-        let mut loan_ids = BTreeSet::new();
-        loan_ids.extend(self.loans.keys().copied());
-        loan_ids.extend(other.loans.keys().copied());
+        let mut unmatched_left = Vec::new();
+        let mut unmatched_right = Vec::new();
         let mut incompatible_loans = self.incompatible_loans || other.incompatible_loans;
-        for id in loan_ids {
-            match (self.loans.get(&id), other.loans.get(&id)) {
-                (Some(left), Some(right)) if left.kind == right.kind && left.holder == right.holder => {
-                    let mut origins = left.origins.clone();
-                    origins.extend(right.origins.iter().cloned());
-                    loans.insert(id, ActiveLoan {
-                        origins,
-                        kind: left.kind,
-                        holder: left.holder,
-                    });
-                }
-                (Some(left), Some(_)) => {
+
+        for (id, left) in &self.loans {
+            if let Some(right) = other.loans.get(id) {
+                if left.kind == right.kind && left.holder == right.holder {
+                    let mut merged = left.clone();
+                    merged.origins.extend(right.origins.iter().cloned());
+                    merged.ids.extend(right.ids.iter().copied());
+                    loans.insert(*id, merged);
+                } else {
                     incompatible_loans = true;
-                    loans.insert(id, left.clone());
+                    loans.insert(*id, left.clone());
                 }
-                (Some(left), None) => {
-                    incompatible_loans = true;
-                    loans.insert(id, left.clone());
-                }
-                (None, Some(right)) => {
-                    incompatible_loans = true;
-                    loans.insert(id, right.clone());
-                }
-                (None, None) => unreachable!("el ID se obtuvo de la unión de ambos mapas"),
+            } else {
+                unmatched_left.push((*id, left.clone()));
+            }
+        }
+        for (id, right) in &other.loans {
+            if !self.loans.contains_key(id) {
+                unmatched_right.push((*id, right.clone()));
             }
         }
 
-        Self {
-            places,
-            loans,
-            variants,
-            incompatible_loans,
+        let mut paired_right = BTreeSet::new();
+        for (left_id, left) in &unmatched_left {
+            let Some(holder) = left.holder else {
+                incompatible_loans = true;
+                loans.insert(*left_id, left.clone());
+                continue;
+            };
+            let left_count = unmatched_left.iter().filter(|(_, candidate)| {
+                candidate.holder == Some(holder) && candidate.kind == left.kind
+            }).count();
+            let candidates: Vec<_> = unmatched_right.iter().enumerate().filter(|(index, (_, right))| {
+                !paired_right.contains(index) && right.holder == Some(holder) && right.kind == left.kind
+            }).collect();
+
+            if left_count == 1 && candidates.len() == 1 {
+                let (right_index, (right_id, right)) = candidates[0];
+                paired_right.insert(right_index);
+                let mut merged = left.clone();
+                merged.origins.extend(right.origins.iter().cloned());
+                merged.ids.extend(right.ids.iter().copied());
+                loans.insert((*left_id).min(*right_id), merged);
+            } else {
+                incompatible_loans = true;
+                loans.insert(*left_id, left.clone());
+            }
         }
+
+        for (index, (right_id, right)) in unmatched_right.iter().enumerate() {
+            if !paired_right.contains(&index) {
+                incompatible_loans = true;
+                loans.entry(*right_id).or_insert_with(|| right.clone());
+            }
+        }
+
+        Self { places, loans, variants, incompatible_loans }
+    }
+
+    fn contains_loan(&self, id: LoanId) -> bool {
+        self.loans.values().any(|loan| loan.ids.contains(&id))
+    }
+
+    fn remove_loan(&mut self, id: LoanId) -> Option<ActiveLoan> {
+        let key = self.loans.iter().find_map(|(key, loan)| loan.ids.contains(&id).then_some(*key))?;
+        self.loans.remove(&key)
     }
 }
 
@@ -318,8 +369,7 @@ impl<'a> Builder<'a> {
         let id = self.cfg.blocks.len() as u32;
         self.cfg.blocks.push(OwnershipBlock {
             id,
-            events: Vec::new(),
-            operations: Vec::new(),
+            instructions: Vec::new(),
             terminator: OwnershipTerminator::Unreachable,
         });
         id
@@ -327,13 +377,13 @@ impl<'a> Builder<'a> {
 
     fn emit(&mut self, event: OwnershipEvent) {
         if let Some(block) = self.current {
-            self.cfg.blocks[block as usize].events.push(event);
+            self.cfg.blocks[block as usize].instructions.push(OwnershipInstruction::Event(event));
         }
     }
 
     fn emit_operation(&mut self, operation: OwnershipOperation) {
         if let Some(block) = self.current {
-            self.cfg.blocks[block as usize].operations.push(operation);
+            self.cfg.blocks[block as usize].instructions.push(OwnershipInstruction::Operation(operation));
         }
     }
 
@@ -1042,10 +1092,12 @@ impl<'a> Builder<'a> {
             // EndBorrow insertados anteriormente pueden desplazar índices.
             // El inicio se vuelve a localizar por identidad estable del préstamo.
             let Some(start_index) = self.cfg.blocks.get(persistent.block as usize).and_then(|block| {
-                block.events.iter().position(|event| matches!(event,
-                    OwnershipEvent::BorrowShared { loan, holder: Some(holder), .. }
-                    | OwnershipEvent::BorrowMut { loan, holder: Some(holder), .. }
-                    if *loan == persistent.id && *holder == persistent.holder
+                block.instructions.iter().position(|instruction| matches!(
+                    instruction,
+                    OwnershipInstruction::Event(
+                        OwnershipEvent::BorrowShared { loan, holder: Some(holder), .. }
+                        | OwnershipEvent::BorrowMut { loan, holder: Some(holder), .. }
+                    ) if *loan == persistent.id && *holder == persistent.holder
                 ))
             }) else { continue; };
             let live = compute_liveness(&self.cfg);
@@ -1056,24 +1108,25 @@ impl<'a> Builder<'a> {
                 // La entrada 0 a un bloque por un backedge no equivale a la
                 // visita inicial que comienza justo después de Borrow*.
                 if !visited.insert((block_id, first_event)) { continue; }
-                let Some(events) = self.cfg.blocks.get(block_id as usize).map(|block| block.events.clone()) else { continue; };
-                if events.iter().skip(first_event).any(|event| matches!(
-                    event,
-                    OwnershipEvent::EndBorrow { loan } if *loan == persistent.id
+                let Some(instructions) = self.cfg.blocks.get(block_id as usize).map(|block| block.instructions.clone()) else { continue; };
+                if instructions.iter().skip(first_event).any(|instruction| matches!(
+                    instruction,
+                    OwnershipInstruction::Event(OwnershipEvent::EndBorrow { loan }) if *loan == persistent.id
                 )) {
                     continue;
                 }
-                let has_conditional_end = events.iter().skip(first_event).any(|event| matches!(
-                    event,
-                    OwnershipEvent::EndBorrowIfActive { loan } if *loan == persistent.id
+                let has_conditional_end = instructions.iter().skip(first_event).any(|instruction| matches!(
+                    instruction,
+                    OwnershipInstruction::Event(OwnershipEvent::EndBorrowIfActive { loan }) if *loan == persistent.id
                 ));
                 let live_out = live.1.get(block_id as usize).cloned().unwrap_or_default();
                 let mut live_after = live_out;
                 let mut end_position = None;
-                for index in (first_event..events.len()).rev() {
-                    let (uses, defs) = event_use_def(&events[index]);
+                for index in (first_event..instructions.len()).rev() {
+                    let Some(event) = instruction_event(&instructions[index]) else { continue; };
+                    let (uses, defs) = event_use_def(event);
                     let is_new_borrow = matches!(
-                        &events[index],
+                        event,
                         OwnershipEvent::BorrowShared { holder: Some(holder), .. }
                             | OwnershipEvent::BorrowMut { holder: Some(holder), .. }
                             if *holder == persistent.holder
@@ -1118,7 +1171,7 @@ impl<'a> Builder<'a> {
                             | OwnershipTerminator::Unreachable
                     )
                 }) {
-                    self.insert_end_borrow(block_id, events.len(), persistent.id);
+                    self.insert_end_borrow(block_id, instructions.len(), persistent.id);
                     continue;
                 }
 
@@ -1135,7 +1188,7 @@ impl<'a> Builder<'a> {
     }
 
     fn insert_end_borrow(&mut self, block: u32, position: usize, loan: LoanId) {
-        self.cfg.blocks[block as usize].events.insert(position, OwnershipEvent::EndBorrow { loan });
+        self.cfg.blocks[block as usize].instructions.insert(position, OwnershipInstruction::Event(OwnershipEvent::EndBorrow { loan }));
     }
 
     fn prune_unreachable_blocks(&mut self) {
@@ -1193,14 +1246,21 @@ impl<'a> Builder<'a> {
 
     fn split_edge_with_end_borrow(&mut self, from: u32, to: u32, loan: LoanId) {
         if let Some(existing) = self.edge_cleanup_blocks.get(&(from, to)).copied() {
-            self.cfg.blocks[existing as usize].events.push(OwnershipEvent::EndBorrow { loan });
+            self.cfg.blocks[existing as usize].instructions.push(OwnershipInstruction::Event(OwnershipEvent::EndBorrow { loan }));
             return;
         }
         let id = self.new_block();
-        self.cfg.blocks[id as usize].events.push(OwnershipEvent::EndBorrow { loan });
+        self.cfg.blocks[id as usize].instructions.push(OwnershipInstruction::Event(OwnershipEvent::EndBorrow { loan }));
         self.cfg.blocks[id as usize].terminator = OwnershipTerminator::Jump(to);
         redirect_edge(&mut self.cfg.blocks[from as usize].terminator, to, id);
         self.edge_cleanup_blocks.insert((from, to), id);
+    }
+}
+
+fn instruction_event(instruction: &OwnershipInstruction) -> Option<&OwnershipEvent> {
+    match instruction {
+        OwnershipInstruction::Event(event) => Some(event),
+        OwnershipInstruction::Operation(_) => None,
     }
 }
 
@@ -1295,7 +1355,8 @@ fn compute_liveness(cfg: &OwnershipCfg) -> (Vec<BTreeSet<LocalId>>, Vec<BTreeSet
                 }
             }
             let mut input = out.clone();
-            for event in block.events.iter().rev() {
+            for instruction in block.instructions.iter().rev() {
+                let Some(event) = instruction_event(instruction) else { continue; };
                 let (uses, defs) = event_use_def(event);
                 for def in defs { input.remove(&def); }
                 input.extend(uses);
@@ -1333,7 +1394,8 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
                 errors.push(format!("ownership CFG: el bloque {} salta al destino inexistente {}", block.id, target));
             }
         }
-        for operation in &block.operations {
+        for instruction in &block.instructions {
+            let OwnershipInstruction::Operation(operation) = instruction else { continue; };
             let expression_exists = |value: ValueId| {
                 function.expressions.get(value.0 as usize).is_some_and(|expression| expression.id == value)
             };
@@ -1439,8 +1501,10 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
         }
         let Some(mut state) = incoming[block_id as usize].clone() else { continue; };
         let block = &cfg.blocks[block_id as usize];
-        for (index, event) in block.events.iter().enumerate() {
-            transfer_event(function, block_id, index, event, &mut state, &mut errors);
+        for (index, instruction) in block.instructions.iter().enumerate() {
+            if let OwnershipInstruction::Event(event) = instruction {
+                transfer_event(function, block_id, index, event, &mut state, &mut errors);
+            }
         }
 
         if matches!(
@@ -1659,12 +1723,12 @@ fn transfer_event(
             );
         }
         OwnershipEvent::EndBorrow { loan } => {
-            if state.loans.remove(loan).is_none() {
+            if state.remove_loan(*loan).is_none() {
                 errors.push(format!("ownership CFG: EndBorrow del préstamo {} inexistente o ya finalizado en bloque {block}", loan.0));
             }
         }
         OwnershipEvent::EndBorrowIfActive { loan } => {
-            state.loans.remove(loan);
+            state.remove_loan(*loan);
         }
         OwnershipEvent::Drop { place, ty } => {
             let Some(local) = function.locals.get(place.local.0 as usize) else {
@@ -1714,7 +1778,7 @@ fn start_loan(
     state: &mut FlowState,
     errors: &mut Vec<String>,
 ) {
-    if state.loans.contains_key(&request.id) {
+    if state.contains_loan(request.id) {
         errors.push(format!("ownership CFG: LoanId {} reutilizado en bloque {block}", request.id.0));
         return;
     }
@@ -1731,6 +1795,7 @@ fn start_loan(
         origins: BTreeSet::from([request.origin.clone()]),
         kind: request.kind,
         holder: request.holder,
+        ids: BTreeSet::from([request.id]),
     });
 }
 
@@ -1770,17 +1835,82 @@ mod tests {
             origins: BTreeSet::from([PlacePath::root(LocalId(0))]),
             kind: LoanKind::Shared,
             holder: Some(LocalId(2)),
+            ids: BTreeSet::from([id]),
         });
         right.loans.insert(id, ActiveLoan {
             origins: BTreeSet::from([PlacePath::root(LocalId(1))]),
             kind: LoanKind::Shared,
             holder: Some(LocalId(2)),
+            ids: BTreeSet::from([id]),
         });
 
         let joined = left.join(&right);
         let loan = joined.loans.get(&id).expect("loan survives join");
         assert_eq!(loan.origins.len(), 2);
+        assert_eq!(loan.ids, BTreeSet::from([id]));
         assert!(!joined.incompatible_loans);
+    }
+
+    #[test]
+    fn flow_join_merges_distinct_branch_loan_ids_for_the_same_persistent_holder() {
+        let mut left = FlowState::default();
+        let mut right = FlowState::default();
+        let left_id = LoanId(2);
+        let right_id = LoanId(9);
+        left.loans.insert(left_id, ActiveLoan {
+            origins: BTreeSet::from([PlacePath::root(LocalId(0))]),
+            kind: LoanKind::Shared,
+            holder: Some(LocalId(2)),
+            ids: BTreeSet::from([left_id]),
+        });
+        right.loans.insert(right_id, ActiveLoan {
+            origins: BTreeSet::from([PlacePath::root(LocalId(1))]),
+            kind: LoanKind::Shared,
+            holder: Some(LocalId(2)),
+            ids: BTreeSet::from([right_id]),
+        });
+
+        let mut joined = left.join(&right);
+        assert!(!joined.incompatible_loans);
+        assert_eq!(joined.loans.len(), 1);
+        let active = joined.loans.values().next().expect("merged loan");
+        assert_eq!(active.origins, BTreeSet::from([
+            PlacePath::root(LocalId(0)),
+            PlacePath::root(LocalId(1)),
+        ]));
+        assert_eq!(active.ids, BTreeSet::from([left_id, right_id]));
+        assert!(joined.remove_loan(right_id).is_some());
+        assert!(joined.loans.is_empty(), "cualquiera de los IDs de rama finaliza la vista fusionada");
+    }
+
+    #[test]
+    fn flow_join_rejects_branch_loans_with_different_modes_or_missing_paths() {
+        let mut left = FlowState::default();
+        let mut right = FlowState::default();
+        let left_id = LoanId(3);
+        let right_id = LoanId(4);
+        left.loans.insert(left_id, ActiveLoan {
+            origins: BTreeSet::from([PlacePath::root(LocalId(0))]),
+            kind: LoanKind::Shared,
+            holder: Some(LocalId(2)),
+            ids: BTreeSet::from([left_id]),
+        });
+        right.loans.insert(right_id, ActiveLoan {
+            origins: BTreeSet::from([PlacePath::root(LocalId(1))]),
+            kind: LoanKind::Mutable,
+            holder: Some(LocalId(2)),
+            ids: BTreeSet::from([right_id]),
+        });
+        assert!(left.join(&right).incompatible_loans);
+
+        let mut missing_path = FlowState::default();
+        missing_path.loans.insert(left_id, ActiveLoan {
+            origins: BTreeSet::from([PlacePath::root(LocalId(0))]),
+            kind: LoanKind::Shared,
+            holder: Some(LocalId(2)),
+            ids: BTreeSet::from([left_id]),
+        });
+        assert!(missing_path.join(&FlowState::default()).incompatible_loans);
     }
 
     #[test]
@@ -1978,7 +2108,7 @@ mod tests {
         };
 
         let cfg = lower_function(&caller, &[], std::slice::from_ref(&borrow_contract)).expect("CFG lowering for persistent borrow");
-        let events: Vec<&OwnershipEvent> = cfg.blocks.iter().flat_map(|block| block.events.iter()).collect();
+        let events: Vec<&OwnershipEvent> = cfg.blocks.iter().flat_map(|block| block.events()).collect();
         let borrow_index = events.iter().position(|event| matches!(
             event,
             OwnershipEvent::BorrowShared { origin, holder: Some(LocalId(1)), .. }
@@ -2014,7 +2144,7 @@ mod tests {
         mutable_caller.expressions[3].ty = mutable_view_ty;
         let mutable_cfg = lower_function(&mutable_caller, &[], std::slice::from_ref(&borrow_contract))
             .expect("CFG lowering for persistent mutable borrow");
-        assert!(mutable_cfg.blocks.iter().any(|block| block.events.iter().any(|event| {
+        assert!(mutable_cfg.blocks.iter().any(|block| block.events().any(|event| {
             matches!(event, OwnershipEvent::BorrowMut { holder: Some(LocalId(1)), .. })
         })), "la vista mutable debe crear BorrowMut");
         verify(&mutable_caller, &mutable_cfg)
@@ -2066,11 +2196,11 @@ mod tests {
 
         let cfg = lower_function(&function, &[], &[]).expect("lowering nested for with ?");
         let iterator_loans: Vec<LoanId> = cfg.blocks.iter()
-            .flat_map(|block| block.events.iter().enumerate().map(move |(index, event)| (block, index, event)))
+            .flat_map(|block| block.events().enumerate().map(move |(index, event)| (block, index, event)))
             .filter_map(|(block, index, event)| match event {
                 OwnershipEvent::BorrowShared { loan, origin, holder: None }
                     if *origin == PlacePath::root(LocalId(1))
-                        && !block.events.iter().skip(index + 1).any(|later| {
+                        && !block.events().skip(index + 1).any(|later| {
                             matches!(later, OwnershipEvent::EndBorrow { loan: ended } if ended == loan)
                         }) => Some(*loan),
                 _ => None,
@@ -2083,13 +2213,13 @@ mod tests {
         let propagation = cfg.blocks.iter()
             .find(|block| matches!(block.terminator, OwnershipTerminator::Propagate { .. }))
             .expect("camino de propagación");
-        let inner_end = propagation.events.iter().position(|event| {
+        let inner_end = propagation.events().position(|event| {
             matches!(event, OwnershipEvent::EndBorrow { loan } if *loan == inner_loan)
         }).expect("fin del préstamo del bucle interior");
-        let outer_end = propagation.events.iter().position(|event| {
+        let outer_end = propagation.events().position(|event| {
             matches!(event, OwnershipEvent::EndBorrow { loan } if *loan == outer_loan)
         }).expect("fin del préstamo del bucle exterior");
-        let drop = propagation.events.iter().position(|event| {
+        let drop = propagation.events().position(|event| {
             matches!(event, OwnershipEvent::Drop { place, .. } if *place == PlacePath::root(LocalId(1)))
         }).expect("destrucción del iterable");
         assert!(inner_end < outer_end, "los préstamos se cierran de dentro hacia fuera");
@@ -2161,8 +2291,7 @@ mod tests {
             blocks: vec![
                 OwnershipBlock {
                     id: 0,
-                    events: Vec::new(),
-                    operations: Vec::new(),
+                    instructions: Vec::new(),
                     terminator: OwnershipTerminator::Branch {
                         condition: ValueId(0),
                         then_block: 1,
@@ -2171,8 +2300,7 @@ mod tests {
                 },
                 OwnershipBlock {
                     id: 1,
-                    events: Vec::new(),
-                    operations: Vec::new(),
+                    instructions: Vec::new(),
                     terminator: OwnershipTerminator::Branch {
                         condition: ValueId(0),
                         then_block: 3,
@@ -2181,26 +2309,22 @@ mod tests {
                 },
                 OwnershipBlock {
                     id: 2,
-                    events: Vec::new(),
-                    operations: Vec::new(),
+                    instructions: Vec::new(),
                     terminator: OwnershipTerminator::Jump(5),
                 },
                 OwnershipBlock {
                     id: 3,
-                    events: vec![OwnershipEvent::Move { place: place.clone() }],
-                    operations: Vec::new(),
+                    instructions: vec![OwnershipInstruction::Event(OwnershipEvent::Move { place: place.clone() })],
                     terminator: OwnershipTerminator::Jump(5),
                 },
                 OwnershipBlock {
                     id: 4,
-                    events: Vec::new(),
-                    operations: Vec::new(),
+                    instructions: Vec::new(),
                     terminator: OwnershipTerminator::Jump(5),
                 },
                 OwnershipBlock {
                     id: 5,
-                    events: vec![OwnershipEvent::Drop { place, ty }],
-                    operations: Vec::new(),
+                    instructions: vec![OwnershipInstruction::Event(OwnershipEvent::Drop { place, ty })],
                     terminator: OwnershipTerminator::Return(None),
                 },
             ],
@@ -2277,7 +2401,7 @@ mod tests {
 
         let cfg = lower_function(&function, &[], &[]).expect("nested enum pattern CFG");
         let events = cfg.blocks.iter()
-            .flat_map(|block| block.events.iter())
+            .flat_map(|block| block.events())
             .collect::<Vec<_>>();
         let root = PlacePath::root(LocalId(0));
         let some_payload = root.project(Projection::VariantField {
@@ -2395,7 +2519,7 @@ mod tests {
         assert!(cfg.blocks.iter().any(|block| matches!(&block.terminator, OwnershipTerminator::Try { .. })));
         assert!(cfg.blocks.iter().any(|block| matches!(&block.terminator, OwnershipTerminator::Propagate { .. })));
         let error_block = cfg.blocks.iter().find(|block| matches!(&block.terminator, OwnershipTerminator::Propagate { .. })).unwrap();
-        assert!(error_block.events.iter().any(|event| matches!(event, OwnershipEvent::EndBorrow { .. })));
+        assert!(error_block.events().any(|event| matches!(event, OwnershipEvent::EndBorrow { .. })));
         verify(&function, &cfg).unwrap_or_else(|errors| panic!("{errors:#?}"));
     }
 
@@ -2420,6 +2544,7 @@ mod tests {
             origins: BTreeSet::from([PlacePath::root(LocalId(1))]),
             kind: LoanKind::Shared,
             holder: Some(LocalId(2)),
+            ids: BTreeSet::from([id]),
         });
         transfer_event(
             &function,

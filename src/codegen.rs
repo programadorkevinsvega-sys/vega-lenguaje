@@ -4684,7 +4684,34 @@ mod tests {
     values["key" + "1"] = "value" + "1"
     values["key" + "1"] = "value" + "2"
 "#;
-        let mut generated = genera(source).expect("codegen de contenedores");
+        let program = parse(source);
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            crate::checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+        let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
+            .unwrap_or_else(|errors| panic!("lowering verificado: {errors:#?}"));
+        crate::verified_ir::verify(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificado");
+        let plans = crate::drop_glue::build_module_drop_plans(
+            frontend,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        ).unwrap_or_else(|errors| panic!("planes Drop: {errors:#?}"));
+        assert!(plans.contains_key(&crate::verified_ir::LayoutType::Named {
+            name: "List".into(),
+            args: vec![crate::verified_ir::LayoutType::String],
+        }));
+        assert!(plans.contains_key(&crate::verified_ir::LayoutType::Named {
+            name: "Map".into(),
+            args: vec![
+                crate::verified_ir::LayoutType::String,
+                crate::verified_ir::LayoutType::String,
+            ],
+        }));
+
+        let mut generated = generate_verified(&program, &module, &plans)
+            .unwrap_or_else(|errors| panic!("backend C verificado: {errors:#?}"));
         generated.insert_str(0, "#define LG_TEST_MEMORY_ACCOUNTING\n");
         generated.push_str(
             r#"

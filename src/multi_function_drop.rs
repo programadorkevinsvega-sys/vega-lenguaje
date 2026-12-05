@@ -27,6 +27,12 @@ const MAX_CALL_DEPTH: usize = 64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DropOwnerId(pub u64);
 
+/// Owner identities for projections relative to a transferred aggregate.
+pub type DropOwnerPathIds = Vec<(Vec<Projection>, DropOwnerId)>;
+
+/// Nested owner identities grouped by positional call argument.
+pub type DropArgumentOwnerPathIds = Vec<(usize, DropOwnerPathIds)>;
+
 #[derive(Debug)]
 pub struct DropProgramOwnedValue {
     pub identity: DropOwnerId,
@@ -40,11 +46,11 @@ pub struct DropCallTrace {
     pub call: ValueId,
     pub callee: String,
     pub receiver_owner: Option<DropOwnerId>,
-    pub receiver_child_owners: Vec<(Vec<Projection>, DropOwnerId)>,
+    pub receiver_child_owners: DropOwnerPathIds,
     pub argument_owners: Vec<(usize, DropOwnerId)>,
-    pub argument_child_owners: Vec<(usize, Vec<(Vec<Projection>, DropOwnerId)>)>,
+    pub argument_child_owners: DropArgumentOwnerPathIds,
     pub returned_owner: Option<DropOwnerId>,
-    pub returned_child_owners: Vec<(Vec<Projection>, DropOwnerId)>,
+    pub returned_child_owners: DropOwnerPathIds,
 }
 
 #[derive(Debug)]
@@ -324,9 +330,7 @@ fn pending_root_identity(value: &PendingValue) -> Result<DropOwnerId, String> {
         ))
 }
 
-fn pending_child_identities(
-    value: &PendingValue,
-) -> Vec<(Vec<Projection>, DropOwnerId)> {
+fn pending_child_identities(value: &PendingValue) -> DropOwnerPathIds {
     value.owners.iter()
         .filter(|(path, _)| !path.is_empty())
         .map(|(path, id)| (path.clone(), *id))
@@ -532,9 +536,9 @@ struct PreparedCalleeFrame {
     slots: DropPathSlots,
     owners: BTreeMap<PlacePath, DropOwnerId>,
     receiver_owner: Option<DropOwnerId>,
-    receiver_child_owners: Vec<(Vec<Projection>, DropOwnerId)>,
+    receiver_child_owners: DropOwnerPathIds,
     argument_owners: Vec<(usize, DropOwnerId)>,
-    argument_child_owners: Vec<(usize, Vec<(Vec<Projection>, DropOwnerId)>)>,
+    argument_child_owners: DropArgumentOwnerPathIds,
 }
 
 fn prepare_callee_frame(

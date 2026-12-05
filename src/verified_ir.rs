@@ -3993,9 +3993,9 @@ impl<'a> ScalarSsaLowerer<'a> {
                     return None;
                 };
                 let (op, integer_overflow) = match op {
-                    crate::ast::UnOp::Neg if expression.ty == Type::I64 =>
+                    UnaryOp::Negate if expression.ty == Type::I64 =>
                         (UnaryOp::Negate, Some(OverflowMode::Checked)),
-                    crate::ast::UnOp::Not if expression.ty == Type::Bool => (UnaryOp::Not, None),
+                    UnaryOp::Not if expression.ty == Type::Bool => (UnaryOp::Not, None),
                     _ => {
                         self.error(Some(BlockId(block)), instruction, "unsupported unary operation in scalar SSA");
                         cache.insert(source_id, None);

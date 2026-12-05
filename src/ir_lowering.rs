@@ -285,6 +285,30 @@ fn collect_type_layouts(program: &Program) -> Vec<verified_ir::FrontendTypeLayou
     }
 
     let mut layouts = Vec::new();
+
+    // Builtin network Request is injected by typeck for import net and the
+    // C backend already represents it as four owned lg_str fields. Preserve
+    // the same verified layout unless the source explicitly defines Request.
+    let declares_request = program.items.iter().any(|item| {
+        matches!(item, Item::Struct(declaration) if declaration.name == "Request")
+    });
+    if !declares_request {
+        layouts.push(FrontendTypeLayout {
+            name: "Request".to_string(),
+            generic_params: Vec::new(),
+            derives_copy: false,
+            kind: FrontendTypeLayoutKind::Struct {
+                fields: ["method", "path", "body", "headers"]
+                    .into_iter()
+                    .map(|name| LayoutField {
+                        name: name.to_string(),
+                        ty: LayoutType::String,
+                    })
+                    .collect(),
+            },
+        });
+    }
+
     for item in &program.items {
         match item {
             Item::Struct(declaration) => {
@@ -1498,6 +1522,37 @@ fn main():
         verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
     }
  
+    #[test]
+    fn stdlib_network_request_gets_its_verified_recursive_string_layout() {
+        let module = lower_and_verify_source(include_str!("../ejemplos/servidor.lang"))
+            .unwrap_or_else(|errors| panic!("{errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend module");
+        let request = frontend.layouts.iter()
+            .find(|layout| layout.name == "Request")
+            .expect("builtin Request layout");
+        let crate::verified_ir::FrontendTypeLayoutKind::Struct { fields } = &request.kind else {
+            panic!("Request de net debe ser un struct");
+        };
+        assert_eq!(
+            fields.iter().map(|field| field.name.as_str()).collect::<Vec<_>>(),
+            vec!["method", "path", "body", "headers"],
+        );
+        assert!(fields.iter().all(|field| field.ty == crate::verified_ir::LayoutType::String));
+
+        let verified = crate::drop_glue::verify_type_layouts(&frontend.layouts).unwrap();
+        let plan = crate::drop_glue::DropGluePlan::build(
+            &verified,
+            crate::verified_ir::LayoutType::Named { name: "Request".into(), args: vec![] },
+        ).unwrap().unwrap();
+        let crate::drop_glue::DropGlueBody::Struct { fields } =
+            plan.functions.get(&plan.root).expect("Request Drop glue") else {
+                panic!("Request debe tener glue estructural");
+            };
+        assert_eq!(fields.len(), 4);
+        assert!(fields.iter().all(|field| field.ty == crate::verified_ir::LayoutType::String));
+        assert!(plan.is_fully_executable());
+    }
+
     #[test]
     fn source_lowering_preserves_and_verifies_struct_enum_and_external_layouts() {
         let source = r#"import probe

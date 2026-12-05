@@ -2159,7 +2159,13 @@ mod tests {
                     terminator: OwnershipTerminator::Jump(1),
                 },
                 OwnershipBlock {
-                    id: 1, instructions: Vec::new(),
+                    id: 1,
+                    instructions: vec![crate::ownership_cfg::OwnershipInstruction::Event(
+                        crate::ownership_cfg::OwnershipEvent::Drop {
+                            place: crate::ownership_cfg::PlacePath::root(LocalId(1)),
+                            ty: Type::Resource("Pair".into()),
+                        },
+                    )],
                     terminator: OwnershipTerminator::Return(None),
                 },
             ],

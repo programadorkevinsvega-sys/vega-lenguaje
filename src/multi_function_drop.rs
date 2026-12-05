@@ -1601,10 +1601,19 @@ mod tests {
 
         assert_eq!(runtime.dropped, vec![211, 212]);
         assert_eq!(result.calls.len(), 1);
-        let root_owner = result.calls[0].argument_owners[0].1;
+        let trace = &result.calls[0];
+        let root_owner = trace.argument_owners[0].1;
         assert_eq!(root_owner, DropOwnerId(0));
-        assert_eq!(result.destroyed_owners.len(), 3);
-        assert!(result.destroyed_owners.contains(&root_owner));
+        assert_eq!(trace.argument_child_owners.len(), 1);
+        assert_eq!(trace.argument_child_owners[0].0, 0);
+        let children = &trace.argument_child_owners[0].1;
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0].0, vec![Projection::Field("left".into())]);
+        assert_eq!(children[1].0, vec![Projection::Field("right".into())]);
+        assert_eq!(
+            result.destroyed_owners,
+            vec![root_owner, children[0].1, children[1].1],
+        );
         assert_eq!(result.max_call_depth, 2);
     }
 

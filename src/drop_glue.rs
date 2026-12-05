@@ -1536,16 +1536,44 @@ pub enum DropPathExit {
 /// Valor extraído de su lugar de origen por un Move del CFG. El arnés lo
 /// devuelve al llamador para que pueda instalarlo en el titular de destino y
 /// ejecutar su Drop posterior; nunca lo destruye en el lugar de origen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DropPathDestination {
+    /// El valor pasa a un binding o a una proyección del mismo CFG.
+    Place(crate::ownership_cfg::PlacePath),
+    /// El valor sale como resultado propietario de la función.
+    Return,
+    /// El valor pasa a un argumento `own` de una llamada.
+    CallArgument {
+        call: crate::verified_ir::ValueId,
+        index: usize,
+    },
+    /// El valor pasa al receptor `own self` de una llamada.
+    CallReceiver {
+        call: crate::verified_ir::ValueId,
+    },
+}
+
 #[derive(Debug)]
 pub struct DropPathTransfer {
     pub source: crate::ownership_cfg::PlacePath,
+    pub destination: Option<DropPathDestination>,
     pub value: DropValue,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DropPathTransferRecord {
+    pub source: crate::ownership_cfg::PlacePath,
+    pub destination: crate::ownership_cfg::PlacePath,
 }
 
 #[derive(Debug)]
 pub struct DropPathResult {
     pub exit: DropPathExit,
+    /// Transferencias que salen de esta ejecución, por ejemplo un return o
+    /// un argumento own cuyo cuerpo se ejecutará en otra función.
     pub transfers: Vec<DropPathTransfer>,
+    /// Transferencias instaladas en el nuevo titular dentro de esta ruta.
+    pub installed_transfers: Vec<DropPathTransferRecord>,
 }
 
 /// Ejecuta los eventos Drop de una ruta concreta del CFG ya verificado.
@@ -1571,26 +1599,70 @@ pub fn execute_verified_drop_path(
         return Err("la ruta Drop debe comenzar en el bloque entry del CFG".into());
     }
     let mut transfers = Vec::new();
+    let mut installed_transfers = Vec::new();
+    let mut pending_transfers: Vec<(
+        crate::ownership_cfg::PlacePath,
+        crate::ownership_cfg::PlacePath,
+        DropValue,
+    )> = Vec::new();
 
     for (position, block_id) in path.iter().copied().enumerate() {
         let block = cfg.blocks.get(block_id as usize)
             .filter(|block| block.id == block_id)
             .ok_or_else(|| format!("ruta Drop referencia bloque inexistente {block_id}"))?;
 
-        for instruction in &block.instructions {
-            let crate::ownership_cfg::OwnershipInstruction::Event(event) = instruction else {
-                continue;
-            };
-            match event {
-                crate::ownership_cfg::OwnershipEvent::Move { place } => {
+        for (instruction_index, instruction) in block.instructions.iter().enumerate() {
+            match instruction {
+                crate::ownership_cfg::OwnershipInstruction::Event(
+                    crate::ownership_cfg::OwnershipEvent::Move { place },
+                ) => {
                     let slot = slots.get_mut(&place.local).ok_or_else(|| {
                         format!("falta el slot instrumentado para LocalId {}", place.local.0)
                     })?;
-                    if let Some(value) = take_drop_value_at_path(slot, &place.projections)? {
-                        transfers.push(DropPathTransfer { source: place.clone(), value });
+                    let value = take_drop_value_at_path(slot, &place.projections)?
+                        .ok_or_else(|| format!(
+                            "Move en bloque {} no encontró un valor vivo en LocalId {}",
+                            block_id, place.local.0
+                        ))?;
+                    match infer_drop_path_move_destination(function, block, instruction_index, place) {
+                        Some(DropPathDestination::Place(destination)) => {
+                            if drop_path_places_overlap(place, &destination) {
+                                return Err(format!(
+                                    "Move en bloque {} tiene origen y destino solapados: {:?} -> {:?}",
+                                    block_id, place, destination
+                                ));
+                            }
+                            pending_transfers.push((place.clone(), destination, value));
+                        }
+                        destination => {
+                            transfers.push(DropPathTransfer {
+                                source: place.clone(),
+                                destination,
+                                value,
+                            });
+                        }
                     }
                 }
-                crate::ownership_cfg::OwnershipEvent::Drop { place, ty } => {
+                crate::ownership_cfg::OwnershipInstruction::Event(
+                    crate::ownership_cfg::OwnershipEvent::Init { place },
+                ) => {
+                    if let Some(index) = pending_transfers.iter().rposition(
+                        |(_, destination, _)| destination == place
+                    ) {
+                        let (source, destination, value) = pending_transfers.remove(index);
+                        let slot = slots.get_mut(&destination.local).ok_or_else(|| {
+                            format!(
+                                "falta el slot instrumentado del nuevo titular LocalId {}",
+                                destination.local.0
+                            )
+                        })?;
+                        put_drop_value_at_path(slot, &destination.projections, value)?;
+                        installed_transfers.push(DropPathTransferRecord { source, destination });
+                    }
+                }
+                crate::ownership_cfg::OwnershipInstruction::Event(
+                    crate::ownership_cfg::OwnershipEvent::Drop { place, ty },
+                ) => {
                     let slot = slots.get_mut(&place.local).ok_or_else(|| {
                         format!("falta el slot instrumentado para LocalId {}", place.local.0)
                     })?;
@@ -1606,7 +1678,8 @@ pub fn execute_verified_drop_path(
                     }
                     execute_drop_glue(plan, value, runtime)?;
                 }
-                _ => {}
+                crate::ownership_cfg::OwnershipInstruction::Event(_) => {}
+                crate::ownership_cfg::OwnershipInstruction::Operation(_) => {}
             }
         }
 
@@ -1621,7 +1694,13 @@ pub fn execute_verified_drop_path(
             if position + 1 != path.len() {
                 return Err(format!("la ruta continúa después del terminador del bloque {block_id}"));
             }
-            return Ok(DropPathResult { exit, transfers });
+            if !pending_transfers.is_empty() {
+                return Err(format!(
+                    "la ruta termina con {} transferencias locales sin instalar en su nuevo titular",
+                    pending_transfers.len()
+                ));
+            }
+            return Ok(DropPathResult { exit, transfers, installed_transfers });
         }
 
         let next = path.get(position + 1).copied()
@@ -1650,6 +1729,191 @@ pub fn execute_verified_drop_path(
     }
 
     Err("la ruta Drop no alcanzó una salida terminal".into())
+}
+
+
+fn drop_path_place_of(
+    function: &FrontendFunction,
+    value: crate::verified_ir::ValueId,
+) -> Option<crate::ownership_cfg::PlacePath> {
+    use crate::ownership_cfg::{PlacePath, Projection};
+    use crate::verified_ir::FrontendExpressionKind;
+
+    let expression = function.expressions.get(value.0 as usize)
+        .filter(|expression| expression.id == value)?;
+    match &expression.kind {
+        FrontendExpressionKind::Local(local) => Some(PlacePath::root(*local)),
+        FrontendExpressionKind::Field { base, name } => {
+            let mut place = drop_path_place_of(function, *base)?;
+            place.projections.push(Projection::Field(name.clone()));
+            Some(place)
+        }
+        FrontendExpressionKind::Index { base, .. } => {
+            let mut place = drop_path_place_of(function, *base)?;
+            place.projections.push(Projection::DynamicIndex);
+            Some(place)
+        }
+        _ => function.temporary_values.iter()
+            .find(|(temporary, _)| *temporary == value)
+            .map(|(_, local)| PlacePath::root(*local)),
+    }
+}
+
+fn infer_call_transfer_destination(
+    function: &FrontendFunction,
+    call: crate::verified_ir::ValueId,
+    source: &crate::ownership_cfg::PlacePath,
+) -> Option<DropPathDestination> {
+    use crate::verified_ir::{FrontendCallable, FrontendExpressionKind, ParamMode};
+
+    let expression = function.expressions.get(call.0 as usize)
+        .filter(|expression| expression.id == call)?;
+    let FrontendExpressionKind::Call {
+        callee,
+        arguments,
+        argument_modes,
+        receiver_mode,
+        ..
+    } = &expression.kind else {
+        return None;
+    };
+
+    for (index, argument) in arguments.iter().enumerate() {
+        if argument_modes.get(index) == Some(&ParamMode::Own)
+            && drop_path_place_of(function, *argument).as_ref() == Some(source)
+        {
+            return Some(DropPathDestination::CallArgument { call, index });
+        }
+    }
+
+    if *receiver_mode == Some(ParamMode::Own) {
+        if let FrontendCallable::Method { receiver, .. } = callee {
+            if drop_path_place_of(function, *receiver).as_ref() == Some(source) {
+                return Some(DropPathDestination::CallReceiver { call });
+            }
+        }
+    }
+    None
+}
+
+fn infer_drop_path_move_destination(
+    function: &FrontendFunction,
+    block: &crate::ownership_cfg::OwnershipBlock,
+    instruction_index: usize,
+    source: &crate::ownership_cfg::PlacePath,
+) -> Option<DropPathDestination> {
+    use crate::ownership_cfg::{OwnershipInstruction, OwnershipOperation, OwnershipTerminator, PlacePath};
+
+    for instruction in block.instructions.iter().skip(instruction_index + 1) {
+        let OwnershipInstruction::Operation(operation) = instruction else { continue };
+        let (value, direct_destination) = match operation {
+            OwnershipOperation::Declare { local, value }
+            | OwnershipOperation::AssignLocal { local, value } => {
+                (*value, Some(PlacePath::root(*local)))
+            }
+            OwnershipOperation::AssignPlace { target, value } => {
+                (*value, drop_path_place_of(function, *target))
+            }
+            OwnershipOperation::Evaluate(value) => (*value, None),
+        };
+
+        if let Some(destination) = infer_call_transfer_destination(function, value, source) {
+            return Some(destination);
+        }
+        if drop_path_place_of(function, value).as_ref() == Some(source) {
+            return direct_destination.map(DropPathDestination::Place);
+        }
+    }
+
+    if let OwnershipTerminator::Return(Some(value)) = &block.terminator {
+        if drop_path_place_of(function, *value).as_ref() == Some(source) {
+            return Some(DropPathDestination::Return);
+        }
+    }
+    None
+}
+
+fn drop_path_places_overlap(
+    left: &crate::ownership_cfg::PlacePath,
+    right: &crate::ownership_cfg::PlacePath,
+) -> bool {
+    if left.local != right.local {
+        return false;
+    }
+    left.projections.iter().zip(&right.projections).all(|(a, b)| a == b)
+}
+
+fn put_drop_value_at_path(
+    root: &mut Option<DropValue>,
+    projections: &[crate::ownership_cfg::Projection],
+    value: DropValue,
+) -> Result<(), String> {
+    use crate::ownership_cfg::Projection;
+
+    fn put_nested(
+        current: &mut DropValue,
+        projections: &[Projection],
+        value: DropValue,
+    ) -> Result<(), String> {
+        let Some((projection, rest)) = projections.split_first() else {
+            return Err("el destino Move debe identificar un campo concreto".into());
+        };
+        let slot = match projection {
+            Projection::Field(name) => {
+                let DropValue::Struct(fields) = current else {
+                    return Err(format!(
+                        "destino Field('{name}') sobre un valor que no es Struct"
+                    ));
+                };
+                fields.get_mut(name).ok_or_else(|| {
+                    format!("destino Move: campo '{name}' inexistente en el valor")
+                })?
+            }
+            Projection::VariantField { variant, index } => {
+                let DropValue::Enum { variant: active, fields } = current else {
+                    return Err(format!(
+                        "destino de variante '{variant}' sobre un valor que no es Enum"
+                    ));
+                };
+                if active != variant {
+                    return Err(format!(
+                        "destino Move requiere variante '{variant}', pero está activa '{active}'"
+                    ));
+                }
+                fields.get_mut(*index as usize).ok_or_else(|| {
+                    format!("destino Move: campo {index} inexistente en variante '{variant}'")
+                })?
+            }
+            Projection::DynamicIndex => {
+                return Err("el harness Drop no puede instalar un índice dinámico sin índice concreto".into())
+            }
+        };
+
+        if rest.is_empty() {
+            if slot.is_some() {
+                return Err("Move intentó sobrescribir un destino que todavía conserva un propietario".into());
+            }
+            *slot = Some(Box::new(value));
+            Ok(())
+        } else {
+            let child = slot.as_deref_mut().ok_or_else(|| {
+                "Move intentó instalar un campo dentro de un destino no inicializado".to_string()
+            })?;
+            put_nested(child, rest, value)
+        }
+    }
+
+    if projections.is_empty() {
+        if root.is_some() {
+            return Err("Move intentó sobrescribir un titular que todavía conserva un propietario".into());
+        }
+        *root = Some(value);
+        return Ok(());
+    }
+    let current = root.as_deref_mut().ok_or_else(|| {
+        "Move intentó instalar un campo dentro de un titular no inicializado".to_string()
+    })?;
+    put_nested(current, projections, value)
 }
 
 fn take_drop_value_at_path(

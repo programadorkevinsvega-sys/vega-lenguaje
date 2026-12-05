@@ -1832,12 +1832,22 @@ pub(crate) fn infer_drop_path_move_destination(
         if let Some(destination) = infer_call_transfer_destination(function, *value, source) {
             return Some(destination);
         }
-        if drop_path_place_of(function, *value).as_ref() == Some(source) {
+        let return_place = drop_path_place_of(function, *value).or_else(|| {
+            function.temporary_values.iter()
+                .find(|(temporary_value, _)| temporary_value == value)
+                .map(|(_, local)| PlacePath::root(*local))
+        });
+        if return_place.as_ref() == Some(source) {
             return Some(DropPathDestination::Return);
         }
     }
     if let OwnershipTerminator::Propagate { operand } = &block.terminator {
-        if drop_path_place_of(function, *operand).as_ref() == Some(source) {
+        let operand_place = drop_path_place_of(function, *operand).or_else(|| {
+            function.temporary_values.iter()
+                .find(|(temporary_value, _)| temporary_value == operand)
+                .map(|(_, local)| PlacePath::root(*local))
+        });
+        if operand_place.as_ref() == Some(source) {
             return Some(DropPathDestination::Propagate);
         }
     }

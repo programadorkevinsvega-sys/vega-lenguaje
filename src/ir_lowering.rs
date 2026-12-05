@@ -350,6 +350,7 @@ struct FunctionLowerer<'a> {
     locals: Vec<FrontendLocal>,
     params: Vec<FrontendParameter>,
     expressions: Vec<FrontendExpression>,
+    temporary_values: Vec<(ValueId, LocalId)>,
     /// Clone -> nodo equivalente del AST original, para consultar los hechos
     /// efímeros de typeck/ownership sin perder su identidad.
     expression_origins: HashMap<usize, usize>,
@@ -386,6 +387,7 @@ impl<'a> FunctionLowerer<'a> {
             locals: Vec::new(),
             params: Vec::new(),
             expressions: Vec::new(),
+            temporary_values: Vec::new(),
             expression_origins: HashMap::new(),
             loop_depth: 0,
             errors: Vec::new(),
@@ -478,6 +480,7 @@ impl<'a> FunctionLowerer<'a> {
             return_origin,
             locals: self.locals,
             expressions: self.expressions,
+            temporary_values: self.temporary_values,
             body,
             ownership_cfg: crate::ownership_cfg::OwnershipCfg::default(),
             ownership_checked: true,
@@ -1112,12 +1115,30 @@ impl<'a> FunctionLowerer<'a> {
             }
         };
         let id = ValueId(self.expressions.len() as u32);
+        let needs_temporary = ty.is_resource()
+            && !matches!(
+                &kind,
+                FrontendExpressionKind::Local(_)
+                    | FrontendExpressionKind::Field { .. }
+                    | FrontendExpressionKind::Index { .. }
+            );
         self.expressions.push(FrontendExpression {
             id,
-            ty,
+            ty: ty.clone(),
             access,
             kind,
         });
+        if needs_temporary {
+            let local = LocalId(self.locals.len() as u32);
+            self.locals.push(FrontendLocal {
+                id: local,
+                name: format!("$tmp_{}", id.0),
+                ty,
+                mutable: true,
+                parameter: None,
+            });
+            self.temporary_values.push((id, local));
+        }
         Some(id)
     }
 
@@ -1151,7 +1172,7 @@ mod tests {
     use super::*;
     use crate::{checker, lexer::Lexer, parser::Parser};
 
-    fn verify_source(source: &str) -> Result<(), Vec<String>> {
+    fn lower_and_verify_source(source: &str) -> Result<verified_ir::Module, Vec<String>> {
         let tokens = Lexer::new(source)
             .tokenize()
             .map_err(|error| vec![error.to_string()])?;
@@ -1177,7 +1198,12 @@ mod tests {
                     .collect::<Vec<String>>()
             })?;
         verified_ir::verify(&module)
-            .map_err(|errors| errors.into_iter().map(|error| error.message).collect())
+            .map_err(|errors| errors.into_iter().map(|error| error.message).collect())?;
+        Ok(module)
+    }
+
+    fn verify_source(source: &str) -> Result<(), Vec<String>> {
+        lower_and_verify_source(source).map(|_| ())
     }
 
     #[test]
@@ -1222,6 +1248,55 @@ fn main():
     fn lowers_the_repository_option_result_example_with_copy_receivers() {
         let source = include_str!("../tests/seguridad/positivos/option_result.lang");
         verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
+    fn lowers_try_into_explicit_propagation_edges_with_cleanup() {
+        let source = include_str!("../tests/seguridad/positivos/option_result.lang");
+        let module = lower_and_verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+        let frontend = module.frontend.expect("frontend module");
+        assert!(frontend.functions.iter().any(|function| {
+            function.ownership_cfg.blocks.iter().any(|block| {
+                matches!(&block.terminator, crate::ownership_cfg::OwnershipTerminator::Try { .. })
+            })
+        }));
+        assert!(frontend.functions.iter().any(|function| {
+            function.ownership_cfg.blocks.iter().any(|block| {
+                matches!(&block.terminator, crate::ownership_cfg::OwnershipTerminator::Propagate { .. })
+            })
+        }));
+    }
+
+    #[test]
+    fn tracks_owned_expression_temporaries_and_moves_them_into_bindings() {
+        let source = r#"
+fn build() -> String:
+    "Vega" + " language"
+
+fn main():
+    value = build()
+    print(value)
+"#;
+        let module = lower_and_verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+        let frontend = module.frontend.expect("frontend module");
+        let main = frontend.functions.iter().find(|function| function.name == "main").expect("main");
+        assert!(!main.temporary_values.is_empty());
+        let temporary_locals: std::collections::BTreeSet<_> =
+            main.temporary_values.iter().map(|(_, local)| *local).collect();
+        assert!(temporary_locals.iter().any(|local| {
+            main.locals.get(local.0 as usize).is_some_and(|decl| decl.name.starts_with("$tmp_"))
+        }));
+        let events: Vec<_> = main.ownership_cfg.blocks.iter().flat_map(|block| block.events.iter()).collect();
+        assert!(events.iter().any(|event| matches!(
+            event,
+            crate::ownership_cfg::OwnershipEvent::Move { place }
+                if temporary_locals.contains(&place.local)
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            crate::ownership_cfg::OwnershipEvent::Drop { place, .. }
+                if temporary_locals.contains(&place.local)
+        )));
     }
 
     #[test]

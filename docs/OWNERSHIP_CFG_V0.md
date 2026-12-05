@@ -37,6 +37,18 @@ Los eventos de la IR representan los cambios de estado que el análisis debe val
 
 Cada préstamo lleva un `LoanId`, un origen estructural y, si es persistente, el local titular. El ID lógico del préstamo del titular se conserva entre reasignaciones y las uniones de caminos combinan los orígenes alternativos cuando el tipo y el titular coinciden. Un ID activo con modos/titulares incompatibles se rechaza.
 
+## Temporales propietarios
+
+Cada expresión propietaria que no sea un lugar estable (`Local`, `Field` o `Index`) recibe un slot temporal oculto con una relación explícita `ValueId -> LocalId`. El verificador comprueba que el tipo del slot coincide con el tipo propietario de la expresión, que los IDs no se duplican y que ninguna expresión propietaria no-place se queda sin slot.
+
+El CFG inicializa el slot y conserva el valor hasta el punto de consumo. Una declaración, asignación o retorno registra `Move` desde el temporal y luego inicializa el destino o transfiere el resultado. Los temporales intermedios se destruyen al finalizar la expresión; los usados como iterable de `for` o scrutinee de `match` sobreviven hasta la salida del constructo. Una solicitud `Drop` posterior a un movimiento es condicional y no vuelve a destruir el valor movido.
+
+## Propagación con `?`
+
+Una expresión `?` cuyo operando tiene tipo `Option` o `Result` se representa mediante un terminador `Try` con dos destinos: éxito y error. El éxito continúa la evaluación normal. El error termina en `Propagate`, después de finalizar préstamos temporales, destruir temporales aún inicializados y ejecutar la limpieza de los ámbitos activos. El verificador comprueba que el operando existe y conserva uno de esos tipos.
+
+Los préstamos persistentes de vistas titularizadas que abandonan ámbitos se finalizan antes de emitir los `Drop` de sus orígenes. El análisis de último uso también inserta `EndBorrow` en las aristas que salen hacia terminadores terminales o caminos donde el titular deja de estar vivo.
+
 ## Préstamos y último uso
 
 El lowering crea préstamos temporales para accesos de llamada y préstamos persistentes para vistas cuyo origen puede demostrarse. El análisis de liveness calcula los usos vivos sobre el CFG hasta estabilizarse. Inserta `EndBorrow`:

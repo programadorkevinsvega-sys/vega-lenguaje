@@ -305,6 +305,8 @@ pub struct FrontendFunction {
     pub return_origin: Option<String>,
     pub locals: Vec<FrontendLocal>,
     pub expressions: Vec<FrontendExpression>,
+    /// Valores propietarios temporales materializados en slots locales ocultos.
+    pub temporary_values: Vec<(ValueId, LocalId)>,
     pub body: Vec<FrontendStatement>,
     /// CFG de control y ownership generado desde el frontend estructurado.
     pub ownership_cfg: crate::ownership_cfg::OwnershipCfg,
@@ -1520,6 +1522,41 @@ fn verify_frontend_function(function: &FrontendFunction, diagnostics: &mut Vec<D
         diagnostics.push(frontend_error(function, "falta el hecho de que ownership verificó esta función"));
     }
 
+    let mut temporary_ids = BTreeSet::new();
+    let mut temporary_locals = BTreeSet::new();
+    for (value, local_id) in &function.temporary_values {
+        let expression = function.expressions.get(value.0 as usize);
+        let local = function.locals.get(local_id.0 as usize);
+        let valid_expression = expression.is_some_and(|expression| {
+            expression.id == *value
+                && expression.ty.is_resource()
+                && !matches!(
+                    &expression.kind,
+                    FrontendExpressionKind::Local(_)
+                        | FrontendExpressionKind::Field { .. }
+                        | FrontendExpressionKind::Index { .. }
+                )
+        });
+        let valid_local = match (expression, local) {
+            (Some(expression), Some(local)) => {
+                local.id == *local_id
+                    && local.ty == expression.ty
+                    && local.parameter.is_none()
+            }
+            _ => false,
+        };
+        if !temporary_ids.insert(*value)
+            || !temporary_locals.insert(*local_id)
+            || !valid_expression
+            || !valid_local
+        {
+            diagnostics.push(frontend_error(
+                function,
+                format!("temporal propietario inválido o duplicado para ValueId {}", value.0),
+            ));
+        }
+    }
+
     for (index, local) in function.locals.iter().enumerate() {
         if local.id.0 as usize != index {
             diagnostics.push(frontend_error(function, "LocalId frontend fuera de orden"));
@@ -1566,6 +1603,20 @@ fn verify_frontend_function(function: &FrontendFunction, diagnostics: &mut Vec<D
     for (index, expression) in function.expressions.iter().enumerate() {
         if expression.id.0 as usize != index {
             diagnostics.push(frontend_error(function, "ValueId frontend fuera de orden"));
+        }
+        let requires_temporary = expression.ty.is_resource()
+            && !matches!(
+                &expression.kind,
+                FrontendExpressionKind::Local(_)
+                    | FrontendExpressionKind::Field { .. }
+                    | FrontendExpressionKind::Index { .. }
+            );
+        let has_temporary = temporary_ids.contains(&expression.id);
+        if requires_temporary != has_temporary {
+            diagnostics.push(frontend_error(
+                function,
+                format!("ValueId {} no conserva su slot temporal propietario", expression.id.0),
+            ));
         }
         if frontend_type_has_unknown(&expression.ty) && expression.access != FrontendAccess::Read {
             diagnostics.push(frontend_error(

@@ -79,7 +79,10 @@ pub enum OwnershipTerminator {
         body: u32,
         exit: u32,
     },
+    Try { operand: ValueId, success: u32, error: u32 },
     Return(Option<ValueId>),
+    /// La ruta de error de ? sale después de completar la limpieza de ownership.
+    Propagate { operand: ValueId },
     Unreachable,
 }
 
@@ -238,6 +241,8 @@ struct Builder<'a> {
     persistent_loans: Vec<PersistentLoan>,
     holder_loan_ids: BTreeMap<LocalId, LoanId>,
     view_origins: BTreeMap<LocalId, BTreeSet<PlacePath>>,
+    temporary_values: BTreeMap<ValueId, LocalId>,
+    edge_cleanup_blocks: BTreeMap<(u32, u32), u32>,
     errors: Vec<String>,
 }
 
@@ -267,6 +272,8 @@ impl<'a> Builder<'a> {
             persistent_loans: Vec::new(),
             holder_loan_ids: BTreeMap::new(),
             view_origins: BTreeMap::new(),
+            temporary_values: function.temporary_values.iter().copied().collect(),
+            edge_cleanup_blocks: BTreeMap::new(),
             errors: Vec::new(),
         };
         let entry = builder.new_block();
@@ -347,6 +354,18 @@ impl<'a> Builder<'a> {
         let cleanup: Vec<LocalId> = self.scopes.iter().skip(depth).rev()
             .flat_map(|scope| scope.iter().rev().copied())
             .collect();
+
+        // Las vistas locales terminan antes de destruir cualquier origen que
+        // pueda estar en los mismos ámbitos que abandonamos.
+        let mut ended = BTreeSet::new();
+        for holder in &cleanup {
+            if let Some(loan) = self.holder_loan_ids.get(holder).copied() {
+                if ended.insert(loan) {
+                    self.emit(OwnershipEvent::EndBorrow { loan });
+                }
+            }
+        }
+
         for local in cleanup {
             if let Some(decl) = self.function.locals.get(local.0 as usize).filter(|decl| decl.ty.is_resource()) {
                 self.emit(OwnershipEvent::Drop {
@@ -360,7 +379,10 @@ impl<'a> Builder<'a> {
     fn lower_statement(&mut self, statement: &FrontendStatement) {
         match &statement.kind {
             FrontendStatementKind::Declare { local, value } => {
-                self.eval_expression(*value);
+                let temporary = self.eval_expression_preserving(*value);
+                if let Some(temporary) = temporary {
+                    self.emit(OwnershipEvent::Move { place: PlacePath::root(temporary) });
+                }
                 self.emit(OwnershipEvent::Init { place: PlacePath::root(*local) });
                 if self.expression(*value).is_some_and(|expr| expr.ty.is_reference()) {
                     self.start_persistent_view(*local, *value);
@@ -370,12 +392,15 @@ impl<'a> Builder<'a> {
                 }
             }
             FrontendStatementKind::AssignLocal { local, value } => {
-                self.eval_expression(*value);
+                let temporary = self.eval_expression_preserving(*value);
                 if let Some(decl) = self.function.locals.get(local.0 as usize).filter(|decl| decl.ty.is_resource()) {
                     self.emit(OwnershipEvent::Drop {
                         place: PlacePath::root(*local),
                         ty: decl.ty.clone(),
                     });
+                }
+                if let Some(temporary) = temporary {
+                    self.emit(OwnershipEvent::Move { place: PlacePath::root(temporary) });
                 }
                 self.emit(OwnershipEvent::Init { place: PlacePath::root(*local) });
                 if self.expression(*value).is_some_and(|expr| expr.ty.is_reference()) {
@@ -383,8 +408,11 @@ impl<'a> Builder<'a> {
                 }
             }
             FrontendStatementKind::AssignPlace { target, value } => {
-                self.eval_expression(*value);
+                let temporary = self.eval_expression_preserving(*value);
                 if let Some(place) = self.place_of(*target) {
+                    if let Some(temporary) = temporary {
+                        self.emit(OwnershipEvent::Move { place: PlacePath::root(temporary) });
+                    }
                     if let Some(ty) = self.expression(*target).map(|expr| expr.ty.clone()).filter(Type::is_resource) {
                         self.emit(OwnershipEvent::Drop { place: place.clone(), ty });
                     }
@@ -395,7 +423,9 @@ impl<'a> Builder<'a> {
             }
             FrontendStatementKind::Return(value) => {
                 if let Some(value) = value {
-                    self.eval_expression(*value);
+                    if let Some(temporary) = self.eval_expression_preserving(*value) {
+                        self.emit(OwnershipEvent::Move { place: PlacePath::root(temporary) });
+                    }
                 }
                 let loop_loans: Vec<LoanId> = self.loops.iter().rev()
                     .flat_map(|targets| targets.end_loans.iter().rev().copied())
@@ -526,7 +556,7 @@ impl<'a> Builder<'a> {
         iterable: ValueId,
         body: &[FrontendStatement],
     ) {
-        self.eval_expression(iterable);
+        let iterable_temporary = self.eval_expression_preserving(iterable);
         let iterator_loan = self.place_of(iterable).map(|origin| {
             let loan = self.new_loan();
             if mutable {
@@ -571,6 +601,14 @@ impl<'a> Builder<'a> {
         if let Some(loan) = iterator_loan {
             self.emit(OwnershipEvent::EndBorrow { loan });
         }
+        if let Some(local) = iterable_temporary {
+            if let Some(ty) = self.function.locals.get(local.0 as usize).map(|decl| decl.ty.clone()) {
+                self.emit(OwnershipEvent::Drop { place: PlacePath::root(local), ty });
+            }
+            if let Some(scope) = self.scopes.last_mut() {
+                scope.retain(|candidate| *candidate != local);
+            }
+        }
     }
 
     fn lower_match(
@@ -578,8 +616,9 @@ impl<'a> Builder<'a> {
         scrutinee: ValueId,
         arms: &[(FrontendPattern, Vec<FrontendStatement>)],
     ) {
-        self.eval_expression(scrutinee);
+        let scrutinee_temporary = self.eval_expression_preserving(scrutinee);
         if arms.is_empty() {
+            self.cleanup_from(0);
             self.terminate(OwnershipTerminator::Unreachable);
             return;
         }
@@ -611,6 +650,16 @@ impl<'a> Builder<'a> {
         self.terminate(OwnershipTerminator::Unreachable);
 
         self.current = if merge_has_predecessor { Some(merge) } else { None };
+        if self.current.is_some() {
+            if let Some(local) = scrutinee_temporary {
+                if let Some(ty) = self.function.locals.get(local.0 as usize).map(|decl| decl.ty.clone()) {
+                    self.emit(OwnershipEvent::Drop { place: PlacePath::root(local), ty });
+                }
+                if let Some(scope) = self.scopes.last_mut() {
+                    scope.retain(|candidate| *candidate != local);
+                }
+            }
+        }
     }
 
     fn lower_pattern_ownership(&mut self, pattern: &FrontendPattern, source: Option<PlacePath>) {
@@ -652,13 +701,44 @@ impl<'a> Builder<'a> {
 
     fn eval_expression(&mut self, id: ValueId) {
         let mut temporary_loans = Vec::new();
-        self.eval_expression_inner(id, &mut temporary_loans);
+        let mut temporary_drops = Vec::new();
+        self.eval_expression_inner(id, &mut temporary_loans, &mut temporary_drops, None);
         for loan in temporary_loans.into_iter().rev() {
             self.emit(OwnershipEvent::EndBorrow { loan });
         }
+        for (local, ty) in temporary_drops.into_iter().rev() {
+            self.emit(OwnershipEvent::Drop { place: PlacePath::root(local), ty });
+        }
     }
 
-    fn eval_expression_inner(&mut self, id: ValueId, temporary_loans: &mut Vec<LoanId>) {
+    fn eval_expression_preserving(&mut self, id: ValueId) -> Option<LocalId> {
+        let mut temporary_loans = Vec::new();
+        let mut temporary_drops = Vec::new();
+        self.eval_expression_inner(id, &mut temporary_loans, &mut temporary_drops, Some(id));
+        for loan in temporary_loans.into_iter().rev() {
+            self.emit(OwnershipEvent::EndBorrow { loan });
+        }
+        let preserved = self.temporary_values.get(&id).copied();
+        for (local, ty) in temporary_drops.into_iter().rev() {
+            if Some(local) != preserved {
+                self.emit(OwnershipEvent::Drop { place: PlacePath::root(local), ty });
+            }
+        }
+        if let Some(local) = preserved {
+            if let Some(scope) = self.scopes.last_mut() {
+                scope.push(local);
+            }
+        }
+        preserved
+    }
+
+    fn eval_expression_inner(
+        &mut self,
+        id: ValueId,
+        temporary_loans: &mut Vec<LoanId>,
+        temporary_drops: &mut Vec<(LocalId, Type)>,
+        preserve_value: Option<ValueId>,
+    ) {
         let Some(expression) = self.expression(id).cloned() else {
             self.errors.push(format!("ValueId {} inexistente en ownership CFG", id.0));
             return;
@@ -672,7 +752,7 @@ impl<'a> Builder<'a> {
                 }
             }
             FrontendExpressionKind::Index { index, .. } => {
-                self.eval_expression_inner(*index, temporary_loans);
+                self.eval_expression_inner(*index, temporary_loans, temporary_drops, None);
                 if let Some(place) = self.place_of(id) {
                     self.emit_access(&expression, place, temporary_loans);
                 } else {
@@ -680,32 +760,55 @@ impl<'a> Builder<'a> {
                 }
             }
             FrontendExpressionKind::Unary { operand, .. }
-            | FrontendExpressionKind::Try(operand)
             | FrontendExpressionKind::Await(operand) => {
-                self.eval_expression_inner(*operand, temporary_loans);
+                self.eval_expression_inner(*operand, temporary_loans, temporary_drops, None);
+            }
+            FrontendExpressionKind::Try(operand) => {
+                self.eval_expression_inner(*operand, temporary_loans, temporary_drops, None);
+                let success = self.new_block();
+                let error = self.new_block();
+                self.terminate(OwnershipTerminator::Try {
+                    operand: *operand,
+                    success,
+                    error,
+                });
+
+                self.current = Some(error);
+                for loan in temporary_loans.iter().rev() {
+                    self.emit(OwnershipEvent::EndBorrow { loan: *loan });
+                }
+                for (local, ty) in temporary_drops.iter().rev() {
+                    self.emit(OwnershipEvent::Drop {
+                        place: PlacePath::root(*local),
+                        ty: ty.clone(),
+                    });
+                }
+                self.cleanup_from(0);
+                self.terminate(OwnershipTerminator::Propagate { operand: *operand });
+                self.current = Some(success);
             }
             FrontendExpressionKind::Binary { left, right, .. } => {
-                self.eval_expression_inner(*left, temporary_loans);
-                self.eval_expression_inner(*right, temporary_loans);
+                self.eval_expression_inner(*left, temporary_loans, temporary_drops, None);
+                self.eval_expression_inner(*right, temporary_loans, temporary_drops, None);
             }
             FrontendExpressionKind::Call { callee, arguments, .. } => {
                 match callee {
                     crate::verified_ir::FrontendCallable::Named(_) => {}
-                    crate::verified_ir::FrontendCallable::Value(value) => self.eval_expression_inner(*value, temporary_loans),
-                    crate::verified_ir::FrontendCallable::Method { receiver, .. } => self.eval_expression_inner(*receiver, temporary_loans),
+                    crate::verified_ir::FrontendCallable::Value(value) => self.eval_expression_inner(*value, temporary_loans, temporary_drops, None),
+                    crate::verified_ir::FrontendCallable::Method { receiver, .. } => self.eval_expression_inner(*receiver, temporary_loans, temporary_drops, None),
                 }
                 for argument in arguments {
-                    self.eval_expression_inner(*argument, temporary_loans);
+                    self.eval_expression_inner(*argument, temporary_loans, temporary_drops, None);
                 }
             }
-            FrontendExpressionKind::Lambda { body, .. } => self.eval_expression_inner(*body, temporary_loans),
+            FrontendExpressionKind::Lambda { body, .. } => self.eval_expression_inner(*body, temporary_loans, temporary_drops, None),
             FrontendExpressionKind::List(items) => {
-                for item in items { self.eval_expression_inner(*item, temporary_loans); }
+                for item in items { self.eval_expression_inner(*item, temporary_loans, temporary_drops, None); }
             }
             FrontendExpressionKind::Map(items) => {
                 for (key, value) in items {
-                    self.eval_expression_inner(*key, temporary_loans);
-                    self.eval_expression_inner(*value, temporary_loans);
+                    self.eval_expression_inner(*key, temporary_loans, temporary_drops, None);
+                    self.eval_expression_inner(*value, temporary_loans, temporary_drops, None);
                 }
             }
             FrontendExpressionKind::Bool(_)
@@ -713,6 +816,19 @@ impl<'a> Builder<'a> {
             | FrontendExpressionKind::F64Bits(_)
             | FrontendExpressionKind::String(_)
             | FrontendExpressionKind::Symbol(_) => {}
+        }
+
+        if let Some(local) = self.temporary_values.get(&id).copied() {
+            let Some(decl) = self.function.locals.get(local.0 as usize) else {
+                self.errors.push(format!("temporal propietario inexistente para ValueId {}", id.0));
+                return;
+            };
+            let ty = decl.ty.clone();
+            self.emit(OwnershipEvent::Init { place: PlacePath::root(local) });
+            if preserve_value != Some(id) {
+                self.emit_access(&expression, PlacePath::root(local), temporary_loans);
+            }
+            temporary_drops.push((local, ty));
         }
     }
 
@@ -844,7 +960,7 @@ impl<'a> Builder<'a> {
             FrontendExpressionKind::Local(local) => Some(PlacePath::root(*local)),
             FrontendExpressionKind::Field { base, name } => self.place_of(*base).map(|place| place.project(Projection::Field(name.clone()))),
             FrontendExpressionKind::Index { base, .. } => self.place_of(*base).map(|place| place.project(Projection::DynamicIndex)),
-            _ => None,
+            _ => self.temporary_values.get(&id).copied().map(PlacePath::root),
         }
     }
 
@@ -902,6 +1018,18 @@ impl<'a> Builder<'a> {
 
                 if block_id == persistent.block && !live_after.contains(&persistent.holder) {
                     self.insert_end_borrow(block_id, first_event, persistent.id);
+                    continue;
+                }
+
+                if self.cfg.blocks.get(block_id as usize).is_some_and(|block| {
+                    matches!(
+                        &block.terminator,
+                        OwnershipTerminator::Return(_)
+                            | OwnershipTerminator::Propagate { .. }
+                            | OwnershipTerminator::Unreachable
+                    )
+                }) {
+                    self.insert_end_borrow(block_id, events.len(), persistent.id);
                     continue;
                 }
 
@@ -968,7 +1096,11 @@ impl<'a> Builder<'a> {
                     *body = remap[*body as usize].expect("cuerpo alcanzable");
                     *exit = remap[*exit as usize].expect("salida alcanzable");
                 }
-                OwnershipTerminator::Return(_) | OwnershipTerminator::Unreachable => {}
+                OwnershipTerminator::Try { success, error, .. } => {
+                    *success = remap[*success as usize].expect("éxito alcanzable");
+                    *error = remap[*error as usize].expect("error alcanzable");
+                }
+                OwnershipTerminator::Return(_) | OwnershipTerminator::Propagate { .. } | OwnershipTerminator::Unreachable => {}
             }
         }
         self.cfg.entry = remap[self.cfg.entry as usize].expect("entry permanece alcanzable");
@@ -976,10 +1108,15 @@ impl<'a> Builder<'a> {
     }
 
     fn split_edge_with_end_borrow(&mut self, from: u32, to: u32, loan: LoanId) {
+        if let Some(existing) = self.edge_cleanup_blocks.get(&(from, to)).copied() {
+            self.cfg.blocks[existing as usize].events.push(OwnershipEvent::EndBorrow { loan });
+            return;
+        }
         let id = self.new_block();
         self.cfg.blocks[id as usize].events.push(OwnershipEvent::EndBorrow { loan });
         self.cfg.blocks[id as usize].terminator = OwnershipTerminator::Jump(to);
         redirect_edge(&mut self.cfg.blocks[from as usize].terminator, to, id);
+        self.edge_cleanup_blocks.insert((from, to), id);
     }
 }
 
@@ -1009,7 +1146,8 @@ fn cfg_successors(cfg: &OwnershipCfg) -> Vec<Vec<u32>> {
             targets
         }
         OwnershipTerminator::ForNext { body, exit, .. } => vec![*body, *exit],
-        OwnershipTerminator::Return(_) | OwnershipTerminator::Unreachable => Vec::new(),
+        OwnershipTerminator::Try { success, error, .. } => vec![*success, *error],
+        OwnershipTerminator::Return(_) | OwnershipTerminator::Propagate { .. } | OwnershipTerminator::Unreachable => Vec::new(),
     }).collect()
 }
 
@@ -1029,6 +1167,10 @@ fn redirect_edge(terminator: &mut OwnershipTerminator, old: u32, new: u32) {
         OwnershipTerminator::ForNext { body, exit, .. } => {
             if *body == old { *body = new; }
             if *exit == old { *exit = new; }
+        }
+        OwnershipTerminator::Try { success, error, .. } => {
+            if *success == old { *success = new; }
+            if *error == old { *error = new; }
         }
         _ => {}
     }
@@ -1124,6 +1266,26 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
                 errors.push(format!("ownership CFG: iterable inexistente en bloque {}", block.id));
             }
             OwnershipTerminator::ForNext { .. } => {}
+            OwnershipTerminator::Try { operand, .. }
+                if function.expressions.get(operand.0 as usize).is_none_or(|expression| {
+                    !matches!(&expression.ty, Type::Vega { head, .. } if head == "Option" || head == "Result")
+                }) =>
+            {
+                errors.push(format!(
+                    "ownership CFG: ? requiere un operando Option o Result válido en bloque {}",
+                    block.id
+                ));
+            }
+            OwnershipTerminator::Propagate { operand }
+                if function.expressions.get(operand.0 as usize).is_none_or(|expression| {
+                    !matches!(&expression.ty, Type::Vega { head, .. } if head == "Option" || head == "Result")
+                }) =>
+            {
+                errors.push(format!(
+                    "ownership CFG: propagación de un valor que no es Option/Result en bloque {}",
+                    block.id
+                ));
+            }
             _ => {}
         }
     }
@@ -1172,7 +1334,12 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
             transfer_event(function, block_id, index, event, &mut state, &mut errors);
         }
 
-        if matches!(&block.terminator, OwnershipTerminator::Return(_) | OwnershipTerminator::Unreachable) {
+        if matches!(
+            &block.terminator,
+            OwnershipTerminator::Return(_)
+                | OwnershipTerminator::Propagate { .. }
+                | OwnershipTerminator::Unreachable
+        ) {
             for (loan, active) in &state.loans {
                 errors.push(format!("ownership CFG: préstamo {} de LocalId {} sigue activo al salir del bloque {}", loan.0, active.origins.iter().next().map_or(0, |origin| origin.local.0), block_id));
             }
@@ -1225,7 +1392,8 @@ fn terminator_targets(terminator: &OwnershipTerminator) -> Vec<u32> {
             targets
         }
         OwnershipTerminator::ForNext { body, exit, .. } => vec![*body, *exit],
-        OwnershipTerminator::Return(_) | OwnershipTerminator::Unreachable => Vec::new(),
+        OwnershipTerminator::Try { success, error, .. } => vec![*success, *error],
+        OwnershipTerminator::Return(_) | OwnershipTerminator::Propagate { .. } | OwnershipTerminator::Unreachable => Vec::new(),
     }
 }
 
@@ -1394,15 +1562,18 @@ fn transfer_event(
                 errors.push(format!("ownership CFG: Drop mientras existe un préstamo solapado en bloque {block}"));
             }
             let current = state.state_of(place);
-            if matches!(current, PlaceState::Initialized | PlaceState::Maybe) {
-                state.places.insert(place.clone(), PlaceState::Dropped);
+            if current == PlaceState::Dropped {
+                errors.push(format!("ownership CFG: doble Drop del mismo lugar en bloque {block}"));
+                return;
             }
-            state.places.retain(|candidate, _| {
-                candidate.local != place.local || !is_prefix(place, candidate) || candidate == place
-            });
-            state.places.insert(place.clone(), PlaceState::Dropped);
-            if place.projections.is_empty() {
-                state.variants.remove(place);
+            if matches!(current, PlaceState::Initialized | PlaceState::Maybe) {
+                state.places.retain(|candidate, _| {
+                    candidate.local != place.local || !is_prefix(place, candidate) || candidate == place
+                });
+                state.places.insert(place.clone(), PlaceState::Dropped);
+                if place.projections.is_empty() {
+                    state.variants.remove(place);
+                }
             }
         }
         OwnershipEvent::AssumeVariant { place, variant } => {
@@ -1554,6 +1725,7 @@ mod tests {
                     kind: FrontendExpressionKind::Local(LocalId(1)),
                 },
             ],
+            temporary_values: Vec::new(),
             body: vec![
                 FrontendStatement { kind: FrontendStatementKind::If {
                     branches: vec![(ValueId(0), vec![FrontendStatement {
@@ -1673,6 +1845,7 @@ mod tests {
                     kind: FrontendExpressionKind::Local(LocalId(1)),
                 },
             ],
+            temporary_values: Vec::new(),
             body: vec![
                 FrontendStatement { kind: FrontendStatementKind::Declare { local: LocalId(1), value: ValueId(1) } },
                 FrontendStatement { kind: FrontendStatementKind::Evaluate(ValueId(2)) },
@@ -1731,5 +1904,72 @@ mod tests {
             &mut state, &mut errors,
         );
         assert!(ensure_place_available(&state, &root, &function, 0, 4, &mut errors));
+    }
+
+    #[test]
+    fn drop_is_conditional_for_moved_places_but_rejects_double_drop() {
+        let function = cfg_fixture();
+        let root = PlacePath::root(LocalId(1));
+        let ty = function.locals[1].ty.clone();
+
+        let mut moved = FlowState::default();
+        moved.places.insert(root.clone(), PlaceState::Moved);
+        let mut moved_errors = Vec::new();
+        transfer_event(
+            &function,
+            0,
+            0,
+            &OwnershipEvent::Drop { place: root.clone(), ty: ty.clone() },
+            &mut moved,
+            &mut moved_errors,
+        );
+        assert!(moved_errors.is_empty(), "{moved_errors:#?}");
+        assert_eq!(moved.state_of(&root), PlaceState::Moved);
+
+        let mut initialized = FlowState::default();
+        initialized.places.insert(root.clone(), PlaceState::Initialized);
+        let mut errors = Vec::new();
+        let drop = OwnershipEvent::Drop { place: root.clone(), ty };
+        transfer_event(&function, 0, 0, &drop, &mut initialized, &mut errors);
+        assert!(errors.is_empty(), "{errors:#?}");
+        transfer_event(&function, 0, 1, &drop, &mut initialized, &mut errors);
+        assert!(errors.iter().any(|error| error.contains("doble Drop")), "{errors:#?}");
+    }
+
+    #[test]
+    fn verifier_requires_try_to_split_success_and_propagation_cleanup_paths() {
+        let mut function = cfg_fixture();
+        let result_ty = Type::Vega {
+            head: "Result".to_string(),
+            args: vec![Type::I64, Type::Resource("Error".to_string())],
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        };
+        function.locals.push(crate::verified_ir::FrontendLocal {
+            id: LocalId(3), name: "result".to_string(), ty: result_ty.clone(),
+            mutable: false, parameter: Some(ParamMode::Own),
+        });
+        function.params.push(crate::verified_ir::FrontendParameter {
+            local: LocalId(3), mode: ParamMode::Own,
+        });
+        function.expressions.push(FrontendExpression {
+            id: ValueId(2), ty: result_ty, access: crate::verified_ir::FrontendAccess::Read,
+            kind: FrontendExpressionKind::Local(LocalId(3)),
+        });
+        function.expressions.push(FrontendExpression {
+            id: ValueId(3), ty: Type::I64, access: crate::verified_ir::FrontendAccess::Read,
+            kind: FrontendExpressionKind::Try(ValueId(2)),
+        });
+        function.body = vec![
+            FrontendStatement { kind: FrontendStatementKind::Evaluate(ValueId(3)) },
+            FrontendStatement { kind: FrontendStatementKind::Return(None) },
+        ];
+        function.temporary_values = Vec::new();
+
+        let cfg = lower_function(&function, &[], &[]).expect("lowering ?");
+        assert!(cfg.blocks.iter().any(|block| matches!(&block.terminator, OwnershipTerminator::Try { .. })));
+        assert!(cfg.blocks.iter().any(|block| matches!(&block.terminator, OwnershipTerminator::Propagate { .. })));
+        let error_block = cfg.blocks.iter().find(|block| matches!(&block.terminator, OwnershipTerminator::Propagate { .. })).unwrap();
+        assert!(error_block.events.iter().any(|event| matches!(event, OwnershipEvent::EndBorrow { .. })));
+        verify(&function, &cfg).unwrap_or_else(|errors| panic!("{errors:#?}"));
     }
 }

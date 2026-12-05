@@ -59,9 +59,9 @@ pub enum OwnershipEvent {
     AssumeVariant { place: PlacePath, variant: String },
 }
 
-/// Operaciones semánticas que los backends ejecutan. Se mantienen separadas
-/// de los eventos de análisis: ambas secuencias pertenecen al mismo bloque CFG,
-/// pero solo los eventos gobiernan el estado de ownership.
+/// Operaciones semánticas que los backends ejecutan. Se intercalan con los
+/// eventos de análisis en OwnershipInstruction para conservar el orden exacto
+/// de evaluación; solo los eventos gobiernan el estado de ownership.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OwnershipOperation {
     Declare { local: LocalId, value: ValueId },
@@ -1111,7 +1111,10 @@ impl<'a> Builder<'a> {
                 let Some(instructions) = self.cfg.blocks.get(block_id as usize).map(|block| block.instructions.clone()) else { continue; };
                 if instructions.iter().skip(first_event).any(|instruction| matches!(
                     instruction,
-                    OwnershipInstruction::Event(OwnershipEvent::EndBorrow { loan }) if *loan == persistent.id
+                    OwnershipInstruction::Event(
+                        OwnershipEvent::EndBorrow { loan }
+                            | OwnershipEvent::EndBorrowIfActive { loan }
+                    ) if *loan == persistent.id
                 )) {
                     continue;
                 }
@@ -1188,7 +1191,14 @@ impl<'a> Builder<'a> {
     }
 
     fn insert_end_borrow(&mut self, block: u32, position: usize, loan: LoanId) {
-        self.cfg.blocks[block as usize].instructions.insert(position, OwnershipInstruction::Event(OwnershipEvent::EndBorrow { loan }));
+        // Un préstamo persistente puede existir solo en una rama o compartir
+        // su obligación con IDs alias tras una unión. Su finalización por
+        // liveness debe ser idempotente en esos caminos; EndBorrow estricto se
+        // conserva para préstamos temporales y cierres explícitos.
+        self.cfg.blocks[block as usize].instructions.insert(
+            position,
+            OwnershipInstruction::Event(OwnershipEvent::EndBorrowIfActive { loan }),
+        );
     }
 
     fn prune_unreachable_blocks(&mut self) {
@@ -2124,8 +2134,8 @@ mod tests {
         };
         let end_index = events.iter().position(|event| matches!(
             event,
-            OwnershipEvent::EndBorrow { loan } if *loan == persistent_id
-        )).expect("EndBorrow del préstamo persistente");
+            OwnershipEvent::EndBorrowIfActive { loan } if *loan == persistent_id
+        )).expect("finalización idempotente del préstamo persistente");
         assert_eq!(read_indices.len(), 2);
         assert!(borrow_index < read_indices[0]);
         assert!(read_indices[1] < end_index, "el préstamo debe terminar después del último uso");

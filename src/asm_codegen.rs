@@ -1311,7 +1311,14 @@ mod tests {
                 })
             })
         }));
-        let assembly = generate_verified(&module).unwrap();
+        let low_level = crate::verified_ir::lower_scalar_frontend(&module).unwrap();
+        assert!(!low_level.functions.is_empty());
+        assert!(low_level.functions.iter().any(|function| {
+            function.blocks.iter().any(|block| block.instructions.iter().any(|instruction| {
+                matches!(instruction.kind, crate::verified_ir::InstructionKind::Print { .. })
+            }))
+        }));
+        let assembly = generate_low_level_verified(&low_level).unwrap();
         assert!(assembly.contains(".globl main"));
         assert!(assembly.contains("addq %rcx, %rax"));
         assert!(assembly.contains("call vega_inc"));

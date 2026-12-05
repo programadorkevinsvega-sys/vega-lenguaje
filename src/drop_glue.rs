@@ -1219,7 +1219,7 @@ pub fn emit_c_drop_glue_probe(
     // the harness/linker must provide the exact symbol.
     for body in plan.functions.values() {
         if let DropGlueBody::External(DestructorContract::C { symbol }) = body {
-            out.push_str(&format!("extern void {}(void *);\\n", symbol));
+            out.push_str(&format!("extern void {}(void *);\n", symbol));
         }
     }
     // A prototype pass makes nested glue independent of declaration ordering.

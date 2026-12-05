@@ -411,7 +411,10 @@ mod tests {
     fn emits_assembly_from_the_common_verified_ssa_ir() {
         let source = "fn add(a: Int, b: Int) -> Int:\n    return a + b\n\nfn main() -> Int:\n    print(add(19, 23))\n    return 0\n";
         let module = lower_verified_source(source).unwrap();
-        let assembly = generate_verified(&module).unwrap();
+        let assembly = generate_verified_with_drop_plans(
+            &module,
+            &std::collections::BTreeMap::new(),
+        ).unwrap();
         assert!(assembly.contains(".globl main"));
         assert!(assembly.contains("addq %rcx, %rax"));
         assert!(assembly.contains("call vega_add"));

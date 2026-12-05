@@ -1515,8 +1515,10 @@ fn main():
         let plan = plans.get(&concrete).expect("Drop plan para Par[String]");
         assert!(plan.is_fully_executable());
         assert!(plan.functions.contains_key(&crate::verified_ir::LayoutType::String));
+        let verified = crate::drop_glue::verify_type_layouts(&frontend.layouts)
+            .expect("layouts fuente verificados");
         let physical = crate::drop_glue::compute_type_layout(
-            &layouts,
+            &verified,
             &concrete,
             &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
         ).expect("layout físico de Par[String]");

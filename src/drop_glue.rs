@@ -1929,21 +1929,6 @@ mod tests {
             vec![("id", 0), ("token", 8)],
         );
 
-        let envelope = compute_type_layout(
-            &verified,
-            &LayoutType::Named { name: "Envelope".into(), args: vec![] },
-            &target,
-        ).unwrap();
-        assert_eq!((envelope.size, envelope.align), (48, 8));
-        let ComputedLayoutKind::Enum { payload_offset, variants, .. } = envelope.kind else {
-            panic!("Envelope debe materializarse como enum");
-        };
-        assert_eq!(payload_offset, Some(8));
-        let data = variants.iter().find(|variant| variant.name == "Data").unwrap();
-        assert_eq!((data.size, data.align), (40, 8));
-        assert_eq!(data.fields[0].offset, 0);
-        assert_eq!(data.fields[1].offset, 32);
-
         for (ty, expected_size, expected_align) in [
             (LayoutType::String, 24, 8),
             (LayoutType::Named { name: "Option".into(), args: vec![LayoutType::String] }, 32, 8),

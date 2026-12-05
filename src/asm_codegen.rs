@@ -28,6 +28,15 @@ pub fn generate_verified_with_drop_plans(
         crate::drop_glue::DropGluePlan,
     >,
 ) -> Result<String, Vec<String>> {
+    if module.frontend.as_ref().is_some_and(|frontend| {
+        frontend.declarations.iter().any(|declaration| {
+            declaration.kind == crate::verified_ir::FrontendDeclarationKind::Extern
+        })
+    }) {
+        return Err(vec![
+            "backend ASM: no se admite FFI ni bloques extern en esta etapa".into(),
+        ]);
+    }
     if !drop_plans.is_empty() {
         let roots = drop_plans.keys().map(|root| format!("{root:?}"))
             .collect::<Vec<_>>()

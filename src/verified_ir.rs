@@ -287,8 +287,68 @@ pub struct FrontendModule {
     /// no tenga representación para ellas. Evita que el lowering las descarte
     /// silenciosamente antes de que el backend pueda rechazarlas.
     pub declarations: Vec<FrontendDeclaration>,
+    /// Layouts fuente tipados que se verifican independientemente del AST.
+    pub layouts: Vec<FrontendTypeLayout>,
     /// Contratos explícitos de procedencia para funciones externas sin cuerpo Vega.
     pub borrow_contracts: Vec<FrontendBorrowContract>,
+}
+
+/// Tipo almacenado en un campo de un layout. Los parámetros genéricos se
+/// conservan simbólicamente hasta especializar una instancia concreta.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LayoutType {
+    Unit,
+    Bool,
+    I64,
+    F64,
+    String,
+    Parameter(String),
+    Named { name: String, args: Vec<LayoutType> },
+    /// Las vistas y referencias no poseen el valor apuntado. No se permiten
+    /// como campos propietarios en layouts verificables v0.
+    View,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutGenericParameter {
+    pub name: String,
+    pub bounds: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutField {
+    pub name: String,
+    pub ty: LayoutType,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutVariant {
+    pub name: String,
+    pub fields: Vec<LayoutField>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DestructorContract {
+    /// La biblioteca C debe exportar exactamente este símbolo y aceptar el
+    /// handle opaco que se entrega al destruirlo.
+    C { symbol: String },
+    /// La destrucción corresponde al tipo Rust real. No se traduce a C ABI.
+    RustNative { type_path: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FrontendTypeLayoutKind {
+    Struct { fields: Vec<LayoutField> },
+    Enum { variants: Vec<LayoutVariant> },
+    Opaque { destructor: DestructorContract },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontendTypeLayout {
+    pub name: String,
+    pub generic_params: Vec<LayoutGenericParameter>,
+    pub derives_copy: bool,
+    pub kind: FrontendTypeLayoutKind,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

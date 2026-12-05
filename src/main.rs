@@ -3,6 +3,7 @@ mod asm_codegen;
 mod checker;
 mod codegen;
 mod contracts;
+pub mod drop_glue;
 mod ffi_manifest;
 mod ffi_toolchain;
 mod rust_toolchain;

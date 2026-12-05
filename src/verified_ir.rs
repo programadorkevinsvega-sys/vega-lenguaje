@@ -990,10 +990,12 @@ fn verify_instruction_types(
                         context,
                         block.id,
                         index,
-                        *op,
-                        left_type,
-                        right_type,
-                        *semantics,
+                        BinaryCheck {
+                            op: *op,
+                            left: left_type,
+                            right: right_type,
+                            semantics: *semantics,
+                        },
                         diagnostics,
                     )
                 }
@@ -1185,16 +1187,26 @@ fn verify_call_aliasing(
     }
 }
 
+struct BinaryCheck<'a> {
+    op: BinaryOp,
+    left: Option<&'a Type>,
+    right: Option<&'a Type>,
+    semantics: BinarySemantics,
+}
+
 fn verify_binary_type(
     context: &FunctionContext<'_>,
     block: BlockId,
     index: usize,
-    op: BinaryOp,
-    left: Option<&Type>,
-    right: Option<&Type>,
-    semantics: BinarySemantics,
+    check: BinaryCheck<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<Type> {
+    let BinaryCheck {
+        op,
+        left,
+        right,
+        semantics,
+    } = check;
     let result = match (op, left, right, semantics) {
         (
             BinaryOp::Add

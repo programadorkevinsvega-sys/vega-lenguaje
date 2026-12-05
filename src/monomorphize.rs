@@ -14,9 +14,27 @@ use crate::verified_ir::{
 type TypeSubstitutions = BTreeMap<String, Type>;
 type ConcreteTypeArguments = Vec<Type>;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpecializationInfo {
+    pub function: String,
+    pub type_args: Vec<Type>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpecializationOutput {
+    pub functions: Vec<FrontendFunction>,
+    pub instances: Vec<SpecializationInfo>,
+}
+
 pub fn specialize_functions(
     functions: Vec<FrontendFunction>,
 ) -> Result<Vec<FrontendFunction>, Vec<String>> {
+    Ok(specialize_functions_with_metadata(functions)?.functions)
+}
+
+pub fn specialize_functions_with_metadata(
+    functions: Vec<FrontendFunction>,
+) -> Result<SpecializationOutput, Vec<String>> {
     let mut templates = BTreeMap::new();
     let mut output = Vec::new();
     let mut output_names = BTreeSet::new();
@@ -40,6 +58,7 @@ pub fn specialize_functions(
 
     let mut pending_callers = (0..output.len()).collect::<VecDeque<_>>();
     let mut specializations = BTreeMap::<(String, Vec<Type>), usize>::new();
+    let mut instances = Vec::new();
 
     while let Some(caller_index) = pending_callers.pop_front() {
         let expression_count = output[caller_index].expressions.len();
@@ -87,6 +106,10 @@ pub fn specialize_functions(
                     &substitutions,
                     &template.generic_params.iter().cloned().collect(),
                 )?;
+                instances.push(SpecializationInfo {
+                    function: name.clone(),
+                    type_args: concrete_arguments.clone(),
+                });
                 let index = output.len();
                 output_names.insert(name.clone());
                 output.push(specialized);
@@ -103,7 +126,7 @@ pub fn specialize_functions(
         }
     }
 
-    Ok(output)
+    Ok(SpecializationOutput { functions: output, instances })
 }
 
 fn infer_substitution(

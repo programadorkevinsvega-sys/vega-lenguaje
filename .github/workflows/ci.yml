@@ -230,7 +230,7 @@ jobs:
           source="tests/fixtures/asm/scalars.lang"
           c_executable="/tmp/vega-scalar-c"
           asm_executable="/tmp/vega-scalar-asm"
-          expected="$(printf '42\\n1\\n0\\n1\\n2')"
+          expected="$(printf '%s\n' 42 1 0 1 2)"
 
           "$compiler" --build --backend=c -o "$c_executable" "$source"
           "$compiler" --build --backend=asm -o "$asm_executable" "$source"
@@ -239,12 +239,12 @@ jobs:
           asm_output="$("$asm_executable")"
           if [[ "$c_output" != "$expected" ]]; then
             echo "::error::Salida inesperada del backend C"
-            printf 'Esperado:\\n%s\\nObtenido:\\n%s\\n' "$expected" "$c_output"
+            printf 'Esperado:\n%s\nObtenido:\n%s\n' "$expected" "$c_output"
             exit 1
           fi
           if [[ "$asm_output" != "$expected" ]]; then
             echo "::error::Salida inesperada del backend ASM"
-            printf 'Esperado:\\n%s\\nObtenido:\\n%s\\n' "$expected" "$asm_output"
+            printf 'Esperado:\n%s\nObtenido:\n%s\n' "$expected" "$asm_output"
             exit 1
           fi
           if [[ "$c_output" != "$asm_output" ]]; then

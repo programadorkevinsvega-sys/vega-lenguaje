@@ -1993,6 +1993,47 @@ int main(void) {
     }
 
     #[test]
+    fn rust_native_opaque_drop_is_preserved_without_inventing_a_c_layout() {
+        let native = FrontendTypeLayout {
+            name: "rust_math.Counter".into(),
+            generic_params: Vec::new(),
+            derives_copy: false,
+            kind: FrontendTypeLayoutKind::Opaque {
+                destructor: DestructorContract::RustNative {
+                    type_path: "rust_math::Counter".into(),
+                },
+            },
+        };
+        let wrapper = FrontendTypeLayout {
+            name: "CounterBox".into(),
+            generic_params: Vec::new(),
+            derives_copy: false,
+            kind: FrontendTypeLayoutKind::Struct {
+                fields: vec![field(
+                    "counter",
+                    LayoutType::Named { name: "rust_math.Counter".into(), args: vec![] },
+                )],
+            },
+        };
+        let verified = verify_type_layouts(&[native, wrapper]).unwrap();
+        let root = LayoutType::Named { name: "CounterBox".into(), args: vec![] };
+        assert!(layout_contains_rust_native_abi(&verified, &root));
+        assert!(compute_type_layout(
+            &verified,
+            &root,
+            &TargetDataLayout::x86_64_sysv(),
+        ).unwrap_err().contains("Rust nativo"));
+
+        let plan = DropGluePlan::build(&verified, root).unwrap().unwrap();
+        assert!(plan.functions.values().any(|body| matches!(
+            body,
+            DropGlueBody::External(DestructorContract::RustNative { type_path })
+                if type_path == "rust_math::Counter"
+        )));
+        assert!(emit_c_drop_glue_probe(&verified, &plan).is_err());
+    }
+
+    #[test]
     fn copy_layout_with_owner_and_unknown_or_missing_types_are_rejected() {
         let invalid_copy = vec![FrontendTypeLayout {
             name: "BadCopy".into(),

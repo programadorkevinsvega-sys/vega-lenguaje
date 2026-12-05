@@ -1011,3 +1011,383 @@ pub fn execute_verified_drop_program_path(
         max_call_depth: state.max_call_depth,
     })
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drop_glue::{
+        verify_type_layouts, ContainerKind, DestructorContract, FrontendTypeLayout,
+        FrontendTypeLayoutKind,
+    };
+    use crate::ownership_cfg::OwnershipCfg;
+    use crate::verified_ir::{
+        FrontendAccess, FrontendExpression, FrontendLocal, FrontendParameter,
+        FrontendStatement, FrontendStatementKind,
+    };
+
+    #[derive(Default)]
+    struct CountingRuntime {
+        dropped: Vec<u64>,
+    }
+
+    impl DropRuntime for CountingRuntime {
+        fn drop_string(&mut self, _value: String) {}
+        fn drop_external(&mut self, symbol: &str, handle: u64) {
+            assert_eq!(symbol, "vega_probe_Token_drop");
+            self.dropped.push(handle);
+        }
+        fn drop_rust_native(&mut self, type_path: &str, _handle: u64) {
+            panic!("destructor Rust inesperado: {type_path}");
+        }
+        fn drop_builtin_handle(&mut self, name: &str, _handle: u64) {
+            panic!("handle builtin inesperado: {name}");
+        }
+        fn release_container(&mut self, _kind: ContainerKind, _elements: usize) {}
+    }
+
+    fn token_layout() -> FrontendTypeLayout {
+        FrontendTypeLayout {
+            name: "Token".into(),
+            generic_params: Vec::new(),
+            derives_copy: false,
+            kind: FrontendTypeLayoutKind::Opaque {
+                destructor: DestructorContract::C {
+                    symbol: "vega_probe_Token_drop".into(),
+                },
+            },
+        }
+    }
+
+    fn token_plan() -> (LayoutType, DropGluePlan) {
+        let verified = verify_type_layouts(&[token_layout()])
+            .expect("layout Token verificable");
+        let ty = LayoutType::Named {
+            name: "Token".into(),
+            args: Vec::new(),
+        };
+        let plan = DropGluePlan::build(&verified, ty.clone())
+            .expect("plan construible")
+            .expect("Token requiere Drop");
+        (ty, plan)
+    }
+
+    fn local(
+        id: u32,
+        name: &str,
+        ty: Type,
+        parameter: Option<ParamMode>,
+    ) -> FrontendLocal {
+        FrontendLocal {
+            id: LocalId(id),
+            name: name.into(),
+            ty,
+            mutable: true,
+            parameter,
+        }
+    }
+
+    fn function(
+        name: &str,
+        params: Vec<FrontendParameter>,
+        return_type: Type,
+        locals: Vec<FrontendLocal>,
+        expressions: Vec<FrontendExpression>,
+        body: Vec<FrontendStatement>,
+        temporary_values: Vec<(ValueId, LocalId)>,
+    ) -> FrontendFunction {
+        FrontendFunction {
+            name: name.into(),
+            params,
+            generic_params: Vec::new(),
+            generic_bounds: Vec::new(),
+            attributes: Vec::new(),
+            is_async: false,
+            return_type,
+            return_origin: None,
+            locals,
+            expressions,
+            temporary_values,
+            body,
+            ownership_cfg: OwnershipCfg::default(),
+            ownership_checked: true,
+        }
+    }
+
+    fn local_owner_expression(id: u32, local: u32) -> FrontendExpression {
+        FrontendExpression {
+            id: ValueId(id),
+            ty: Type::Resource("Token".into()),
+            access: FrontendAccess::Own,
+            kind: FrontendExpressionKind::Local(LocalId(local)),
+        }
+    }
+
+    fn lower_all(mut functions: Vec<FrontendFunction>) -> Vec<FrontendFunction> {
+        let signatures = functions.clone();
+        for index in 0..functions.len() {
+            functions[index].ownership_cfg = ownership_cfg::lower_function(
+                &functions[index], &signatures, &[]
+            ).expect("CFG ownership válido");
+        }
+        functions
+    }
+
+    fn module(functions: Vec<FrontendFunction>) -> FrontendModule {
+        FrontendModule {
+            functions,
+            declarations: Vec::new(),
+            layouts: vec![token_layout()],
+            borrow_contracts: Vec::new(),
+        }
+    }
+
+    fn selected_paths(functions: &[FrontendFunction]) -> DropProgramPaths {
+        functions.iter()
+            .map(|function| {
+                assert_eq!(function.ownership_cfg.blocks.len(), 1);
+                (function.name.clone(), vec![function.ownership_cfg.entry])
+            })
+            .collect()
+    }
+
+    #[test]
+    fn own_call_runs_callee_and_drops_transferred_owner_once() {
+        let callee = function(
+            "consume",
+            vec![FrontendParameter {
+                local: LocalId(0),
+                mode: ParamMode::Own,
+            }],
+            Type::Unit,
+            vec![local(
+                0,
+                "token",
+                Type::Resource("Token".into()),
+                Some(ParamMode::Own),
+            )],
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+
+        let call = FrontendExpression {
+            id: ValueId(1),
+            ty: Type::Unit,
+            access: FrontendAccess::Read,
+            kind: FrontendExpressionKind::Call {
+                callee: FrontendCallable::Named("consume".into()),
+                arguments: vec![ValueId(0)],
+                argument_modes: vec![ParamMode::Own],
+                expected_argument_types: vec![Type::Resource("Token".into())],
+                receiver_mode: None,
+            },
+        };
+        let caller = function(
+            "entry",
+            vec![FrontendParameter {
+                local: LocalId(0),
+                mode: ParamMode::Own,
+            }],
+            Type::Unit,
+            vec![local(
+                0,
+                "token",
+                Type::Resource("Token".into()),
+                Some(ParamMode::Own),
+            )],
+            vec![local_owner_expression(0, 0), call],
+            vec![FrontendStatement {
+                kind: FrontendStatementKind::Evaluate(ValueId(1)),
+            }],
+            Vec::new(),
+        );
+
+        let functions = lower_all(vec![caller, callee]);
+        let module = module(functions);
+        let paths = selected_paths(&module.functions);
+        let (token_type, token_glue) = token_plan();
+        let plans = BTreeMap::from([(token_type, token_glue)]);
+        let mut runtime = CountingRuntime::default();
+
+        let result = execute_verified_drop_program_path(
+            &module,
+            "entry",
+            BTreeMap::from([(LocalId(0), Some(DropValue::External(77)))]),
+            &paths,
+            &plans,
+            &mut runtime,
+        ).expect("ejecución inter-función own");
+
+        assert_eq!(result.exit, DropPathExit::Return);
+        assert_eq!(runtime.dropped, vec![77]);
+        assert_eq!(result.calls.len(), 1);
+        let trace = &result.calls[0];
+        assert_eq!(trace.caller, "entry");
+        assert_eq!(trace.callee, "consume");
+        assert_eq!(trace.argument_owners.len(), 1);
+        assert_eq!(trace.argument_owners[0].0, 0);
+        assert_eq!(trace.returned_owner, None);
+        assert_eq!(result.destroyed_owners, vec![trace.argument_owners[0].1]);
+    }
+
+    #[test]
+    fn returned_owner_keeps_identity_across_frames_and_drops_in_caller() {
+        let callee = function(
+            "relay",
+            vec![FrontendParameter {
+                local: LocalId(0),
+                mode: ParamMode::Own,
+            }],
+            Type::Resource("Token".into()),
+            vec![local(
+                0,
+                "token",
+                Type::Resource("Token".into()),
+                Some(ParamMode::Own),
+            )],
+            vec![local_owner_expression(0, 0)],
+            vec![FrontendStatement {
+                kind: FrontendStatementKind::Return(Some(ValueId(0))),
+            }],
+            Vec::new(),
+        );
+
+        let call = FrontendExpression {
+            id: ValueId(1),
+            ty: Type::Resource("Token".into()),
+            access: FrontendAccess::Own,
+            kind: FrontendExpressionKind::Call {
+                callee: FrontendCallable::Named("relay".into()),
+                arguments: vec![ValueId(0)],
+                argument_modes: vec![ParamMode::Own],
+                expected_argument_types: vec![Type::Resource("Token".into())],
+                receiver_mode: None,
+            },
+        };
+        let caller = function(
+            "entry",
+            vec![FrontendParameter {
+                local: LocalId(0),
+                mode: ParamMode::Own,
+            }],
+            Type::Unit,
+            vec![
+                local(
+                    0,
+                    "source",
+                    Type::Resource("Token".into()),
+                    Some(ParamMode::Own),
+                ),
+                local(1, "destination", Type::Resource("Token".into()), None),
+                local(2, "call_result", Type::Resource("Token".into()), None),
+            ],
+            vec![local_owner_expression(0, 0), call],
+            vec![FrontendStatement {
+                kind: FrontendStatementKind::Declare {
+                    local: LocalId(1),
+                    value: ValueId(1),
+                },
+            }],
+            vec![(ValueId(1), LocalId(2))],
+        );
+
+        let functions = lower_all(vec![caller, callee]);
+        let module = module(functions);
+        let paths = selected_paths(&module.functions);
+        let (token_type, token_glue) = token_plan();
+        let plans = BTreeMap::from([(token_type, token_glue)]);
+        let mut runtime = CountingRuntime::default();
+
+        let result = execute_verified_drop_program_path(
+            &module,
+            "entry",
+            BTreeMap::from([(LocalId(0), Some(DropValue::External(88)))]),
+            &paths,
+            &plans,
+            &mut runtime,
+        ).expect("retorno y transferencia automática");
+
+        assert_eq!(result.exit, DropPathExit::Return);
+        assert_eq!(runtime.dropped, vec![88]);
+        assert_eq!(result.calls.len(), 1);
+        let trace = &result.calls[0];
+        let argument_owner = trace.argument_owners[0].1;
+        assert_eq!(trace.returned_owner, Some(argument_owner));
+        assert_eq!(result.destroyed_owners, vec![argument_owner]);
+        assert!(result.returned.is_none());
+        assert_eq!(result.max_call_depth, 2);
+    }
+
+    #[test]
+    fn generic_callee_is_rejected_until_its_layout_is_specialized() {
+        let mut generic = function(
+            "generic_consume",
+            vec![FrontendParameter {
+                local: LocalId(0),
+                mode: ParamMode::Own,
+            }],
+            Type::Unit,
+            vec![local(
+                0,
+                "value",
+                Type::Resource("Token".into()),
+                Some(ParamMode::Own),
+            )],
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        generic.generic_params.push("T".into());
+
+        let call = FrontendExpression {
+            id: ValueId(1),
+            ty: Type::Unit,
+            access: FrontendAccess::Read,
+            kind: FrontendExpressionKind::Call {
+                callee: FrontendCallable::Named("generic_consume".into()),
+                arguments: vec![ValueId(0)],
+                argument_modes: vec![ParamMode::Own],
+                expected_argument_types: vec![Type::Resource("Token".into())],
+                receiver_mode: None,
+            },
+        };
+        let caller = function(
+            "entry",
+            vec![FrontendParameter {
+                local: LocalId(0),
+                mode: ParamMode::Own,
+            }],
+            Type::Unit,
+            vec![local(
+                0,
+                "token",
+                Type::Resource("Token".into()),
+                Some(ParamMode::Own),
+            )],
+            vec![local_owner_expression(0, 0), call],
+            vec![FrontendStatement {
+                kind: FrontendStatementKind::Evaluate(ValueId(1)),
+            }],
+            Vec::new(),
+        );
+
+        let functions = lower_all(vec![caller, generic]);
+        let module = module(functions);
+        let paths = selected_paths(&module.functions);
+        let (token_type, token_glue) = token_plan();
+        let plans = BTreeMap::from([(token_type, token_glue)]);
+        let mut runtime = CountingRuntime::default();
+
+        let error = execute_verified_drop_program_path(
+            &module,
+            "entry",
+            BTreeMap::from([(LocalId(0), Some(DropValue::External(101)))]),
+            &paths,
+            &plans,
+            &mut runtime,
+        ).expect_err("no se debe adivinar una especialización genérica");
+        assert!(error.contains("genéricos"));
+        assert!(runtime.dropped.is_empty());
+    }
+}

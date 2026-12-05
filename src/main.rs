@@ -10,6 +10,7 @@ mod rust_codegen;
 mod rust_manifest;
 mod ir;
 mod ir_lowering;
+pub mod ownership_cfg;
 mod lexer;
 mod parser;
 mod typeck;

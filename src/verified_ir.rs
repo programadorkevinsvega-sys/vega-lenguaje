@@ -267,6 +267,15 @@ pub enum FrontendAccess {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrontendModule {
     pub functions: Vec<FrontendFunction>,
+    /// Contratos explícitos de procedencia para funciones externas sin cuerpo Vega.
+    pub borrow_contracts: Vec<FrontendBorrowContract>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontendBorrowContract {
+    pub callee: String,
+    pub params: Vec<String>,
+    pub return_origin: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -297,6 +306,8 @@ pub struct FrontendFunction {
     pub locals: Vec<FrontendLocal>,
     pub expressions: Vec<FrontendExpression>,
     pub body: Vec<FrontendStatement>,
+    /// CFG de control y ownership generado desde el frontend estructurado.
+    pub ownership_cfg: crate::ownership_cfg::OwnershipCfg,
     /// True only when the ownership checker returned a checked-function fact
     /// for this exact function/method label.
     pub ownership_checked: bool,
@@ -1402,12 +1413,53 @@ fn frontend_matches(actual: &Type, expected: &Type) -> bool {
 }
 
 fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnostic>) {
+    let mut borrow_contract_names = BTreeSet::new();
+    for contract in &module.borrow_contracts {
+        if contract.callee.trim().is_empty() || !borrow_contract_names.insert(contract.callee.clone()) {
+            diagnostics.push(Diagnostic {
+                function: contract.callee.clone(),
+                block: None,
+                instruction: None,
+                message: "contrato de préstamo externo con nombre vacío o duplicado".to_string(),
+            });
+        }
+        let mut parameter_names = BTreeSet::new();
+        if contract.params.iter().any(|parameter| parameter.trim().is_empty() || !parameter_names.insert(parameter.clone())) {
+            diagnostics.push(Diagnostic {
+                function: contract.callee.clone(),
+                block: None,
+                instruction: None,
+                message: "contrato from externo con parámetros vacíos o duplicados".to_string(),
+            });
+        }
+        if !parameter_names.contains(&contract.return_origin) {
+            diagnostics.push(Diagnostic {
+                function: contract.callee.clone(),
+                block: None,
+                instruction: None,
+                message: format!("el origen from '{}' no pertenece a la firma externa", contract.return_origin),
+            });
+        }
+    }
+
     let mut names = BTreeSet::new();
     for function in &module.functions {
         if !names.insert(function.name.clone()) {
             diagnostics.push(frontend_error(function, "función frontend duplicada"));
         }
         verify_frontend_function(function, diagnostics);
+        match crate::ownership_cfg::lower_function(function, &module.functions, &module.borrow_contracts) {
+            Ok(expected) if expected != function.ownership_cfg => {
+                diagnostics.push(frontend_error(function, "el CFG de ownership no corresponde al frontend tipado"));
+            }
+            Ok(_) => {}
+            Err(errors) => {
+                for error in errors { diagnostics.push(frontend_error(function, error)); }
+            }
+        }
+        if let Err(errors) = crate::ownership_cfg::verify(function, &function.ownership_cfg) {
+            for error in errors { diagnostics.push(frontend_error(function, error)); }
+        }
     }
 }
 

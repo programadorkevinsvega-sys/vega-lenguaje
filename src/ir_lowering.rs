@@ -127,6 +127,7 @@ pub fn lower(
 ) -> Result<verified_ir::Module, Vec<verified_ir::Diagnostic>> {
     let copy_types = collect_copy_types(program);
     let module_names = collect_module_names(program);
+    let borrow_contracts = collect_borrow_contracts(program);
     let mut functions = Vec::new();
     let mut errors = Vec::new();
 
@@ -193,11 +194,73 @@ pub fn lower(
         return Err(errors);
     }
 
+    for index in 0..functions.len() {
+        match crate::ownership_cfg::lower_function(&functions[index], &functions, &borrow_contracts) {
+            Ok(cfg) => functions[index].ownership_cfg = cfg,
+            Err(messages) => {
+                errors.extend(messages.into_iter().map(|message| verified_ir::Diagnostic {
+                    function: functions[index].name.clone(),
+                    block: None,
+                    instruction: None,
+                    message,
+                }));
+            }
+        }
+    }
+    if !errors.is_empty() {
+        errors.sort_by(|left, right| {
+            (&left.function, &left.message).cmp(&(&right.function, &right.message))
+        });
+        errors.dedup();
+        return Err(errors);
+    }
+
     let module = verified_ir::Module {
         functions: Vec::new(),
-        frontend: Some(FrontendModule { functions }),
+        frontend: Some(FrontendModule { functions, borrow_contracts }),
     };
     Ok(module)
+}
+
+
+fn collect_borrow_contracts(program: &Program) -> Vec<verified_ir::FrontendBorrowContract> {
+    let mut contracts = Vec::new();
+    for item in &program.items {
+        let Item::Extern(external) = item else { continue };
+        for function in &external.functions {
+            let Some(return_origin) = function.from.as_ref() else { continue };
+            let params: Vec<String> = function.params.iter().map(|parameter| parameter.name.clone()).collect();
+            if let Some(receiver) = function.params.iter().find(|parameter| parameter.name == "self") {
+                if let Some(receiver_ty) = receiver.ty.as_ref() {
+                    let base = receiver_ty.name.clone();
+                    for callee in [
+                        format!("{base}.{}", function.name),
+                        format!("{}.{}.{}", external.module, base, function.name),
+                    ] {
+                        contracts.push(verified_ir::FrontendBorrowContract {
+                            callee,
+                            params: params.clone(),
+                            return_origin: return_origin.clone(),
+                        });
+                    }
+                }
+            } else {
+                for callee in [
+                    format!("{}::{}", external.module, function.name),
+                    format!("{}.{}", external.module, function.name),
+                ] {
+                    contracts.push(verified_ir::FrontendBorrowContract {
+                        callee,
+                        params: params.clone(),
+                        return_origin: return_origin.clone(),
+                    });
+                }
+            }
+        }
+    }
+    contracts.sort_by(|left, right| left.callee.cmp(&right.callee));
+    contracts.dedup_by(|left, right| left.callee == right.callee);
+    contracts
 }
 
 fn collect_module_names(program: &Program) -> HashSet<String> {
@@ -416,6 +479,7 @@ impl<'a> FunctionLowerer<'a> {
             locals: self.locals,
             expressions: self.expressions,
             body,
+            ownership_cfg: crate::ownership_cfg::OwnershipCfg::default(),
             ownership_checked: true,
         })
     }
@@ -1203,5 +1267,28 @@ fn main():
     print(choose(true))
 "#;
         verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+ 
+    #[test]
+    fn collects_external_from_contracts_for_free_functions_and_methods() {
+        let source = r#"
+extern "Rust" rust_math:
+    type TextSource
+    fn prefix(text: read String) -> str from text
+    fn source_view(self: read rust_math.TextSource) -> str from self
+"#;
+        let tokens = crate::lexer::Lexer::new(source).tokenize().expect("lexer");
+        let program = crate::parser::Parser::new(tokens).parse_program().expect("parser");
+        let contracts = collect_borrow_contracts(&program);
+        assert!(contracts.iter().any(|contract| {
+            contract.callee == "rust_math::prefix"
+                && contract.params == vec!["text".to_string()]
+                && contract.return_origin == "text"
+        }));
+        assert!(contracts.iter().any(|contract| {
+            contract.callee == "rust_math.TextSource.source_view"
+                && contract.params == vec!["self".to_string()]
+                && contract.return_origin == "self"
+        }));
     }
 }

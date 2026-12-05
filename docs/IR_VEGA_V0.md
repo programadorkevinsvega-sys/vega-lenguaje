@@ -1,6 +1,6 @@
 # IR intermedia verificada de Vega — especificación v0
 
-> Estado: **modelo y verificador independientes implementados** en \`src/verified_ir.rs\`. Esta versión todavía no es la representación consumida por los backends ni la salida directa del frontend. Sus límites están declarados en la sección 10.
+> > Estado: **modelo y verificador low-level implementados** en \`src/verified_ir.rs\`. El frontend también produce un CFG de ownership independiente en \`src/ownership_cfg.rs\`, integrado en \`Module.frontend\` y verificado antes de los backends. Ninguno de esos dos modelos es todavía la representación que consumen los codegens: C usa el AST, ASM su IR escalar histórica y Rust su ruta Cargo/rustc. Los límites están declarados en la sección 10 y en \`docs/OWNERSHIP_CFG_V0.md\`.
 
 ## 1. Objetivo y reglas
 

@@ -287,8 +287,77 @@ pub struct FrontendModule {
     /// no tenga representación para ellas. Evita que el lowering las descarte
     /// silenciosamente antes de que el backend pueda rechazarlas.
     pub declarations: Vec<FrontendDeclaration>,
+    /// Layouts fuente tipados que se verifican independientemente del AST.
+    pub layouts: Vec<FrontendTypeLayout>,
     /// Contratos explícitos de procedencia para funciones externas sin cuerpo Vega.
     pub borrow_contracts: Vec<FrontendBorrowContract>,
+}
+
+/// Tipo almacenado en un campo de un layout. Los parámetros genéricos se
+/// conservan simbólicamente hasta especializar una instancia concreta.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LayoutType {
+    Unit,
+    Bool,
+    I8,
+    I16,
+    I32,
+    I64,
+    U8,
+    U16,
+    U32,
+    U64,
+    F32,
+    F64,
+    Char,
+    String,
+    Parameter(String),
+    Named { name: String, args: Vec<LayoutType> },
+    /// Las vistas y referencias no poseen el valor apuntado. No se permiten
+    /// como campos propietarios en layouts verificables v0.
+    View,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutGenericParameter {
+    pub name: String,
+    pub bounds: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutField {
+    pub name: String,
+    pub ty: LayoutType,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutVariant {
+    pub name: String,
+    pub fields: Vec<LayoutField>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DestructorContract {
+    /// La biblioteca C debe exportar exactamente este símbolo y aceptar el
+    /// handle opaco que se entrega al destruirlo.
+    C { symbol: String },
+    /// La destrucción corresponde al tipo Rust real. No se traduce a C ABI.
+    RustNative { type_path: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FrontendTypeLayoutKind {
+    Struct { fields: Vec<LayoutField> },
+    Enum { variants: Vec<LayoutVariant> },
+    Opaque { destructor: DestructorContract },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontendTypeLayout {
+    pub name: String,
+    pub generic_params: Vec<LayoutGenericParameter>,
+    pub derives_copy: bool,
+    pub kind: FrontendTypeLayoutKind,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -603,6 +672,18 @@ struct FunctionContext<'a> {
 }
 
 pub fn verify(module: &Module) -> Result<(), Vec<Diagnostic>> {
+    verify_with_target(module, &crate::drop_glue::TargetDataLayout::x86_64_sysv())
+}
+
+/// Verify the module against an explicitly selected physical layout profile.
+///
+/// The default `verify` entry point remains x86-64 Linux/System V during the
+/// backend migration. Selecting another layout profile does not make the
+/// production C or ASM backend support that target.
+pub fn verify_with_target(
+    module: &Module,
+    target: &crate::drop_glue::TargetDataLayout,
+) -> Result<(), Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
     let mut signatures = BTreeMap::new();
 
@@ -632,7 +713,7 @@ pub fn verify(module: &Module) -> Result<(), Vec<Diagnostic>> {
     }
 
     if let Some(frontend) = &module.frontend {
-        verify_frontend_module(frontend, &mut diagnostics);
+        verify_frontend_module(frontend, target, &mut diagnostics);
     }
 
     if diagnostics.is_empty() {
@@ -1434,7 +1515,43 @@ fn frontend_matches(actual: &Type, expected: &Type) -> bool {
     actual == expected || matches!(actual, Type::Unknown(_)) || matches!(expected, Type::Unknown(_))
 }
 
-fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnostic>) {
+fn verify_frontend_module(
+    module: &FrontendModule,
+    target: &crate::drop_glue::TargetDataLayout,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    fn contains_unresolved_generic(ty: &Type, parameters: &[String]) -> bool {
+        match ty {
+            Type::Resource(name) => parameters.iter().any(|parameter| parameter == name),
+            Type::Vega { head, args, .. } => {
+                parameters.iter().any(|parameter| parameter == head)
+                    || args.iter().any(|argument| contains_unresolved_generic(argument, parameters))
+            }
+            Type::Ref { pointee, .. } => contains_unresolved_generic(pointee, parameters),
+            Type::Function { params, result } => {
+                params.iter().any(|parameter| contains_unresolved_generic(parameter, parameters))
+                    || contains_unresolved_generic(result, parameters)
+            }
+            Type::Unit | Type::Bool | Type::I64 | Type::F64 | Type::String
+            | Type::Unknown(_) | Type::AnyRead => false,
+        }
+    }
+
+    let verified_layouts = match crate::drop_glue::verify_type_layouts(&module.layouts) {
+        Ok(layouts) => Some(layouts),
+        Err(errors) => {
+            for error in errors {
+                diagnostics.push(Diagnostic {
+                    function: "<layouts>".to_string(),
+                    block: None,
+                    instruction: None,
+                    message: error,
+                });
+            }
+            None
+        }
+    };
+
     let mut declaration_names = BTreeSet::new();
     for declaration in &module.declarations {
         let key = (declaration.kind, declaration.name.clone());
@@ -1494,6 +1611,67 @@ fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnos
         }
         if let Err(errors) = crate::ownership_cfg::verify(function, &function.ownership_cfg) {
             for error in errors { diagnostics.push(frontend_error(function, error)); }
+        }
+        if let Some(layouts) = &verified_layouts {
+            for block in &function.ownership_cfg.blocks {
+                for event in block.events() {
+                    if let crate::ownership_cfg::OwnershipEvent::Drop { ty, .. } = event {
+                        // Un parámetro T no tiene layout concreto en el módulo
+                        // genérico. La obligación de Drop se conserva y debe
+                        // resolverse al especializar T; nunca se emite glue
+                        // suponiendo que T sea un escalar o un puntero.
+                        // Defer the whole concrete plan until monomorphization
+                        // whenever a generic parameter occurs at any depth.
+                        let unresolved_parameter =
+                            contains_unresolved_generic(ty, &function.generic_params);
+                        if !unresolved_parameter {
+                            let layout_type = crate::drop_glue::layout_type_from_ir_type(ty);
+                            let has_native_rust_layout = layout_type.as_ref().is_ok_and(|layout_type| {
+                                crate::drop_glue::layout_contains_rust_native_abi(layouts, layout_type)
+                            });
+                            let has_deferred_async = layout_type.as_ref().is_ok_and(|layout_type| {
+                                crate::drop_glue::layout_contains_deferred_async(layouts, layout_type)
+                            });
+
+                            if has_deferred_async && !function.is_async {
+                                diagnostics.push(frontend_error(
+                                    function,
+                                    "Drop de Future requiere una función async hasta que exista el lowering de state machine",
+                                ));
+                            }
+                            if !has_native_rust_layout && !has_deferred_async {
+                                if let Err(error) = crate::drop_glue::compute_layout_for_ir_type(
+                                    layouts,
+                                    ty,
+                                    target,
+                                ) {
+                                    diagnostics.push(frontend_error(
+                                        function,
+                                        format!("Drop sin layout físico verificable: {error}"),
+                                    ));
+                                }
+                            }
+                            match crate::drop_glue::build_drop_glue_for_type(layouts, ty) {
+                                Ok(Some(plan)) if !plan.is_fully_executable() && !function.is_async => {
+                                    diagnostics.push(frontend_error(
+                                        function,
+                                        "Drop glue diferido solo puede permanecer dentro de una función async sin codegen",
+                                    ));
+                                }
+                                Ok(_) => {}
+                                Err(errors) => {
+                                    for error in errors {
+                                        diagnostics.push(frontend_error(
+                                            function,
+                                            format!("Drop sin layout/glue verificable: {error}"),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -2633,6 +2811,55 @@ mod tests {
         result
             .err()
             .is_some_and(|errors| errors.iter().any(|error| error.message.contains(fragment)))
+    }
+
+    #[test]
+    fn verifies_frontend_drop_layouts_with_the_explicit_aarch64_profile() {
+        let mut frontend_function = FrontendFunction {
+            name: "consume_text".into(),
+            params: vec![FrontendParameter {
+                local: LocalId(0),
+                mode: ParamMode::Own,
+            }],
+            generic_params: Vec::new(),
+            generic_bounds: Vec::new(),
+            attributes: Vec::new(),
+            is_async: false,
+            return_type: Type::Unit,
+            return_origin: None,
+            locals: vec![FrontendLocal {
+                id: LocalId(0),
+                name: "text".into(),
+                ty: Type::String,
+                mutable: true,
+                parameter: Some(ParamMode::Own),
+            }],
+            expressions: Vec::new(),
+            temporary_values: Vec::new(),
+            body: Vec::new(),
+            ownership_cfg: crate::ownership_cfg::OwnershipCfg::default(),
+            ownership_checked: true,
+        };
+        let signatures = vec![frontend_function.clone()];
+        frontend_function.ownership_cfg = crate::ownership_cfg::lower_function(
+            &frontend_function,
+            &signatures,
+            &[],
+        ).expect("CFG de ownership de la función");
+
+        let module = Module {
+            functions: Vec::new(),
+            frontend: Some(FrontendModule {
+                functions: vec![frontend_function],
+                declarations: Vec::new(),
+                layouts: Vec::new(),
+                borrow_contracts: Vec::new(),
+            }),
+        };
+        assert!(verify_with_target(
+            &module,
+            &crate::drop_glue::TargetDataLayout::aarch64_linux_aapcs64(),
+        ).is_ok());
     }
 
     #[test]

@@ -214,7 +214,7 @@ backend seleccionado (C / ASM / Rust / cabecera FFI)
 
 Si el lowering no puede conservar un tipo o modo, devuelve un diagnóstico. Si la IR no pasa el verificador, no se permite ejecutar ningún generador.
 
-**Límite importante de esta etapa:** el frontend materializa un CFG de ownership con eventos explícitos `Init/Read/Move/BorrowShared/BorrowMut/EndBorrow/Drop`, préstamos identificados, proyecciones por campo, operaciones ejecutables y terminadores. El verificador reconstruye ese CFG y analiza sus caminos. Sin embargo, las operaciones y eventos se guardan en secuencias separadas por bloque, y el lowering fuente aún no genera la IR low-level SSA de `Module.functions`. ASM consume el CFG frontend solo para escalares Copy; C sigue generando desde AST.
+**Límite importante de esta etapa:** el frontend materializa un CFG de ownership con una única secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`, préstamos identificados, proyecciones por campo y terminadores. El verificador reconstruye el CFG y procesa los eventos respetando el orden de las operaciones. La unión puede fusionar IDs distintos de una vista persistente solo cuando coinciden titular y modo en ambos caminos; conserva todos los orígenes e IDs alias y rechaza uniones ambiguas o incompletas. El lowering fuente aún no genera la IR low-level SSA de `Module.functions`. ASM consume el CFG frontend solo para escalares Copy; C sigue generando desde AST.
 
 ## 10. Pruebas v0
 
@@ -229,16 +229,26 @@ Estas pruebas comprueban el gate frontend y el verificador estructurado; no demu
 La IR v0 todavía no materializa en su CFG:
 
 - Proyecciones de campos ni movimiento parcial de structs/enums.
-- Layouts recursivos, variantes y destrucción recursiva.
+- Perfiles físicos completos para targets distintos de x86-64 Linux/System V y AArch64 Linux LP64; los perfiles de layout no implican soporte de codegen ni del runtime para ese target.
+- Glue de producción integrado en los generadores C y ASM y ejecución real del runtime para todos los contenedores/FFI.
+- Integración completa de la monomorfización de funciones con la especialización y verificación de layouts/planes de Drop genéricos.
 - Operaciones de reemplazo a través de parámetros \`mut\` propietarios.
 - Lifetimes de préstamos como regiones/IDs de loan en el CFG, incluido el final en último uso.
-- Drop glue verificable por tipo/campo y caminos de limpieza explícitos.
+- Pruebas exhaustivas de destrucción exactamente una vez en todos los caminos del CFG.
 - Efectos, async/futures como máquina de estados, concurrencia y contratos FFI como instrucciones ABI completas.
 - División y módulo con semántica definida por Vega.
 
 La representación frontend conserva actualmente metadata de genéricos, async, atributos y \`from\`, pero eso no equivale a que la semántica de monomorfización, suspensión async o procedencia de vistas ya se encuentre materializada en el CFG de bajo nivel.
 
-Estos elementos no se pueden fingir con \`Resource(name)\` ni con un puntero genérico. Deben añadirse a la estructura y al análisis antes de habilitar su lowering a backends.
+Los layouts fuente se conservan ahora en \`FrontendModule.layouts\`. El verificador comprueba la forma del layout y materializa los tipos no genéricos del perfil x86-64 Linux/System V; los genéricos siguen como plantillas, y los opacos Rust nativos no se convierten en layouts C supuestos. \`DropGluePlan\` produce el grafo recursivo de destrucción y \`execute_drop_glue\` permite instrumentar sus llamadas. Una prueba adicional compila y ejecuta un probe C generado desde ese plan para contar destructores reales. Este probe no sustituye todavía al backend C de producción ni habilita tipos propietarios en C/ASM.
+
+El harness `multi_function_drop::execute_verified_drop_program_path` coordina llamadas Vega directas entre frames: instala argumentos `own` en el callee, devuelve automáticamente los resultados propietarios a temporales del caller y conserva `DropOwnerId` a través de llamadas encadenadas. Las rutas CFG siguen siendo seleccionadas por los tests; no se evalúan condiciones ni se ejecuta aún un programa Vega arbitrario. Las llamadas indirectas/externas sin cuerpo y los préstamos de recursos entre frames se rechazan, y panic/unwind, async y genéricos sin especializar siguen fuera de este harness.
+
+El builtin de red `Request` se registra como un struct con cuatro campos `String` propietarios y plan recursivo de Drop; `Listener` y `Conn` mantienen su descriptor de handle runtime.
+
+`Future[T]` conserva una obligación `DeferredAsyncFuture` no ejecutable hasta que exista el lowering de la state machine async. No recibe tamaño ni destructor supuesto; el ejecutor y el probe C lo rechazan. El gate solo acepta ese diferimiento dentro de funciones async, que los backends actuales siguen rechazando.
+
+Los layouts y el glue de producción deben conectarse a la IR común, especializarse con genéricos concretos y probar destrucción exactamente una vez en todos los caminos antes de ampliar los backends. Esos elementos no se pueden fingir con \`Resource(name)\` ni con un puntero genérico.
 
 Estado de integración:
 
@@ -252,9 +262,9 @@ Estado de integración:
 Orden de trabajo posterior:
 
 1. Endurecer casos límite de ramas anidadas, patrones, bucles, retornos y joins de préstamos; ampliar las regresiones positivas y negativas.
-2. Unificar eventos y operaciones en una secuencia de instrucciones semánticas con orden explícito por bloque.
+2. Extender las regresiones de orden de eventos/operaciones y las uniones de préstamos persistentes en ramas anidadas, bucles y terminaciones.
 3. Conectar el CFG frontend con la IR low-level SSA o consolidar ambos modelos sin perder proyecciones ni estados por campo.
-4. Definir layouts verificados, destructores recursivos, contratos externos de Drop y pruebas de liberación exactamente una vez.
+4. Integrar los layouts verificados y el Drop glue recursivo en la IR común, completar la especialización genérica y las pruebas de destrucción por camino.
 5. Ampliar el backend ASM sobre el CFG verificado para `for`, `match` y tipos con representación y limpieza demostradas.
 6. Migrar C a la misma IR, conservando su cobertura actual de tipos, colecciones, FFI y destrucción.
 7. Añadir pruebas diferenciales de ambos generadores desde la representación común.

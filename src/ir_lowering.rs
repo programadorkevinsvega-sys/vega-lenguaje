@@ -129,6 +129,7 @@ pub fn lower(
     let module_names = collect_module_names(program);
     let borrow_contracts = collect_borrow_contracts(program);
     let declarations = collect_declarations(program);
+    let layouts = collect_type_layouts(program);
     let mut functions = Vec::new();
     let mut errors = Vec::new();
 
@@ -218,7 +219,7 @@ pub fn lower(
 
     let module = verified_ir::Module {
         functions: Vec::new(),
-        frontend: Some(FrontendModule { functions, declarations, borrow_contracts }),
+        frontend: Some(FrontendModule { functions, declarations, layouts, borrow_contracts }),
     };
     Ok(module)
 }
@@ -241,6 +242,163 @@ fn collect_declarations(program: &Program) -> Vec<verified_ir::FrontendDeclarati
         };
         Some(FrontendDeclaration { kind, name })
     }).collect()
+}
+
+fn collect_type_layouts(program: &Program) -> Vec<verified_ir::FrontendTypeLayout> {
+    use verified_ir::{
+        DestructorContract, FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField,
+        LayoutGenericParameter, LayoutType, LayoutVariant,
+    };
+
+    fn lower_type(ty: &TypeRef, parameters: &HashSet<String>) -> LayoutType {
+        if ty.args.is_empty() && parameters.contains(&ty.name) {
+            return LayoutType::Parameter(ty.name.clone());
+        }
+        match (ty.name.as_str(), ty.args.len()) {
+            ("Unit", 0) => LayoutType::Unit,
+            ("Bool", 0) => LayoutType::Bool,
+            ("Int8", 0) => LayoutType::I8,
+            ("Int16", 0) => LayoutType::I16,
+            ("Int32", 0) => LayoutType::I32,
+            ("Int" | "Int64", 0) => LayoutType::I64,
+            ("UInt8", 0) => LayoutType::U8,
+            ("UInt16", 0) => LayoutType::U16,
+            ("UInt32", 0) => LayoutType::U32,
+            ("UInt" | "UInt64", 0) => LayoutType::U64,
+            ("Float32", 0) => LayoutType::F32,
+            ("Float" | "Float64", 0) => LayoutType::F64,
+            ("Char", 0) => LayoutType::Char,
+            ("String", 0) => LayoutType::String,
+            ("str" | "Slice", _) => LayoutType::View,
+            _ => LayoutType::Named {
+                name: ty.name.clone(),
+                args: ty.args.iter().map(|argument| lower_type(argument, parameters)).collect(),
+            },
+        }
+    }
+
+    fn generic_parameters(parameters: &[ast::GenericParam]) -> Vec<LayoutGenericParameter> {
+        parameters.iter().map(|parameter| LayoutGenericParameter {
+            name: parameter.name.clone(),
+            bounds: parameter.bounds.iter().map(|bound| bound.name.clone()).collect(),
+        }).collect()
+    }
+
+    let mut layouts = Vec::new();
+
+    // Builtin network Request is injected by typeck for import net and the
+    // C backend already represents it as four owned lg_str fields. Preserve
+    // the same verified layout unless the source explicitly defines Request.
+    let declares_request = program.items.iter().any(|item| {
+        matches!(item, Item::Struct(declaration) if declaration.name == "Request")
+    });
+    if !declares_request {
+        layouts.push(FrontendTypeLayout {
+            name: "Request".to_string(),
+            generic_params: Vec::new(),
+            derives_copy: false,
+            kind: FrontendTypeLayoutKind::Struct {
+                fields: ["method", "path", "body", "headers"]
+                    .into_iter()
+                    .map(|name| LayoutField {
+                        name: name.to_string(),
+                        ty: LayoutType::String,
+                    })
+                    .collect(),
+            },
+        });
+    }
+
+    for item in &program.items {
+        match item {
+            Item::Struct(declaration) => {
+                let parameters = generic_parameters(&declaration.generics);
+                let parameter_names = parameters.iter().map(|parameter| parameter.name.clone()).collect::<HashSet<_>>();
+                layouts.push(FrontendTypeLayout {
+                    name: declaration.name.clone(),
+                    generic_params: parameters,
+                    derives_copy: derives_copy(&declaration.attrs),
+                    kind: FrontendTypeLayoutKind::Struct {
+                        fields: declaration.fields.iter().map(|field| LayoutField {
+                            name: field.name.clone(),
+                            ty: lower_type(&field.ty, &parameter_names),
+                        }).collect(),
+                    },
+                });
+            }
+            Item::Enum(declaration) => {
+                let parameters = generic_parameters(&declaration.generics);
+                let parameter_names = parameters.iter().map(|parameter| parameter.name.clone()).collect::<HashSet<_>>();
+                layouts.push(FrontendTypeLayout {
+                    name: declaration.name.clone(),
+                    generic_params: parameters,
+                    derives_copy: derives_copy(&declaration.attrs),
+                    kind: FrontendTypeLayoutKind::Enum {
+                        variants: declaration.variants.iter().map(|variant| LayoutVariant {
+                            name: variant.name.clone(),
+                            fields: variant.fields.iter().enumerate().map(|(index, field)| LayoutField {
+                                name: field.name.clone().unwrap_or_else(|| format!("f{index}")),
+                                ty: lower_type(&field.ty, &parameter_names),
+                            }).collect(),
+                        }).collect(),
+                    },
+                });
+            }
+            Item::Extern(external) => {
+                for declaration in &external.types {
+                    let name = format!("{}.{}", external.module, declaration.name);
+                    let kind = if external.abi == ast::ExternAbi::Rust || declaration.fields.is_empty() {
+                        // Rust ABI layouts belong to rustc even when the source
+                        // contract documents fields; never reinterpret them as C.
+                        let destructor = match external.abi {
+                            ast::ExternAbi::C => DestructorContract::C {
+                                symbol: format!(
+                                    "vega_{}_{}_drop",
+                                    layout_c_ident(&external.module),
+                                    layout_c_ident(&declaration.name),
+                                ),
+                            },
+                            ast::ExternAbi::Rust => DestructorContract::RustNative {
+                                type_path: format!("{}::{}", external.module.replace('.', "::"), declaration.name),
+                            },
+                        };
+                        FrontendTypeLayoutKind::Opaque { destructor }
+                    } else {
+                        FrontendTypeLayoutKind::Struct {
+                            fields: declaration.fields.iter().map(|field| LayoutField {
+                                name: field.name.clone(),
+                                ty: lower_type(&field.ty, &HashSet::new()),
+                            }).collect(),
+                        }
+                    };
+                    layouts.push(FrontendTypeLayout {
+                        name,
+                        generic_params: Vec::new(),
+                        derives_copy: false,
+                        kind,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    layouts.sort_by(|left, right| left.name.cmp(&right.name));
+    layouts
+}
+
+fn layout_c_ident(name: &str) -> String {
+    let mut output = String::new();
+    for (index, ch) in name.chars().enumerate() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            if index == 0 && ch.is_ascii_digit() {
+                output.push('_');
+            }
+            output.push(ch);
+        } else {
+            output.push('_');
+        }
+    }
+    if output.is_empty() { "_".to_string() } else { output }
 }
 
 fn collect_borrow_contracts(program: &Program) -> Vec<verified_ir::FrontendBorrowContract> {
@@ -1306,7 +1464,7 @@ fn main():
         assert!(temporary_locals.iter().any(|local| {
             main.locals.get(local.0 as usize).is_some_and(|decl| decl.name.starts_with("$tmp_"))
         }));
-        let events: Vec<_> = main.ownership_cfg.blocks.iter().flat_map(|block| block.events.iter()).collect();
+        let events: Vec<_> = main.ownership_cfg.blocks.iter().flat_map(|block| block.events()).collect();
         assert!(events.iter().any(|event| matches!(
             event,
             crate::ownership_cfg::OwnershipEvent::Move { place }
@@ -1364,6 +1522,82 @@ fn main():
         verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
     }
  
+    #[test]
+    fn stdlib_network_request_gets_its_verified_recursive_string_layout() {
+        let module = lower_and_verify_source(include_str!("../ejemplos/servidor.lang"))
+            .unwrap_or_else(|errors| panic!("{errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend module");
+        let request = frontend.layouts.iter()
+            .find(|layout| layout.name == "Request")
+            .expect("builtin Request layout");
+        let crate::verified_ir::FrontendTypeLayoutKind::Struct { fields } = &request.kind else {
+            panic!("Request de net debe ser un struct");
+        };
+        assert_eq!(
+            fields.iter().map(|field| field.name.as_str()).collect::<Vec<_>>(),
+            vec!["method", "path", "body", "headers"],
+        );
+        assert!(fields.iter().all(|field| field.ty == crate::verified_ir::LayoutType::String));
+
+        let verified = crate::drop_glue::verify_type_layouts(&frontend.layouts).unwrap();
+        let request_layout = crate::drop_glue::compute_type_layout(
+            &verified,
+            &crate::verified_ir::LayoutType::Named { name: "Request".into(), args: vec![] },
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        ).unwrap();
+        assert_eq!((request_layout.size, request_layout.align), (96, 8));
+        let plan = crate::drop_glue::DropGluePlan::build(
+            &verified,
+            crate::verified_ir::LayoutType::Named { name: "Request".into(), args: vec![] },
+        ).unwrap().unwrap();
+        let crate::drop_glue::DropGlueBody::Struct { fields } =
+            plan.functions.get(&plan.root).expect("Request Drop glue") else {
+                panic!("Request debe tener glue estructural");
+            };
+        assert_eq!(fields.len(), 4);
+        assert!(fields.iter().all(|field| field.ty == crate::verified_ir::LayoutType::String));
+        assert!(plan.is_fully_executable());
+    }
+
+    #[test]
+    fn source_lowering_preserves_and_verifies_struct_enum_and_external_layouts() {
+        let source = r#"import probe
+extern probe:
+    type Token
+struct Inner:
+    token: probe.Token
+    text: String
+enum Envelope:
+    Data(Inner, probe.Token)
+    Empty
+fn main():
+    print("ok")
+"#;
+        let tokens = crate::lexer::Lexer::new(source).tokenize().unwrap();
+        let program = crate::parser::Parser::new(tokens).parse_program().unwrap();
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            crate::checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+        let module = lower(&program, &type_facts, &ownership_facts).unwrap();
+        let frontend = module.frontend.as_ref().expect("frontend module");
+        assert_eq!(frontend.layouts.len(), 4);
+        assert!(frontend.layouts.iter().any(|layout| layout.name == "Request"));
+        assert!(frontend.layouts.iter().any(|layout| layout.name == "Inner"));
+        assert!(frontend.layouts.iter().any(|layout| layout.name == "Envelope"));
+        assert!(frontend.layouts.iter().any(|layout| {
+            layout.name == "probe.Token"
+                && matches!(
+                    &layout.kind,
+                    crate::verified_ir::FrontendTypeLayoutKind::Opaque {
+                        destructor: crate::verified_ir::DestructorContract::C { symbol }
+                    } if symbol == "vega_probe_Token_drop"
+                )
+        }));
+        crate::verified_ir::verify(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
     #[test]
     fn collects_external_from_contracts_for_free_functions_and_methods() {
         let source = r#"

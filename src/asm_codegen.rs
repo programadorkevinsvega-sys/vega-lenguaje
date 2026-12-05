@@ -132,7 +132,7 @@ pub fn generate_verified(module: &crate::verified_ir::Module) -> Result<String, 
         }
 
         for block in &function.ownership_cfg.blocks {
-            for event in &block.events {
+            for event in block.events() {
                 if !matches!(
                     event,
                     crate::ownership_cfg::OwnershipEvent::Init { .. }
@@ -257,8 +257,13 @@ impl<'a> CfgEmitter<'a> {
 
         for block in &self.function.ownership_cfg.blocks {
             self.line(&format!("{}:", self.block_label(block.id)));
-            for operation in &block.operations {
-                self.emit_operation(operation)?;
+            for instruction in &block.instructions {
+                match instruction {
+                    crate::ownership_cfg::OwnershipInstruction::Event(_) => {}
+                    crate::ownership_cfg::OwnershipInstruction::Operation(operation) => {
+                        self.emit_operation(operation)?;
+                    }
+                }
             }
             match &block.terminator {
                 crate::ownership_cfg::OwnershipTerminator::Jump(target) => {
@@ -328,6 +333,10 @@ impl<'a> CfgEmitter<'a> {
                 }
                 self.line(&format!("    movq %rax, {}(%rbp)", Self::local_offset(*local)));
             }
+            // Invoke es un punto de secuencia para el harness de ownership.
+            // ASM sigue emitiendo llamadas escalares desde la expresión tipada
+            // cuando baja la operación envolvente; no amplía aquí su alcance.
+            Op::Invoke { .. } => {}
             Op::Evaluate(value) => { self.emit_expression(*value)?; }
             Op::AssignPlace { .. } => {
                 return Err(format!("backend ASM: asignación proyectada no soportada en '{}'", self.function.name));
@@ -971,7 +980,7 @@ mod tests {
         let frontend = module.frontend.as_ref().expect("frontend module");
         assert!(frontend.functions.iter().any(|function| {
             function.ownership_cfg.blocks.iter().any(|block| {
-                block.operations.iter().any(|operation| {
+                block.operations().any(|operation| {
                     matches!(operation, crate::ownership_cfg::OwnershipOperation::AssignLocal { .. })
                 })
             })

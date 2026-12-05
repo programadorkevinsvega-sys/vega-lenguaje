@@ -167,6 +167,487 @@ pub fn generate(program: &Program) -> Result<String, Vec<CodegenError>> {
     }
 }
 
+/// Generates C only after the target-independent frontend and concrete Drop
+/// plans have been verified. The C emitter remains AST-based during migration,
+/// so this gate checks that every verified Drop root has its matching emitted
+/// destructor symbol and that every ownership Drop event has a plan.
+pub fn generate_verified(
+    program: &Program,
+    module: &crate::verified_ir::Module,
+    plans: &std::collections::BTreeMap<
+        crate::verified_ir::LayoutType,
+        crate::drop_glue::DropGluePlan,
+    >,
+) -> Result<String, Vec<CodegenError>> {
+    let frontend = module.frontend.as_ref().ok_or_else(|| vec![CodegenError {
+        func: "<módulo>".into(),
+        msg: "backend C requiere la IR frontend verificada".into(),
+    }])?;
+    if let Err(errors) = crate::verified_ir::verify(module) {
+        return Err(errors.into_iter().map(|error| CodegenError {
+            func: error.function,
+            msg: format!("IR no verificada: {}", error.message),
+        }).collect());
+    }
+
+    let verified_layouts = crate::drop_glue::verify_type_layouts(&frontend.layouts)
+        .map_err(|errors| errors.into_iter().map(|message| CodegenError {
+            func: "<layouts>".into(),
+            msg: message,
+        }).collect::<Vec<_>>())?;
+
+    // The scalar Copy subset is emitted by C from the same low-level SSA
+    // module consumed by ASM. Owner/FFI/container modules continue through the
+    // existing C resource backend until their full Drop operations are in SSA.
+    if plans.is_empty()
+        && frontend.declarations.is_empty()
+        && frontend.borrow_contracts.is_empty()
+    {
+        if let Ok(low_level) = crate::verified_ir::lower_scalar_frontend(module) {
+            return generate_low_level_verified(&low_level);
+        }
+    }
+
+    for function in &frontend.functions {
+        for block in &function.ownership_cfg.blocks {
+            for event in block.events() {
+                if let crate::ownership_cfg::OwnershipEvent::Drop { ty, .. } = event {
+                    if !ty.is_resource() {
+                        continue;
+                    }
+                    let root = crate::drop_glue::layout_type_from_ir_type(ty)
+                        .map_err(|message| vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: message,
+                        }])?;
+                    let requires_drop = crate::drop_glue::DropGluePlan::build(
+                        &verified_layouts,
+                        root.clone(),
+                    ).map_err(|errors| errors.into_iter().map(|message| CodegenError {
+                        func: function.name.clone(),
+                        msg: message,
+                    }).collect::<Vec<_>>())?.is_some();
+                    if requires_drop && !plans.contains_key(&root) {
+                        return Err(vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: format!("falta DropGluePlan concreto para {:?}", root),
+                        }]);
+                    }
+                }
+            }
+        }
+    }
+
+    let generated = generate(program)?;
+    for (root, plan) in plans {
+        if plan.root != *root {
+            return Err(vec![CodegenError {
+                func: "<Drop>".into(),
+                msg: format!("la clave {:?} no coincide con la raíz {:?}", root, plan.root),
+            }]);
+        }
+        if crate::drop_glue::layout_contains_rust_native_abi(&verified_layouts, root) {
+            return Err(vec![CodegenError {
+                func: "<FFI Rust>".into(),
+                msg: format!(
+                    "el plan {:?} requiere Drop Rust nativo; debe emitirlo rustc, no el backend C",
+                    root
+                ),
+            }]);
+        }
+        let Some(symbol) = c_drop_symbol_for_layout(root) else {
+            return Err(vec![CodegenError {
+                func: "<Drop>".into(),
+                msg: format!("no existe nombre C verificable para el plan {:?}", root),
+            }]);
+        };
+        if !generated.contains(&format!("static inline void {symbol}(")) {
+            return Err(vec![CodegenError {
+                func: "<Drop>".into(),
+                msg: format!(
+                    "el backend C no emitió el destructor '{}' requerido por el plan {:?}",
+                    symbol, root
+                ),
+            }]);
+        }
+    }
+    Ok(generated)
+}
+
+/// C emitter for the common low-level scalar SSA module. This path is
+/// intentionally independent of the source AST and shares its instruction
+/// and terminator semantics with the x86-64 ASM backend.
+fn generate_low_level_verified(
+    module: &crate::verified_ir::Module,
+) -> Result<String, Vec<CodegenError>> {
+    use crate::verified_ir::{BinaryOp, InstructionKind as Inst, Terminator as Term, Type};
+
+    crate::verified_ir::verify(module).map_err(|errors| {
+        errors.into_iter().map(|error| CodegenError {
+            func: error.function,
+            msg: format!("IR low-level no verificada: {}", error.message),
+        }).collect::<Vec<_>>()
+    })?;
+
+    if module.functions.is_empty() {
+        return Err(vec![CodegenError {
+            func: "<módulo>".into(),
+            msg: "el módulo SSA no contiene funciones".into(),
+        }]);
+    }
+
+    let mut symbols = HashMap::new();
+    let mut used_symbols = HashSet::new();
+    for function in &module.functions {
+        let symbol = if function.name == "main" {
+            "main".to_string()
+        } else {
+            format!("vega_{}", c_ident(&function.name))
+        };
+        if !used_symbols.insert(symbol.clone()) || symbols.insert(function.name.clone(), symbol.clone()).is_some() {
+            return Err(vec![CodegenError {
+                func: function.name.clone(),
+                msg: format!("colisión de símbolo C '{}'", symbol),
+            }]);
+        }
+        if function.params.iter().any(|parameter| parameter.mode != crate::verified_ir::ParamMode::Read)
+            || function.params.len() > 6
+        {
+            return Err(vec![CodegenError {
+                func: function.name.clone(),
+                msg: "el subset C SSA requiere parámetros read y máximo seis argumentos".into(),
+            }]);
+        }
+        if !matches!(function.return_type, Type::Unit | Type::I64 | Type::Bool)
+            || function.locals.iter().any(|local| !matches!(local.ty, Type::I64 | Type::Bool))
+        {
+            return Err(vec![CodegenError {
+                func: function.name.clone(),
+                msg: "el subset C SSA solo representa Unit, Int y Bool".into(),
+            }]);
+        }
+    }
+    let Some(main) = module.functions.iter().find(|function| function.name == "main") else {
+        return Err(vec![CodegenError {
+            func: "<módulo>".into(),
+            msg: "el backend C SSA requiere fn main()".into(),
+        }]);
+    };
+    if !main.params.is_empty() || !matches!(main.return_type, Type::Unit | Type::I64) {
+        return Err(vec![CodegenError {
+            func: "main".into(),
+            msg: "main debe recibir cero parámetros y retornar Unit o Int".into(),
+        }]);
+    }
+
+    let mut output = String::from(
+        "#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <limits.h>\n\n"
+    );
+    output.push_str("static void vega_scalar_overflow(void) { fputs(\"panic: integer overflow\\n\", stderr); exit(101); }\n\n");
+
+    // Forward declarations allow direct calls regardless of definition order.
+    for function in &module.functions {
+        let return_type = c_scalar_type(&function.return_type).ok_or_else(|| vec![CodegenError {
+            func: function.name.clone(),
+            msg: format!("retorno SSA {:?} no tiene tipo C escalar", function.return_type),
+        }])?;
+        let params = if function.params.is_empty() {
+            "void".to_string()
+        } else {
+            function.params.iter().enumerate().map(|(index, parameter)| {
+                let ty = &function.locals[parameter.local.0 as usize].ty;
+                format!("{} arg_{}", c_scalar_type(ty).unwrap_or("void"), index)
+            }).collect::<Vec<_>>().join(", ")
+        };
+        let symbol = &symbols[&function.name];
+        output.push_str(&format!(
+            "{} {}({});\n",
+            if function.name == "main" { "int" } else { return_type },
+            symbol,
+            params
+        ));
+    }
+    output.push('\n');
+
+    for function in &module.functions {
+        let symbol = &symbols[&function.name];
+        let local_types = function.locals.iter().map(|local| local.ty.clone()).collect::<Vec<_>>();
+        let value_types = function.blocks.iter()
+            .flat_map(|block| block.instructions.iter())
+            .filter_map(|instruction| instruction.result.as_ref())
+            .map(|result| (result.id, result.ty.clone()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+
+        let return_type = if function.name == "main" {
+            "int"
+        } else {
+            c_scalar_type(&function.return_type).ok_or_else(|| vec![CodegenError {
+                func: function.name.clone(),
+                msg: format!("retorno {:?} no tiene tipo C escalar", function.return_type),
+            }])?
+        };
+        let params = if function.params.is_empty() {
+            "void".to_string()
+        } else {
+            function.params.iter().enumerate().map(|(index, parameter)| {
+                let ty = &function.locals[parameter.local.0 as usize].ty;
+                format!("{} arg_{}", c_scalar_type(ty).unwrap_or("void"), index)
+            }).collect::<Vec<_>>().join(", ")
+        };
+        output.push_str(&format!("{return_type} {symbol}({params}) {{\n"));
+
+        for (index, local) in function.locals.iter().enumerate() {
+            let ty = c_scalar_type(&local.ty).ok_or_else(|| vec![CodegenError {
+                func: function.name.clone(),
+                msg: format!("local '{}' sin representación C escalar", local.name),
+            }])?;
+            output.push_str(&format!("    {ty} local_{index} = 0;\n"));
+        }
+        for (value, ty) in &value_types {
+            let ty = c_scalar_type(ty).ok_or_else(|| vec![CodegenError {
+                func: function.name.clone(),
+                msg: format!("ValueId {} sin representación C escalar", value.0),
+            }])?;
+            output.push_str(&format!("    {ty} ssa_{} = 0;\n", value.0));
+        }
+        for (index, parameter) in function.params.iter().enumerate() {
+            output.push_str(&format!(
+                "    local_{} = arg_{};\n",
+                parameter.local.0, index
+            ));
+        }
+        output.push_str(&format!("    goto vega_block_{};\n", function.entry.0));
+
+        for block in &function.blocks {
+            output.push_str(&format!("vega_block_{}: ;\n", block.id.0));
+            for instruction in &block.instructions {
+                match &instruction.kind {
+                    Inst::Const { value } => {
+                        let result = instruction.result.as_ref().ok_or_else(|| vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: "Const SSA sin resultado".into(),
+                        }])?;
+                        let expression = match value {
+                            crate::verified_ir::Constant::I64(value) => format!("INT64_C({value})"),
+                            crate::verified_ir::Constant::Bool(value) => value.to_string(),
+                            crate::verified_ir::Constant::F64Bits(_) => {
+                                return Err(vec![CodegenError {
+                                    func: function.name.clone(),
+                                    msg: "Float aún no está habilitado en el backend C SSA".into(),
+                                }]);
+                            }
+                        };
+                        output.push_str(&format!("    ssa_{} = {};\n", result.id.0, expression));
+                    }
+                    Inst::LoadCopy { local } => {
+                        let result = instruction.result.as_ref().ok_or_else(|| vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: "LoadCopy SSA sin resultado".into(),
+                        }])?;
+                        output.push_str(&format!(
+                            "    ssa_{} = local_{};\n",
+                            result.id.0, local.0
+                        ));
+                    }
+                    Inst::Store { local, value } => {
+                        output.push_str(&format!(
+                            "    local_{} = ssa_{};\n",
+                            local.0, value.0
+                        ));
+                    }
+                    Inst::Unary { op, operand, integer_overflow } => {
+                        let result = instruction.result.as_ref().ok_or_else(|| vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: "Unary SSA sin resultado".into(),
+                        }])?;
+                        match op {
+                            crate::verified_ir::UnaryOp::Not => {
+                                output.push_str(&format!("    ssa_{} = !ssa_{};\n", result.id.0, operand.0));
+                            }
+                            crate::verified_ir::UnaryOp::Negate => {
+                                if *integer_overflow != Some(crate::verified_ir::OverflowMode::Checked) {
+                                    return Err(vec![CodegenError {
+                                        func: function.name.clone(),
+                                        msg: "negación Int requiere overflow checked".into(),
+                                    }]);
+                                }
+                                output.push_str(&format!(
+                                    "    if (ssa_{} == INT64_MIN) vega_scalar_overflow();\n    ssa_{} = -ssa_{};\n",
+                                    operand.0, result.id.0, operand.0
+                                ));
+                            }
+                        }
+                    }
+                    Inst::Binary { op, left, right, semantics } => {
+                        let result = instruction.result.as_ref().ok_or_else(|| vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: "Binary SSA sin resultado".into(),
+                        }])?;
+                        match op {
+                            BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply => {
+                                if !matches!(semantics, crate::verified_ir::BinarySemantics::Integer {
+                                    overflow: crate::verified_ir::OverflowMode::Checked
+                                }) {
+                                    return Err(vec![CodegenError {
+                                        func: function.name.clone(),
+                                        msg: "aritmética Int requiere overflow checked".into(),
+                                    }]);
+                                }
+                                let builtin = match op {
+                                    BinaryOp::Add => "__builtin_add_overflow",
+                                    BinaryOp::Subtract => "__builtin_sub_overflow",
+                                    BinaryOp::Multiply => "__builtin_mul_overflow",
+                                    _ => unreachable!(),
+                                };
+                                output.push_str(&format!(
+                                    "    if ({builtin}(ssa_{}, ssa_{}, &ssa_{})) vega_scalar_overflow();\n",
+                                    left.0, right.0, result.id.0
+                                ));
+                            }
+                            BinaryOp::Equal => output.push_str(&format!(
+                                "    ssa_{} = (ssa_{} == ssa_{});\n", result.id.0, left.0, right.0
+                            )),
+                            BinaryOp::NotEqual => output.push_str(&format!(
+                                "    ssa_{} = (ssa_{} != ssa_{});\n", result.id.0, left.0, right.0
+                            )),
+                            BinaryOp::Less => output.push_str(&format!(
+                                "    ssa_{} = (ssa_{} < ssa_{});\n", result.id.0, left.0, right.0
+                            )),
+                            BinaryOp::LessEqual => output.push_str(&format!(
+                                "    ssa_{} = (ssa_{} <= ssa_{});\n", result.id.0, left.0, right.0
+                            )),
+                            BinaryOp::Greater => output.push_str(&format!(
+                                "    ssa_{} = (ssa_{} > ssa_{});\n", result.id.0, left.0, right.0
+                            )),
+                            BinaryOp::GreaterEqual => output.push_str(&format!(
+                                "    ssa_{} = (ssa_{} >= ssa_{});\n", result.id.0, left.0, right.0
+                            )),
+                            BinaryOp::And | BinaryOp::Or => {
+                                return Err(vec![CodegenError {
+                                    func: function.name.clone(),
+                                    msg: "And/Or requieren short-circuit explícito en CFG".into(),
+                                }]);
+                            }
+                        }
+                    }
+                    Inst::Call { callee, args } => {
+                        let target = symbols.get(callee).ok_or_else(|| vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: format!("llamada SSA a función no declarada '{callee}'"),
+                        }])?;
+                        let args = args.iter().map(|value| format!("ssa_{}", value.0)).collect::<Vec<_>>().join(", ");
+                        if let Some(result) = &instruction.result {
+                            output.push_str(&format!(
+                                "    ssa_{} = {}({});\n",
+                                result.id.0, target, args
+                            ));
+                        } else {
+                            output.push_str(&format!("    {}({});\n", target, args));
+                        }
+                    }
+                    Inst::Print { value } => match value_types.get(value) {
+                        Some(Type::I64) => output.push_str(&format!(
+                            "    printf(\"%lld\\n\", (long long)ssa_{});\n", value.0
+                        )),
+                        Some(Type::Bool) => output.push_str(&format!(
+                            "    puts(ssa_{} ? \"true\" : \"false\");\n", value.0
+                        )),
+                        _ => return Err(vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: format!("Print solo acepta Int/Bool; ValueId {}", value.0),
+                        }]),
+                    },
+                    Inst::MoveOut { .. }
+                    | Inst::Borrow { .. }
+                    | Inst::EndBorrow { .. }
+                    | Inst::Drop { .. } => {
+                        return Err(vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: format!("instrucción de ownership {:?} fuera del subset C SSA", instruction.kind),
+                        }]);
+                    }
+                }
+            }
+
+            match &block.terminator {
+                Term::Jump(target) => output.push_str(&format!("    goto vega_block_{};\n", target.0)),
+                Term::Branch { condition, then_block, else_block } => output.push_str(&format!(
+                    "    if (ssa_{}) goto vega_block_{}; else goto vega_block_{};\n",
+                    condition.0, then_block.0, else_block.0
+                )),
+                Term::Return(value) => match (function.name.as_str(), value) {
+                    ("main", Some(value)) => output.push_str(&format!("    return (int)ssa_{};\n", value.0)),
+                    ("main", None) => output.push_str("    return 0;\n"),
+                    (_, Some(value)) => output.push_str(&format!("    return ssa_{};\n", value.0)),
+                    (_, None) => output.push_str("    return;\n"),
+                },
+                Term::Unreachable => output.push_str("    abort();\n"),
+            }
+        }
+        output.push_str("}\n\n");
+        let _ = &local_types;
+    }
+
+    Ok(output)
+}
+
+fn c_scalar_type(ty: &crate::verified_ir::Type) -> Option<&'static str> {
+    match ty {
+        crate::verified_ir::Type::I64 => Some("int64_t"),
+        crate::verified_ir::Type::Bool => Some("bool"),
+        crate::verified_ir::Type::Unit => Some("void"),
+        _ => None,
+    }
+}
+
+fn c_drop_symbol_for_layout(ty: &crate::verified_ir::LayoutType) -> Option<String> {
+    use crate::verified_ir::LayoutType;
+
+    fn mangle(ty: &LayoutType) -> Option<String> {
+        match ty {
+            LayoutType::Unit => Some("Unit".into()),
+            LayoutType::Bool => Some("Bool".into()),
+            LayoutType::I8 => Some("I8".into()),
+            LayoutType::I16 => Some("I16".into()),
+            LayoutType::I32 => Some("I32".into()),
+            LayoutType::I64 => Some("Int".into()),
+            LayoutType::U8 => Some("U8".into()),
+            LayoutType::U16 => Some("U16".into()),
+            LayoutType::U32 => Some("U32".into()),
+            LayoutType::U64 => Some("U64".into()),
+            LayoutType::F32 => Some("F32".into()),
+            LayoutType::F64 => Some("Float".into()),
+            LayoutType::Char => Some("Char".into()),
+            LayoutType::String => Some("Str".into()),
+            LayoutType::Parameter(_) | LayoutType::View => None,
+            LayoutType::Named { name, args } => {
+                let base = match name.as_str() {
+                    "String" => "Str".into(),
+                    "Error" => "Error".into(),
+                    "List" | "Option" | "Result" | "Map" => {
+                        let suffixes = args.iter().map(mangle).collect::<Option<Vec<_>>>()?;
+                        format!("{}_{}", name, suffixes.join("_"))
+                    }
+                    _ if args.is_empty() => c_ident(name),
+                    _ => {
+                        let suffixes = args.iter().map(mangle).collect::<Option<Vec<_>>>()?;
+                        format!("{}_{}", c_ident(name), suffixes.join("_"))
+                    }
+                };
+                Some(base)
+            }
+        }
+    }
+
+    match ty {
+        LayoutType::String => Some("lg_drop_str".into()),
+        LayoutType::Named { name, args } if name == "String" && args.is_empty() => {
+            Some("lg_drop_str".into())
+        }
+        _ => Some(format!("lg_drop_{}", mangle(ty)?)),
+    }
+}
+
 /// Emite una cabecera C autocontenida para los adaptadores nativos del ABI FFI.
 /// Incluye los tipos exactos que el backend genera y solo las declaraciones
 /// externas (no los prototipos estáticos de las funciones Vega).
@@ -264,11 +745,6 @@ fn ffi_symbol(module: &str, receiver: Option<&str>, name: &str) -> String {
         }
         None => format!("vega_{}_{}", c_ident(module), c_ident(name)),
     }
-}
-
-fn ffi_drop_symbol(ty: &str) -> String {
-    let (module, name) = ty.split_once('.').unwrap_or(("", ty));
-    format!("vega_{}_{}_drop", c_ident(module), c_ident(name))
 }
 
 fn c_name_of(f: &FnDecl, owner: Option<&str>, suffix: Option<&str>) -> String {
@@ -584,7 +1060,7 @@ impl Gen {
                 if self.emitted.insert(name.clone()) {
                     let et = self.cty(t);
                     self.type_defs.push_str(&format!(
-                        "typedef struct {{ {} *ptr; int64_t len; int64_t cap; }} {};\n",
+                        "typedef struct {{ {} *ptr; int64_t len; int64_t cap; uint64_t *ids; }} {};\n",
                         et, name
                     ));
                     self.emit_list_helpers(ty);
@@ -799,10 +1275,6 @@ impl Gen {
         let et = self.cty(&et_ty);
         let opt = Ty::Option(Box::new(et_ty.clone()));
         let on = self.cty(&opt);
-        let drop_elem = self
-            .drop_name(&et_ty)
-            .map(|f| format!("{}(&v->ptr[i]);", f))
-            .unwrap_or_default();
         let clear_drop = self
             .drop_name(&et_ty)
             .map(|f| format!("{}(&l->ptr[i]);", f))
@@ -840,22 +1312,22 @@ impl Gen {
         };
         let mut s = String::new();
         s.push_str(&format!(
-            "static inline {n} {n}_new(void) {{ {n} l = {{ 0, 0, 0 }}; return l; }}\n"
+            "static inline {n} {n}_new(void) {{ {n} l = {{ 0, 0, 0, 0 }}; return l; }}\n"
         ));
         s.push_str(&format!(
-            "static inline void {n}_push({n} *l, {et} v) {{ if (l->len == l->cap) {{ l->cap = l->cap ? l->cap * 2 : 4; l->ptr = ({et} *)lg_realloc(l->ptr, (size_t)l->cap * sizeof({et})); }} l->ptr[l->len++] = v; }}\n"
+            "static inline void {n}_push({n} *l, {et} v) {{ if (l->len == l->cap) {{ int64_t cap = l->cap ? l->cap * 2 : 4; l->ptr = ({et} *)lg_realloc(l->ptr, (size_t)cap * sizeof({et})); l->ids = (uint64_t *)lg_realloc(l->ids, (size_t)cap * sizeof(uint64_t)); l->cap = cap; }} l->ptr[l->len] = v; l->ids[l->len] = lg_dynamic_id_next(); l->len++; }}\n"
         ));
         s.push_str(&format!(
             "static inline {et} *{n}_at({n} l, int64_t i) {{ if (i < 0 || i >= l.len) lg_panic(\"indice fuera de rango\"); return &l.ptr[i]; }}\n"
         ));
         s.push_str(&format!(
-            "static inline {on} {n}_pop({n} *l) {{ {on} r; memset(&r, 0, sizeof r); if (l->len > 0) {{ r.is_some = true; r.value = l->ptr[--l->len]; }} return r; }}\n"
+            "static inline {on} {n}_pop({n} *l) {{ {on} r; memset(&r, 0, sizeof r); if (l->len > 0) {{ l->len--; r.is_some = true; r.value = l->ptr[l->len]; lg_dynamic_id_retire(&l->ids[l->len]); }} return r; }}\n"
         ));
         s.push_str(&format!(
             "static inline {on} {n}_get({n} l, int64_t i) {{ {on} r; memset(&r, 0, sizeof r); if (i >= 0 && i < l.len) {{ r.is_some = true; r.value = {get_elem}; }} return r; }}\n"
         ));
         s.push_str(&format!(
-            "static inline void {n}_clear({n} *l) {{ for (int64_t i = 0; i < l->len; i++) {{ {clear_drop} }} l->len = 0; }}\n"
+            "static inline void {n}_clear({n} *l) {{ for (int64_t i = l->len; i-- > 0;) {{ lg_dynamic_id_retire(&l->ids[i]); {clear_drop} }} l->len = 0; }}\n"
         ));
         if let Some(eq) = eq {
             s.push_str(&format!(
@@ -863,10 +1335,10 @@ impl Gen {
             ));
         }
         s.push_str(&format!(
-            "static inline void lg_drop_{m}({n} *v) {{ for (int64_t i = 0; i < v->len; i++) {{ {drop_elem} }} lg_free(v->ptr); v->ptr = 0; v->len = 0; v->cap = 0; }}\n"
+            "static inline void lg_drop_{m}({n} *v) {{ {n}_clear(v); lg_free(v->ptr); lg_free(v->ids); v->ptr = 0; v->ids = 0; v->len = 0; v->cap = 0; }}\n"
         ));
         s.push_str(&format!(
-            "static inline {n} lg_clone_{m}({n} v) {{ {n} r = {{ 0, 0, 0 }}; for (int64_t i = 0; i < v.len; i++) {{ {n}_push(&r, {clone_elem}); }} return r; }}\n\n"
+            "static inline {n} lg_clone_{m}({n} v) {{ {n} r = {{ 0, 0, 0, 0 }}; for (int64_t i = 0; i < v.len; i++) {{ {n}_push(&r, {clone_elem}); }} return r; }}\n\n"
         ));
         self.type_defs.push_str(&s);
     }
@@ -885,7 +1357,7 @@ impl Gen {
 
         match ty {
             Ty::ExternHandle(n) => {
-                let symbol = ffi_drop_symbol(n);
+                let symbol = crate::ffi_manifest::ffi_drop_symbol(n);
                 self.type_defs.push_str(&format!("extern void {}(void *);\n", symbol));
                 d = format!(
                     " if (v->ptr != NULL) {{ {}(v->ptr); v->ptr = NULL; }}",
@@ -4029,6 +4501,9 @@ mod tests {
         let c = genera(src).expect("codegen");
         assert!(c.contains("lg_List_Int_push(&v_xs, INT64_C(1))"), "{}", c);
         assert!(c.contains("lg_drop_List_Int(lg_List_Int *v)"), "{}", c);
+        assert!(c.contains("uint64_t *ids;"), "{}", c);
+        assert!(c.contains("l->ids[l->len] = lg_dynamic_id_next()"), "{}", c);
+        assert!(c.contains("lg_dynamic_id_retire(&l->ids[i])"), "{}", c);
         assert!(c.contains("if (d_xs) lg_drop_List_Int(&v_xs);"), "{}", c);
     }
 
@@ -4038,6 +4513,100 @@ mod tests {
         let c = genera(src).expect("codegen");
         assert!(c.contains("for (int64_t t_"), "{}", c);
         assert!(c.contains(".ptr["), "{}", c);
+    }
+
+    #[test]
+    fn c_y_asm_consumen_la_misma_ir_ssa_escalar() {
+        let source = "fn inc(x: Int) -> Int:\n    return x + 1\n\nfn main() -> Int:\n    var total = 0\n    var i = 0\n    while i < 4:\n        i = i + 1\n        if i == 2:\n            continue\n        total = total + inc(i)\n    print(total)\n    return 0\n";
+        let program = parse(source);
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            crate::checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+
+        let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
+            .unwrap_or_else(|errors| panic!("lowering verificado: {errors:#?}"));
+        crate::verified_ir::verify(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificado");
+        let plans = crate::drop_glue::build_module_drop_plans(
+            frontend,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        ).unwrap_or_else(|errors| panic!("planes Drop: {errors:#?}"));
+        assert!(plans.is_empty(), "el ejemplo scalar no debe requerir Drop plans");
+
+        let low_level = crate::verified_ir::lower_scalar_frontend(&module)
+            .unwrap_or_else(|errors| panic!("lowering SSA compartido: {errors:#?}"));
+        let c = generate_verified(&program, &module, &plans)
+            .unwrap_or_else(|errors| panic!("backend C SSA: {errors:#?}"));
+        let assembly = crate::asm_codegen::generate_verified_with_drop_plans(&module, &plans)
+            .unwrap_or_else(|errors| panic!("backend ASM SSA: {errors:#?}"));
+
+        assert!(c.contains("vega_block_"));
+        assert!(c.contains("__builtin_add_overflow"));
+        assert!(assembly.contains(".Lvega_"));
+        assert!(assembly.contains("addq %rcx, %rax"));
+        assert!(low_level.functions.iter().all(|function| {
+            function.blocks.iter().flat_map(|block| &block.instructions).all(|instruction| {
+                !matches!(
+                    instruction.kind,
+                    crate::verified_ir::InstructionKind::MoveOut { .. }
+                        | crate::verified_ir::InstructionKind::Borrow { .. }
+                        | crate::verified_ir::InstructionKind::Drop { .. }
+                )
+            })
+        }));
+
+        if Command::new("cc").arg("--version").output().is_err() {
+            return;
+        }
+        let directory = std::env::temp_dir().join(format!(
+            "vega_shared_scalar_ssa_{}",
+            std::process::id(),
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let c_path = directory.join("shared_ssa.c");
+        let asm_path = directory.join("shared_ssa.s");
+        let c_executable = directory.join("shared_ssa_c");
+        let asm_executable = directory.join("shared_ssa_asm");
+        std::fs::write(&c_path, &c).unwrap();
+        std::fs::write(&asm_path, &assembly).unwrap();
+
+        let c_compile = Command::new("cc")
+            .args(["-std=gnu11", "-O1", "-o"])
+            .arg(&c_executable)
+            .arg(&c_path)
+            .output()
+            .unwrap();
+        assert!(
+            c_compile.status.success(),
+            "no se pudo compilar C SSA:\n{}",
+            String::from_utf8_lossy(&c_compile.stderr)
+        );
+        let asm_compile = Command::new("cc")
+            .arg("-o")
+            .arg(&asm_executable)
+            .arg(&asm_path)
+            .output()
+            .unwrap();
+        assert!(
+            asm_compile.status.success(),
+            "no se pudo compilar ASM SSA:\n{}",
+            String::from_utf8_lossy(&asm_compile.stderr)
+        );
+        let c_run = Command::new(&c_executable).output().unwrap();
+        let asm_run = Command::new(&asm_executable).output().unwrap();
+        assert!(c_run.status.success(), "C SSA stderr: {}", String::from_utf8_lossy(&c_run.stderr));
+        assert!(asm_run.status.success(), "ASM SSA stderr: {}", String::from_utf8_lossy(&asm_run.stderr));
+        assert_eq!(
+            c_run.stdout,
+            b"11\n",
+            "C stdout: {:?}\n--- generated C ---\n{}\n--- generated ASM ---\n{}",
+            String::from_utf8_lossy(&c_run.stdout),
+            c,
+            assembly,
+        );
+        assert_eq!(asm_run.stdout, c_run.stdout);
     }
 
     #[test]
@@ -4088,6 +4657,10 @@ mod tests {
         let c = genera(src).expect("codegen");
         assert!(c.contains("lg_Map_Str_Int_set(&v_m, lg_lit(\"a\", 1), INT64_C(1));"), "{}", c);
         assert!(c.contains("lg_drop_Map_Str_Int(lg_Map_Str_Int *v)"), "{}", c);
+        assert!(c.contains("uint64_t key_id; uint64_t value_id;"), "{}", c);
+        assert!(c.contains("m->ents[i].key_id = lg_dynamic_id_next()") || c.contains("m->ents[i].key_id = lg_dynamic_id_next()"), "{}", c);
+        assert!(c.contains("lg_dynamic_id_retire(&m->ents[i].key_id)"), "{}", c);
+        assert!(c.contains("lg_dynamic_id_retire(&m->ents[i].value_id)"), "{}", c);
         assert!(c.contains("if (d_m) lg_drop_Map_Str_Int(&v_m);"), "{}", c);
     }
 
@@ -4095,6 +4668,104 @@ mod tests {
     fn las_claves_de_un_mapa_solo_pueden_ser_int_o_string() {
         let e = genera("fn main():\n    var m: Map[Bool, Int] = {}\n    print(\"a\")\n").unwrap_err();
         assert!(e.iter().any(|x| x.msg.contains("claves de un Map")), "{:?}", e);
+    }
+
+    #[test]
+    fn runtime_retires_each_dynamic_list_and_map_element_id_once() {
+        let source = r#"fn main():
+    var first: List[String] = []
+    first.push("left" + "right")
+    item = first.pop()
+
+    var second: List[String] = []
+    second.push("keep" + "me")
+
+    var values: Map[String, String] = {}
+    values["key" + "1"] = "value" + "1"
+    values["key" + "1"] = "value" + "2"
+    values["key" + "2"] = "value" + "3"
+    values["key" + "3"] = "value" + "4"
+    values["key" + "4"] = "value" + "5"
+    values["key" + "5"] = "value" + "6"
+"#;
+        let program = parse(source);
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            crate::checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+        let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
+            .unwrap_or_else(|errors| panic!("lowering verificado: {errors:#?}"));
+        crate::verified_ir::verify(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificado");
+        let plans = crate::drop_glue::build_module_drop_plans(
+            frontend,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        ).unwrap_or_else(|errors| panic!("planes Drop: {errors:#?}"));
+        assert!(plans.contains_key(&crate::verified_ir::LayoutType::Named {
+            name: "List".into(),
+            args: vec![crate::verified_ir::LayoutType::String],
+        }));
+        assert!(plans.contains_key(&crate::verified_ir::LayoutType::Named {
+            name: "Map".into(),
+            args: vec![
+                crate::verified_ir::LayoutType::String,
+                crate::verified_ir::LayoutType::String,
+            ],
+        }));
+
+        let mut generated = generate_verified(&program, &module, &plans)
+            .unwrap_or_else(|errors| panic!("backend C verificado: {errors:#?}"));
+        generated.insert_str(0, "#define LG_TEST_MEMORY_ACCOUNTING\n");
+        generated.push_str(
+            r#"
+__attribute__((destructor)) static void verify_dynamic_element_ids(void) {
+    printf("dynamic_ids=%llu/%llu\n",
+        (unsigned long long)lg_test_dynamic_ids_created,
+        (unsigned long long)lg_test_dynamic_ids_retired);
+    if (lg_test_dynamic_ids_created != lg_test_dynamic_ids_retired
+        || lg_test_allocations != lg_test_frees) {
+        fprintf(stderr, "dynamic IDs %zu/%zu; allocations %zu/%zu\n",
+            (size_t)lg_test_dynamic_ids_created,
+            (size_t)lg_test_dynamic_ids_retired,
+            lg_test_allocations,
+            lg_test_frees);
+        _Exit(97);
+    }
+}
+"#,
+        );
+
+        if Command::new("cc").arg("--version").output().is_err() {
+            return;
+        }
+        let directory = std::env::temp_dir().join(format!(
+            "vega_dynamic_container_ids_{}",
+            std::process::id(),
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let c_path = directory.join("dynamic_ids.c");
+        let executable = directory.join("dynamic_ids");
+        std::fs::write(&c_path, generated).unwrap();
+
+        let compile = Command::new("cc")
+            .args(["-std=gnu11", "-O1", "-o"])
+            .arg(&executable)
+            .arg(&c_path)
+            .output()
+            .unwrap();
+        assert!(
+            compile.status.success(),
+            "no se pudo compilar el runtime de contenedores:\\n{}",
+            String::from_utf8_lossy(&compile.stderr),
+        );
+        let run = Command::new(&executable).output().unwrap();
+        assert!(
+            run.status.success(),
+            "los IDs de elementos dinámicos quedaron sin retirar:\\n{}",
+            String::from_utf8_lossy(&run.stderr),
+        );
+        assert_eq!(run.stdout, b"dynamic_ids=13/13\n");
     }
 
     #[test]
@@ -4155,6 +4826,111 @@ mod tests {
         assert!(header.contains("vega_store_identity__Int"), "{}", header);
         assert!(header.contains("vega_store_Buffer_drop"), "{}", header);
         assert!(c.contains("((lg_str_view){ .ptr ="), "{}", c);
+    }
+
+    #[test]
+    fn verified_c_backend_binds_opaque_ffi_drop_to_the_manifest_symbol() {
+        let source = r#"import store
+extern store:
+    type Buffer
+    fn create(value: Int) -> store.Buffer
+fn main():
+    buffer = store.create(10)
+"#;
+        let program = parse(source);
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            crate::checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+
+        let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
+            .unwrap_or_else(|errors| panic!("lowering verificado: {errors:#?}"));
+        crate::verified_ir::verify(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificado");
+        let plans = crate::drop_glue::build_module_drop_plans(
+            frontend,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        ).unwrap_or_else(|errors| panic!("planes Drop FFI: {errors:#?}"));
+
+        let root = crate::verified_ir::LayoutType::Named {
+            name: "store.Buffer".into(),
+            args: Vec::new(),
+        };
+        let plan = plans.get(&root).expect("plan Drop para Buffer opaco");
+        assert!(plan.functions.values().any(|body| matches!(
+            body,
+            crate::drop_glue::DropGlueBody::External(
+                crate::verified_ir::DestructorContract::C { symbol }
+            ) if symbol == "vega_store_Buffer_drop"
+        )));
+
+        let generated = generate_verified(&program, &module, &plans)
+            .unwrap_or_else(|errors| panic!("backend C verificado: {errors:#?}"));
+        assert!(generated.contains("extern void vega_store_Buffer_drop(void *)"), "{}", generated);
+        assert!(generated.contains("static inline void lg_drop_store_Buffer("), "{}", generated);
+        assert!(generated.contains("vega_store_Buffer_drop(v->ptr)"), "{}", generated);
+
+        let error = generate_verified(&program, &module, &std::collections::BTreeMap::new())
+            .expect_err("el backend C no debe emitir un recurso FFI sin su plan Drop");
+        assert!(
+            error.iter().any(|diagnostic| diagnostic.msg.contains("falta DropGluePlan concreto")),
+            "{error:#?}"
+        );
+
+        if Command::new("cc").arg("--version").output().is_ok() {
+            let mut linked_source = generated;
+            linked_source.push_str(
+                r#"
+static int ffi_drop_count = 0;
+lg_store_Buffer vega_store_create(int64_t value) {
+    lg_store_Buffer result = {0};
+    int64_t *payload = (int64_t *)lg_alloc(sizeof(int64_t));
+    *payload = value;
+    result.ptr = payload;
+    return result;
+}
+void vega_store_Buffer_drop(void *ptr) {
+    if (ptr != NULL) {
+        ffi_drop_count++;
+        lg_free(ptr);
+    }
+}
+__attribute__((destructor)) static void verify_ffi_drop_count(void) {
+    printf("ffi_drop_count=%d\\n", ffi_drop_count);
+}
+"#,
+            );
+            let directory = std::env::temp_dir().join(format!(
+                "vega_verified_ffi_drop_{}",
+                std::process::id(),
+            ));
+            std::fs::create_dir_all(&directory).unwrap();
+            let c_path = directory.join("ffi_drop.c");
+            let executable = directory.join("ffi_drop");
+            std::fs::write(&c_path, linked_source).unwrap();
+            let compile = Command::new("cc")
+                .args(["-std=gnu11", "-O1", "-o"])
+                .arg(&executable)
+                .arg(&c_path)
+                .output()
+                .unwrap();
+            assert!(
+                compile.status.success(),
+                "cc falló al enlazar el destructor FFI:\\n{}",
+                String::from_utf8_lossy(&compile.stderr),
+            );
+            let run = Command::new(&executable).output().unwrap();
+            assert!(
+                run.status.success(),
+                "la ejecución FFI falló:\\n{}",
+                String::from_utf8_lossy(&run.stderr),
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&run.stdout),
+                "ffi_drop_count=1\\n",
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,279 @@
+# IR intermedia verificada de Vega — especificación v0
+
+> > Estado: el modelo y verificador low-level CFG/SSA están implementados en `src/verified_ir.rs`; el lowering fuente produce además `Module.frontend` con un CFG de ownership que incluye operaciones ejecutables y eventos verificables. ASM consume este CFG para su subconjunto escalar. C continúa desde AST y Rust usa su ruta Cargo/rustc. La IR low-level SSA todavía no recibe el lowering de programas fuente.
+
+## 1. Objetivo y reglas
+
+La IR es una representación semántica independiente de la CPU, del ABI y de los lenguajes de salida. No es C, no es ensamblador y no es una copia del AST.
+
+Su contrato es preservar la semántica ya comprobada por el frontend y hacer explícitas las operaciones que los backends deben implementar: tipos, flujo de control, movimiento, préstamo, transferencia de ownership y destrucción.
+
+Reglas obligatorias:
+
+1. El frontend es quien decide si un programa Vega es válido. La IR no inventa contratos ni deduce reglas de ownership a partir de nombres.
+2. Todo módulo IR debe pasar \`verified_ir::verify\` antes de que un backend pueda consumirlo.
+3. Un backend no puede cambiar ni eliminar una operación de movimiento, préstamo, liberación, comprobación o efecto para conseguir generar código.
+4. Una instrucción o tipo que el verificador no admita se rechaza. No hay conversión a punteros o enteros genéricos ni fallback a otro backend.
+5. Esta especificación describe el subconjunto v0 realmente modelado, no afirma que todos los tipos de Vega ya se puedan bajar a esta IR.
+
+## 2. Modelo estructural
+
+La estructura pública de \`Module\` es una lista de funciones. Cada función contiene:
+
+- Un nombre único.
+- Una lista ordenada de parámetros, cada uno asociado a un local y un modo de ownership.
+- Un tipo de retorno.
+- Una tabla de locales.
+- Un bloque de entrada.
+- Una lista de bloques básicos en orden denso.
+
+Los identificadores son índices tipados:
+
+- \`LocalId\`: slot de una variable o parámetro.
+- \`ValueId\`: resultado SSA de una instrucción.
+- \`BlockId\`: bloque básico.
+
+No se puede intercambiar accidentalmente un ID de una categoría por otro. Los IDs de bloque deben cumplir \`blocks[n].id == BlockId(n)\`.
+
+Cada bloque tiene una secuencia de instrucciones y exactamente un terminador. No existen instrucciones después del terminador.
+
+### 2.1 Valores SSA y locales
+
+Los resultados de instrucciones son valores SSA con \`ValueId\` único y tipo declarado. El verificador comprueba que el tipo declarado coincide con el tipo que produce la instrucción.
+
+Un valor SSA debe estar definido antes de utilizarse. Si se usa desde otro bloque, su bloque de definición debe dominar el punto de uso. La v0 no tiene instrucciones phi ni parámetros de bloque: los valores que deban sobrevivir a una unión de caminos se guardan en locales. El estado de esos locales se une mediante análisis de flujo.
+
+Los valores propietarios temporales no pueden cruzar un borde de bloque en v0. Deben transferirse a un local, consumirse por una llamada propietaria o retornarse en el mismo bloque en que se producen. Así el análisis de propiedad no depende de una phi implícita.
+
+## 3. Sistema de tipos v0
+
+| Tipo | Clasificación | Significado |
+|---|---|---|
+| \`Unit\` | Sin almacenamiento | Ausencia de valor de retorno |
+| \`Bool\` | Copy | Booleano |
+| \`I64\` | Copy | Entero con signo de 64 bits |
+| \`F64\` | Copy | IEEE-754 binary64 |
+| \`String\` | Propietario | Cadena Vega no-Copy |
+| \`Resource(name)\` | Propietario | Recurso opaco identificado por tipo |
+| \`Ref[Shared, T]\` | Copy | Préstamo compartido temporal |
+| \`Ref[Mutable, T]\` | No-Copy | Préstamo mutable exclusivo temporal |
+
+Las referencias son valores temporales creados por \`Borrow\`. En v0 no pueden almacenarse en locales, retornarse ni sobrevivir a \`EndBorrow\`.
+
+\`Resource(name)\` expresa que un valor tiene un dueño y requiere destrucción. No define su layout, asignador ni destructor concreto. Esos datos tendrán que proceder de una definición de tipo y de un contrato de destrucción verificado antes de que C o ASM puedan generar código para ese recurso.
+
+\`Unit\` no puede ser un local ni un parámetro. Un retorno prestado tampoco está permitido sin procedencia verificable.
+
+## 4. Firmas y modos de parámetros
+
+Cada parámetro tiene tipo y modo:
+
+- \`Read\`: préstamo de solo lectura. Para tipos Copy se pasa el valor; para recursos se pasa \`Ref[Shared, T]\`.
+- \`Mut\`: préstamo mutable exclusivo. Se pasa \`Ref[Mutable, T]\`.
+- \`Own\`: transferencia de propiedad. Se pasa un valor de tipo T; si T es propietario, el argumento se consume.
+
+La firma se obtiene de la tabla de locales de la función. Las llamadas solo pueden resolver nombres presentes en la tabla de firmas del módulo; las llamadas sin contrato se rechazan.
+
+El verificador comprueba aridad, tipo y modo de cada argumento. También rechaza aliasing incompatible en la misma llamada: dos argumentos que presten el mismo local no pueden incluir un préstamo mutable.
+
+Los contratos FFI se incorporarán a esta misma frontera de firmas cuando el frontend produzca la IR. La IR no crea contratos externos implícitos.
+
+## 5. Instrucciones
+
+Todas las instrucciones productoras declaran un \`ValueDef { id, ty }\`. El verificador calcula el tipo esperado y compara la anotación. Las instrucciones sin resultado deben declarar \`result = None\`.
+
+| Instrucción | Efecto |
+|---|---|
+| \`Const(value)\` | Produce Bool, I64 o F64 a partir de un literal tipado |
+| \`LoadCopy(local)\` | Lee un local inicializado cuyo tipo sea Copy |
+| \`Store(local, value)\` | Escribe un valor del mismo tipo en un local mutable |
+| \`MoveOut(local)\` | Transfiere el recurso propietario del local y lo deja movido |
+| \`Borrow(local, Shared)\` | Crea un préstamo compartido del local |
+| \`Borrow(local, Mutable)\` | Crea un préstamo mutable exclusivo |
+| \`EndBorrow(value)\` | Finaliza el préstamo creado por un Borrow anterior |
+| \`Unary(op, value)\` | Operación unaria tipada |
+| \`Binary(op, left, right, semantics)\` | Operación binaria tipada con política semántica explícita |
+| \`Call(callee, args)\` | Llamada directa a una firma conocida |
+| \`Drop(local)\` | Destruye el recurso propietario inicializado del local |
+
+### 5.1 Operaciones y aritmética
+
+Las operaciones unarias v0 son negación numérica y negación lógica. La negación de I64 requiere declarar \`OverflowMode::Checked\` o \`OverflowMode::Wrapping\`; la negación F64 y la operación lógica no admiten una política de overflow.
+
+Las operaciones binarias v0 incluyen suma, resta, multiplicación, igualdad/desigualdad, comparaciones, AND y OR. Cada una requiere la semántica apropiada:
+
+- \`Integer { overflow }\`: aritmética I64.
+- \`IntegerComparison\`: comparación de enteros sin política de overflow.
+- \`FloatIeee\`: operaciones y comparaciones F64 IEEE-754.
+- \`Boolean\`: AND/OR de Bool.
+- \`Equality\`: igualdad de tipos Copy compatibles.
+
+La IR transporta la política de overflow elegida por el frontend; no la elige el backend. La especificación del lenguaje debe determinar esa política antes de bajar operaciones aritméticas. División y módulo no forman parte de la IR v0 hasta que Vega establezca normativamente su comportamiento ante división por cero y overflow.
+
+## 6. Terminadores y CFG
+
+Cada bloque termina con exactamente uno de:
+
+- \`Jump(target)\`: transferencia incondicional.
+- \`Branch(condition, then, else)\`: bifurcación con condición Bool.
+- \`Return(value?)\`: retorno con el tipo declarado por la función.
+- \`Unreachable\`: salida no retornante explícita.
+
+El grafo debe tener destinos existentes, un único bloque de entrada y ningún bloque inalcanzable. Los backends no pueden inferir caminos adicionales.
+
+\`Unreachable\` no significa que sea lícito omitir destructores. Antes de ese terminador se deben destruir o transferir los recursos locales y finalizar los préstamos activos. El significado de panic/unwind debe quedar representado mediante instrucciones y contratos explícitos; nunca se presupone.
+
+## 7. Reglas de ownership, préstamos y liberación
+
+El verificador mantiene un estado por local y un conjunto de préstamos activos.
+
+Estados de locales:
+
+- \`Uninitialized\`: sin valor inicializado.
+- \`Initialized\`: contiene un valor disponible.
+- \`Moved\`: la propiedad fue transferida.
+- \`Dropped\`: el destructor ya se ejecutó.
+- \`Unavailable\`: no contiene un dueño en ninguno de los caminos unidos.
+- \`MaybeInitialized\`: algunos caminos conservan un valor y otros no.
+- \`BorrowedRead\` / \`BorrowedMut\`: parámetro prestado que no pertenece al callee.
+
+Reglas:
+
+1. Solo un local inicializado se puede leer, mover, prestar o destruir.
+2. \`MoveOut\` solo se permite para un recurso propietario. No se puede mover un parámetro \`Read\` o \`Mut\`.
+3. \`Drop\` solo se permite para un propietario que todavía esté inicializado. El segundo Drop se rechaza.
+4. Un local propietario no se puede sobrescribir mientras conserve el dueño anterior. Primero debe moverse o destruirse.
+5. Un propietario que llega a Return o Unreachable debe haber sido movido o destruido exactamente en ese camino.
+6. El verificador une el estado de cada local entre todos los predecesores. Si solo algunos caminos lo inicializan, mueven o destruyen, el resultado es conservador y no permite leer ni liberar como si el estado fuese uniforme.
+7. Un préstamo compartido puede coexistir con otros préstamos compartidos del mismo local. Un préstamo mutable es exclusivo.
+8. Mientras exista un préstamo, el local origen no puede moverse, sobrescribirse ni destruirse. Un préstamo mutable también impide lecturas directas.
+9. Todo préstamo debe terminar mediante \`EndBorrow\` antes de salir de la función.
+10. Los conjuntos de préstamos activos deben coincidir en una unión de caminos. Los préstamos que solo existan en una rama deben finalizar antes de la unión.
+11. Las llamadas deben tener una firma verificable y no pueden introducir aliasing mutable incompatible.
+12. Los valores propietarios temporales se consumen exactamente una vez y en su bloque de definición; se guardan en locales para cruzar bloques.
+
+El análisis de locales se ejecuta como análisis de flujo hacia delante hasta alcanzar un punto fijo. No se limita a una única pasada ni asume que el cuerpo de un bucle se ejecuta una sola vez.
+
+## 8. Verificador independiente
+
+La API pública es:
+
+\`\`\`rust
+verified_ir::verify(&module) -> Result<(), Vec<Diagnostic>>
+\`\`\`
+
+El verificador es independiente de \`ast\`, \`typeck\`, \`checker\`, \`codegen\` y \`asm_codegen\`. No confía en anotaciones de tipo solo porque el frontend las haya generado: vuelve a comprobar la coherencia estructural y las invariantes de la IR.
+
+Comprueba:
+
+- IDs, bloques densos, destinos del CFG y alcanzabilidad.
+- Unicidad de nombres de función y ValueId.
+- Tipos de resultados contra las reglas de cada instrucción.
+- Definiciones SSA, orden de uso y dominancia.
+- Firmas, aridad, tipos, modos y aliasing en llamadas.
+- Tipos Copy frente a propietarios.
+- Inicialización, movimiento, sobrescritura, destrucción y retorno de recursos.
+- Exclusividad, solapamiento, finalización y unión de préstamos.
+- Estados de ownership a través de ramas y bucles mediante punto fijo.
+- Limpieza obligatoria de recursos y préstamos en Return y Unreachable.
+
+La verificación informa diagnósticos estructurados con función, bloque e instrucción. Un módulo que no pase el verificador no se debe entregar a ningún backend.
+
+## 9. Lowering desde el frontend y gate de compilación
+
+El lowering de fuente está en \`src/ir_lowering.rs\` y recibe el \`Program\` inmutable, \`TypeFacts\` de typeck y \`OwnershipFacts\` del checker. No vuelve a inferir el tipo ni el modo de una expresión por el nombre de una función.
+
+Los hechos que se transfieren son:
+
+- Tipo resuelto por expresión y tipo esperado de cada argumento.
+- Tipo concreto por variable, head genérico y clasificación \`Copy/Owned\`.
+- Clasificación de \`Copy/Owned\` de expresiones y tipos de retorno.
+- Modo \`read/mut/own\` comprobado por ownership para cada expresión usada.
+- Lista de cuerpos cuyo análisis de ownership terminó sin errores.
+- En las llamadas se conserva el modo de cada argumento y del receptor, además de su tipo esperado. Los intrínsecos polimórficos con parámetro \`dyn read\` se representan como \`AnyRead\`, un comodín permitido exclusivamente como tipo esperado de un argumento \`read\`; no se permite para \`mut\`, \`own\`, almacenamiento ni retorno.
+
+Las claves basadas en identidad de nodos AST son efímeras y solo sirven para enlazar hechos durante esa compilación. No forman parte de la IR pública ni se serializan.
+
+El lowering crea \`Module.frontend\`, una representación estructurada y tipada independiente del AST. Conserva expresiones, llamadas, declaraciones, asignaciones, retornos explícitos e implícitos, ramas, bucles, patrones, parámetros, atributos, genéricos, async y origen \`from\`.
+
+La compilación ejecuta obligatoriamente:
+
+\`\`\`text
+Lexer / Parser
+     ↓
+typeck + contratos
+     ↓
+ownership checker
+     ↓
+ir_lowering::lower(Program, TypeFacts, OwnershipFacts)
+     ↓
+verified_ir::verify(Module)
+     ↓
+backend seleccionado (C / ASM / Rust / cabecera FFI)
+\`\`\`
+
+Si el lowering no puede conservar un tipo o modo, devuelve un diagnóstico. Si la IR no pasa el verificador, no se permite ejecutar ningún generador.
+
+**Límite importante de esta etapa:** el frontend materializa un CFG de ownership con una única secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`, préstamos identificados, proyecciones por campo y terminadores. El verificador reconstruye el CFG y procesa los eventos respetando el orden de las operaciones. La unión puede fusionar IDs distintos de una vista persistente solo cuando coinciden titular y modo en ambos caminos; conserva todos los orígenes e IDs alias y rechaza uniones ambiguas o incompletas. El lowering fuente aún no genera la IR low-level SSA de `Module.functions`. ASM consume el CFG frontend solo para escalares Copy; C sigue generando desde AST.
+
+## 10. Pruebas v0
+
+Las pruebas unitarias del verificador low-level cubren aceptación de retornos escalares, tipos falsificados, valores no dominantes, llamadas no resueltas, transferencia \`own\`, fugas, movimiento/almacenamiento/Drop, doble Drop, mutación con préstamo activo, uniones de préstamos incompatibles, movimiento condicional, uso posterior a EndBorrow, aliasing mutable en llamadas, limpieza antes de Unreachable y política explícita de overflow.
+
+Las pruebas de \`ir_lowering\` ejecutan el lexer, parser, typeck, ownership checker, lowering y verificador reales sobre programas Vega que contienen llamadas, retorno escalar implícito, \`own String\`, intrínsecos \`read\` polimórficos y retornos implícitos a través de ramas \`if/else\`.
+
+Estas pruebas comprueban el gate frontend y el verificador estructurado; no demuestran todavía que los backends generen código desde esta IR ni sustituyen las pruebas semánticas del frontend.
+
+## 11. Límites explícitos y siguientes extensiones
+
+La IR v0 todavía no materializa en su CFG:
+
+- Proyecciones de campos ni movimiento parcial de structs/enums.
+- Perfiles físicos completos para targets distintos de x86-64 Linux/System V y AArch64 Linux LP64; los perfiles de layout no implican soporte de codegen ni del runtime para ese target.
+- Glue de producción integrado en los generadores C y ASM y ejecución real del runtime para todos los contenedores/FFI.
+- Integración completa de la monomorfización de funciones con la especialización y verificación de layouts/planes de Drop genéricos.
+- Operaciones de reemplazo a través de parámetros \`mut\` propietarios.
+- Lifetimes de préstamos como regiones/IDs de loan en el CFG, incluido el final en último uso.
+- Pruebas exhaustivas de destrucción exactamente una vez en todos los caminos del CFG.
+- Efectos, async/futures como máquina de estados, concurrencia y contratos FFI como instrucciones ABI completas.
+- División y módulo con semántica definida por Vega.
+
+La representación frontend conserva actualmente metadata de genéricos, async, atributos y \`from\`, pero eso no equivale a que la semántica de monomorfización, suspensión async o procedencia de vistas ya se encuentre materializada en el CFG de bajo nivel.
+
+Los layouts fuente se conservan ahora en \`FrontendModule.layouts\`. El verificador comprueba la forma del layout y materializa los tipos no genéricos del perfil x86-64 Linux/System V; los genéricos siguen como plantillas, y los opacos Rust nativos no se convierten en layouts C supuestos. \`DropGluePlan\` produce el grafo recursivo de destrucción y \`execute_drop_glue\` permite instrumentar sus llamadas. Una prueba adicional compila y ejecuta un probe C generado desde ese plan para contar destructores reales. Este probe no sustituye todavía al backend C de producción ni habilita tipos propietarios en C/ASM.
+
+El harness `multi_function_drop::execute_verified_drop_program_path` coordina llamadas Vega directas entre frames: instala argumentos `own` en el callee, devuelve automáticamente los resultados propietarios a temporales del caller y conserva `DropOwnerId` a través de llamadas encadenadas. Las rutas CFG siguen siendo seleccionadas por los tests; no se evalúan condiciones ni se ejecuta aún un programa Vega arbitrario. Las llamadas indirectas/externas sin cuerpo y los préstamos de recursos entre frames se rechazan, y panic/unwind, async y genéricos sin especializar siguen fuera de este harness.
+
+El builtin de red `Request` se registra como un struct con cuatro campos `String` propietarios y plan recursivo de Drop; `Listener` y `Conn` mantienen su descriptor de handle runtime.
+
+`Future[T]` conserva una obligación `DeferredAsyncFuture` no ejecutable hasta que exista el lowering de la state machine async. No recibe tamaño ni destructor supuesto; el ejecutor y el probe C lo rechazan. El gate solo acepta ese diferimiento dentro de funciones async, que los backends actuales siguen rechazando.
+
+Los layouts y el glue de producción deben conectarse a la IR común, especializarse con genéricos concretos y probar destrucción exactamente una vez en todos los caminos antes de ampliar los backends. Esos elementos no se pueden fingir con \`Resource(name)\` ni con un puntero genérico.
+
+Estado de integración:
+
+- `src/verified_ir.rs` contiene el modelo de instrucciones CFG/SSA, el modelo frontend tipado y el verificador independiente.
+- `src/ir_lowering.rs` traduce el AST y los hechos ya calculados de typeck/ownership a `Module.frontend`, y construye el CFG de ownership por función.
+- `src/main.rs` exige lowering y verificación antes de cualquier generación C, ASM, Rust o cabecera FFI.
+- ASM consume `Module.frontend` y `FrontendFunction.ownership_cfg` a través de `asm_codegen::generate_verified` para el subconjunto escalar documentado; `src/ir.rs` se conserva solo para tests históricos.
+- C sigue consumiendo el AST verificado y aún no usa las operaciones/eventos del CFG como fuente de codegen.
+- La IR low-level SSA existe y tiene verificador independiente, pero el lowering de programas fuente todavía no la llena.
+
+Orden de trabajo posterior:
+
+1. Endurecer casos límite de ramas anidadas, patrones, bucles, retornos y joins de préstamos; ampliar las regresiones positivas y negativas.
+2. Extender las regresiones de orden de eventos/operaciones y las uniones de préstamos persistentes en ramas anidadas, bucles y terminaciones.
+3. Conectar el CFG frontend con la IR low-level SSA o consolidar ambos modelos sin perder proyecciones ni estados por campo.
+4. Integrar los layouts verificados y el Drop glue recursivo en la IR común, completar la especialización genérica y las pruebas de destrucción por camino.
+5. Ampliar el backend ASM sobre el CFG verificado para `for`, `match` y tipos con representación y limpieza demostradas.
+6. Migrar C a la misma IR, conservando su cobertura actual de tipos, colecciones, FFI y destrucción.
+7. Añadir pruebas diferenciales de ambos generadores desde la representación común.
+
+1. Exportar movimientos, préstamos, fin de préstamos/último uso, inicialización y liberaciones como eventos de ownership en IR.
+2. Bajar el frontend estructurado a CFG/SSA preservando esos eventos y limpiar recursos en todos los caminos.
+3. Añadir proyecciones de campo, ownership por proyección y uniones compatibles con movimiento parcial.
+4. Definir layouts, destructores recursivos y procedencia/lifetimes \`from\`.
+5. Hacer que ASM consuma la IR verificada de forma incremental.
+6. Migrar C a la misma IR tras cubrir las capacidades que ya soporta el backend C.
+7. Añadir pruebas diferenciales de ambos generadores desde la misma IR.
+

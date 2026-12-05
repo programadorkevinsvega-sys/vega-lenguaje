@@ -10,7 +10,7 @@
  * quedan marcadas con live=0) e `idx` es una tabla de direccionamiento abierto
  * (-1 vacía, -2 borrada, >=0 posición en `ents`). Siempre queda al menos la
  * mitad de `idx` libre, así que toda búsqueda termina. */
-typedef struct { @K@ key; @V@ val; uint64_t hash; uint8_t live; } @N@_ent;
+typedef struct { @K@ key; @V@ val; uint64_t hash; uint64_t key_id; uint64_t value_id; uint8_t live; } @N@_ent;
 typedef struct { @N@_ent *ents; int64_t n; int64_t ecap; int64_t *idx; int64_t icap; int64_t len; } @N@;
 
 static inline @N@ @N@_new(void) {
@@ -59,9 +59,11 @@ static inline void @N@_set(@N@ *m, @K@ key, @V@ val) {
     uint64_t h = @N@_hash(key);
     int64_t e = @N@_find(*m, key, h);
     if (e >= 0) {
+        @N@_dropk(&key);
+        lg_dynamic_id_retire(&m->ents[e].value_id);
         @N@_dropv(&m->ents[e].val);
         m->ents[e].val = val;
-        @N@_dropk(&key);
+        m->ents[e].value_id = lg_dynamic_id_next();
         return;
     }
     if (m->n == m->ecap) {
@@ -73,6 +75,8 @@ static inline void @N@_set(@N@ *m, @K@ key, @V@ val) {
     m->ents[i].key = key;
     m->ents[i].val = val;
     m->ents[i].hash = h;
+    m->ents[i].key_id = lg_dynamic_id_next();
+    m->ents[i].value_id = lg_dynamic_id_next();
     m->ents[i].live = 1;
     uint64_t mask = (uint64_t)m->icap - 1;
     uint64_t s = h & mask;
@@ -117,6 +121,8 @@ static inline @OPT@ @N@_remove(@N@ *m, @K@ key) {
         m->idx[s] = -2;
         r.is_some = true;
         r.value = m->ents[e].val;
+        lg_dynamic_id_retire(&m->ents[e].value_id);
+        lg_dynamic_id_retire(&m->ents[e].key_id);
         @N@_dropk(&m->ents[e].key);
         m->ents[e].live = 0;
         m->len--;
@@ -125,7 +131,7 @@ static inline @OPT@ @N@_remove(@N@ *m, @K@ key) {
 }
 
 static inline @LK@ @N@_keys(@N@ m) {
-    @LK@ r = { 0, 0, 0 };
+    @LK@ r = { 0, 0, 0, 0 };
     for (int64_t i = 0; i < m.n; i++) {
         if (m.ents[i].live) @LK@_push(&r, @N@_clonek(m.ents[i].key));
     }
@@ -133,7 +139,7 @@ static inline @LK@ @N@_keys(@N@ m) {
 }
 
 static inline @LV@ @N@_values(@N@ m) {
-    @LV@ r = { 0, 0, 0 };
+    @LV@ r = { 0, 0, 0, 0 };
     for (int64_t i = 0; i < m.n; i++) {
         if (m.ents[i].live) @LV@_push(&r, @N@_clonev(m.ents[i].val));
     }
@@ -141,10 +147,13 @@ static inline @LV@ @N@_values(@N@ m) {
 }
 
 static inline void @N@_clear(@N@ *m) {
-    for (int64_t i = 0; i < m->n; i++) {
+    for (int64_t i = m->n; i-- > 0;) {
         if (m->ents[i].live) {
-            @N@_dropk(&m->ents[i].key);
+            lg_dynamic_id_retire(&m->ents[i].value_id);
             @N@_dropv(&m->ents[i].val);
+            lg_dynamic_id_retire(&m->ents[i].key_id);
+            @N@_dropk(&m->ents[i].key);
+            m->ents[i].live = 0;
         }
     }
     lg_free(m->ents);

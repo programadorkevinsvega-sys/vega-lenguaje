@@ -6,9 +6,26 @@
 
 ## 1. Objetivo
 
-Vega busca combinar la seguridad de memoria y ownership de Rust con una sintaxis sencilla y legible, cercana a Python. Se compila a código nativo mediante generación de C y está orientado especialmente a backend, APIs y librerías.
+Vega busca combinar la seguridad de memoria y ownership de Rust con una sintaxis sencilla y legible, cercana a Python. Se compila a código nativo mediante backends seleccionables de C o ensamblador y está orientado especialmente a backend, APIs y librerías.
 
 La sencillez sintáctica nunca debe debilitar silenciosamente las garantías de tipos, memoria o runtime.
+
+### 1.1 Backends de generación C y ensamblador
+
+El programador puede seleccionar el backend de salida sin cambiar el programa Vega ni sus reglas semánticas:
+
+- `--backend=c`: genera C y utiliza GCC/Clang para construir el ejecutable. Es la opción predeterminada para conservar compatibilidad.
+- `--backend=asm`: genera ensamblador nativo para un target/ABI soportado y utiliza su driver de ensamblado/enlace.
+- `--emit-c` y `--emit-asm`: imprimen el código generado sin construir el ejecutable.
+
+El frontend, análisis de tipos, contratos y verificador de ownership son comunes y obligatorios. Un backend no puede aceptar una construcción que otro rechaza por razones de seguridad ni modificar la semántica de ownership para facilitar el codegen. Las operaciones sin representación verificada se rechazan explícitamente; no hay fallback automático entre backends.
+
+El backend ASM inicial implementado está limitado a x86-64 Linux/System V/GNU AT&T y al subconjunto escalar documentado en [BACKENDS_C_ASM.md](BACKENDS_C_ASM.md). No implica que todos los programas aceptados por C puedan compilarse aún a ASM. La IR escalar inicial la consume ASM; el backend C todavía genera desde el AST y la migración del C codegen a una IR compartida permanece pendiente.
+
+La interoperabilidad `extern "Rust"` es una ruta nativa independiente de Cargo/rustc; no es una variante del backend C ni ASM. No se habilitan programas mixtos C/Rust en esta etapa. C++ tampoco forma parte de estos dos backends.
+
+El self-hosting no forma parte del alcance actual: el compilador continúa implementado en Rust.
+
 
 ## 2. Decisiones fundamentales
 

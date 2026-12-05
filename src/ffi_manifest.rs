@@ -777,7 +777,7 @@ fn ffi_symbol(module: &str, receiver: Option<&str>, name: &str) -> String {
     }
 }
 
-fn ffi_drop_symbol(qualified_type: &str) -> String {
+pub(crate) fn ffi_drop_symbol(qualified_type: &str) -> String {
     let (module, name) = qualified_type
         .split_once('.')
         .unwrap_or(("", qualified_type));

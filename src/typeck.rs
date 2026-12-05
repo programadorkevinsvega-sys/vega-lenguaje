@@ -99,6 +99,20 @@ pub struct TypeFacts {
     pub kinds: HashMap<(String, String), VarKind>,
     /// Nombre del tipo ("List", "User", ...) o "?" si no se conoce.
     pub heads: HashMap<(String, String), String>,
+    /// Tipo concreto final por variable. Conserva argumentos genéricos además
+    /// del head/kind, con Dyn cuando distintos bindings del mismo nombre se mezclan.
+    pub variable_types: HashMap<(String, String), Type>,
+    /// Tipo ya resuelto de cada Expr del AST actual. La clave es la identidad
+    /// del nodo dentro del Program inmutable durante esta compilación; nunca se
+    /// serializa ni se conserva después de destruir el AST.
+    pub expression_types: HashMap<usize, Type>,
+    /// Clasificación Copy/Owned ya calculada por typeck para cada expresión.
+    pub expression_kinds: HashMap<usize, VarKind>,
+    /// Clasificación del tipo de retorno de cada función/método.
+    pub return_kinds: HashMap<String, VarKind>,
+    /// Tipos esperados y su clasificación Copy/Owned, resueltos por typeck.
+    pub expected_argument_types: HashMap<usize, Type>,
+    pub expected_argument_kinds: HashMap<usize, VarKind>,
     /// Contratos exactos usados para verificar las llamadas externas.
     pub contracts: ContractRegistry,
 }
@@ -113,6 +127,7 @@ pub fn analyze_with_contracts(
 ) -> (Vec<TypeError>, TypeFacts) {
     let mut tc = Tc::new(contracts);
     tc.run(program);
+    tc.resolve_expression_facts();
     tc.facts.contracts = tc.contracts.clone();
     (tc.errors, tc.facts)
 }
@@ -379,6 +394,23 @@ impl Tc {
         cur
     }
 
+    /// Resuelve también variables que aparecen dentro de contenedores y
+    /// funciones. Los hechos exportados al lowering deben ser snapshots finales,
+    /// no conservar variables que ya se unificaron en el contexto de retorno.
+    fn resolve_deep(&self, ty: &Type) -> Type {
+        match self.resolve(ty) {
+            Type::Con(name, args) => Type::Con(
+                name,
+                args.iter().map(|arg| self.resolve_deep(arg)).collect(),
+            ),
+            Type::Fn(params, result) => Type::Fn(
+                params.iter().map(|param| self.resolve_deep(param)).collect(),
+                Box::new(self.resolve_deep(&result)),
+            ),
+            other => other,
+        }
+    }
+
     fn occurs(&self, v: usize, t: &Type) -> bool {
         match self.resolve(t) {
             Type::Var(i) => i == v,
@@ -532,9 +564,10 @@ impl Tc {
     fn flush_facts(&mut self, label: &str) {
         let decls = std::mem::take(&mut self.decls);
         for (name, ty) in decls {
-            let kind = self.classify(&ty);
-            let head = match self.resolve(&ty) {
-                Type::Con(n, _) => n,
+            let resolved_type = self.resolve_deep(&ty);
+            let kind = self.classify(&resolved_type);
+            let head = match &resolved_type {
+                Type::Con(n, _) => n.clone(),
                 _ => "?".to_string(),
             };
             let key = (label.to_string(), name);
@@ -549,14 +582,53 @@ impl Tc {
             }
             match self.facts.heads.get(&key).cloned() {
                 Some(old) if old != head => {
-                    self.facts.heads.insert(key, "?".to_string());
+                    self.facts.heads.insert(key.clone(), "?".to_string());
                 }
                 Some(_) => {}
                 None => {
-                    self.facts.heads.insert(key, head);
+                    self.facts.heads.insert(key.clone(), head);
+                }
+            }
+            match self.facts.variable_types.get(&key) {
+                Some(old) if old != &resolved_type => {
+                    self.facts.variable_types.insert(key, Type::Dyn);
+                }
+                Some(_) => {}
+                None => {
+                    self.facts.variable_types.insert(key, resolved_type);
                 }
             }
         }
+    }
+
+    fn resolve_expression_facts(&mut self) {
+        let resolved = self
+            .facts
+            .expression_types
+            .iter()
+            .map(|(key, ty)| (*key, self.resolve_deep(ty)))
+            .collect();
+        self.facts.expression_types = resolved;
+
+        let resolved = self
+            .facts.expected_argument_types
+            .iter()
+            .map(|(key, ty)| (*key, self.resolve_deep(ty)))
+            .collect();
+        self.facts.expected_argument_types = resolved;
+
+        self.facts.expression_kinds = self
+            .facts
+            .expression_types
+            .iter()
+            .map(|(key, ty)| (*key, self.classify(ty)))
+            .collect();
+        self.facts.expected_argument_kinds = self
+            .facts
+            .expected_argument_types
+            .iter()
+            .map(|(key, ty)| (*key, self.classify(ty)))
+            .collect();
     }
 
     fn lookup(&self, name: &str) -> Option<Type> {
@@ -1019,6 +1091,7 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
         }
         let tail = self.block(body);
         let ret = self.ret.clone();
+        self.facts.return_kinds.insert(label.clone(), self.classify(&ret));
         if !self.is_unit(&ret) && !self.unify(&tail, &ret) {
             let msg = if self.is_unit(&tail) {
                 format!(
@@ -1344,6 +1417,14 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
     }
 
     fn infer(&mut self, e: &Expr) -> Type {
+        let inferred = self.infer_inner(e);
+        let key = e as *const Expr as usize;
+        self.facts.expression_types.insert(key, inferred.clone());
+        self.facts.expression_kinds.insert(key, self.classify(&inferred));
+        inferred
+    }
+
+    fn infer_inner(&mut self, e: &Expr) -> Type {
         match e {
             Expr::Lit(l) => match l {
                 Literal::Int(_) => con0("Int"),
@@ -1748,8 +1829,11 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
             return ret;
         }
         for (i, (p, a)) in params.iter().zip(args.iter()).enumerate() {
+            let key = &a.value as *const Expr as usize;
+            self.facts.expected_argument_types.insert(key, p.clone());
             let at = self.infer(&a.value);
             self.expect(&at, p, &format!("argumento {} de `{}`", i + 1, what));
+            self.facts.expected_argument_kinds.insert(key, self.classify(p));
         }
         ret
     }

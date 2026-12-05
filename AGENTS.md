@@ -21,6 +21,29 @@ Todos los comandos deben terminar correctamente. No afirmes que una comprobació
 - Si una sugerencia puede cambiar el comportamiento, explica el riesgo y no la apliques sin verificarla.
 - Después de corregir avisos, vuelve a ejecutar toda la secuencia de calidad, no solo Clippy.
 
+## Backends de salida C y ensamblador
+
+- Vega ofrece backends de generación independientes seleccionados con `--backend=c` o `--backend=asm`. C sigue siendo el predeterminado; `--emit-c` y `--emit-asm` solo imprimen sus respectivos fuentes.
+- El frontend común debe ejecutar lexer, parser, type checker, contratos y ownership antes de cualquier backend. Ningún backend puede saltarse o debilitar esos análisis.
+- ASM no puede convertirse en una traducción C ni usar el C generado como paso oculto. Si una construcción no tiene lowering ASM verificado, debe producir un error y nunca hacer fallback automático a C.
+- Lee y respeta [docs/BACKENDS_C_ASM.md](docs/BACKENDS_C_ASM.md). La implementación inicial ASM es exclusivamente x86-64 Linux/System V/GNU AT&T y un subconjunto escalar. No declarar paridad con todo el backend C.
+- La IR tipada inicial la consume ASM. El backend C todavía consume el AST; no afirmar que ambos backends ya comparten una IR hasta portar y probar el C codegen contra la misma IR.
+- La IR no puede perder efectos semánticos de ownership, préstamos, movimiento, destrucción, límites o contratos. Los tipos propietarios y vistas se rechazan en ASM hasta disponer de una representación correcta y pruebas de destrucción/aliasing.
+- Lee [docs/IR_VEGA_V0.md](docs/IR_VEGA_V0.md) antes de cambiar o consumir la IR. `src/verified_ir.rs` contiene el modelo v0 y su verificador independiente; sus invariantes y límites son explícitos.
+- La compilación normal debe ejecutar `ir_lowering::lower` y `verified_ir::verify` después de typeck/ownership y antes de cualquier generador. No añadas una ruta de codegen que omita este gate.
+- `TypeFacts` y `OwnershipFacts` son las fuentes de tipos y accesos comprobados del lowering. No deduzcas modos por nombres de funciones, no asumas `read` para contratos desconocidos y no conviertas `Unknown/dyn` a un tipo concreto salvo el `AnyRead` explícito de parámetros polimórficos read.
+- Las claves por identidad de Expr en los hechos del frontend son efímeras y solo válidas mientras se utiliza el mismo AST inmutable en esa compilación. No serializarlas ni almacenarlas fuera de ese ámbito.
+- El frontend genera `FrontendFunction.ownership_cfg` en `src/ownership_cfg.rs`: CFG real para ramas, bucles, match, break/continue y return; una única secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`; eventos Init/Read/Move/BorrowShared/BorrowMut/EndBorrow/Drop; préstamos con LoanId, origen, titular y IDs alias al unir ramas compatibles; proyecciones Field/VariantField y análisis de caminos a punto fijo. El verificador reconstruye el CFG esperado y valida el orden y el contenido. Este CFG sigue siendo parte de `Module.frontend`, no la IR low-level SSA consumida por los backends.
+- `FrontendModule.layouts` y `src/drop_glue.rs` contienen layouts verificados y planes recursivos de Drop. El gate valida layouts concretos x86-64 Linux/System V; los genéricos no especializados no reciben tamaños supuestos y los opacos `extern \"Rust\"` no reciben layout C inventado. `Future[T]` solo conserva un plan `DeferredAsyncFuture` no ejecutable dentro de funciones async hasta que exista el lowering de su state machine; los backends actuales deben seguir rechazándolo. El ejecutor/probe C son tests de conformidad, no codegen de producción. No habilitar structs, enums ni recursos en C/ASM hasta conectar los planes a esos backends y validar liberación exactamente una vez por todos los caminos.
+- Cada expresión propietaria que no sea un lugar obtiene un slot temporal oculto `ValueId -> LocalId`. El CFG registra su inicialización, el movimiento hacia el binding/retorno o el `Drop` al finalizar la expresión/ámbito. Las expresiones `?` sobre `Option`/`Result` generan bloques `Try(success,error)` y una salida `Propagate` en la rama de error, con préstamos temporales finalizados y limpieza explícita antes de salir.
+- La nueva verificación complementa, no sustituye, al checker de ownership AST. Mantén las dos barreras hasta que la IR low-level y ambos backends consuman el mismo contrato probado.
+- Los backends C/ASM/Rust siguen consumiendo sus entradas históricas después del gate; no afirmar que ya generan desde la IR común. No retirar ni modificar el codegen C como parte de cada ampliación del backend ASM.
+- No ampliar el lowering para campos, movimientos parciales, vistas retornadas, genéricos o recursos complejos sin extender antes la IR, su verificador y las pruebas positivas/negativas correspondientes.
+- No representar tipos Vega desconocidos, referencias ni recursos mediante enteros o punteros genéricos para evitar un rechazo. No omitir destructores ni comprobaciones.
+- Añadir fixtures diferenciales que compilen y ejecuten el mismo subconjunto en C y ASM y comparen salida/código de salida. Añadir negativos por cada tipo/operación que el ASM no implemente.
+- La integración Rust nativa continúa como ruta Cargo/rustc independiente. Sin selección explícita C/ASM, `extern "Rust"` mantiene su ruta actual. No crear programas mixtos C/Rust ni wrappers C para invocar Rust.
+- C++ y self-hosting están fuera de esta etapa; no iniciarlos sin una petición explícita.
+
 ## Interoperabilidad nativa multi-ABI: reglas no negociables
 
 Antes de crear o modificar interoperabilidad con C, Rust o C++, leer obligatoriamente:

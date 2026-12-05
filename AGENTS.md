@@ -21,6 +21,19 @@ Todos los comandos deben terminar correctamente. No afirmes que una comprobació
 - Si una sugerencia puede cambiar el comportamiento, explica el riesgo y no la apliques sin verificarla.
 - Después de corregir avisos, vuelve a ejecutar toda la secuencia de calidad, no solo Clippy.
 
+## Backends de salida C y ensamblador
+
+- Vega ofrece backends de generación independientes seleccionados con `--backend=c` o `--backend=asm`. C sigue siendo el predeterminado; `--emit-c` y `--emit-asm` solo imprimen sus respectivos fuentes.
+- El frontend común debe ejecutar lexer, parser, type checker, contratos y ownership antes de cualquier backend. Ningún backend puede saltarse o debilitar esos análisis.
+- ASM no puede convertirse en una traducción C ni usar el C generado como paso oculto. Si una construcción no tiene lowering ASM verificado, debe producir un error y nunca hacer fallback automático a C.
+- Lee y respeta [docs/BACKENDS_C_ASM.md](docs/BACKENDS_C_ASM.md). La implementación inicial ASM es exclusivamente x86-64 Linux/System V/GNU AT&T y un subconjunto escalar. No declarar paridad con todo el backend C.
+- La IR tipada inicial la consume ASM. El backend C todavía consume el AST; no afirmar que ambos backends ya comparten una IR hasta portar y probar el C codegen contra la misma IR.
+- La IR no puede perder efectos semánticos de ownership, préstamos, movimiento, destrucción, límites o contratos. Los tipos propietarios y vistas se rechazan en ASM hasta disponer de una representación correcta y pruebas de destrucción/aliasing.
+- No representar tipos Vega desconocidos, referencias ni recursos mediante enteros o punteros genéricos para evitar un rechazo. No omitir destructores ni comprobaciones.
+- Añadir fixtures diferenciales que compilen y ejecuten el mismo subconjunto en C y ASM y comparen salida/código de salida. Añadir negativos por cada tipo/operación que el ASM no implemente.
+- La integración Rust nativa continúa como ruta Cargo/rustc independiente. Sin selección explícita C/ASM, `extern "Rust"` mantiene su ruta actual. No crear programas mixtos C/Rust ni wrappers C para invocar Rust.
+- C++ y self-hosting están fuera de esta etapa; no iniciarlos sin una petición explícita.
+
 ## Interoperabilidad nativa multi-ABI: reglas no negociables
 
 Antes de crear o modificar interoperabilidad con C, Rust o C++, leer obligatoriamente:

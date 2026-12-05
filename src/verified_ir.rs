@@ -1677,6 +1677,72 @@ fn verify_frontend_module(
             }
         }
     }
+
+    let mut specialization_names = BTreeSet::new();
+    for instance in &module.monomorphized_instances {
+        if !specialization_names.insert(instance.function.clone()) {
+            diagnostics.push(Diagnostic {
+                function: instance.function.clone(),
+                block: None,
+                instruction: None,
+                message: "registro de monomorfización duplicado para una función".into(),
+            });
+        }
+        if let Err(errors) = instance.verify() {
+            for error in errors {
+                diagnostics.push(Diagnostic {
+                    function: instance.function.clone(),
+                    block: None,
+                    instruction: None,
+                    message: format!("instancia monomorfizada inválida: {error}"),
+                });
+            }
+        }
+        let Some(function) = module.functions.iter()
+            .find(|function| function.name == instance.function) else {
+                diagnostics.push(Diagnostic {
+                    function: instance.function.clone(),
+                    block: None,
+                    instruction: None,
+                    message: "instancia monomorfizada sin función frontend correspondiente".into(),
+                });
+                continue;
+            };
+        if !function.generic_params.is_empty() {
+            diagnostics.push(frontend_error(
+                function,
+                "una instancia monomorfizada conserva parámetros genéricos sin resolver",
+            ));
+        }
+
+        if let Some(layouts) = &verified_layouts {
+            let types = std::iter::once(&function.return_type)
+                .chain(function.locals.iter().map(|local| &local.ty))
+                .chain(function.expressions.iter().map(|expression| &expression.ty))
+                .filter(|ty| ty.is_resource());
+            let mut requires_drop = false;
+            for ty in types {
+                match crate::drop_glue::build_drop_glue_for_type(layouts, ty) {
+                    Ok(Some(_)) => requires_drop = true,
+                    Ok(None) => {}
+                    Err(errors) => {
+                        for error in errors {
+                            diagnostics.push(frontend_error(
+                                function,
+                                format!("instancia sin plan Drop verificable: {error}"),
+                            ));
+                        }
+                    }
+                }
+            }
+            if requires_drop != instance.requires_drop_glue() {
+                diagnostics.push(frontend_error(
+                    function,
+                    "el fingerprint Drop de la instancia no coincide con sus tipos propietarios concretos",
+                ));
+            }
+        }
+    }
 }
 
 fn frontend_type_has_unknown(ty: &Type) -> bool {

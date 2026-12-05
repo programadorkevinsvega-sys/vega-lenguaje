@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::verified_ir::{
-    DestructorContract, FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField,
-    LayoutType,
+    DestructorContract, FrontendFunction, FrontendTypeLayout, FrontendTypeLayoutKind,
+    LayoutField, LayoutType, LocalId,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1517,7 +1517,187 @@ pub fn execute_drop_glue(
     value: DropValue,
     runtime: &mut impl DropRuntime,
 ) -> Result<(), String> {
+    if !plan.is_fully_executable() {
+        return Err(format!("Drop glue diferido no ejecutable para {:?}", plan.root));
+    }
     execute_type(&plan.root, value, &plan.functions, runtime)
+}
+
+/// Slot instrumentado de un local propietario durante la ejecución de una ruta
+/// CFG elegida. None representa un valor ya movido o destruido; un evento Drop
+/// condicional no vuelve a invocar su destructor en ese estado.
+pub type DropPathSlots = BTreeMap<LocalId, Option<DropValue>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropPathExit {
+    Return,
+    Propagate,
+    Unreachable,
+}
+
+/// Ejecuta los eventos Drop de una ruta concreta del CFG ya verificado.
+/// path contiene los IDs de bloque realmente recorridos, comenzando por entry
+/// y terminando en Return, Propagate o Unreachable. Cada arista se contrasta
+/// con el terminador; no hay fallthrough implícito.
+///
+/// El harness ejecuta los eventos Drop y Move sobre valores instrumentados.
+/// No emite código de producción ni sustituye el intérprete/backend. Rechaza
+/// proyecciones dinámicas porque el CFG actual no codifica el índice concreto.
+pub fn execute_verified_drop_path(
+    function: &FrontendFunction,
+    path: &[u32],
+    slots: &mut DropPathSlots,
+    plans: &BTreeMap<LayoutType, DropGluePlan>,
+    runtime: &mut impl DropRuntime,
+) -> Result<DropPathExit, String> {
+    crate::ownership_cfg::verify(function, &function.ownership_cfg)
+        .map_err(|errors| format!("CFG de ownership no verificado: {}", errors.join("; ")))?;
+
+    let cfg = &function.ownership_cfg;
+    if path.is_empty() || path[0] != cfg.entry {
+        return Err("la ruta Drop debe comenzar en el bloque entry del CFG".into());
+    }
+
+    for (position, block_id) in path.iter().copied().enumerate() {
+        let block = cfg.blocks.get(block_id as usize)
+            .filter(|block| block.id == block_id)
+            .ok_or_else(|| format!("ruta Drop referencia bloque inexistente {block_id}"))?;
+
+        for instruction in &block.instructions {
+            let crate::ownership_cfg::OwnershipInstruction::Event(event) = instruction else {
+                continue;
+            };
+            match event {
+                crate::ownership_cfg::OwnershipEvent::Move { place } => {
+                    let slot = slots.get_mut(&place.local).ok_or_else(|| {
+                        format!("falta el slot instrumentado para LocalId {}", place.local.0)
+                    })?;
+                    let _moved_value = take_drop_value_at_path(slot, &place.projections)?;
+                }
+                crate::ownership_cfg::OwnershipEvent::Drop { place, ty } => {
+                    let slot = slots.get_mut(&place.local).ok_or_else(|| {
+                        format!("falta el slot instrumentado para LocalId {}", place.local.0)
+                    })?;
+                    let Some(value) = take_drop_value_at_path(slot, &place.projections)? else {
+                        continue;
+                    };
+                    let root = layout_type_from_ir_type(ty)?;
+                    let plan = plans.get(&root).ok_or_else(|| {
+                        format!("falta DropGluePlan verificado para {:?}", root)
+                    })?;
+                    if plan.root != root || !plan.is_fully_executable() {
+                        return Err(format!("DropGluePlan inválido o diferido para {:?}", root));
+                    }
+                    execute_drop_glue(plan, value, runtime)?;
+                }
+                _ => {}
+            }
+        }
+
+        let terminal = match &block.terminator {
+            crate::ownership_cfg::OwnershipTerminator::Return(_) => Some(DropPathExit::Return),
+            crate::ownership_cfg::OwnershipTerminator::Propagate { .. } => Some(DropPathExit::Propagate),
+            crate::ownership_cfg::OwnershipTerminator::Unreachable => Some(DropPathExit::Unreachable),
+            _ => None,
+        };
+
+        if let Some(exit) = terminal {
+            if position + 1 != path.len() {
+                return Err(format!("la ruta continúa después del terminador del bloque {block_id}"));
+            }
+            return Ok(exit);
+        }
+
+        let next = path.get(position + 1).copied()
+            .ok_or_else(|| format!("la ruta termina antes del terminador del bloque {block_id}"))?;
+        let valid_edge = match &block.terminator {
+            crate::ownership_cfg::OwnershipTerminator::Jump(target) => *target == next,
+            crate::ownership_cfg::OwnershipTerminator::Branch { then_block, else_block, .. } => {
+                *then_block == next || *else_block == next
+            }
+            crate::ownership_cfg::OwnershipTerminator::Match { arms, otherwise, .. } => {
+                *otherwise == next || arms.iter().any(|(_, target)| *target == next)
+            }
+            crate::ownership_cfg::OwnershipTerminator::ForNext { body, exit, .. } => {
+                *body == next || *exit == next
+            }
+            crate::ownership_cfg::OwnershipTerminator::Try { success, error, .. } => {
+                *success == next || *error == next
+            }
+            crate::ownership_cfg::OwnershipTerminator::Return(_)
+            | crate::ownership_cfg::OwnershipTerminator::Propagate { .. }
+            | crate::ownership_cfg::OwnershipTerminator::Unreachable => false,
+        };
+        if !valid_edge {
+            return Err(format!("arista {block_id} -> {next} no corresponde al terminador CFG"));
+        }
+    }
+
+    Err("la ruta Drop no alcanzó una salida terminal".into())
+}
+
+fn take_drop_value_at_path(
+    root: &mut Option<DropValue>,
+    projections: &[crate::ownership_cfg::Projection],
+) -> Result<Option<DropValue>, String> {
+    use crate::ownership_cfg::Projection;
+
+    fn take_nested(
+        current: &mut DropValue,
+        projections: &[Projection],
+    ) -> Result<Option<DropValue>, String> {
+        let Some((projection, rest)) = projections.split_first() else {
+            return Err("una proyección Drop debe identificar un campo concreto".into());
+        };
+        match projection {
+            Projection::Field(name) => {
+                let DropValue::Struct(fields) = current else {
+                    return Err(format!("proyección Field('{name}') sobre un valor que no es Struct"));
+                };
+                let slot = fields.get_mut(name).ok_or_else(|| {
+                    format!("Drop path: campo '{name}' inexistente en el valor")
+                })?;
+                if rest.is_empty() {
+                    Ok(slot.take().map(|value| *value))
+                } else {
+                    match slot.as_deref_mut() {
+                        Some(child) => take_nested(child, rest),
+                        None => Ok(None),
+                    }
+                }
+            }
+            Projection::VariantField { variant, index } => {
+                let DropValue::Enum { variant: active, fields } = current else {
+                    return Err(format!("proyección de variante '{variant}' sobre un valor que no es Enum"));
+                };
+                if active != variant {
+                    return Ok(None);
+                }
+                let slot = fields.get_mut(*index as usize).ok_or_else(|| {
+                    format!("Drop path: campo {index} inexistente en variante '{variant}'")
+                })?;
+                if rest.is_empty() {
+                    Ok(slot.take().map(|value| *value))
+                } else {
+                    match slot.as_deref_mut() {
+                        Some(child) => take_nested(child, rest),
+                        None => Ok(None),
+                    }
+                }
+            }
+            Projection::DynamicIndex => Err(
+                "el harness Drop no puede ejecutar un índice dinámico sin índice concreto".into()
+            ),
+        }
+    }
+
+    if projections.is_empty() {
+        return Ok(root.take());
+    }
+    match root.as_deref_mut() {
+        Some(value) => take_nested(value, projections),
+        None => Ok(None),
+    }
 }
 
 fn execute_type(

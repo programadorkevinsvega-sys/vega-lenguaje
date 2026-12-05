@@ -1593,6 +1593,16 @@ fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnos
                                 if args.is_empty() && function.generic_params.iter().any(|name| name == head)
                         );
                         if !unresolved_parameter {
+                            if let Err(error) = crate::drop_glue::compute_layout_for_ir_type(
+                                layouts,
+                                ty,
+                                &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+                            ) {
+                                diagnostics.push(frontend_error(
+                                    function,
+                                    format!("Drop sin layout físico verificable: {error}"),
+                                ));
+                            }
                             if let Err(errors) = crate::drop_glue::build_drop_glue_for_type(layouts, ty) {
                                 for error in errors {
                                     diagnostics.push(frontend_error(

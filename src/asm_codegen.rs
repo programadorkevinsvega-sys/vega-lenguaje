@@ -27,6 +27,13 @@ pub fn generate_verified(module: &crate::verified_ir::Module) -> Result<String, 
     if !module.functions.is_empty() {
         return Err(vec!["backend ASM: no se admiten funciones low-level mezcladas con el CFG frontend".into()]);
     }
+    if frontend.declarations.iter().any(|declaration| {
+        declaration.kind == FrontendDeclarationKind::Extern
+    }) {
+        return Err(vec![
+            "backend ASM: no se admite FFI ni bloques extern en esta etapa".into(),
+        ]);
+    }
     if !frontend.declarations.is_empty() {
         return Err(frontend.declarations.iter().map(|declaration| {
             let kind = match declaration.kind {
@@ -35,7 +42,7 @@ pub fn generate_verified(module: &crate::verified_ir::Module) -> Result<String, 
                 FrontendDeclarationKind::Enum => "enum",
                 FrontendDeclarationKind::Trait => "trait",
                 FrontendDeclarationKind::Impl => "impl",
-                FrontendDeclarationKind::Extern => "extern",
+                FrontendDeclarationKind::Extern => unreachable!("extern ya se rechazó arriba"),
             };
             format!("backend ASM: {kind} '{}' todavía no tiene representación nativa verificada", declaration.name)
         }).collect());

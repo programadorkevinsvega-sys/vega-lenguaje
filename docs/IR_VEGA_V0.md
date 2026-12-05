@@ -242,6 +242,8 @@ La representación frontend conserva actualmente metadata de genéricos, async, 
 
 Los layouts fuente se conservan ahora en \`FrontendModule.layouts\`. El verificador comprueba la forma del layout y materializa los tipos no genéricos del perfil x86-64 Linux/System V; los genéricos siguen como plantillas, y los opacos Rust nativos no se convierten en layouts C supuestos. \`DropGluePlan\` produce el grafo recursivo de destrucción y \`execute_drop_glue\` permite instrumentar sus llamadas. Una prueba adicional compila y ejecuta un probe C generado desde ese plan para contar destructores reales. Este probe no sustituye todavía al backend C de producción ni habilita tipos propietarios en C/ASM.
 
+`Future[T]` conserva una obligación `DeferredAsyncFuture` no ejecutable hasta que exista el lowering de la state machine async. No recibe tamaño ni destructor supuesto; el ejecutor y el probe C lo rechazan. El gate solo acepta ese diferimiento dentro de funciones async, que los backends actuales siguen rechazando.
+
 Los layouts y el glue de producción deben conectarse a la IR común, especializarse con genéricos concretos y probar destrucción exactamente una vez en todos los caminos antes de ampliar los backends. Esos elementos no se pueden fingir con \`Resource(name)\` ni con un puntero genérico.
 
 Estado de integración:

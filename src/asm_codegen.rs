@@ -58,17 +58,6 @@ pub fn generate_verified_with_drop_plans(
     generate_low_level_verified(&lowered)
 }
 
-/// Compatibility entry point for verified scalar modules. Production builds
-/// pass their concrete Drop plans through `generate_verified_with_drop_plans`.
-pub fn generate_verified(
-    module: &crate::verified_ir::Module,
-) -> Result<String, Vec<String>> {
-    generate_verified_with_drop_plans(
-        module,
-        &std::collections::BTreeMap::new(),
-    )
-}
-
 /// Emits the verified low-level block/SSA module. SSA values are spilled to
 /// deterministic frame slots until a register allocator is implemented.
 fn generate_low_level_verified(
@@ -406,7 +395,10 @@ mod tests {
                 matches!(instruction.kind, crate::verified_ir::InstructionKind::Print { .. })
             }))
         }));
-        let assembly = generate_verified(&module).unwrap();
+        let assembly = generate_verified_with_drop_plans(
+            &module,
+            &std::collections::BTreeMap::new(),
+        ).unwrap();
         assert!(assembly.contains(".globl main"));
         assert!(assembly.contains("addq %rcx, %rax"));
         assert!(assembly.contains("call vega_inc"));
@@ -431,7 +423,10 @@ mod tests {
     fn rejects_strings_in_the_verified_ssa_subset() {
         let source = "fn main():\n    print(\"hola\")\n";
         let module = lower_verified_source(source).unwrap();
-        assert!(generate_verified(&module)
+        assert!(generate_verified_with_drop_plans(
+            &module,
+            &std::collections::BTreeMap::new(),
+        )
             .unwrap_err()
             .iter()
             .any(|error| error.contains("String")));

@@ -26,7 +26,7 @@ pub fn lower(
     for item in &program.items {
         match item {
             Item::Fn(function) if function.body.is_some() => {
-                let mut lowerer = FunctionLowerer::new(
+                let lowerer = FunctionLowerer::new(
                     function,
                     function.name.clone(),
                     None,
@@ -50,7 +50,7 @@ pub fn lower(
                         continue;
                     }
                     let label = format!("{label_head}.{}", function.name);
-                    let mut lowerer = FunctionLowerer::new(
+                    let lowerer = FunctionLowerer::new(
                         function,
                         label,
                         Some(owner),
@@ -941,7 +941,12 @@ mod tests {
         }
 
         let module = lower(&program, &type_facts, &ownership_facts)
-            .map_err(|errors| errors.into_iter().map(|error| error.message).collect())?;
+            .map_err(|errors| {
+                errors
+                    .into_iter()
+                    .map(|error| error.message)
+                    .collect::<Vec<String>>()
+            })?;
         verified_ir::verify(&module)
             .map_err(|errors| errors.into_iter().map(|error| error.message).collect())
     }

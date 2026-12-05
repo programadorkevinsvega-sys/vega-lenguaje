@@ -1503,15 +1503,16 @@ fn main():
         assert!(frontend.functions.iter().any(|function| function.name.starts_with("primero__")));
         assert!(frontend.functions.iter().any(|function| function.name.starts_with("valor_o__")));
 
-        let layouts = crate::drop_glue::verify_type_layouts(&frontend.layouts)
-            .expect("layouts fuente verificados");
+        let plans = crate::drop_glue::build_module_drop_plans(
+            &frontend,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        ).unwrap_or_else(|errors| panic!("planes Drop concretos: {errors:#?}"));
         let concrete = crate::verified_ir::LayoutType::Named {
             name: "Par".into(),
             args: vec![crate::verified_ir::LayoutType::String],
         };
-        let plan = crate::drop_glue::DropGluePlan::build(&layouts, concrete.clone())
-            .expect("la instancia concreta debe tener Drop plan")
-            .expect("Par[String] contiene propietarios");
+        assert!(plans.contains_key(&concrete), "Par[String] debe tener un plan Drop");
+        let plan = plans.get(&concrete).expect("Drop plan para Par[String]");
         assert!(plan.is_fully_executable());
         assert!(plan.functions.contains_key(&crate::verified_ir::LayoutType::String));
         let physical = crate::drop_glue::compute_type_layout(

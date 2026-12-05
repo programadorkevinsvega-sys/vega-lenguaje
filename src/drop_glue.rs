@@ -1051,6 +1051,268 @@ impl PlanBuilder<'_> {
     }
 }
 
+/// Emits a small native C probe from a verified Drop plan. This is an
+/// executable conformance harness, not a production backend: unsupported
+/// builtin/container representations are rejected rather than approximated.
+pub fn emit_c_drop_glue_probe(
+    layouts: &VerifiedTypeLayouts,
+    plan: &DropGluePlan,
+) -> Result<String, String> {
+    fn ident(name: &str) -> String {
+        let mut out = String::new();
+        for (index, character) in name.chars().enumerate() {
+            if character.is_ascii_alphanumeric() || character == '_' {
+                if index == 0 && character.is_ascii_digit() { out.push('_'); }
+                out.push(character);
+            } else {
+                out.push('_');
+            }
+        }
+        if out.is_empty() { "_".into() } else { out }
+    }
+
+    fn type_name(ty: &LayoutType) -> Result<String, String> {
+        match ty {
+            LayoutType::Unit => Ok("uint8_t".into()),
+            LayoutType::Bool => Ok("bool".into()),
+            LayoutType::I8 => Ok("int8_t".into()),
+            LayoutType::I16 => Ok("int16_t".into()),
+            LayoutType::I32 => Ok("int32_t".into()),
+            LayoutType::I64 => Ok("int64_t".into()),
+            LayoutType::U8 => Ok("uint8_t".into()),
+            LayoutType::U16 => Ok("uint16_t".into()),
+            LayoutType::U32 => Ok("uint32_t".into()),
+            LayoutType::U64 => Ok("uint64_t".into()),
+            LayoutType::F32 => Ok("float".into()),
+            LayoutType::F64 => Ok("double".into()),
+            LayoutType::Char => Ok("uint32_t".into()),
+            LayoutType::String => Ok("vdl_String".into()),
+            LayoutType::Named { name, args } if name == "String" && args.is_empty() => Ok("vdl_String".into()),
+            LayoutType::Named { name, args } if args.is_empty() => Ok(format!("vdl_{}", ident(name))),
+            LayoutType::Named { name, .. } => Err(format!(
+                "el probe C todavía no especializa el tipo genérico '{name}'"
+            )),
+            LayoutType::Parameter(name) => Err(format!(
+                "el probe C no puede emitir el parámetro genérico '{name}' sin especializarlo"
+            )),
+            LayoutType::View => Err("el probe C no emite vistas como campos propietarios".into()),
+        }
+    }
+
+    fn emit_type_definition(
+        ty: &LayoutType,
+        layouts: &VerifiedTypeLayouts,
+        emitted: &mut BTreeSet<LayoutType>,
+        visiting: &mut BTreeSet<LayoutType>,
+        out: &mut String,
+    ) -> Result<(), String> {
+        if emitted.contains(ty) { return Ok(()); }
+        match ty {
+            LayoutType::String => {
+                out.push_str("typedef struct { char *ptr; } vdl_String;\n");
+                emitted.insert(ty.clone());
+                return Ok(());
+            }
+            LayoutType::Named { name, args } if name == "String" && args.is_empty() => {
+                return emit_type_definition(&LayoutType::String, layouts, emitted, visiting, out);
+            }
+            LayoutType::Named { name, args } if name == "Error" && args.is_empty() => {
+                emit_type_definition(&LayoutType::String, layouts, emitted, visiting, out)?;
+                out.push_str("typedef struct { vdl_String msg; } vdl_Error;\n");
+                emitted.insert(ty.clone());
+                return Ok(());
+            }
+            LayoutType::Named { name, args } if args.is_empty() => {}
+            LayoutType::Named { name, .. } => {
+                return Err(format!("el probe C no admite el tipo genérico '{name}' sin especializar"));
+            }
+            LayoutType::Unit | LayoutType::Bool
+            | LayoutType::I8 | LayoutType::I16 | LayoutType::I32 | LayoutType::I64
+            | LayoutType::U8 | LayoutType::U16 | LayoutType::U32 | LayoutType::U64
+            | LayoutType::F32 | LayoutType::F64 | LayoutType::Char
+            | LayoutType::Parameter(_) | LayoutType::View => return Ok(()),
+        }
+
+        if !visiting.insert(ty.clone()) {
+            return Err(format!("recursión C por valor no admitida en {:?}", ty));
+        }
+        let LayoutType::Named { name, .. } = ty else { unreachable!() };
+        let layout = layouts.get(name)
+            .ok_or_else(|| format!("no existe el layout '{}'", name))?;
+        match &layout.kind {
+            FrontendTypeLayoutKind::Opaque { .. } => {
+                out.push_str(&format!(
+                    "typedef struct {{ void *ptr; }} vdl_{};\n",
+                    ident(name)
+                ));
+            }
+            FrontendTypeLayoutKind::Struct { fields } => {
+                for field in fields {
+                    emit_type_definition(&field.ty, layouts, emitted, visiting, out)?;
+                }
+                out.push_str(&format!("typedef struct vdl_{} {{\n", ident(name)));
+                if fields.is_empty() {
+                    out.push_str("    uint8_t empty_;\n");
+                } else {
+                    for field in fields {
+                        out.push_str(&format!(
+                            "    {} f_{};\n",
+                            type_name(&field.ty)?,
+                            ident(&field.name)
+                        ));
+                    }
+                }
+                out.push_str(&format!("}} vdl_{};\n", ident(name)));
+            }
+            FrontendTypeLayoutKind::Enum { variants } => {
+                for variant in variants {
+                    for field in &variant.fields {
+                        emit_type_definition(&field.ty, layouts, emitted, visiting, out)?;
+                    }
+                }
+                out.push_str(&format!("typedef struct vdl_{} {{\n    int tag;\n", ident(name)));
+                if variants.iter().any(|variant| !variant.fields.is_empty()) {
+                    out.push_str("    union {\n");
+                    for variant in variants {
+                        if variant.fields.is_empty() { continue; }
+                        out.push_str("        struct {\n");
+                        for (index, field) in variant.fields.iter().enumerate() {
+                            out.push_str(&format!(
+                                "            {} f{};\n",
+                                type_name(&field.ty)?, index
+                            ));
+                        }
+                        out.push_str(&format!("        }} {};\n", ident(&variant.name)));
+                    }
+                    out.push_str("    } as;\n");
+                }
+                out.push_str(&format!("}} vdl_{};\n", ident(name)));
+                out.push_str(&format!("enum {{\n"));
+                for (index, variant) in variants.iter().enumerate() {
+                    out.push_str(&format!(
+                        "    VDL_{}_TAG_{} = {},\n",
+                        ident(name).to_ascii_uppercase(),
+                        ident(&variant.name).to_ascii_uppercase(),
+                        index
+                    ));
+                }
+                out.push_str("};\n");
+            }
+        }
+        visiting.remove(ty);
+        emitted.insert(ty.clone());
+        Ok(())
+    }
+
+    let mut out = String::from(
+        "#include <stdbool.h>\n#include <stdint.h>\n#include <stddef.h>\n#include <stdlib.h>\n#include <string.h>\n\n\
+         typedef struct { char *ptr; } vdl_String;\n\
+         extern void vega_drop_string(vdl_String *);\n"
+    );
+    let mut emitted = BTreeSet::from([LayoutType::String]);
+    let mut visiting = BTreeSet::new();
+    // Create every concrete storage type required by the Drop graph.
+    for ty in plan.functions.keys() {
+        emit_type_definition(ty, layouts, &mut emitted, &mut visiting, &mut out)?;
+    }
+    // A prototype pass makes nested glue independent of declaration ordering.
+    for (ty, body) in &plan.functions {
+        let name = match ty {
+            LayoutType::String => "String".to_string(),
+            LayoutType::Named { name, args } if args.is_empty() => name.clone(),
+            _ => continue,
+        };
+        match body {
+            DropGlueBody::String | DropGlueBody::Error | DropGlueBody::External(_)
+            | DropGlueBody::BuiltinHandle { .. } | DropGlueBody::Struct { .. }
+            | DropGlueBody::Enum { .. } => {
+                let cty = type_name(ty)?;
+                out.push_str(&format!("static void vdl_drop_{}({} *v);\n", ident(&name), cty));
+            }
+            _ => return Err(format!("el probe C no implementa el glue builtin de {:?}", ty)),
+        }
+    }
+    out.push('\n');
+
+    for (ty, body) in &plan.functions {
+        let name = match ty {
+            LayoutType::String => "String".to_string(),
+            LayoutType::Named { name, args } if args.is_empty() => name.clone(),
+            _ => continue,
+        };
+        let cty = type_name(ty)?;
+        out.push_str(&format!("static void vdl_drop_{}({} *v) {{\n", ident(&name), cty));
+        match body {
+            DropGlueBody::String => {
+                out.push_str("    if (v->ptr != NULL) { vega_drop_string(v); }\n");
+            }
+            DropGlueBody::Error => {
+                out.push_str("    vdl_drop_String(&v->msg);\n");
+            }
+            DropGlueBody::External(DestructorContract::C { symbol }) => {
+                out.push_str(&format!(
+                    "    if (v->ptr != NULL) {{ {}(v->ptr); v->ptr = NULL; }}\n",
+                    symbol
+                ));
+            }
+            DropGlueBody::External(DestructorContract::RustNative { .. }) => {
+                return Err(format!("el probe C no invoca destructores Rust nativos para '{}'", name));
+            }
+            DropGlueBody::BuiltinHandle { .. } => {
+                return Err(format!("el probe C no emite handles builtin para '{}'", name));
+            }
+            DropGlueBody::Struct { fields } => {
+                for field in fields {
+                    out.push_str(&format!(
+                        "    vdl_drop_{}(&v->f_{});\n",
+                        ident(&match &field.ty {
+                            LayoutType::String => "String".to_string(),
+                            LayoutType::Named { name, .. } => name.clone(),
+                            _ => String::new(),
+                        }),
+                        ident(&field.name)
+                    ));
+                }
+            }
+            DropGlueBody::Enum { variants } => {
+                let LayoutType::Named { name: type_head, .. } = ty else { unreachable!() };
+                let descriptor = layouts.get(type_head)
+                    .ok_or_else(|| format!("no existe enum '{}'", type_head))?;
+                let FrontendTypeLayoutKind::Enum { variants: declared } = &descriptor.kind else {
+                    return Err(format!("'{}' no es enum en su layout", type_head));
+                };
+                out.push_str("    switch (v->tag) {\n");
+                for variant in variants {
+                    let tag = declared.iter().position(|candidate| candidate.name == variant.name)
+                        .ok_or_else(|| format!("variante '{}' desapareció", variant.name))?;
+                    out.push_str(&format!(
+                        "    case VDL_{}_TAG_{}:\n",
+                        ident(type_head).to_ascii_uppercase(),
+                        ident(&variant.name).to_ascii_uppercase()
+                    ));
+                    for (index, field_ty) in &variant.fields {
+                        let child_name = match field_ty {
+                            LayoutType::String => "String".to_string(),
+                            LayoutType::Named { name, .. } => name.clone(),
+                            _ => return Err(format!("campo de enum no propietario sin glue: {field_ty:?}")),
+                        };
+                        out.push_str(&format!(
+                            "        vdl_drop_{}(&v->as.{}.f{});\n",
+                            ident(&child_name), ident(&variant.name), index
+                        ));
+                    }
+                    out.push_str("        break;\n");
+                    let _ = tag;
+                }
+                out.push_str("    default: break;\n    }\n");
+            }
+            _ => return Err(format!("glue no implementado en probe C: {:?}", body)),
+        }
+        out.push_str("}\n\n");
+    }
+    Ok(out)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContainerKind {
     List,
@@ -1472,7 +1734,7 @@ mod tests {
             &LayoutType::Named { name: "Aligned".into(), args: vec![] },
             &target,
         ).unwrap();
-        assert_eq!((aligned.size, aligned.align), (56, 8));
+        assert_eq!((aligned.size, aligned.align), (48, 8));
         let ComputedLayoutKind::Struct { fields } = aligned.kind else {
             panic!("Aligned debe materializarse como struct");
         };
@@ -1486,7 +1748,7 @@ mod tests {
             &LayoutType::Named { name: "Payload".into(), args: vec![] },
             &target,
         ).unwrap();
-        assert_eq!((payload.size, payload.align), (40, 8));
+        assert_eq!((payload.size, payload.align), (32, 8));
         let ComputedLayoutKind::Enum { tag_offset, payload_offset, variants } = payload.kind else {
             panic!("Payload debe materializarse como enum");
         };

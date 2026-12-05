@@ -73,7 +73,7 @@ pub fn generate_verified(module: &crate::verified_ir::Module) -> Result<String, 
                     "backend ASM: retorno de '{}' fuera del subconjunto Int, Bool y Unit: {:?}",
                     function.name, function.return_type
                 ));
-                ScalarType::Unit
+                BackendScalarType::Unit
             }
         };
         let mut params = Vec::with_capacity(function.params.len());
@@ -86,7 +86,7 @@ pub fn generate_verified(module: &crate::verified_ir::Module) -> Result<String, 
             }
             match function.locals.get(parameter.local.0 as usize) {
                 Some(local) => match asm_scalar_type(&local.ty) {
-                    Some(ty) if ty != ScalarType::Unit => params.push(ty),
+                    Some(ty) if ty != BackendScalarType::Unit => params.push(ty),
                     _ => errors.push(format!(
                         "backend ASM: parámetro '{}' de '{}' no es un escalar Int o Bool",
                         local.name, function.name
@@ -110,7 +110,7 @@ pub fn generate_verified(module: &crate::verified_ir::Module) -> Result<String, 
             errors.push(format!("backend ASM: '{}' tiene más de seis parámetros", function.name));
         }
         if function.name == "main"
-            && (!params.is_empty() || !matches!(return_type, ScalarType::Unit | ScalarType::Int))
+            && (!params.is_empty() || !matches!(return_type, BackendScalarType::Unit | BackendScalarType::Int))
         {
             errors.push("backend ASM: main debe recibir cero parámetros y retornar Unit o Int".to_string());
         }
@@ -169,17 +169,24 @@ pub fn generate_verified(module: &crate::verified_ir::Module) -> Result<String, 
     Ok(output)
 }
 
-#[derive(Clone, Debug)]
-struct VerifiedAsmSignature {
-    params: Vec<ScalarType>,
-    return_type: ScalarType,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BackendScalarType {
+    Int,
+    Bool,
+    Unit,
 }
 
-fn asm_scalar_type(ty: &crate::verified_ir::Type) -> Option<ScalarType> {
+#[derive(Clone, Debug)]
+struct VerifiedAsmSignature {
+    params: Vec<BackendScalarType>,
+    return_type: BackendScalarType,
+}
+
+fn asm_scalar_type(ty: &crate::verified_ir::Type) -> Option<BackendScalarType> {
     match ty {
-        crate::verified_ir::Type::I64 => Some(ScalarType::Int),
-        crate::verified_ir::Type::Bool => Some(ScalarType::Bool),
-        crate::verified_ir::Type::Unit => Some(ScalarType::Unit),
+        crate::verified_ir::Type::I64 => Some(BackendScalarType::Int),
+        crate::verified_ir::Type::Bool => Some(BackendScalarType::Bool),
+        crate::verified_ir::Type::Unit => Some(BackendScalarType::Unit),
         _ => None,
     }
 }
@@ -254,7 +261,7 @@ impl<'a> CfgEmitter<'a> {
                     condition, then_block, else_block,
                 } => {
                     let condition_type = self.emit_expression(*condition)?;
-                    if condition_type != ScalarType::Bool {
+                    if condition_type != BackendScalarType::Bool {
                         return Err(format!("backend ASM: Branch no Bool en '{}'", self.function.name));
                     }
                     self.line("    testq %rax, %rax");
@@ -322,14 +329,14 @@ impl<'a> CfgEmitter<'a> {
         Ok(())
     }
 
-    fn local_type(&self, local: crate::verified_ir::LocalId) -> Result<ScalarType, String> {
+    fn local_type(&self, local: crate::verified_ir::LocalId) -> Result<BackendScalarType, String> {
         let declaration = self.function.locals.get(local.0 as usize)
             .ok_or_else(|| format!("backend ASM: LocalId {} inexistente", local.0))?;
         asm_scalar_type(&declaration.ty)
             .ok_or_else(|| format!("backend ASM: tipo no escalar en local '{}'", declaration.name))
     }
 
-    fn expression_type(&self, value: crate::verified_ir::ValueId) -> Result<ScalarType, String> {
+    fn expression_type(&self, value: crate::verified_ir::ValueId) -> Result<BackendScalarType, String> {
         let expression = self.function.expressions.get(value.0 as usize)
             .filter(|expression| expression.id == value)
             .ok_or_else(|| format!("backend ASM: ValueId {} inexistente", value.0))?;
@@ -340,7 +347,7 @@ impl<'a> CfgEmitter<'a> {
     fn emit_expression(
         &mut self,
         value: crate::verified_ir::ValueId,
-    ) -> Result<ScalarType, String> {
+    ) -> Result<BackendScalarType, String> {
         use crate::verified_ir::{FrontendCallable, FrontendExpressionKind as Expr};
         let expression = self.function.expressions.get(value.0 as usize)
             .filter(|expression| expression.id == value)
@@ -362,10 +369,10 @@ impl<'a> CfgEmitter<'a> {
             Expr::Unary { op, operand } => {
                 let operand_type = self.emit_expression(operand)?;
                 match (op, operand_type, result_type) {
-                    (crate::verified_ir::UnaryOp::Negate, ScalarType::Int, ScalarType::Int) => {
+                    (crate::verified_ir::UnaryOp::Negate, BackendScalarType::Int, BackendScalarType::Int) => {
                         self.line("    negq %rax");
                     }
-                    (crate::verified_ir::UnaryOp::Not, ScalarType::Bool, ScalarType::Bool) => {
+                    (crate::verified_ir::UnaryOp::Not, BackendScalarType::Bool, BackendScalarType::Bool) => {
                         self.line("    testq %rax, %rax");
                         self.line("    sete %al");
                         self.line("    movzbq %al, %rax");
@@ -393,14 +400,14 @@ impl<'a> CfgEmitter<'a> {
                     return Err(format!("backend ASM: solo se admiten llamadas directas en ValueId {}", value.0));
                 };
                 if name == "print" {
-                    if arguments.len() != 1 || result_type != ScalarType::Unit {
+                    if arguments.len() != 1 || result_type != BackendScalarType::Unit {
                         return Err("backend ASM: print requiere un argumento escalar y retorno Unit".into());
                     }
                     let argument_type = self.emit_expression(arguments[0])?;
                     let format_label = match argument_type {
-                        ScalarType::Int => ".Lvega_fmt_int",
-                        ScalarType::Bool => ".Lvega_fmt_bool",
-                        ScalarType::Unit => return Err("backend ASM: print(Unit) inválido".into()),
+                        BackendScalarType::Int => ".Lvega_fmt_int",
+                        BackendScalarType::Bool => ".Lvega_fmt_bool",
+                        BackendScalarType::Unit => return Err("backend ASM: print(Unit) inválido".into()),
                     };
                     if let Some(expected) = expected_argument_types.first() {
                         if !matches!(expected, crate::verified_ir::Type::AnyRead)
@@ -449,13 +456,13 @@ impl<'a> CfgEmitter<'a> {
         op: crate::verified_ir::FrontendBinaryOp,
         left: crate::verified_ir::ValueId,
         right: crate::verified_ir::ValueId,
-        result_type: ScalarType,
+        result_type: BackendScalarType,
     ) -> Result<(), String> {
         use crate::verified_ir::FrontendBinaryOp as Bin;
         if matches!(op, Bin::And | Bin::Or) {
-            if result_type != ScalarType::Bool
-                || self.expression_type(left)? != ScalarType::Bool
-                || self.expression_type(right)? != ScalarType::Bool
+            if result_type != BackendScalarType::Bool
+                || self.expression_type(left)? != BackendScalarType::Bool
+                || self.expression_type(right)? != BackendScalarType::Bool
             {
                 return Err(format!("backend ASM: operación lógica no Bool en ValueId {value_id}"));
             }
@@ -466,10 +473,10 @@ impl<'a> CfgEmitter<'a> {
         let right_type = self.expression_type(right)?;
         match op {
             Bin::Add | Bin::Sub | Bin::Mul
-                if left_type == ScalarType::Int && right_type == ScalarType::Int && result_type == ScalarType::Int => {}
-            Bin::Eq | Bin::Ne if left_type == right_type && result_type == ScalarType::Bool => {}
+                if left_type == BackendScalarType::Int && right_type == BackendScalarType::Int && result_type == BackendScalarType::Int => {}
+            Bin::Eq | Bin::Ne if left_type == right_type && result_type == BackendScalarType::Bool => {}
             Bin::Lt | Bin::Le | Bin::Gt | Bin::Ge
-                if left_type == ScalarType::Int && right_type == ScalarType::Int && result_type == ScalarType::Bool => {}
+                if left_type == BackendScalarType::Int && right_type == BackendScalarType::Int && result_type == BackendScalarType::Bool => {}
             Bin::Div | Bin::Rem => return Err("backend ASM: / y % no tienen lowering comprobado en esta etapa".into()),
             _ => return Err(format!("backend ASM: operación binaria incompatible en ValueId {value_id}")),
         }
@@ -541,7 +548,7 @@ impl<'a> CfgEmitter<'a> {
     fn emit_arguments(
         &mut self,
         args: &[crate::verified_ir::ValueId],
-        expected: &[ScalarType],
+        expected: &[BackendScalarType],
     ) -> Result<(), String> {
         if args.len() > ARG_REGS.len() {
             return Err("backend ASM: máximo seis argumentos por llamada".into());

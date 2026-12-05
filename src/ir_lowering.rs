@@ -1493,6 +1493,36 @@ fn main():
     }
 
     #[test]
+    fn monomorphized_functions_receive_concrete_drop_layouts() {
+        let module = lower_and_verify_source(include_str!("../ejemplos/genericos.lang"))
+            .unwrap_or_else(|errors| panic!("{errors:#?}"));
+        let frontend = module.frontend.expect("frontend module");
+
+        assert!(frontend.functions.iter().all(|function| function.generic_params.is_empty()));
+        assert!(frontend.functions.iter().any(|function| function.name.starts_with("intercambiar__")));
+        assert!(frontend.functions.iter().any(|function| function.name.starts_with("primero__")));
+        assert!(frontend.functions.iter().any(|function| function.name.starts_with("valor_o__")));
+
+        let layouts = crate::drop_glue::verify_type_layouts(&frontend.layouts)
+            .expect("layouts fuente verificados");
+        let concrete = crate::verified_ir::LayoutType::Named {
+            name: "Par".into(),
+            args: vec![crate::verified_ir::LayoutType::String],
+        };
+        let plan = crate::drop_glue::DropGluePlan::build(&layouts, concrete.clone())
+            .expect("la instancia concreta debe tener Drop plan")
+            .expect("Par[String] contiene propietarios");
+        assert!(plan.is_fully_executable());
+        assert!(plan.functions.contains_key(&crate::verified_ir::LayoutType::String));
+        let physical = crate::drop_glue::compute_type_layout(
+            &layouts,
+            &concrete,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        ).expect("layout físico de Par[String]");
+        assert!(physical.size >= 2 * 24);
+    }
+
+    #[test]
     fn resolves_nested_generic_result_return_from_context() {
         let source = r#"
 fn build() -> Result[Int, Error]:

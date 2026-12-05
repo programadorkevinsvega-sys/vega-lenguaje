@@ -34,7 +34,7 @@ jobs:
         run: cargo check --all-targets
 
       - name: Ejecutar pruebas Rust
-        # CI valida layouts ABI, Request de net, Future diferido y Drop recursivo.
+        # CI valida ABI, Request de net, Future diferido, Drop recursivo y liberación heap-idempotente.
         run: cargo test --all-targets
 
       - name: Analizar con Clippy

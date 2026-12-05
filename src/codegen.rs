@@ -4719,7 +4719,13 @@ __attribute__((destructor)) static void verify_dynamic_element_ids(void) {
     printf("dynamic_ids=%llu/%llu\\n",
         (unsigned long long)lg_test_dynamic_ids_created,
         (unsigned long long)lg_test_dynamic_ids_retired);
-    if (lg_test_dynamic_ids_created != lg_test_dynamic_ids_retired) {
+    if (lg_test_dynamic_ids_created != lg_test_dynamic_ids_retired
+        || lg_test_allocations != lg_test_frees) {
+        fprintf(stderr, "dynamic IDs %zu/%zu; allocations %zu/%zu\n",
+            (size_t)lg_test_dynamic_ids_created,
+            (size_t)lg_test_dynamic_ids_retired,
+            lg_test_allocations,
+            lg_test_frees);
         _Exit(97);
     }
 }

@@ -34,7 +34,7 @@ jobs:
         run: cargo check --all-targets
 
       - name: Ejecutar pruebas Rust
-        # CI contrasta offsets ABI x86-64 con C y cuenta destructores en ejecución.
+        # CI verifica layouts x86-64, Drop recursivo, Future diferido y destructores nativos.
         run: cargo test --all-targets
 
       - name: Analizar con Clippy

@@ -780,12 +780,25 @@ fn compute_type_layout_inner(
                 }
                 "List" => {
                     if args.len() != 1 { return Err("List necesita exactamente un argumento".into()); }
-                    // ptr, len, cap; el elemento vive en el heap, no inline.
-                    let offset_len = align_up(target.pointer_size, target.usize_align)?;
-                    let offset_cap = align_up(offset_len + target.usize_size, target.usize_align)?;
-                    let size = align_up(offset_cap + target.usize_size, target.pointer_align)?;
+                    // ptr, len, cap, ids; cada slot conserva la identidad
+                    // dinámica del elemento además de su valor.
+                    let fields = [
+                        (target.pointer_size, target.pointer_align),
+                        (target.usize_size, target.usize_align),
+                        (target.usize_size, target.usize_align),
+                        (target.pointer_size, target.pointer_align),
+                    ];
+                    let mut offset = 0u64;
+                    let mut aggregate_align = 1u64;
+                    for (field_size, field_align) in fields {
+                        offset = align_up(offset, field_align)?;
+                        offset = offset.checked_add(field_size)
+                            .ok_or_else(|| "overflow en List".to_string())?;
+                        aggregate_align = aggregate_align.max(field_align);
+                    }
+                    let size = align_up(offset, aggregate_align)?;
                     return Ok(ComputedTypeLayout {
-                        ty: ty.clone(), size, align: target.pointer_align, kind: ComputedLayoutKind::List,
+                        ty: ty.clone(), size, align: aggregate_align, kind: ComputedLayoutKind::List,
                     });
                 }
                 "Map" => {

@@ -2732,8 +2732,10 @@ fn transfer_instruction(
             };
             let local_state = state.locals[local.0 as usize];
             let mode = context.parameter_modes.get(local);
-            if !decl.mutable {
-                report(format!("Store sobre '{}' inmutable", decl.name));
+            // Una variable inmutable admite su inicialización única. Lo que
+            // no admite es una segunda escritura después de quedar inicializada.
+            if !decl.mutable && !local_state.is_definitely_uninitialized() {
+                report(format!("Store sobre '{}' inmutable ya inicializado", decl.name));
             }
             if mode == Some(&ParamMode::Read) {
                 report(format!("no se puede escribir a través del parámetro read '{}'", decl.name));

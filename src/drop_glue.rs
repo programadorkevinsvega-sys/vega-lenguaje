@@ -1913,6 +1913,8 @@ int main(void) {
     memcpy(full.as.Data.f0.f_text.ptr, "owned", 6);
     full.as.Data.f1.ptr = &second;
     vdl_drop_Envelope(&full);
+    /* A duplicate invocation must not call either nested destructor twice. */
+    vdl_drop_Envelope(&full);
 
     /* The first field, including both of its owners, was moved out. */
     vdl_Envelope partial = {0};
@@ -1920,6 +1922,7 @@ int main(void) {
     partial.as.Data.f0.f_token.ptr = NULL;
     partial.as.Data.f0.f_text.ptr = NULL;
     partial.as.Data.f1.ptr = &third;
+    vdl_drop_Envelope(&partial);
     vdl_drop_Envelope(&partial);
 
     printf("%d %d %d %d %d\n",

@@ -84,26 +84,31 @@ El verificador usa una worklist de bloques y vuelve a procesar destinos cuando c
 
 Un recurso que llega a una salida como inicializado o posiblemente inicializado sin una solicitud de Drop/transferencia se rechaza. Los préstamos que siguen activos en `Return` o `Unreachable` también se rechazan. Las uniones no pueden ocultar un préstamo presente solo en una rama si el titular todavía necesita ese préstamo.
 
-## Drop glue: alcance y límite actual
+## Layouts verificados y Drop glue recursivo
 
-`Drop` ahora es explícito, tipado y condicional. En un agregado con movimientos parciales, la solicitud de Drop sobre la raíz representa la limpieza de las partes que continúan inicializadas; una parte movida no debe destruirse de nuevo. El verificador comprueba el tipo declarado de un Drop sobre una raíz y comprueba que los lugares no sigan prestados.
+`FrontendModule.layouts` conserva los layouts fuente de structs, enums y tipos externos. `drop_glue::verify_type_layouts` comprueba nombres y campos duplicados, argumentos genéricos, tipos no declarados, campos que intentan almacenar vistas, reglas de `Copy` y recursión por valor sin indirección. Los tipos genéricos se conservan como plantillas: no se inventa un tamaño para un parámetro no especializado.
 
-Esto es **la preparación verificable del contrato de destrucción**, no el Drop glue final. Todavía falta:
+El perfil físico inicial es x86-64 Linux/System V (`TargetDataLayout::x86_64_sysv`). El cálculo produce tamaño, alineación, padding, offsets de campos, discriminante y offset de payload para structs, enums, `Option`, `Result`, `String`, `List`, `Map` y handles C opacos. Los layouts no genéricos se materializan durante la verificación. Un tipo que contenga un opaco `extern "Rust"` conserva su contrato de destructor nativo, pero no recibe un tamaño C ficticio: ese layout lo determina `rustc`.
 
-- un registro de layouts verificados de structs y enums;
-- la resolución recursiva de destructores por campo/variante;
-- contratos de destructor para recursos externos y FFI;
-- lowering de esas solicitudes a operaciones concretas en C y ASM;
-- pruebas de ejecución que cuenten destrucciones reales por camino.
+`DropGluePlan` construye un grafo de glue recursivo por tipo concreto. Conserva orden de campos, selecciona solo la variante activa, destruye solo el payload activo de `Option/Result`, recorre elementos de contenedores y delega recursos opacos a sus contratos C o Rust nativo. `verified_ir::verify` exige que cada evento `Drop` tenga un plan recursivo verificable y, cuando corresponde, un layout físico conocido.
 
-Hasta completar esas piezas, ningún backend puede afirmar que este CFG ya ejecuta los destructores. Los codegens actuales siguen fuera de esta representación.
+El ejecutor instrumentable `execute_drop_glue` permite contar llamadas de destructor y comprobar orden y campos movidos. Además, `emit_c_drop_glue_probe` emite un subconjunto de C desde el plan verificado; una prueba lo compila y ejecuta con contadores reales para destructores C opacos y cadenas. Este emisor es **un arnés de conformidad**, no está conectado al backend C de producción.
+
+Siguen pendientes antes de habilitar tipos propietarios en los backends:
+
+- generar el glue de producción desde la misma IR/layout verificados en C y ASM;
+- integrar la liberación de asignadores y contenedores con el runtime real, incluido FFI;
+- resolver las instancias genéricas concretas y sus planes en la etapa de monomorfización;
+- probar destrucción exactamente una vez en todos los caminos reales del CFG, incluyendo retorno, break/continue, propagación `?`, movimiento parcial y terminación/panic según el contrato de runtime.
+
+ASM continúa limitado al subconjunto escalar Copy y C continúa generando desde AST. Ninguno está autorizado por este trabajo para aceptar todavía structs, enums o recursos nuevos.
 
 ## Límites deliberados
 
 - El checker AST sigue siendo obligatorio y aporta la comprobación semántica previa. El CFG no lo reemplaza.
 - Las referencias persistentes solo se representan si su origen está demostrado. Las declaraciones externas con cláusula `from` explícita se transportan como contratos de procedencia y se validan contra sus parámetros; si no existe una cláusula `from` válida, el lowering rechaza la vista.
 - Los índices dinámicos se solapan conservadoramente.
-- La extracción de payloads se modela mediante proyecciones de variante, pero la descripción completa de layout y el glue de cada variante siguen pendientes.
+- La extracción de payloads se modela mediante proyecciones de variante. Los layouts v0 y los planes recursivos ya se verifican, pero no habilitan por sí solos generación de código de producción.
 - El CFG frontend no introduce todavía phi-values ni sustituye la IR low-level SSA; `Module.functions` sigue sin lowering desde programas fuente.
 - ASM consume este CFG únicamente para el subconjunto escalar Copy y rechaza explícitamente operaciones no soportadas. C y Rust todavía no lo consumen como representación de codegen.
 

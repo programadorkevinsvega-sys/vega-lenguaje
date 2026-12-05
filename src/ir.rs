@@ -428,7 +428,7 @@ mod tests {
 
     #[test]
     fn rechaza_tipos_propietarios_y_ffi_sin_degradarlos() {
-        let program = parse("fn main():\n    text = \"no es un entero\"\n    print(text)\n");
+        let program = parse("fn main():\n    let text = \"no es un entero\"\n    print(text)\n");
         assert!(lower(&program).unwrap_err().iter().any(|error| error.contains("String")));
     }
 

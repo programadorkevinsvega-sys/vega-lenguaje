@@ -1532,6 +1532,19 @@ pub enum DropPathExit {
     Unreachable,
 }
 
+/// Valor extraído de su lugar de origen por un Move del CFG. El arnés lo
+/// devuelve al llamador para que pueda instalarlo en el titular de destino y
+/// ejecutar su Drop posterior; nunca lo destruye en el lugar de origen.
+pub struct DropPathTransfer {
+    pub source: crate::ownership_cfg::PlacePath,
+    pub value: DropValue,
+}
+
+pub struct DropPathResult {
+    pub exit: DropPathExit,
+    pub transfers: Vec<DropPathTransfer>,
+}
+
 /// Ejecuta los eventos Drop de una ruta concreta del CFG ya verificado.
 /// path contiene los IDs de bloque realmente recorridos, comenzando por entry
 /// y terminando en Return, Propagate o Unreachable. Cada arista se contrasta
@@ -1546,7 +1559,7 @@ pub fn execute_verified_drop_path(
     slots: &mut DropPathSlots,
     plans: &BTreeMap<LayoutType, DropGluePlan>,
     runtime: &mut impl DropRuntime,
-) -> Result<DropPathExit, String> {
+) -> Result<DropPathResult, String> {
     crate::ownership_cfg::verify(function, &function.ownership_cfg)
         .map_err(|errors| format!("CFG de ownership no verificado: {}", errors.join("; ")))?;
 
@@ -1554,6 +1567,7 @@ pub fn execute_verified_drop_path(
     if path.is_empty() || path[0] != cfg.entry {
         return Err("la ruta Drop debe comenzar en el bloque entry del CFG".into());
     }
+    let mut transfers = Vec::new();
 
     for (position, block_id) in path.iter().copied().enumerate() {
         let block = cfg.blocks.get(block_id as usize)
@@ -1569,7 +1583,9 @@ pub fn execute_verified_drop_path(
                     let slot = slots.get_mut(&place.local).ok_or_else(|| {
                         format!("falta el slot instrumentado para LocalId {}", place.local.0)
                     })?;
-                    let _moved_value = take_drop_value_at_path(slot, &place.projections)?;
+                    if let Some(value) = take_drop_value_at_path(slot, &place.projections)? {
+                        transfers.push(DropPathTransfer { source: place.clone(), value });
+                    }
                 }
                 crate::ownership_cfg::OwnershipEvent::Drop { place, ty } => {
                     let slot = slots.get_mut(&place.local).ok_or_else(|| {
@@ -1602,7 +1618,7 @@ pub fn execute_verified_drop_path(
             if position + 1 != path.len() {
                 return Err(format!("la ruta continúa después del terminador del bloque {block_id}"));
             }
-            return Ok(exit);
+            return Ok(DropPathResult { exit, transfers });
         }
 
         let next = path.get(position + 1).copied()
@@ -2044,7 +2060,8 @@ mod tests {
                 &function, path, &mut slots, &plans, &mut runtime,
             ).expect("ruta CFG y Drop glue válidos");
 
-            assert_eq!(exit, DropPathExit::Return);
+            assert_eq!(exit.exit, DropPathExit::Return);
+            assert!(exit.transfers.is_empty());
             assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 2);
             assert_eq!(runtime.order, vec![11, 22]);
             assert!(slots[&LocalId(1)].is_none(), "el slot debe quedar consumido");
@@ -2076,7 +2093,9 @@ mod tests {
         let verified = verify_type_layouts(&layouts).unwrap();
         let root = LayoutType::Named { name: "Pair".into(), args: vec![] };
         let plan = DropGluePlan::build(&verified, root.clone()).unwrap().unwrap();
-        let plans = BTreeMap::from([(root, plan)]);
+        let token_root = LayoutType::Named { name: "probe.Token".into(), args: vec![] };
+        let token_plan = DropGluePlan::build(&verified, token_root.clone()).unwrap().unwrap();
+        let plans = BTreeMap::from([(root, plan), (token_root.clone(), token_plan)]);
         let place = crate::ownership_cfg::PlacePath {
             local: LocalId(1),
             projections: vec![crate::ownership_cfg::Projection::Field("left".into())],
@@ -2109,12 +2128,21 @@ mod tests {
         )]);
         let mut runtime = counting_runtime();
 
-        execute_verified_drop_path(
+        let result = execute_verified_drop_path(
             &function, &[0, 1], &mut slots, &plans, &mut runtime,
         ).expect("Move parcial y Drop recursivo");
 
+        assert_eq!(result.exit, DropPathExit::Return);
+        assert_eq!(result.transfers.len(), 1, "el campo movido debe pasar al nuevo dueño");
+        assert_eq!(result.transfers[0].source, place);
         assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 1);
-        assert_eq!(runtime.order, vec![22], "el campo movido no debe destruirse; el resto sí");
+        assert_eq!(runtime.order, vec![22], "la limpieza de Pair solo destruye el campo restante");
+
+        let transferred = result.transfers.into_iter().next().unwrap();
+        execute_drop_glue(&plans[&token_root], transferred.value, &mut runtime)
+            .expect("el nuevo titular destruye el valor movido");
+        assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 2);
+        assert_eq!(runtime.order, vec![22, 11], "cada titular ejecuta su destructor una vez");
         assert!(slots[&LocalId(1)].is_none());
     }
 

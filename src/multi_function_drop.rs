@@ -1487,7 +1487,7 @@ mod tests {
                 ],
             },
         };
-        let verified = verify_type_layouts(&[token_layout(), pair_layout])
+        let verified = verify_type_layouts(&[token_layout(), pair_layout.clone()])
             .expect("Pair[Token] layouts verificables");
         let pair_type = LayoutType::Named {
             name: "Pair".into(),
@@ -1551,7 +1551,7 @@ mod tests {
         let module = FrontendModule {
             functions,
             declarations: Vec::new(),
-            layouts: vec![token_layout()],
+            layouts: vec![token_layout(), pair_layout],
             borrow_contracts: Vec::new(),
         };
         let paths = selected_paths(&module.functions);

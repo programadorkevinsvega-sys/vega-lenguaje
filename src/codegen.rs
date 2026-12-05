@@ -584,7 +584,7 @@ impl Gen {
                 if self.emitted.insert(name.clone()) {
                     let et = self.cty(t);
                     self.type_defs.push_str(&format!(
-                        "typedef struct {{ {} *ptr; int64_t len; int64_t cap; }} {};\n",
+                        "typedef struct {{ {} *ptr; int64_t len; int64_t cap; uint64_t *ids; }} {};\n",
                         et, name
                     ));
                     self.emit_list_helpers(ty);
@@ -799,10 +799,6 @@ impl Gen {
         let et = self.cty(&et_ty);
         let opt = Ty::Option(Box::new(et_ty.clone()));
         let on = self.cty(&opt);
-        let drop_elem = self
-            .drop_name(&et_ty)
-            .map(|f| format!("{}(&v->ptr[i]);", f))
-            .unwrap_or_default();
         let clear_drop = self
             .drop_name(&et_ty)
             .map(|f| format!("{}(&l->ptr[i]);", f))
@@ -840,22 +836,22 @@ impl Gen {
         };
         let mut s = String::new();
         s.push_str(&format!(
-            "static inline {n} {n}_new(void) {{ {n} l = {{ 0, 0, 0 }}; return l; }}\n"
+            "static inline {n} {n}_new(void) {{ {n} l = {{ 0, 0, 0, 0 }}; return l; }}\n"
         ));
         s.push_str(&format!(
-            "static inline void {n}_push({n} *l, {et} v) {{ if (l->len == l->cap) {{ l->cap = l->cap ? l->cap * 2 : 4; l->ptr = ({et} *)lg_realloc(l->ptr, (size_t)l->cap * sizeof({et})); }} l->ptr[l->len++] = v; }}\n"
+            "static inline void {n}_push({n} *l, {et} v) {{ if (l->len == l->cap) {{ int64_t cap = l->cap ? l->cap * 2 : 4; l->ptr = ({et} *)lg_realloc(l->ptr, (size_t)cap * sizeof({et})); l->ids = (uint64_t *)lg_realloc(l->ids, (size_t)cap * sizeof(uint64_t)); l->cap = cap; }} l->ptr[l->len] = v; l->ids[l->len] = lg_dynamic_id_next(); l->len++; }}\n"
         ));
         s.push_str(&format!(
             "static inline {et} *{n}_at({n} l, int64_t i) {{ if (i < 0 || i >= l.len) lg_panic(\"indice fuera de rango\"); return &l.ptr[i]; }}\n"
         ));
         s.push_str(&format!(
-            "static inline {on} {n}_pop({n} *l) {{ {on} r; memset(&r, 0, sizeof r); if (l->len > 0) {{ r.is_some = true; r.value = l->ptr[--l->len]; }} return r; }}\n"
+            "static inline {on} {n}_pop({n} *l) {{ {on} r; memset(&r, 0, sizeof r); if (l->len > 0) {{ l->len--; r.is_some = true; r.value = l->ptr[l->len]; lg_dynamic_id_retire(&l->ids[l->len]); }} return r; }}\n"
         ));
         s.push_str(&format!(
             "static inline {on} {n}_get({n} l, int64_t i) {{ {on} r; memset(&r, 0, sizeof r); if (i >= 0 && i < l.len) {{ r.is_some = true; r.value = {get_elem}; }} return r; }}\n"
         ));
         s.push_str(&format!(
-            "static inline void {n}_clear({n} *l) {{ for (int64_t i = 0; i < l->len; i++) {{ {clear_drop} }} l->len = 0; }}\n"
+            "static inline void {n}_clear({n} *l) {{ for (int64_t i = l->len; i-- > 0;) {{ lg_dynamic_id_retire(&l->ids[i]); {clear_drop} }} l->len = 0; }}\n"
         ));
         if let Some(eq) = eq {
             s.push_str(&format!(
@@ -863,10 +859,10 @@ impl Gen {
             ));
         }
         s.push_str(&format!(
-            "static inline void lg_drop_{m}({n} *v) {{ for (int64_t i = 0; i < v->len; i++) {{ {drop_elem} }} lg_free(v->ptr); v->ptr = 0; v->len = 0; v->cap = 0; }}\n"
+            "static inline void lg_drop_{m}({n} *v) {{ {n}_clear(v); lg_free(v->ptr); lg_free(v->ids); v->ptr = 0; v->ids = 0; v->len = 0; v->cap = 0; }}\n"
         ));
         s.push_str(&format!(
-            "static inline {n} lg_clone_{m}({n} v) {{ {n} r = {{ 0, 0, 0 }}; for (int64_t i = 0; i < v.len; i++) {{ {n}_push(&r, {clone_elem}); }} return r; }}\n\n"
+            "static inline {n} lg_clone_{m}({n} v) {{ {n} r = {{ 0, 0, 0, 0 }}; for (int64_t i = 0; i < v.len; i++) {{ {n}_push(&r, {clone_elem}); }} return r; }}\n\n"
         ));
         self.type_defs.push_str(&s);
     }

@@ -103,7 +103,7 @@ Siguen pendientes antes de habilitar tipos propietarios en los backends:
 - generar el glue de producción desde la misma IR/layout verificados en C y ASM;
 - integrar la liberación de asignadores y contenedores con el runtime real, incluido FFI;
 - resolver las instancias genéricas concretas y sus planes en la etapa de monomorfización;
-- probar destrucción exactamente una vez en todos los caminos reales del CFG, incluyendo retorno, break/continue, propagación `?`, movimiento parcial y terminación/panic según el contrato de runtime.
+- ampliar la cobertura de rutas hasta cubrir sistemáticamente todas las salidas y combinaciones de ramas/bucles; ya hay ejecuciones seleccionadas para movimiento parcial hacia un nuevo binding, retorno, propagación `?`, bucles anidados con aristas de continue/break y `Unreachable`. Panic/unwind y cancelación async siguen pendientes porque el CFG no los representa todavía.
 
 ASM continúa limitado al subconjunto escalar Copy y C continúa generando desde AST. Ninguno está autorizado por este trabajo para aceptar todavía structs, enums o recursos nuevos.
 

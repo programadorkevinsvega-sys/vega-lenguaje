@@ -1010,7 +1010,7 @@ fn execute_frame<R: DropRuntime>(
                             &mut owners,
                             &mut pending_local,
                             &mut pending_calls,
-                            &mut outgoing,
+                            &outgoing,
                         )?;
                         return Ok(FrameOutcome {
                             exit: DropPathExit::Unreachable,
@@ -1080,7 +1080,7 @@ fn execute_frame<R: DropRuntime>(
                     &mut owners,
                     &mut pending_local,
                     &mut pending_calls,
-                    &mut outgoing,
+                    &outgoing,
                 )?;
             }
             return finish_frame(

@@ -177,6 +177,15 @@ pub fn verify_type_layouts(
         let verified = VerifiedTypeLayouts { layouts: by_name };
         verify_no_inline_recursion(&verified, &mut errors);
         if errors.is_empty() {
+            let target = TargetDataLayout::x86_64_sysv();
+            for layout in verified.layouts.values().filter(|layout| layout.generic_params.is_empty()) {
+                let ty = LayoutType::Named { name: layout.name.clone(), args: Vec::new() };
+                if let Err(error) = compute_type_layout(&verified, &ty, &target) {
+                    errors.push(format!("layout '{}' no se puede materializar: {error}", layout.name));
+                }
+            }
+        }
+        if errors.is_empty() {
             Ok(verified)
         } else {
             errors.sort();

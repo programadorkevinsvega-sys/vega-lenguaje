@@ -668,8 +668,18 @@ fn compute_type_layout_inner(
         LayoutType::I64 | LayoutType::U64 | LayoutType::F64 => Ok(scalar(8, 8)),
         LayoutType::String => {
             // runtime.h: const char *ptr; int64_t len; uint8_t heap; tail padding.
+            let len_offset = align_up(target.pointer_size, target.usize_align)?;
+            let heap_offset = align_up(
+                len_offset.checked_add(target.usize_size).ok_or_else(|| "overflow en String".to_string())?,
+                target.bool_align,
+            )?;
+            let align = target.pointer_align.max(target.usize_align).max(target.bool_align);
+            let size = align_up(
+                heap_offset.checked_add(target.bool_size).ok_or_else(|| "overflow en String".to_string())?,
+                align,
+            )?;
             Ok(ComputedTypeLayout {
-                ty: ty.clone(), size: 24, align: 8, kind: ComputedLayoutKind::String,
+                ty: ty.clone(), size, align, kind: ComputedLayoutKind::String,
             })
         }
         LayoutType::View => Err("no se calcula layout propietario para una vista".into()),
@@ -682,8 +692,14 @@ fn compute_type_layout_inner(
                     return compute_type_layout_inner(layouts, &LayoutType::String, target, stack, depth + 1);
                 }
                 "Error" => {
+                    let string_layout = compute_type_layout_inner(
+                        layouts, &LayoutType::String, target, stack, depth + 1
+                    )?;
                     return Ok(ComputedTypeLayout {
-                        ty: ty.clone(), size: 24, align: 8, kind: ComputedLayoutKind::Error,
+                        ty: ty.clone(),
+                        size: string_layout.size,
+                        align: string_layout.align,
+                        kind: ComputedLayoutKind::Error,
                     });
                 }
                 "Listener" | "Conn" => {

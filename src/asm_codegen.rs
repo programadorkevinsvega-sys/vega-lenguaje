@@ -2,11 +2,14 @@
 //! desde la IR tipada; nunca genera ni analiza código C.
 use std::collections::HashMap;
 
+#[cfg(test)]
 use crate::ast::{BinOp, UnOp};
+#[cfg(test)]
 use crate::ir::{self, Expression, ExpressionKind, Function, Module, ScalarType, Statement};
 
 const ARG_REGS: [&str; 6] = ["%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"];
 
+#[cfg(test)]
 pub fn generate(program: &crate::ast::Program) -> Result<String, Vec<String>> {
     let module = ir::lower(program)?;
     generate_ir(&module)
@@ -570,6 +573,7 @@ impl<'a> CfgEmitter<'a> {
     }
 }
 
+#[cfg(test)]
 fn generate_ir(module: &Module) -> Result<String, Vec<String>> {
     let mut symbols = HashMap::new();
     let mut used_symbols = HashMap::new();
@@ -618,6 +622,7 @@ fn offset(slot: usize) -> isize {
     -8 * (slot as isize + 1)
 }
 
+#[cfg(test)]
 struct Emitter<'a> {
     function: &'a Function,
     function_index: usize,
@@ -629,6 +634,7 @@ struct Emitter<'a> {
     return_label: String,
 }
 
+#[cfg(test)]
 impl<'a> Emitter<'a> {
     fn new(
         function: &'a Function,

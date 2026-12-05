@@ -364,7 +364,7 @@ impl<'a> FunctionLowerer<'a> {
                         self.errors.push("backend ASM: argumentos mut no tienen lowering de préstamo en esta IR".into());
                         return None;
                     }
-                    let Some(value) = self.lower_expression(&arg.value) else { return None; };
+                    let value = self.lower_expression(&arg.value)?;
                     lowered_args.push(value);
                 }
                 if name == "print" {

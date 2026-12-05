@@ -1111,10 +1111,8 @@ impl<'a> Builder<'a> {
                 let Some(instructions) = self.cfg.blocks.get(block_id as usize).map(|block| block.instructions.clone()) else { continue; };
                 if instructions.iter().skip(first_event).any(|instruction| matches!(
                     instruction,
-                    OwnershipInstruction::Event(
-                        OwnershipEvent::EndBorrow { loan }
-                            | OwnershipEvent::EndBorrowIfActive { loan }
-                    ) if *loan == persistent.id
+                    OwnershipInstruction::Event(OwnershipEvent::EndBorrow { loan })
+                        if *loan == persistent.id
                 )) {
                     continue;
                 }

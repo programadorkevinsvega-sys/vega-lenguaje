@@ -4683,6 +4683,10 @@ mod tests {
     var values: Map[String, String] = {}
     values["key" + "1"] = "value" + "1"
     values["key" + "1"] = "value" + "2"
+    values["key" + "2"] = "value" + "3"
+    values["key" + "3"] = "value" + "4"
+    values["key" + "4"] = "value" + "5"
+    values["key" + "5"] = "value" + "6"
 "#;
         let program = parse(source);
         let (type_errors, type_facts) = crate::typeck::analyze(&program);
@@ -4761,7 +4765,7 @@ __attribute__((destructor)) static void verify_dynamic_element_ids(void) {
             "los IDs de elementos dinámicos quedaron sin retirar:\\n{}",
             String::from_utf8_lossy(&run.stderr),
         );
-        assert_eq!(run.stdout, b"dynamic_ids=5/5\\n");
+        assert_eq!(run.stdout, b"dynamic_ids=15/15\\n");
     }
 
     #[test]

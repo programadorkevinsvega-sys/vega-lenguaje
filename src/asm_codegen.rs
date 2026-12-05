@@ -38,7 +38,7 @@ fn generate_ir(module: &Module) -> Result<String, Vec<String>> {
         output.push_str(&emitter.out);
         output.push_str(&format!(
             "{}:\n    leave\n    ret\n.size {name}, .-{name}\n",
-            emitter.ret
+            emitter.return_label
         ));
     }
     output.push_str("\n.section .note.GNU-stack,\"\",@progbits\n");

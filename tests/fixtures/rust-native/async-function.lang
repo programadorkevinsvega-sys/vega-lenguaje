@@ -1,0 +1,7 @@
+import rust_math
+
+extern "Rust" rust_math:
+    async fn fetch_value() -> Int
+
+fn main():
+    return

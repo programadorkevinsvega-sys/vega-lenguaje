@@ -4025,6 +4025,9 @@ mod tests {
         let c = genera(src).expect("codegen");
         assert!(c.contains("lg_List_Int_push(&v_xs, INT64_C(1))"), "{}", c);
         assert!(c.contains("lg_drop_List_Int(lg_List_Int *v)"), "{}", c);
+        assert!(c.contains("uint64_t *ids;"), "{}", c);
+        assert!(c.contains("l->ids[l->len] = lg_dynamic_id_next()"), "{}", c);
+        assert!(c.contains("lg_dynamic_id_retire(&l->ids[i])"), "{}", c);
         assert!(c.contains("if (d_xs) lg_drop_List_Int(&v_xs);"), "{}", c);
     }
 
@@ -4084,6 +4087,10 @@ mod tests {
         let c = genera(src).expect("codegen");
         assert!(c.contains("lg_Map_Str_Int_set(&v_m, lg_lit(\"a\", 1), INT64_C(1));"), "{}", c);
         assert!(c.contains("lg_drop_Map_Str_Int(lg_Map_Str_Int *v)"), "{}", c);
+        assert!(c.contains("uint64_t key_id; uint64_t value_id;"), "{}", c);
+        assert!(c.contains("m->ents[i].key_id = lg_dynamic_id_next()") || c.contains("m->ents[i].key_id = lg_dynamic_id_next()"), "{}", c);
+        assert!(c.contains("lg_dynamic_id_retire(&m->ents[i].key_id)"), "{}", c);
+        assert!(c.contains("lg_dynamic_id_retire(&m->ents[i].value_id)"), "{}", c);
         assert!(c.contains("if (d_m) lg_drop_Map_Str_Int(&v_m);"), "{}", c);
     }
 

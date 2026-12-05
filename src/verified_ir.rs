@@ -264,9 +264,29 @@ pub enum FrontendAccess {
     Own,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrontendDeclarationKind {
+    Import,
+    Struct,
+    Enum,
+    Trait,
+    Impl,
+    Extern,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontendDeclaration {
+    pub kind: FrontendDeclarationKind,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrontendModule {
     pub functions: Vec<FrontendFunction>,
+    /// Declaraciones de módulo que deben conservarse aunque un backend todavía
+    /// no tenga representación para ellas. Evita que el lowering las descarte
+    /// silenciosamente antes de que el backend pueda rechazarlas.
+    pub declarations: Vec<FrontendDeclaration>,
     /// Contratos explícitos de procedencia para funciones externas sin cuerpo Vega.
     pub borrow_contracts: Vec<FrontendBorrowContract>,
 }

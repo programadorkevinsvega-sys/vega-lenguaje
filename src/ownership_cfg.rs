@@ -100,6 +100,7 @@ struct PersistentLoan {
     id: LoanId,
     holder: LocalId,
     block: u32,
+    event: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -930,7 +931,8 @@ impl<'a> Builder<'a> {
             }),
         }
         if let Some(block) = self.current {
-            self.persistent_loans.push(PersistentLoan { id: loan, holder, block });
+            let event = self.cfg.blocks[block as usize].events.len() - 1;
+            self.persistent_loans.push(PersistentLoan { id: loan, holder, block, event });
         }
         self.view_origins.entry(holder).or_default().insert(origin);
     }

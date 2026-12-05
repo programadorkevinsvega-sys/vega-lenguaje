@@ -73,15 +73,15 @@ struct FrameOutcome {
     returned: Option<PendingValue>,
 }
 
-#[derive(Default)]
-struct ExecutionContext<'a> {
+struct ExecutionContext<'a, R: DropRuntime> {
     module: &'a FrontendModule,
     paths: &'a DropProgramPaths,
     plans: &'a BTreeMap<LayoutType, DropGluePlan>,
-    runtime: &'a mut dyn DropRuntime,
+    runtime: &'a mut R,
     state: &'a mut ExecutionState,
 }
 
+#[derive(Default)]
 struct ExecutionState {
     next_owner_id: u64,
     active: BTreeSet<DropOwnerId>,
@@ -634,8 +634,8 @@ fn finish_frame(
 }
 
 
-fn execute_frame(
-    context: &mut ExecutionContext<'_>,
+fn execute_frame<R: DropRuntime>(
+    context: &mut ExecutionContext<'_, R>,
     function: &FrontendFunction,
     depth: usize,
     mut slots: DropPathSlots,

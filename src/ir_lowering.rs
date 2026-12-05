@@ -1488,6 +1488,43 @@ fn main():
     }
  
     #[test]
+    fn source_lowering_preserves_and_verifies_struct_enum_and_external_layouts() {
+        let source = r#"extern probe:
+    type Token
+struct Inner:
+    token: probe.Token
+    text: String
+enum Envelope:
+    Data(Inner, probe.Token)
+    Empty
+fn main():
+    print("ok")
+"#;
+        let tokens = crate::lexer::Lexer::new(source).tokenize().unwrap();
+        let program = crate::parser::Parser::new(tokens).parse_program().unwrap();
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            crate::checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+        let module = lower(&program, &type_facts, &ownership_facts).unwrap();
+        let frontend = module.frontend.as_ref().expect("frontend module");
+        assert_eq!(frontend.layouts.len(), 3);
+        assert!(frontend.layouts.iter().any(|layout| layout.name == "Inner"));
+        assert!(frontend.layouts.iter().any(|layout| layout.name == "Envelope"));
+        assert!(frontend.layouts.iter().any(|layout| {
+            layout.name == "probe.Token"
+                && matches!(
+                    &layout.kind,
+                    crate::verified_ir::FrontendTypeLayoutKind::Opaque {
+                        destructor: crate::verified_ir::DestructorContract::C { symbol }
+                    } if symbol == "vega_probe_Token_drop"
+                )
+        }));
+        crate::verified_ir::verify(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
     fn collects_external_from_contracts_for_free_functions_and_methods() {
         let source = r#"
 extern "Rust" rust_math:

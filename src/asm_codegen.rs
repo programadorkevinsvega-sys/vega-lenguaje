@@ -921,6 +921,50 @@ mod tests {
     use super::*;
     use crate::{lexer::Lexer, parser::Parser};
 
+    fn lower_verified_source(source: &str) -> Result<crate::verified_ir::Module, Vec<String>> {
+        let tokens = Lexer::new(source)
+            .tokenize()
+            .map_err(|error| vec![error.to_string()])?;
+        let program = Parser::new(tokens)
+            .parse_program()
+            .map_err(|error| vec![error.to_string()])?;
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        if !type_errors.is_empty() {
+            return Err(type_errors.iter().map(ToString::to_string).collect());
+        }
+        let (ownership_errors, ownership_facts) =
+            crate::checker::check_program_with_facts(&program, type_facts.clone());
+        if !ownership_errors.is_empty() {
+            return Err(ownership_errors.into_iter().map(|error| error.msg).collect());
+        }
+        let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
+            .map_err(|errors| errors.into_iter().map(|error| error.message).collect::<Vec<_>>())?;
+        crate::verified_ir::verify(&module)
+            .map_err(|errors| errors.into_iter().map(|error| error.message).collect::<Vec<_>>())?;
+        Ok(module)
+    }
+
+    #[test]
+    fn emits_from_verified_cfg_operations_and_block_terminators() {
+        let source = "fn inc(x: Int) -> Int:\n    return x + 1\n\nfn main() -> Int:\n    var total = 0\n    var i = 0\n    while i < 4:\n        i = i + 1\n        if i == 2:\n            continue\n        total = total + inc(i)\n    print(total)\n    return 0\n";
+        let module = lower_verified_source(source).unwrap();
+        let frontend = module.frontend.as_ref().expect("frontend module");
+        assert!(frontend.functions.iter().any(|function| {
+            function.ownership_cfg.blocks.iter().any(|block| {
+                block.operations.iter().any(|operation| {
+                    matches!(operation, crate::ownership_cfg::OwnershipOperation::AssignLocal { .. })
+                })
+            })
+        }));
+        let assembly = generate_verified(&module).unwrap();
+        assert!(assembly.contains(".globl main"));
+        assert!(assembly.contains("addq %rcx, %rax"));
+        assert!(assembly.contains("call vega_inc"));
+        assert!(assembly.contains("call printf@PLT"));
+        assert!(assembly.contains("jne .Lvega_"));
+        assert!(assembly.contains(".note.GNU-stack"));
+    }
+
     #[test]
     fn emite_asm_nativo_desde_ir() {
         let source = "fn add(a: Int, b: Int) -> Int:\n    return a + b\n\nfn main() -> Int:\n    print(add(19, 23))\n    return 0\n";

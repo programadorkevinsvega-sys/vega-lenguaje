@@ -4516,6 +4516,93 @@ mod tests {
     }
 
     #[test]
+    fn c_y_asm_consumen_la_misma_ir_ssa_escalar() {
+        let source = "fn inc(x: Int) -> Int:\n    return x + 1\n\nfn main() -> Int:\n    var total = 0\n    var i = 0\n    while i < 4:\n        i = i + 1\n        if i == 2:\n            continue\n        total = total + inc(i)\n    print(total)\n    return 0\n";
+        let program = parse(source);
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            crate::checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+
+        let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
+            .unwrap_or_else(|errors| panic!("lowering verificado: {errors:#?}"));
+        crate::verified_ir::verify(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificado");
+        let plans = crate::drop_glue::build_module_drop_plans(
+            frontend,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        ).unwrap_or_else(|errors| panic!("planes Drop: {errors:#?}"));
+        assert!(plans.is_empty(), "el ejemplo scalar no debe requerir Drop plans");
+
+        let low_level = crate::verified_ir::lower_scalar_frontend(&module)
+            .unwrap_or_else(|errors| panic!("lowering SSA compartido: {errors:#?}"));
+        let c = generate_verified(&program, &module, &plans)
+            .unwrap_or_else(|errors| panic!("backend C SSA: {errors:#?}"));
+        let assembly = crate::asm_codegen::generate_verified_with_drop_plans(&module, &plans)
+            .unwrap_or_else(|errors| panic!("backend ASM SSA: {errors:#?}"));
+
+        assert!(c.contains("vega_block_"));
+        assert!(c.contains("__builtin_add_overflow"));
+        assert!(assembly.contains(".Lvega_"));
+        assert!(assembly.contains("addq %rcx, %rax"));
+        assert!(low_level.functions.iter().all(|function| {
+            function.blocks.iter().flat_map(|block| &block.instructions).all(|instruction| {
+                !matches!(
+                    instruction.kind,
+                    crate::verified_ir::InstructionKind::MoveOut { .. }
+                        | crate::verified_ir::InstructionKind::Borrow { .. }
+                        | crate::verified_ir::InstructionKind::Drop { .. }
+                )
+            })
+        }));
+
+        if Command::new("cc").arg("--version").output().is_err() {
+            return;
+        }
+        let directory = std::env::temp_dir().join(format!(
+            "vega_shared_scalar_ssa_{}",
+            std::process::id(),
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let c_path = directory.join("shared_ssa.c");
+        let asm_path = directory.join("shared_ssa.s");
+        let c_executable = directory.join("shared_ssa_c");
+        let asm_executable = directory.join("shared_ssa_asm");
+        std::fs::write(&c_path, c).unwrap();
+        std::fs::write(&asm_path, assembly).unwrap();
+
+        let c_compile = Command::new("cc")
+            .args(["-std=gnu11", "-O1", "-o"])
+            .arg(&c_executable)
+            .arg(&c_path)
+            .output()
+            .unwrap();
+        assert!(
+            c_compile.status.success(),
+            "no se pudo compilar C SSA:\n{}",
+            String::from_utf8_lossy(&c_compile.stderr)
+        );
+        let asm_compile = Command::new("cc")
+            .arg("-o")
+            .arg(&asm_executable)
+            .arg(&asm_path)
+            .output()
+            .unwrap();
+        assert!(
+            asm_compile.status.success(),
+            "no se pudo compilar ASM SSA:\n{}",
+            String::from_utf8_lossy(&asm_compile.stderr)
+        );
+        let c_run = Command::new(&c_executable).output().unwrap();
+        let asm_run = Command::new(&asm_executable).output().unwrap();
+        assert!(c_run.status.success(), "C SSA stderr: {}", String::from_utf8_lossy(&c_run.stderr));
+        assert!(asm_run.status.success(), "ASM SSA stderr: {}", String::from_utf8_lossy(&asm_run.stderr));
+        assert_eq!(c_run.stdout, b"8\n");
+        assert_eq!(asm_run.stdout, c_run.stdout);
+    }
+
+    #[test]
     fn los_genericos_se_monomorfizan_por_tipo() {
         let src = "fn id[T](x: own T) -> T:\n    return x\n\nfn main():\n    a = id(1)\n    b = id(\"x\" + \"y\")\n    print(to_string(a))\n    print(b)\n";
         let c = genera(src).expect("codegen");

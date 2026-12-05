@@ -1622,10 +1622,22 @@ fn verify_frontend_function(function: &FrontendFunction, diagnostics: &mut Vec<D
                     if (frontend_type_has_unknown(expected) && !wildcard_read)
                         || frontend_type_has_unknown(&value.ty)
                     {
-                        diagnostics.push(frontend_error(function, format!("el argumento {position} de la llamada no tiene tipos/contrato completamente resueltos")));
+                        diagnostics.push(frontend_error(
+                            function,
+                            format!(
+                                "el argumento {position} de la llamada no tiene tipos/contrato completamente resueltos (real: {:?}, esperado: {:?}, modo: {:?}, acceso: {:?})",
+                                value.ty, expected, mode, value.access
+                            ),
+                        ));
                     }
                     if !wildcard_read && !frontend_matches(&value.ty, expected) {
-                        diagnostics.push(frontend_error(function, format!("tipo incompatible en argumento {position}")));
+                        diagnostics.push(frontend_error(
+                            function,
+                            format!(
+                                "tipo incompatible en argumento {position} (real: {:?}, esperado: {:?})",
+                                value.ty, expected
+                            ),
+                        ));
                     }
                     let access_matches = matches!(
                         (mode, value.access),

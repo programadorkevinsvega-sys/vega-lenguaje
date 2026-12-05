@@ -27,6 +27,16 @@ int main(void) {
     assert(joined.heap == 0);
     assert(copied.heap == 0);
 
+    uint64_t first_element_id = lg_dynamic_id_next();
+    uint64_t second_element_id = lg_dynamic_id_next();
+    assert(first_element_id != 0);
+    assert(second_element_id != 0);
+    assert(first_element_id != second_element_id);
+    lg_dynamic_id_retire(&first_element_id);
+    lg_dynamic_id_retire(&second_element_id);
+    assert(first_element_id == 0);
+    assert(second_element_id == 0);
+
     assert(lg_idiv(21, 3) == 7);
     assert(lg_imod(22, 5) == 2);
     return 0;

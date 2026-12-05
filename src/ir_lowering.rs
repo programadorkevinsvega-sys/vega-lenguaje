@@ -1198,7 +1198,7 @@ mod tests {
                     .collect::<Vec<String>>()
             })?;
         verified_ir::verify(&module)
-            .map_err(|errors| errors.into_iter().map(|error| error.message).collect())?;
+            .map_err(|errors| errors.into_iter().map(|error| error.message).collect::<Vec<String>>())?;
         Ok(module)
     }
 

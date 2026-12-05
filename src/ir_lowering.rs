@@ -1540,6 +1540,12 @@ fn main():
         assert!(fields.iter().all(|field| field.ty == crate::verified_ir::LayoutType::String));
 
         let verified = crate::drop_glue::verify_type_layouts(&frontend.layouts).unwrap();
+        let request_layout = crate::drop_glue::compute_type_layout(
+            &verified,
+            &crate::verified_ir::LayoutType::Named { name: "Request".into(), args: vec![] },
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        ).unwrap();
+        assert_eq!((request_layout.size, request_layout.align), (96, 8));
         let plan = crate::drop_glue::DropGluePlan::build(
             &verified,
             crate::verified_ir::LayoutType::Named { name: "Request".into(), args: vec![] },

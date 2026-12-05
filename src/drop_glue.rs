@@ -430,6 +430,348 @@ fn substitute(
     }
 }
 
+/// Concrete target data model. v0 intentionally verifies the currently supported
+/// x86-64 Linux/System V ABI; another target must supply a separate profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TargetDataLayout {
+    pub pointer_size: u64,
+    pub pointer_align: u64,
+    pub usize_size: u64,
+    pub usize_align: u64,
+    pub bool_size: u64,
+    pub bool_align: u64,
+    pub enum_tag_size: u64,
+    pub enum_tag_align: u64,
+    pub file_descriptor_size: u64,
+    pub file_descriptor_align: u64,
+}
+
+impl TargetDataLayout {
+    pub fn x86_64_sysv() -> Self {
+        Self {
+            pointer_size: 8,
+            pointer_align: 8,
+            usize_size: 8,
+            usize_align: 8,
+            bool_size: 1,
+            bool_align: 1,
+            enum_tag_size: 4,
+            enum_tag_align: 4,
+            file_descriptor_size: 4,
+            file_descriptor_align: 4,
+        }
+    }
+
+    fn verify(&self) -> Result<(), String> {
+        for (name, size, align) in [
+            ("pointer", self.pointer_size, self.pointer_align),
+            ("usize", self.usize_size, self.usize_align),
+            ("bool", self.bool_size, self.bool_align),
+            ("enum tag", self.enum_tag_size, self.enum_tag_align),
+            ("file descriptor", self.file_descriptor_size, self.file_descriptor_align),
+        ] {
+            if size == 0 || align == 0 || !align.is_power_of_two() {
+                return Err(format!("TargetDataLayout inválido para {name}: size={size}, align={align}"));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComputedFieldLayout {
+    pub name: String,
+    pub ty: LayoutType,
+    pub offset: u64,
+    pub size: u64,
+    pub align: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComputedVariantLayout {
+    pub name: String,
+    pub fields: Vec<ComputedFieldLayout>,
+    pub size: u64,
+    pub align: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ComputedLayoutKind {
+    Scalar,
+    String,
+    Error,
+    Opaque,
+    BuiltinHandle,
+    Struct { fields: Vec<ComputedFieldLayout> },
+    Enum {
+        tag_offset: u64,
+        payload_offset: Option<u64>,
+        variants: Vec<ComputedVariantLayout>,
+    },
+    Option { tag_offset: u64, payload_offset: u64 },
+    Result { tag_offset: u64, payload_offset: u64 },
+    List,
+    Map,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComputedTypeLayout {
+    pub ty: LayoutType,
+    pub size: u64,
+    pub align: u64,
+    pub kind: ComputedLayoutKind,
+}
+
+pub fn compute_type_layout(
+    layouts: &VerifiedTypeLayouts,
+    ty: &LayoutType,
+    target: &TargetDataLayout,
+) -> Result<ComputedTypeLayout, String> {
+    target.verify()?;
+    compute_type_layout_inner(layouts, ty, target, &mut Vec::new(), 0)
+}
+
+fn align_up(value: u64, align: u64) -> Result<u64, String> {
+    if align == 0 || !align.is_power_of_two() {
+        return Err(format!("alineación inválida {align}"));
+    }
+    let mask = align - 1;
+    value.checked_add(mask)
+        .map(|value| value & !mask)
+        .ok_or_else(|| "overflow al alinear un layout".to_string())
+}
+
+fn layout_fields(
+    layouts: &VerifiedTypeLayouts,
+    fields: &[LayoutField],
+    substitutions: &BTreeMap<String, LayoutType>,
+    target: &TargetDataLayout,
+    stack: &mut Vec<LayoutType>,
+    depth: usize,
+) -> Result<(Vec<ComputedFieldLayout>, u64, u64), String> {
+    let mut computed = Vec::with_capacity(fields.len());
+    let mut offset = 0u64;
+    let mut aggregate_align = 1u64;
+    for field in fields {
+        let field_ty = substitute(&field.ty, substitutions);
+        let field_layout = compute_type_layout_inner(layouts, &field_ty, target, stack, depth + 1)?;
+        offset = align_up(offset, field_layout.align)?;
+        computed.push(ComputedFieldLayout {
+            name: field.name.clone(),
+            ty: field_ty,
+            offset,
+            size: field_layout.size,
+            align: field_layout.align,
+        });
+        offset = offset.checked_add(field_layout.size)
+            .ok_or_else(|| "overflow en el tamaño de un campo".to_string())?;
+        aggregate_align = aggregate_align.max(field_layout.align);
+    }
+    if fields.is_empty() {
+        // El backend C v0 materializa structs vacíos con un byte de relleno.
+        return Ok((computed, 1, 1));
+    }
+    Ok((computed, align_up(offset, aggregate_align)?, aggregate_align))
+}
+
+fn compute_type_layout_inner(
+    layouts: &VerifiedTypeLayouts,
+    ty: &LayoutType,
+    target: &TargetDataLayout,
+    stack: &mut Vec<LayoutType>,
+    depth: usize,
+) -> Result<ComputedTypeLayout, String> {
+    if depth > 128 {
+        return Err(format!("layout concreto supera el límite de expansión: {ty:?}"));
+    }
+    if stack.contains(ty) {
+        return Err(format!("recursión inline al calcular layout concreto de {ty:?}"));
+    }
+
+    let scalar = |size, align| ComputedTypeLayout {
+        ty: ty.clone(),
+        size,
+        align,
+        kind: ComputedLayoutKind::Scalar,
+    };
+    match ty {
+        LayoutType::Unit => Ok(scalar(1, 1)),
+        LayoutType::Bool | LayoutType::U8 | LayoutType::I8 => Ok(scalar(1, 1)),
+        LayoutType::I16 | LayoutType::U16 => Ok(scalar(2, 2)),
+        LayoutType::I32 | LayoutType::U32 | LayoutType::F32 | LayoutType::Char => Ok(scalar(4, 4)),
+        LayoutType::I64 | LayoutType::U64 | LayoutType::F64 => Ok(scalar(8, 8)),
+        LayoutType::String => {
+            // runtime.h: const char *ptr; int64_t len; uint8_t heap; tail padding.
+            Ok(ComputedTypeLayout {
+                ty: ty.clone(), size: 24, align: 8, kind: ComputedLayoutKind::String,
+            })
+        }
+        LayoutType::View => Err("no se calcula layout propietario para una vista".into()),
+        LayoutType::Parameter(name) => Err(format!(
+            "no se puede materializar el layout genérico sin especializar '{name}'"
+        )),
+        LayoutType::Named { name, args } => {
+            match name.as_str() {
+                "String" => {
+                    return compute_type_layout_inner(layouts, &LayoutType::String, target, stack, depth + 1);
+                }
+                "Error" => {
+                    return Ok(ComputedTypeLayout {
+                        ty: ty.clone(), size: 24, align: 8, kind: ComputedLayoutKind::Error,
+                    });
+                }
+                "Listener" | "Conn" => {
+                    return Ok(ComputedTypeLayout {
+                        ty: ty.clone(),
+                        size: target.file_descriptor_size,
+                        align: target.file_descriptor_align,
+                        kind: ComputedLayoutKind::BuiltinHandle,
+                    });
+                }
+                "List" => {
+                    if args.len() != 1 { return Err("List necesita exactamente un argumento".into()); }
+                    // ptr, len, cap; el elemento vive en el heap, no inline.
+                    let offset_len = align_up(target.pointer_size, target.usize_align)?;
+                    let offset_cap = align_up(offset_len + target.usize_size, target.usize_align)?;
+                    let size = align_up(offset_cap + target.usize_size, target.pointer_align)?;
+                    return Ok(ComputedTypeLayout {
+                        ty: ty.clone(), size, align: target.pointer_align, kind: ComputedLayoutKind::List,
+                    });
+                }
+                "Map" => {
+                    if args.len() != 2 { return Err("Map necesita exactamente dos argumentos".into()); }
+                    // ents*, n, ecap, idx*, icap, len (map_template.h).
+                    let pointer = target.pointer_size;
+                    let word = target.usize_size;
+                    let fields = [
+                        (pointer, target.pointer_align),
+                        (word, target.usize_align),
+                        (word, target.usize_align),
+                        (pointer, target.pointer_align),
+                        (word, target.usize_align),
+                        (word, target.usize_align),
+                    ];
+                    let mut offset = 0u64;
+                    let mut aggregate_align = 1u64;
+                    for (size, align) in fields {
+                        offset = align_up(offset, align)?;
+                        offset = offset.checked_add(size).ok_or_else(|| "overflow en Map".to_string())?;
+                        aggregate_align = aggregate_align.max(align);
+                    }
+                    return Ok(ComputedTypeLayout {
+                        ty: ty.clone(),
+                        size: align_up(offset, aggregate_align)?,
+                        align: aggregate_align,
+                        kind: ComputedLayoutKind::Map,
+                    });
+                }
+                "Option" => {
+                    if args.len() != 1 { return Err("Option necesita exactamente un argumento".into()); }
+                    stack.push(ty.clone());
+                    let payload = compute_type_layout_inner(layouts, &args[0], target, stack, depth + 1)?;
+                    stack.pop();
+                    let payload_offset = align_up(target.bool_size, payload.align)?;
+                    let align = target.bool_align.max(payload.align);
+                    let size = align_up(
+                        payload_offset.checked_add(payload.size).ok_or_else(|| "overflow en Option".to_string())?,
+                        align,
+                    )?;
+                    return Ok(ComputedTypeLayout {
+                        ty: ty.clone(), size, align,
+                        kind: ComputedLayoutKind::Option { tag_offset: 0, payload_offset },
+                    });
+                }
+                "Result" => {
+                    if args.len() != 2 { return Err("Result necesita exactamente dos argumentos".into()); }
+                    stack.push(ty.clone());
+                    let ok = compute_type_layout_inner(layouts, &args[0], target, stack, depth + 1)?;
+                    let error = compute_type_layout_inner(layouts, &args[1], target, stack, depth + 1)?;
+                    stack.pop();
+                    let union_size = ok.size.max(error.size);
+                    let union_align = ok.align.max(error.align);
+                    let payload_offset = align_up(target.bool_size, union_align)?;
+                    let align = target.bool_align.max(union_align);
+                    let size = align_up(
+                        payload_offset.checked_add(union_size).ok_or_else(|| "overflow en Result".to_string())?,
+                        align,
+                    )?;
+                    return Ok(ComputedTypeLayout {
+                        ty: ty.clone(), size, align,
+                        kind: ComputedLayoutKind::Result { tag_offset: 0, payload_offset },
+                    });
+                }
+                _ => {}
+            }
+
+            let Some(layout) = layouts.get(name) else {
+                return Err(format!("no existe layout para '{name}'"));
+            };
+            if args.len() != layout.generic_params.len() {
+                return Err(format!(
+                    "layout '{}': se esperaban {} argumentos y llegaron {}",
+                    name, layout.generic_params.len(), args.len()
+                ));
+            }
+            let substitutions = layout.generic_params.iter().zip(args.iter())
+                .map(|(parameter, argument)| (parameter.name.clone(), argument.clone()))
+                .collect::<BTreeMap<_, _>>();
+            stack.push(ty.clone());
+            let computed = match &layout.kind {
+                FrontendTypeLayoutKind::Opaque { .. } => ComputedTypeLayout {
+                    ty: ty.clone(),
+                    size: target.pointer_size,
+                    align: target.pointer_align,
+                    kind: ComputedLayoutKind::Opaque,
+                },
+                FrontendTypeLayoutKind::Struct { fields } => {
+                    let (fields, size, align) = layout_fields(
+                        layouts, fields, &substitutions, target, stack, depth
+                    )?;
+                    ComputedTypeLayout {
+                        ty: ty.clone(), size, align, kind: ComputedLayoutKind::Struct { fields },
+                    }
+                }
+                FrontendTypeLayoutKind::Enum { variants } => {
+                    let mut computed_variants = Vec::with_capacity(variants.len());
+                    let mut union_size = 0u64;
+                    let mut union_align = 1u64;
+                    for variant in variants {
+                        let (fields, size, align) = layout_fields(
+                            layouts, &variant.fields, &substitutions, target, stack, depth
+                        )?;
+                        union_size = union_size.max(size);
+                        union_align = union_align.max(align);
+                        computed_variants.push(ComputedVariantLayout {
+                            name: variant.name.clone(), fields, size, align,
+                        });
+                    }
+                    let has_payload = variants.iter().any(|variant| !variant.fields.is_empty());
+                    let payload_offset = if has_payload {
+                        Some(align_up(target.enum_tag_size, union_align)?)
+                    } else {
+                        None
+                    };
+                    let align = target.enum_tag_align.max(if has_payload { union_align } else { 1 });
+                    let unpadded_size = match payload_offset {
+                        Some(offset) => offset.checked_add(union_size).ok_or_else(|| "overflow en enum".to_string())?,
+                        None => target.enum_tag_size,
+                    };
+                    ComputedTypeLayout {
+                        ty: ty.clone(),
+                        size: align_up(unpadded_size, align)?,
+                        align,
+                        kind: ComputedLayoutKind::Enum {
+                            tag_offset: 0, payload_offset, variants: computed_variants,
+                        },
+                    }
+                }
+            };
+            stack.pop();
+            Ok(computed)
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DropGluePlan {
     pub root: LayoutType,

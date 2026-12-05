@@ -59,8 +59,6 @@ static inline void @N@_set(@N@ *m, @K@ key, @V@ val) {
     uint64_t h = @N@_hash(key);
     int64_t e = @N@_find(*m, key, h);
     if (e >= 0) {
-        uint64_t discarded_key_id = lg_dynamic_id_next();
-        lg_dynamic_id_retire(&discarded_key_id);
         @N@_dropk(&key);
         lg_dynamic_id_retire(&m->ents[e].value_id);
         @N@_dropv(&m->ents[e].val);

@@ -1613,7 +1613,17 @@ fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnos
                             let has_native_rust_layout = layout_type.as_ref().is_ok_and(|layout_type| {
                                 crate::drop_glue::layout_contains_rust_native_abi(layouts, layout_type)
                             });
-                            if !has_native_rust_layout {
+                            let has_deferred_async = layout_type.as_ref().is_ok_and(|layout_type| {
+                                crate::drop_glue::layout_contains_deferred_async(layouts, layout_type)
+                            });
+
+                            if has_deferred_async && !function.is_async {
+                                diagnostics.push(frontend_error(
+                                    function,
+                                    "Drop de Future requiere una función async hasta que exista el lowering de state machine",
+                                ));
+                            }
+                            if !has_native_rust_layout && !has_deferred_async {
                                 if let Err(error) = crate::drop_glue::compute_layout_for_ir_type(
                                     layouts,
                                     ty,
@@ -1625,12 +1635,21 @@ fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnos
                                     ));
                                 }
                             }
-                            if let Err(errors) = crate::drop_glue::build_drop_glue_for_type(layouts, ty) {
-                                for error in errors {
+                            match crate::drop_glue::build_drop_glue_for_type(layouts, ty) {
+                                Ok(Some(plan)) if !plan.is_fully_executable() && !function.is_async => {
                                     diagnostics.push(frontend_error(
                                         function,
-                                        format!("Drop sin layout/glue verificable: {error}"),
+                                        "Drop glue diferido solo puede permanecer dentro de una función async sin codegen",
                                     ));
+                                }
+                                Ok(_) => {}
+                                Err(errors) => {
+                                    for error in errors {
+                                        diagnostics.push(frontend_error(
+                                            function,
+                                            format!("Drop sin layout/glue verificable: {error}"),
+                                        ));
+                                    }
                                 }
                             }
                         }

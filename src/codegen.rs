@@ -167,6 +167,142 @@ pub fn generate(program: &Program) -> Result<String, Vec<CodegenError>> {
     }
 }
 
+/// Generates C only after the target-independent frontend and concrete Drop
+/// plans have been verified. The C emitter remains AST-based during migration,
+/// so this gate checks that every verified Drop root has its matching emitted
+/// destructor symbol and that every ownership Drop event has a plan.
+pub fn generate_verified(
+    program: &Program,
+    module: &crate::verified_ir::Module,
+    plans: &std::collections::BTreeMap<
+        crate::verified_ir::LayoutType,
+        crate::drop_glue::DropGluePlan,
+    >,
+) -> Result<String, Vec<CodegenError>> {
+    let frontend = module.frontend.as_ref().ok_or_else(|| vec![CodegenError {
+        func: "<módulo>".into(),
+        msg: "backend C requiere la IR frontend verificada".into(),
+    }])?;
+    if let Err(errors) = crate::verified_ir::verify(module) {
+        return Err(errors.into_iter().map(|error| CodegenError {
+            func: error.function,
+            msg: format!("IR no verificada: {}", error.message),
+        }).collect());
+    }
+
+    let verified_layouts = crate::drop_glue::verify_type_layouts(&frontend.layouts)
+        .map_err(|errors| errors.into_iter().map(|message| CodegenError {
+            func: "<layouts>".into(),
+            msg: message,
+        }).collect::<Vec<_>>())?;
+
+    for function in &frontend.functions {
+        for block in &function.ownership_cfg.blocks {
+            for event in block.events() {
+                if let crate::ownership_cfg::OwnershipEvent::Drop { ty, .. } = event {
+                    if !ty.is_resource() {
+                        continue;
+                    }
+                    let root = crate::drop_glue::layout_type_from_ir_type(ty)
+                        .map_err(|message| vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: message,
+                        }])?;
+                    if !plans.contains_key(&root) {
+                        return Err(vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: format!("falta DropGluePlan concreto para {:?}", root),
+                        }]);
+                    }
+                }
+            }
+        }
+    }
+
+    let generated = generate(program)?;
+    for (root, plan) in plans {
+        if plan.root != *root {
+            return Err(vec![CodegenError {
+                func: "<Drop>".into(),
+                msg: format!("la clave {:?} no coincide con la raíz {:?}", root, plan.root),
+            }]);
+        }
+        if crate::drop_glue::layout_contains_rust_native_abi(&verified_layouts, root) {
+            return Err(vec![CodegenError {
+                func: "<FFI Rust>".into(),
+                msg: format!(
+                    "el plan {:?} requiere Drop Rust nativo; debe emitirlo rustc, no el backend C",
+                    root
+                ),
+            }]);
+        }
+        let Some(symbol) = c_drop_symbol_for_layout(root) else {
+            return Err(vec![CodegenError {
+                func: "<Drop>".into(),
+                msg: format!("no existe nombre C verificable para el plan {:?}", root),
+            }]);
+        };
+        if !generated.contains(&format!("static inline void {symbol}(")) {
+            return Err(vec![CodegenError {
+                func: "<Drop>".into(),
+                msg: format!(
+                    "el backend C no emitió el destructor '{}' requerido por el plan {:?}",
+                    symbol, root
+                ),
+            }]);
+        }
+    }
+    Ok(generated)
+}
+
+fn c_drop_symbol_for_layout(ty: &crate::verified_ir::LayoutType) -> Option<String> {
+    use crate::verified_ir::LayoutType;
+
+    fn mangle(ty: &LayoutType) -> Option<String> {
+        match ty {
+            LayoutType::Unit => Some("Unit".into()),
+            LayoutType::Bool => Some("Bool".into()),
+            LayoutType::I8 => Some("I8".into()),
+            LayoutType::I16 => Some("I16".into()),
+            LayoutType::I32 => Some("I32".into()),
+            LayoutType::I64 => Some("Int".into()),
+            LayoutType::U8 => Some("U8".into()),
+            LayoutType::U16 => Some("U16".into()),
+            LayoutType::U32 => Some("U32".into()),
+            LayoutType::U64 => Some("U64".into()),
+            LayoutType::F32 => Some("F32".into()),
+            LayoutType::F64 => Some("Float".into()),
+            LayoutType::Char => Some("Char".into()),
+            LayoutType::String => Some("Str".into()),
+            LayoutType::Parameter(_) | LayoutType::View => None,
+            LayoutType::Named { name, args } => {
+                let base = match name.as_str() {
+                    "String" => "Str".into(),
+                    "Error" => "Error".into(),
+                    "List" | "Option" | "Result" | "Map" => {
+                        let suffixes = args.iter().map(mangle).collect::<Option<Vec<_>>>()?;
+                        format!("{}_{}", name, suffixes.join("_"))
+                    }
+                    _ if args.is_empty() => c_ident(name),
+                    _ => {
+                        let suffixes = args.iter().map(mangle).collect::<Option<Vec<_>>>()?;
+                        format!("{}_{}", c_ident(name), suffixes.join("_"))
+                    }
+                };
+                Some(base)
+            }
+        }
+    }
+
+    match ty {
+        LayoutType::String => Some("lg_drop_str".into()),
+        LayoutType::Named { name, args } if name == "String" && args.is_empty() => {
+            Some("lg_drop_str".into())
+        }
+        _ => Some(format!("lg_drop_{}", mangle(ty)?)),
+    }
+}
+
 /// Emite una cabecera C autocontenida para los adaptadores nativos del ABI FFI.
 /// Incluye los tipos exactos que el backend genera y solo las declaraciones
 /// externas (no los prototipos estáticos de las funciones Vega).

@@ -46,7 +46,7 @@ El CFG inicializa el slot y conserva el valor hasta el punto de consumo. Una dec
 
 ## Propagación con `?`
 
-Una expresión `?` cuyo operando tiene tipo `Option` o `Result` se representa mediante un terminador `Try` con dos destinos: éxito y error. El éxito continúa la evaluación normal. El error termina en `Propagate`, después de finalizar préstamos temporales, destruir temporales aún inicializados y ejecutar la limpieza de los ámbitos activos. El verificador comprueba que el operando existe y conserva uno de esos tipos.
+Una expresión `?` cuyo operando tiene tipo `Option` o `Result` se representa mediante un terminador `Try` con dos destinos: éxito y error. El éxito continúa la evaluación normal. El error termina en `Propagate`, después de finalizar préstamos temporales, destruir temporales aún inicializados y ejecutar la limpieza de los ámbitos activos. El verificador comprueba que el operando existe y conserva uno de esos tipos. Si la propagación ocurre dentro de uno o varios bucles, el camino de error finaliza primero los préstamos activos de sus iteradores (del bucle interior al exterior) antes de destruir temporales o iterables. La ruta normal conserva esos préstamos hasta el bloque de salida de cada bucle.
 
 Los préstamos persistentes de vistas titularizadas que abandonan ámbitos se finalizan antes de emitir los `Drop` de sus orígenes. El análisis de último uso también inserta `EndBorrow` en las aristas que salen hacia terminadores terminales o caminos donde el titular deja de estar vivo.
 

@@ -100,7 +100,6 @@ struct PersistentLoan {
     id: LoanId,
     holder: LocalId,
     block: u32,
-    event: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -257,6 +256,16 @@ struct LoopTargets {
     end_loans: Vec<LoanId>,
 }
 
+fn persistent_borrow_kind(expression: &FrontendExpression) -> crate::verified_ir::BorrowKind {
+    match &expression.ty {
+        Type::Ref { kind, .. } => *kind,
+        _ if expression.access == crate::verified_ir::FrontendAccess::Mut => {
+            crate::verified_ir::BorrowKind::Mutable
+        }
+        _ => crate::verified_ir::BorrowKind::Shared,
+    }
+}
+
 impl<'a> Builder<'a> {
     fn new(
         function: &'a FrontendFunction,
@@ -353,6 +362,20 @@ impl<'a> Builder<'a> {
         self.scopes.pop();
     }
 
+    /// Cierra los préstamos de iteradores de todos los bucles activos cuando
+    /// un camino abandona la función. La ruta normal conserva cada préstamo
+    /// hasta el bloque de salida de su bucle.
+    fn end_active_loop_loans(&mut self) {
+        let mut seen = BTreeSet::new();
+        let loans: Vec<LoanId> = self.loops.iter().rev()
+            .flat_map(|targets| targets.end_loans.iter().rev().copied())
+            .filter(|loan| seen.insert(*loan))
+            .collect();
+        for loan in loans {
+            self.emit(OwnershipEvent::EndBorrow { loan });
+        }
+    }
+
     fn cleanup_from(&mut self, depth: usize) {
         let cleanup: Vec<LocalId> = self.scopes.iter().skip(depth).rev()
             .flat_map(|scope| scope.iter().rev().copied())
@@ -396,6 +419,10 @@ impl<'a> Builder<'a> {
             }
             FrontendStatementKind::AssignLocal { local, value } => {
                 let temporary = self.eval_expression_preserving(*value);
+                if let Some(previous) = self.holder_loan_ids.remove(local) {
+                    self.emit(OwnershipEvent::EndBorrowIfActive { loan: previous });
+                }
+                self.view_origins.remove(local);
                 if let Some(decl) = self.function.locals.get(local.0 as usize).filter(|decl| decl.ty.is_resource()) {
                     self.emit(OwnershipEvent::Drop {
                         place: PlacePath::root(*local),
@@ -430,12 +457,7 @@ impl<'a> Builder<'a> {
                         self.emit(OwnershipEvent::Move { place: PlacePath::root(temporary) });
                     }
                 }
-                let loop_loans: Vec<LoanId> = self.loops.iter().rev()
-                    .flat_map(|targets| targets.end_loans.iter().rev().copied())
-                    .collect();
-                for loan in loop_loans {
-                    self.emit(OwnershipEvent::EndBorrow { loan });
-                }
+                self.end_active_loop_loans();
                 self.cleanup_from(0);
                 self.terminate(OwnershipTerminator::Return(*value));
             }
@@ -649,6 +671,7 @@ impl<'a> Builder<'a> {
         }
 
         self.current = Some(fallback);
+        self.end_active_loop_loans();
         self.cleanup_from(0);
         self.terminate(OwnershipTerminator::Unreachable);
 
@@ -780,6 +803,10 @@ impl<'a> Builder<'a> {
                 for loan in temporary_loans.iter().rev() {
                     self.emit(OwnershipEvent::EndBorrow { loan: *loan });
                 }
+                // ? abandona también los bucles envolventes. Primero cierra
+                // sus préstamos de iterable; después pueden destruirse los
+                // temporales y los locales de los ámbitos abandonados.
+                self.end_active_loop_loans();
                 for (local, ty) in temporary_drops.iter().rev() {
                     self.emit(OwnershipEvent::Drop {
                         place: PlacePath::root(*local),
@@ -876,21 +903,34 @@ impl<'a> Builder<'a> {
             ));
             return;
         };
-        let loan = if let Some(existing) = self.holder_loan_ids.get(&holder).copied() {
-            existing
-        } else {
-            let created = self.new_loan();
-            self.holder_loan_ids.insert(holder, created);
-            created
+        // Cada asignación de una vista crea una nueva generación. No se
+        // reutiliza el LoanId de una generación anterior.
+        if let Some(previous) = self.holder_loan_ids.remove(&holder) {
+            self.emit(OwnershipEvent::EndBorrowIfActive { loan: previous });
+        }
+        self.view_origins.remove(&holder);
+
+        let Some(expression) = self.expression(value) else {
+            self.errors.push(format!("ValueId {} inexistente al crear una vista persistente", value.0));
+            return;
         };
-        self.emit(OwnershipEvent::BorrowShared {
-            loan,
-            origin: origin.clone(),
-            holder: Some(holder),
-        });
+        let kind = persistent_borrow_kind(expression);
+        let loan = self.new_loan();
+        self.holder_loan_ids.insert(holder, loan);
+        match kind {
+            crate::verified_ir::BorrowKind::Shared => self.emit(OwnershipEvent::BorrowShared {
+                loan,
+                origin: origin.clone(),
+                holder: Some(holder),
+            }),
+            crate::verified_ir::BorrowKind::Mutable => self.emit(OwnershipEvent::BorrowMut {
+                loan,
+                origin: origin.clone(),
+                holder: Some(holder),
+            }),
+        }
         if let Some(block) = self.current {
-            let event = self.cfg.blocks[block as usize].events.len() - 1;
-            self.persistent_loans.push(PersistentLoan { id: loan, holder, block, event });
+            self.persistent_loans.push(PersistentLoan { id: loan, holder, block });
         }
         self.view_origins.entry(holder).or_default().insert(origin);
     }
@@ -972,18 +1012,23 @@ impl<'a> Builder<'a> {
         while persistent_index < self.persistent_loans.len() {
             let persistent = self.persistent_loans[persistent_index].clone();
             persistent_index += 1;
+            // EndBorrow insertados anteriormente pueden desplazar índices.
+            // El inicio se vuelve a localizar por identidad estable del préstamo.
             let Some(start_index) = self.cfg.blocks.get(persistent.block as usize).and_then(|block| {
-                block.events.get(persistent.event).filter(|event| matches!(event,
+                block.events.iter().position(|event| matches!(event,
                     OwnershipEvent::BorrowShared { loan, holder: Some(holder), .. }
+                    | OwnershipEvent::BorrowMut { loan, holder: Some(holder), .. }
                     if *loan == persistent.id && *holder == persistent.holder
-                )).map(|_| persistent.event)
+                ))
             }) else { continue; };
             let live = compute_liveness(&self.cfg);
             let successors = cfg_successors(&self.cfg);
             let mut queue = VecDeque::from([(persistent.block, start_index + 1)]);
             let mut visited = BTreeSet::new();
             while let Some((block_id, first_event)) = queue.pop_front() {
-                if !visited.insert(block_id) { continue; }
+                // La entrada 0 a un bloque por un backedge no equivale a la
+                // visita inicial que comienza justo después de Borrow*.
+                if !visited.insert((block_id, first_event)) { continue; }
                 let Some(events) = self.cfg.blocks.get(block_id as usize).map(|block| block.events.clone()) else { continue; };
                 if events.iter().skip(first_event).any(|event| matches!(
                     event,
@@ -1899,6 +1944,101 @@ mod tests {
         assert!(borrow_index < read_indices[0]);
         assert!(read_indices[1] < end_index, "el préstamo debe terminar después del último uso");
         verify(&caller, &cfg).unwrap_or_else(|errors| panic!("{errors:#?}"));
+
+        // Un contrato from también debe conservar la exclusividad de una vista
+        // mutable, en lugar de convertirla silenciosamente en compartida.
+        let mut mutable_caller = caller.clone();
+        let mutable_view_ty = Type::Ref {
+            kind: crate::verified_ir::BorrowKind::Mutable,
+            pointee: Box::new(Type::String),
+        };
+        mutable_caller.locals[1].ty = mutable_view_ty.clone();
+        mutable_caller.expressions[1].ty = mutable_view_ty.clone();
+        mutable_caller.expressions[2].ty = mutable_view_ty.clone();
+        mutable_caller.expressions[3].ty = mutable_view_ty;
+        let mutable_cfg = lower_function(&mutable_caller, &[], &[borrow_contract.clone()])
+            .expect("CFG lowering for persistent mutable borrow");
+        assert!(mutable_cfg.blocks.iter().any(|block| block.events.iter().any(|event| {
+            matches!(event, OwnershipEvent::BorrowMut { holder: Some(LocalId(1)), .. })
+        })), "la vista mutable debe crear BorrowMut");
+        verify(&mutable_caller, &mutable_cfg)
+            .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+
+    #[test]
+    fn propagation_inside_nested_for_loops_ends_iterators_before_dropping_sources() {
+        let mut function = cfg_fixture();
+        let option_ty = Type::Vega {
+            head: "Option".to_string(),
+            args: vec![Type::I64],
+            ownership: crate::verified_ir::ValueOwnership::Copy,
+        };
+        function.locals.push(crate::verified_ir::FrontendLocal {
+            id: LocalId(3), name: "maybe".to_string(), ty: option_ty.clone(),
+            mutable: false, parameter: Some(ParamMode::Read),
+        });
+        function.params.push(crate::verified_ir::FrontendParameter {
+            local: LocalId(3), mode: ParamMode::Read,
+        });
+        function.expressions.push(FrontendExpression {
+            id: ValueId(2), ty: option_ty,
+            access: crate::verified_ir::FrontendAccess::Read,
+            kind: FrontendExpressionKind::Local(LocalId(3)),
+        });
+        function.expressions.push(FrontendExpression {
+            id: ValueId(3), ty: Type::I64,
+            access: crate::verified_ir::FrontendAccess::Read,
+            kind: FrontendExpressionKind::Try(ValueId(2)),
+        });
+        function.body = vec![
+            FrontendStatement {
+                kind: FrontendStatementKind::For {
+                    pattern: FrontendPattern::Wildcard, mutable: false, iterable: ValueId(1),
+                    body: vec![FrontendStatement {
+                        kind: FrontendStatementKind::For {
+                            pattern: FrontendPattern::Wildcard, mutable: false, iterable: ValueId(1),
+                            body: vec![FrontendStatement {
+                                kind: FrontendStatementKind::Evaluate(ValueId(3)),
+                            }],
+                        },
+                    }],
+                },
+            },
+            FrontendStatement { kind: FrontendStatementKind::Return(None) },
+        ];
+
+        let cfg = lower_function(&function, &[], &[]).expect("lowering nested for with ?");
+        let iterator_loans: Vec<LoanId> = cfg.blocks.iter()
+            .flat_map(|block| block.events.iter().enumerate().map(move |(index, event)| (block, index, event)))
+            .filter_map(|(block, index, event)| match event {
+                OwnershipEvent::BorrowShared { loan, origin, holder: None }
+                    if *origin == PlacePath::root(LocalId(1))
+                        && !block.events.iter().skip(index + 1).any(|later| {
+                            matches!(later, OwnershipEvent::EndBorrow { loan: ended } if ended == loan)
+                        }) => Some(*loan),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(iterator_loans.len(), 2, "deben existir ambos préstamos de iterador");
+        let outer_loan = iterator_loans[0];
+        let inner_loan = iterator_loans[1];
+
+        let propagation = cfg.blocks.iter()
+            .find(|block| matches!(block.terminator, OwnershipTerminator::Propagate { .. }))
+            .expect("camino de propagación");
+        let inner_end = propagation.events.iter().position(|event| {
+            matches!(event, OwnershipEvent::EndBorrow { loan } if *loan == inner_loan)
+        }).expect("fin del préstamo del bucle interior");
+        let outer_end = propagation.events.iter().position(|event| {
+            matches!(event, OwnershipEvent::EndBorrow { loan } if *loan == outer_loan)
+        }).expect("fin del préstamo del bucle exterior");
+        let drop = propagation.events.iter().position(|event| {
+            matches!(event, OwnershipEvent::Drop { place, .. } if *place == PlacePath::root(LocalId(1)))
+        }).expect("destrucción del iterable");
+        assert!(inner_end < outer_end, "los préstamos se cierran de dentro hacia fuera");
+        assert!(outer_end < drop, "todos los préstamos deben finalizar antes de Drop");
+        verify(&function, &cfg).unwrap_or_else(|errors| panic!("{errors:#?}"));
     }
 
     #[test]

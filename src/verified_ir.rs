@@ -2814,11 +2814,43 @@ mod tests {
     }
 
     #[test]
-    fn accepts_explicit_aarch64_layout_profile() {
+    fn verifies_frontend_drop_layouts_with_the_explicit_aarch64_profile() {
+        let mut frontend_function = FrontendFunction {
+            name: "consume_text".into(),
+            params: vec![FrontendParameter {
+                local: LocalId(0),
+                mode: ParamMode::Own,
+            }],
+            generic_params: Vec::new(),
+            generic_bounds: Vec::new(),
+            attributes: Vec::new(),
+            is_async: false,
+            return_type: Type::Unit,
+            return_origin: None,
+            locals: vec![FrontendLocal {
+                id: LocalId(0),
+                name: "text".into(),
+                ty: Type::String,
+                mutable: true,
+                parameter: Some(ParamMode::Own),
+            }],
+            expressions: Vec::new(),
+            temporary_values: Vec::new(),
+            body: Vec::new(),
+            ownership_cfg: crate::ownership_cfg::OwnershipCfg::default(),
+            ownership_checked: true,
+        };
+        let signatures = vec![frontend_function.clone()];
+        frontend_function.ownership_cfg = crate::ownership_cfg::lower_function(
+            &frontend_function,
+            &signatures,
+            &[],
+        ).expect("CFG de ownership de la función");
+
         let module = Module {
             functions: Vec::new(),
             frontend: Some(FrontendModule {
-                functions: Vec::new(),
+                functions: vec![frontend_function],
                 declarations: Vec::new(),
                 layouts: Vec::new(),
                 borrow_contracts: Vec::new(),

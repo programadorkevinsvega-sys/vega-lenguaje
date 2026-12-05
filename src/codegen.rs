@@ -4299,6 +4299,57 @@ mod tests {
     }
 
     #[test]
+    fn verified_c_backend_binds_opaque_ffi_drop_to_the_manifest_symbol() {
+        let source = r#"import store
+extern store:
+    type Buffer
+    fn create(value: Int) -> store.Buffer
+fn main():
+    buffer = store.create(10)
+"#;
+        let program = parse(source);
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            crate::checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+
+        let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
+            .unwrap_or_else(|errors| panic!("lowering verificado: {errors:#?}"));
+        crate::verified_ir::verify(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificado");
+        let plans = crate::drop_glue::build_module_drop_plans(
+            frontend,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        ).unwrap_or_else(|errors| panic!("planes Drop FFI: {errors:#?}"));
+
+        let root = crate::verified_ir::LayoutType::Named {
+            name: "store.Buffer".into(),
+            args: Vec::new(),
+        };
+        let plan = plans.get(&root).expect("plan Drop para Buffer opaco");
+        assert!(plan.functions.values().any(|body| matches!(
+            body,
+            crate::drop_glue::DropGlueBody::External(
+                crate::verified_ir::DestructorContract::C { symbol }
+            ) if symbol == "vega_store_Buffer_drop"
+        )));
+
+        let generated = generate_verified(&program, &module, &plans)
+            .unwrap_or_else(|errors| panic!("backend C verificado: {errors:#?}"));
+        assert!(generated.contains("extern void vega_store_Buffer_drop(void *)"), "{}", generated);
+        assert!(generated.contains("static inline void lg_drop_store_Buffer("), "{}", generated);
+        assert!(generated.contains("vega_store_Buffer_drop(v->ptr)"), "{}", generated);
+
+        let error = generate_verified(&program, &module, &std::collections::BTreeMap::new())
+            .expect_err("el backend C no debe emitir un recurso FFI sin su plan Drop");
+        assert!(
+            error.iter().any(|diagnostic| diagnostic.msg.contains("falta DropGluePlan concreto")),
+            "{error:#?}"
+        );
+    }
+
+    #[test]
     fn ffi_rechaza_prestamo_de_registro_con_recursos() {
         let src = "import store\n\nextern store:\n    type Row:\n        name: String\n    fn inspect(value: store.Row) -> Int\n\nfn main():\n    print(\"no debe llegar\")\n";
         let errors = genera(src).expect_err("read de registro propietario debe rechazarse");

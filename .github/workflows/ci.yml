@@ -34,7 +34,7 @@ jobs:
         run: cargo check --all-targets
 
       - name: Ejecutar pruebas Rust
-        # Incluye layouts verificados, Drop glue recursivo, probes C y genéricos aplazados hasta monomorfización.
+        # CI también exige Clippy estricto sobre el verificador y el probe C recursivo.
         run: cargo test --all-targets
 
       - name: Analizar con Clippy

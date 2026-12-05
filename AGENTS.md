@@ -29,6 +29,9 @@ Todos los comandos deben terminar correctamente. No afirmes que una comprobació
 - Lee y respeta [docs/BACKENDS_C_ASM.md](docs/BACKENDS_C_ASM.md). La implementación inicial ASM es exclusivamente x86-64 Linux/System V/GNU AT&T y un subconjunto escalar. No declarar paridad con todo el backend C.
 - La IR tipada inicial la consume ASM. El backend C todavía consume el AST; no afirmar que ambos backends ya comparten una IR hasta portar y probar el C codegen contra la misma IR.
 - La IR no puede perder efectos semánticos de ownership, préstamos, movimiento, destrucción, límites o contratos. Los tipos propietarios y vistas se rechazan en ASM hasta disponer de una representación correcta y pruebas de destrucción/aliasing.
+- Lee [docs/IR_VEGA_V0.md](docs/IR_VEGA_V0.md) antes de cambiar o consumir la IR. `src/verified_ir.rs` contiene el modelo v0 y su verificador independiente; sus invariantes y límites son explícitos.
+- El verificador v0 aún no está conectado al frontend ni a los backends. No afirmar que la compilación normal verifica esa IR hasta añadir lowering desde el frontend y hacer obligatoria la llamada a `verified_ir::verify` antes de C/ASM.
+- No ampliar el lowering para campos, movimientos parciales, vistas retornadas, genéricos o recursos complejos sin extender antes la IR, su verificador y las pruebas positivas/negativas correspondientes.
 - No representar tipos Vega desconocidos, referencias ni recursos mediante enteros o punteros genéricos para evitar un rechazo. No omitir destructores ni comprobaciones.
 - Añadir fixtures diferenciales que compilen y ejecuten el mismo subconjunto en C y ASM y comparen salida/código de salida. Añadir negativos por cada tipo/operación que el ASM no implemente.
 - La integración Rust nativa continúa como ruta Cargo/rustc independiente. Sin selección explícita C/ASM, `extern "Rust"` mantiene su ruta actual. No crear programas mixtos C/Rust ni wrappers C para invocar Rust.

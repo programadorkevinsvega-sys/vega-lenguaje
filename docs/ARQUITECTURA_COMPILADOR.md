@@ -125,19 +125,26 @@ La arquitectura anterior es el destino aprobado; **no describe todavía el estad
 En el estado actual del proyecto:
 
 - El frontend común ya ejecuta los análisis requeridos antes de los backends.
-- El backend ASM consume una IR tipada inicial, limitada al subconjunto escalar documentado y a x86-64 Linux/System V/GNU AT&T.
+- Existe una especificación formal de IR v0 en [IR_VEGA_V0.md](IR_VEGA_V0.md).
+- \`src/verified_ir.rs\` implementa el modelo tipado v0 y un verificador independiente del AST y de los generadores. Comprueba estructura CFG, dominancia SSA, tipos de instrucciones, firmas/modos, ownership de locales, préstamos y análisis de flujo hasta punto fijo. Sus pruebas unitarias positivas y negativas forman parte de \`cargo test\`.
+- La verificación es un módulo independiente: **todavía no está conectada a la compilación normal** porque el frontend aún no baja programas Vega a esta IR.
+- El backend ASM continúa consumiendo la IR escalar histórica de \`src/ir.rs\`, limitada al subconjunto documentado y a x86-64 Linux/System V/GNU AT&T.
 - El backend C existente todavía consume el AST verificado y conserva su generador actual.
-- Por tanto, C y ASM todavía no consumen una única IR común. La IR escalar actual de ASM no debe confundirse con la IR semántica completa aprobada en este documento.
+- Por tanto, C y ASM todavía no consumen la misma IR semántica verificada. No se debe afirmar que ambos ya están conectados a \`src/verified_ir.rs\`.
+
+La v0 es intencionadamente conservadora: todavía no representa movimientos parciales de campos, agregados con layouts recursivos, Drop glue por tipo, retornos prestados con \`from\`, división/módulo con semántica normativa ni varias capacidades avanzadas. La documentación de IR enumera los límites exactos. No se deben simular mediante punteros genéricos o información perdida.
 
 La transición se hará por etapas pequeñas y verificables:
 
-1. **Especificar la IR:** definir instrucciones, tipos, bloques, efectos e invariantes, incluyendo ownership, préstamos, movimientos y destrucción.
-2. **Implementar el verificador:** validar programas IR independientes de los backends y añadir pruebas positivas y negativas.
-3. **Ampliar ASM sobre la IR:** sustituir progresivamente las limitaciones de la IR escalar por representaciones correctas de las características del lenguaje. Cada ampliación debe tener lowering, limpieza y pruebas completas.
-4. **Portar C a la misma IR:** hacerlo cuando la IR pueda representar las semánticas que el backend C ya soporta. Mantener pruebas de regresión del backend C y no retirar su ruta actual hasta demostrar equivalencia.
-5. **Consolidar ambos consumidores:** una vez verificada la paridad necesaria, retirar las rutas temporales de generación desde AST y mantener una sola frontera IR para ambos backends.
+1. **Especificación y verificador v0:** completados como modelo independiente; ampliar ambos solo con reglas semánticas y pruebas explícitas.
+2. **Lowering desde el frontend:** traducir AST y hechos de typeck/ownership a la IR sin recalcular contratos ni debilitar verificaciones. Ejecutar obligatoriamente \`verified_ir::verify\` antes de generar código.
+3. **Completar semántica de la IR:** incorporar proyecciones de campos, movimiento parcial, layouts y destrucción recursiva, procedencia \`from\` y lifetimes, operaciones y efectos que aún no estén representados.
+4. **Ampliar ASM sobre IR verificada:** portar el subconjunto actual y añadir características gradualmente. Cada tipo u operación necesita lowering, limpieza y pruebas completas para el target/ABI.
+5. **Portar C a la misma IR:** hacerlo cuando la IR pueda representar las semánticas que el backend C ya soporta. Mantener pruebas de regresión del backend C y no retirar su ruta actual hasta demostrar equivalencia.
+6. **Consolidar ambos consumidores:** retirar las rutas temporales de generación desde AST/IR escalar solo después de demostrar paridad y seguridad por familias de características.
 
 No es necesario modificar ni reutilizar el generador C para avanzar el backend ASM. La migración de C a la IR es una etapa posterior de la arquitectura global, no un requisito para implementar cada nueva instrucción ASM.
+
 
 ## 6. Pruebas y criterios de aceptación
 

@@ -323,7 +323,9 @@ fn collect_type_layouts(program: &Program) -> Vec<verified_ir::FrontendTypeLayou
             Item::Extern(external) => {
                 for declaration in &external.types {
                     let name = format!("{}.{}", external.module, declaration.name);
-                    let kind = if declaration.fields.is_empty() {
+                    let kind = if external.abi == ast::ExternAbi::Rust || declaration.fields.is_empty() {
+                        // Rust ABI layouts belong to rustc even when the source
+                        // contract documents fields; never reinterpret them as C.
                         let destructor = match external.abi {
                             ast::ExternAbi::C => DestructorContract::C {
                                 symbol: format!(

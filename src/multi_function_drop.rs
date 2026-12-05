@@ -742,7 +742,7 @@ fn unwind_frame<R: DropRuntime>(
     owners: &mut BTreeMap<PlacePath, DropOwnerId>,
     pending_local: &mut Vec<(PlacePath, PendingValue)>,
     pending_calls: &mut BTreeMap<ValueId, PendingCallTransfers>,
-    outgoing: &mut Vec<PendingValue>,
+    outgoing: &[PendingValue],
 ) -> Result<(), String> {
     if !outgoing.is_empty() {
         return Err(format!(
@@ -791,7 +791,7 @@ fn unwind_frame<R: DropRuntime>(
         }
     }
 
-    cleanup.sort_by(|left, right| right.order.cmp(&left.order));
+    cleanup.sort_by_key(|entry| std::cmp::Reverse(entry.order));
     for item in cleanup {
         match item.target {
             UnwindCleanupTarget::Pending(pending) => {

@@ -74,6 +74,14 @@ struct FrameOutcome {
 }
 
 #[derive(Default)]
+struct ExecutionContext<'a> {
+    module: &'a FrontendModule,
+    paths: &'a DropProgramPaths,
+    plans: &'a BTreeMap<LayoutType, DropGluePlan>,
+    runtime: &'a mut dyn DropRuntime,
+    state: &'a mut ExecutionState,
+}
+
 struct ExecutionState {
     next_owner_id: u64,
     active: BTreeSet<DropOwnerId>,
@@ -176,10 +184,10 @@ impl ExecutionState {
                 *id,
             );
         }
-        if !relative.contains_key(&Vec::new()) {
+        if let std::collections::btree_map::Entry::Vacant(entry) = relative.entry(Vec::new()) {
             let id = self.new_id();
             self.active.insert(id);
-            relative.insert(Vec::new(), id);
+            entry.insert(id);
         }
         for id in relative.values() {
             if !self.active.remove(id) {
@@ -507,6 +515,13 @@ fn validate_call_shape(
     Ok(())
 }
 
+struct PreparedCalleeFrame {
+    slots: DropPathSlots,
+    owners: BTreeMap<PlacePath, DropOwnerId>,
+    receiver_owner: Option<DropOwnerId>,
+    argument_owners: Vec<(usize, DropOwnerId)>,
+}
+
 fn prepare_callee_frame(
     caller: &FrontendFunction,
     call: &FrontendExpression,
@@ -514,12 +529,7 @@ fn prepare_callee_frame(
     receiver: Option<ValueId>,
     mut transfers: PendingCallTransfers,
     state: &mut ExecutionState,
-) -> Result<(
-    DropPathSlots,
-    BTreeMap<PlacePath, DropOwnerId>,
-    Option<DropOwnerId>,
-    Vec<(usize, DropOwnerId)>,
-), String> {
+) -> Result<PreparedCalleeFrame, String> {
     validate_call_shape(caller, call, callee, receiver)?;
     let mut slots = empty_frame_slots(callee);
     let mut owners = BTreeMap::new();
@@ -572,7 +582,12 @@ fn prepare_callee_frame(
             callee.name
         ));
     }
-    Ok((slots, owners, receiver_owner, argument_owners))
+    Ok(PreparedCalleeFrame {
+        slots,
+        owners,
+        receiver_owner,
+        argument_owners,
+    })
 }
 
 fn finish_frame(
@@ -620,12 +635,8 @@ fn finish_frame(
 
 
 fn execute_frame(
-    module: &FrontendModule,
+    context: &mut ExecutionContext<'_>,
     function: &FrontendFunction,
-    paths: &DropProgramPaths,
-    plans: &BTreeMap<LayoutType, DropGluePlan>,
-    runtime: &mut impl DropRuntime,
-    state: &mut ExecutionState,
     depth: usize,
     mut slots: DropPathSlots,
     mut owners: BTreeMap<PlacePath, DropOwnerId>,
@@ -635,7 +646,7 @@ fn execute_frame(
             "la ejecución excedió el límite de profundidad de llamadas ({MAX_CALL_DEPTH})"
         ));
     }
-    state.max_call_depth = state.max_call_depth.max(depth);
+    context.state.max_call_depth = context.state.max_call_depth.max(depth);
     if !function.ownership_checked {
         return Err(format!(
             "la función '{}' no tiene hecho de ownership verificado",
@@ -649,7 +660,7 @@ fn execute_frame(
             errors.join("; ")
         ))?;
 
-    let path = paths.get(&function.name).ok_or_else(|| format!(
+    let path = context.paths.get(&function.name).ok_or_else(|| format!(
         "falta la ruta CFG seleccionada para '{}'",
         function.name
     ))?;
@@ -676,7 +687,7 @@ fn execute_frame(
         for (instruction_index, instruction) in block.instructions.iter().enumerate() {
             match instruction {
                 OwnershipInstruction::Event(OwnershipEvent::Move { place }) => {
-                    let pending = take_pending(place, &mut slots, &mut owners, state)?;
+                    let pending = take_pending(place, &mut slots, &mut owners, context.state)?;
                     match infer_drop_path_move_destination(
                         function, block, instruction_index, place
                     ) {
@@ -724,7 +735,7 @@ fn execute_frame(
                     ) {
                         let (destination, pending) = pending_local.remove(index);
                         install_pending(
-                            pending, &destination, &mut slots, &mut owners, state
+                            pending, &destination, &mut slots, &mut owners, context.state
                         )?;
                     }
                 }
@@ -746,7 +757,7 @@ fn execute_frame(
                     };
 
                     let layout = layout_type_from_ir_type(ty)?;
-                    let plan = plans.get(&layout).ok_or_else(|| format!(
+                    let plan = context.plans.get(&layout).ok_or_else(|| format!(
                         "falta DropGluePlan verificado para {:?} en '{}'",
                         layout, function.name
                     ))?;
@@ -756,8 +767,8 @@ fn execute_frame(
                             layout, function.name
                         ));
                     }
-                    state.mark_destroyed(place, &mut owners)?;
-                    execute_drop_glue(plan, value, runtime)?;
+                    context.state.mark_destroyed(place, &mut owners)?;
+                    execute_drop_glue(plan, value, context.runtime)?;
                 }
                 OwnershipInstruction::Event(_) => {}
                 OwnershipInstruction::Operation(OwnershipOperation::Invoke { call }) => {
@@ -767,20 +778,26 @@ fn execute_frame(
                             "Invoke ValueId {} no existe en '{}'",
                             call.0, function.name
                         ))?;
-                    let (callee, receiver) = resolve_function(module, function, expression)?;
+                    let (callee, receiver) =
+                        resolve_function(context.module, function, expression)?;
                     let transfers = pending_calls.remove(call).unwrap_or_default();
-                    let (callee_slots, callee_owners, receiver_owner, argument_owners) =
-                        prepare_callee_frame(
-                            function,
-                            expression,
-                            callee,
-                            receiver,
-                            transfers,
-                            state,
-                        )?;
+                    let prepared = prepare_callee_frame(
+                        function,
+                        expression,
+                        callee,
+                        receiver,
+                        transfers,
+                        context.state,
+                    )?;
+                    let PreparedCalleeFrame {
+                        slots: callee_slots,
+                        owners: callee_owners,
+                        receiver_owner,
+                        argument_owners,
+                    } = prepared;
 
-                    let trace_index = state.calls.len();
-                    state.calls.push(DropCallTrace {
+                    let trace_index = context.state.calls.len();
+                    context.state.calls.push(DropCallTrace {
                         caller: function.name.clone(),
                         call: *call,
                         callee: callee.name.clone(),
@@ -790,12 +807,8 @@ fn execute_frame(
                     });
 
                     let outcome = execute_frame(
-                        module,
+                        context,
                         callee,
-                        paths,
-                        plans,
-                        runtime,
-                        state,
                         depth + 1,
                         callee_slots,
                         callee_owners,
@@ -832,9 +845,9 @@ fn execute_frame(
                             ));
                         }
                         install_pending(
-                            returned, &destination, &mut slots, &mut owners, state
+                            returned, &destination, &mut slots, &mut owners, context.state
                         )?;
-                        state.calls[trace_index].returned_owner = Some(id);
+                        context.state.calls[trace_index].returned_owner = Some(id);
                     }
                 }
                 OwnershipInstruction::Operation(
@@ -1123,9 +1136,9 @@ mod tests {
 
     fn lower_all(mut functions: Vec<FrontendFunction>) -> Vec<FrontendFunction> {
         let signatures = functions.clone();
-        for index in 0..functions.len() {
-            functions[index].ownership_cfg = ownership_cfg::lower_function(
-                &functions[index], &signatures, &[]
+        for function in &mut functions {
+            function.ownership_cfg = ownership_cfg::lower_function(
+                function, &signatures, &[]
             ).expect("CFG ownership válido");
         }
         functions

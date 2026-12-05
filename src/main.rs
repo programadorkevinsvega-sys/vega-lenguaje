@@ -15,7 +15,7 @@ mod typeck;
 
 use std::{env, fs, path::{Path, PathBuf}, process};
 
-const USO: &str = "uso: lenguaje [--backend=c|asm] [--tokens | --ast | --emit-c | --emit-asm | --emit-rust | --emit-ffi-header | --build] [-o salida] [--cc COMPILADOR] [--link-arg ARG ...] <programa.lang>";
+const USO: &str = "uso: lenguaje --rust-toolchain [--rustc COMPILADOR] [--cargo CARGO] | lenguaje [--seal-ffi-manifest borrador.json | --check-ffi-manifest archivo.json] [--cc COMPILADOR] <programa.lang> | lenguaje [--backend=c|asm] [--tokens | --ast | --emit-c | --emit-asm | --emit-rust | --emit-ffi-header | --build] [--cargo-manifest Cargo.toml] [-o salida] [--cc COMPILADOR] [--link-arg ARG ...] <programa.lang>";
 
 fn main() {
     let mut path: Option<String> = None;

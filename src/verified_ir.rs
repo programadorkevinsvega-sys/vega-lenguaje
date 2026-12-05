@@ -2814,6 +2814,23 @@ mod tests {
     }
 
     #[test]
+    fn accepts_explicit_aarch64_layout_profile() {
+        let module = Module {
+            functions: Vec::new(),
+            frontend: Some(FrontendModule {
+                functions: Vec::new(),
+                declarations: Vec::new(),
+                layouts: Vec::new(),
+                borrow_contracts: Vec::new(),
+            }),
+        };
+        assert!(verify_with_target(
+            &module,
+            &crate::drop_glue::TargetDataLayout::aarch64_linux_aapcs64(),
+        ).is_ok());
+    }
+
+    #[test]
     fn accepts_typed_scalar_return() {
         let function = function(
             "main",

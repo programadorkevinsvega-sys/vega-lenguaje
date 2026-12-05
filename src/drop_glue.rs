@@ -228,8 +228,9 @@ fn builtin_arity(name: &str) -> Option<usize> {
     match name {
         "Option" | "List" => Some(1),
         "Result" | "Map" => Some(2),
-        "Unit" | "Bool" | "Int" | "Int64" | "UInt" | "UInt64" |
-        "Char" | "Float" | "Float64" | "String" | "Error" |
+        "Unit" | "Bool" | "Int8" | "Int16" | "Int32" | "Int" | "Int64" |
+        "UInt8" | "UInt16" | "UInt32" | "UInt" | "UInt64" | "Char" |
+        "Float32" | "Float" | "Float64" | "String" | "Error" |
         "Listener" | "Conn" => Some(0),
         _ => None,
     }
@@ -281,8 +282,17 @@ fn validate_layout_type(
         }
         LayoutType::Unit
         | LayoutType::Bool
+        | LayoutType::I8
+        | LayoutType::I16
+        | LayoutType::I32
         | LayoutType::I64
+        | LayoutType::U8
+        | LayoutType::U16
+        | LayoutType::U32
+        | LayoutType::U64
+        | LayoutType::F32
         | LayoutType::F64
+        | LayoutType::Char
         | LayoutType::String => {}
     }
 }
@@ -293,7 +303,10 @@ fn layout_type_is_copy(
     layouts: &BTreeMap<String, FrontendTypeLayout>,
 ) -> bool {
     match ty {
-        LayoutType::Unit | LayoutType::Bool | LayoutType::I64 | LayoutType::F64 => true,
+        LayoutType::Unit | LayoutType::Bool
+        | LayoutType::I8 | LayoutType::I16 | LayoutType::I32 | LayoutType::I64
+        | LayoutType::U8 | LayoutType::U16 | LayoutType::U32 | LayoutType::U64
+        | LayoutType::F32 | LayoutType::F64 | LayoutType::Char => true,
         LayoutType::Parameter(name) => parameters.get(name.as_str()).copied().unwrap_or(false),
         LayoutType::Named { name, args } if name == "Option" || name == "Result" => {
             args.iter().all(|arg| layout_type_is_copy(arg, parameters, layouts))
@@ -375,8 +388,17 @@ fn verify_no_inline_recursion(
             }
             LayoutType::Unit
             | LayoutType::Bool
+            | LayoutType::I8
+            | LayoutType::I16
+            | LayoutType::I32
             | LayoutType::I64
+            | LayoutType::U8
+            | LayoutType::U16
+            | LayoutType::U32
+            | LayoutType::U64
+            | LayoutType::F32
             | LayoutType::F64
+            | LayoutType::Char
             | LayoutType::String
             | LayoutType::Parameter(_)
             | LayoutType::View => {}
@@ -515,8 +537,11 @@ impl PlanBuilder<'_> {
             return true;
         }
         match ty {
-            LayoutType::Unit | LayoutType::Bool | LayoutType::I64 |
-            LayoutType::F64 | LayoutType::Parameter(_) | LayoutType::View => false,
+            LayoutType::Unit | LayoutType::Bool
+            | LayoutType::I8 | LayoutType::I16 | LayoutType::I32 | LayoutType::I64
+            | LayoutType::U8 | LayoutType::U16 | LayoutType::U32 | LayoutType::U64
+            | LayoutType::F32 | LayoutType::F64 | LayoutType::Char
+            | LayoutType::Parameter(_) | LayoutType::View => false,
             LayoutType::String => {
                 self.functions.insert(ty.clone(), DropGlueBody::String);
                 true

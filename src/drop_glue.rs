@@ -1194,7 +1194,7 @@ pub fn emit_c_drop_glue_probe(
         if emitted.contains(ty) { return Ok(()); }
         match ty {
             LayoutType::String => {
-                out.push_str("typedef struct { char *ptr; } vdl_String;\n");
+                out.push_str("typedef struct { const char *ptr; int64_t len; uint8_t heap; } vdl_String;\n");
                 emitted.insert(ty.clone());
                 return Ok(());
             }
@@ -1291,7 +1291,7 @@ pub fn emit_c_drop_glue_probe(
 
     let mut out = String::from(
         "#include <stdbool.h>\n#include <stdint.h>\n#include <stddef.h>\n#include <stdlib.h>\n#include <string.h>\n\n\
-         typedef struct { char *ptr; } vdl_String;\n\
+         typedef struct { const char *ptr; int64_t len; uint8_t heap; } vdl_String;\n\
          extern void vega_drop_string(vdl_String *);\n"
     );
     let mut emitted = BTreeSet::from([LayoutType::String]);
@@ -1894,8 +1894,10 @@ void vega_probe_Token_drop(void *raw) {
 void vega_drop_string(vdl_String *value) {
     if (value->ptr != NULL) {
         string_drop_count++;
-        free(value->ptr);
+        free((void *)value->ptr);
         value->ptr = NULL;
+        value->len = 0;
+        value->heap = 0;
     }
 }
 
@@ -1903,13 +1905,23 @@ int main(void) {
     int first = 11;
     int second = 22;
     int third = 33;
+    int fourth = 44;
+
+    _Static_assert(sizeof(vdl_String) == 24, "String ABI size mismatch");
+    _Static_assert(sizeof(vdl_Inner) == 32, "Inner ABI size mismatch");
+    _Static_assert(offsetof(vdl_Inner, f_text) == 8, "Inner field offset mismatch");
+    _Static_assert(offsetof(vdl_Envelope, as) == 8, "enum payload offset mismatch");
+    _Static_assert(sizeof(vdl_Envelope) == 48, "Envelope ABI size mismatch");
 
     vdl_Envelope full = {0};
     full.tag = VDL_ENVELOPE_TAG_DATA;
     full.as.Data.f0.f_token.ptr = &first;
-    full.as.Data.f0.f_text.ptr = (char *)malloc(6);
-    if (full.as.Data.f0.f_text.ptr == NULL) return 10;
-    memcpy(full.as.Data.f0.f_text.ptr, "owned", 6);
+    char *owned_text = (char *)malloc(6);
+    if (owned_text == NULL) return 10;
+    memcpy(owned_text, "owned", 6);
+    full.as.Data.f0.f_text.ptr = owned_text;
+    full.as.Data.f0.f_text.len = 5;
+    full.as.Data.f0.f_text.heap = 1;
     full.as.Data.f1.ptr = &second;
     vdl_drop_Envelope(&full);
     /* A duplicate invocation must not call either nested destructor twice. */
@@ -1924,9 +1936,20 @@ int main(void) {
     vdl_drop_Envelope(&partial);
     vdl_drop_Envelope(&partial);
 
-    printf("%d %d %d %d %d\n",
+    /* Only the payload of Failed is active; Data and Empty are not visited. */
+    vdl_Envelope failed = {0};
+    failed.tag = VDL_ENVELOPE_TAG_FAILED;
+    failed.as.Failed.f0.ptr = &fourth;
+    vdl_drop_Envelope(&failed);
+    vdl_drop_Envelope(&failed);
+
+    vdl_Envelope empty = {0};
+    empty.tag = VDL_ENVELOPE_TAG_EMPTY;
+    vdl_drop_Envelope(&empty);
+
+    printf("%d %d %d %d %d %d\n",
         external_drop_count, string_drop_count,
-        drop_order[0], drop_order[1], drop_order[2]);
+        drop_order[0], drop_order[1], drop_order[2], drop_order[3]);
     return 0;
 }
 "#);
@@ -1958,7 +1981,7 @@ int main(void) {
         );
         assert_eq!(
             String::from_utf8_lossy(&run.stdout),
-            "3 1 11 22 33\n",
+            "4 1 11 22 33 44\n",
             "cada dueño debe destruirse una vez; campos movidos no se destruyen"
         );
         let _ = std::fs::remove_dir_all(directory);

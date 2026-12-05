@@ -59,6 +59,8 @@ pub struct DropProgramResult {
     pub returned: Option<DropProgramOwnedValue>,
     pub calls: Vec<DropCallTrace>,
     pub destroyed_owners: Vec<DropOwnerId>,
+    /// Frames cleaned after a panic/Unreachable, ordered inner-most first.
+    pub unwound_frames: Vec<String>,
     pub max_call_depth: usize,
 }
 
@@ -67,6 +69,7 @@ pub type DropProgramPaths = BTreeMap<String, Vec<u32>>;
 #[derive(Debug)]
 struct PendingValue {
     source: PlacePath,
+    ty: Type,
     value: DropValue,
     owners: BTreeMap<Vec<Projection>, DropOwnerId>,
 }
@@ -98,6 +101,7 @@ struct ExecutionState {
     destroyed: BTreeSet<DropOwnerId>,
     escaped: BTreeSet<DropOwnerId>,
     calls: Vec<DropCallTrace>,
+    unwound_frames: Vec<String>,
     max_call_depth: usize,
 }
 
@@ -338,19 +342,37 @@ fn pending_child_identities(value: &PendingValue) -> DropOwnerPathIds {
 }
 
 
+fn type_of_place(
+    function: &FrontendFunction,
+    place: &PlacePath,
+) -> Result<Type, String> {
+    if place.projections.is_empty() {
+        return Ok(local_declaration(function, place.local)?.ty.clone());
+    }
+    function.expressions.iter().find_map(|expression| {
+        (crate::drop_glue::drop_path_place_of(function, expression.id).as_ref() == Some(place))
+            .then(|| expression.ty.clone())
+    }).ok_or_else(|| format!(
+        "no se pudo resolver el tipo de la proyección propietaria {:?} en '{}'",
+        place, function.name
+    ))
+}
+
 fn take_pending(
+    function: &FrontendFunction,
     source: &PlacePath,
     slots: &mut DropPathSlots,
     owners: &mut BTreeMap<PlacePath, DropOwnerId>,
     state: &mut ExecutionState,
 ) -> Result<PendingValue, String> {
+    let ty = type_of_place(function, source)?;
     let slot = slots.get_mut(&source.local).ok_or_else(|| {
         format!("falta el slot origen LocalId {}", source.local.0)
     })?;
     let value = take_drop_value_at_path(slot, &source.projections)?
         .ok_or_else(|| format!("Move sin valor vivo en {:?}", source))?;
     let owners = state.take_owner_subtree(source, owners)?;
-    Ok(PendingValue { source: source.clone(), value, owners })
+    Ok(PendingValue { source: source.clone(), ty, value, owners })
 }
 
 fn install_pending(
@@ -713,7 +735,7 @@ fn execute_frame<R: DropRuntime>(
         for (instruction_index, instruction) in block.instructions.iter().enumerate() {
             match instruction {
                 OwnershipInstruction::Event(OwnershipEvent::Move { place }) => {
-                    let pending = take_pending(place, &mut slots, &mut owners, context.state)?;
+                    let pending = take_pending(function, place, &mut slots, &mut owners, context.state)?;
                     match infer_drop_path_move_destination(
                         function, block, instruction_index, place
                     ) {

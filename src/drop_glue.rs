@@ -568,7 +568,7 @@ pub fn layout_contains_deferred_async(
     ) -> bool {
         if depth > 128 || !seen.insert(ty.clone()) { return false; }
         match ty {
-            LayoutType::Named { name, args } if name == "Future" => true,
+            LayoutType::Named { name, args: _ } if name == "Future" => true,
             LayoutType::Named { name, args } => {
                 if args.iter().any(|arg| visit(layouts, arg, seen, depth + 1)) { return true; }
                 match name.as_str() {

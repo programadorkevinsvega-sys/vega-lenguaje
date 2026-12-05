@@ -102,3 +102,9 @@ Hasta completar esas piezas, ningún backend puede afirmar que este CFG ya ejecu
 - La extracción de payloads se modela mediante proyecciones de variante, pero la descripción completa de layout y el glue de cada variante siguen pendientes.
 - El CFG de ownership no introduce todavía phi-values ni sustituye la IR low-level SSA.
 - C, ASM y Rust no consumen aún este CFG como representación de codegen.
+
+### Seguimiento de préstamos persistentes (endurecimiento)
+
+Cada generación de una vista persistente recibe un `LoanId` nuevo. Las vistas `Ref[Mutable, T]` y las vistas Vega cuyo acceso comprobado es mutable generan `BorrowMut`; no se degradan a `BorrowShared`. Al reasignar el titular se finaliza condicionalmente el préstamo anterior y se reemplaza su procedencia.
+
+El análisis de último uso vuelve a localizar el evento de creación por `LoanId` y titular, porque la inserción de `EndBorrow` puede desplazar índices. Las visitas del recorrido de liveness distinguen la posición inicial del bloque de una entrada por backedge. La propagación con `?` cierra los préstamos de iteradores de todos los bucles envolventes, del interior hacia el exterior, antes de destruir temporales o iterables.

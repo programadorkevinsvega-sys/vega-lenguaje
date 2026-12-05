@@ -1,0 +1,11 @@
+import rust_math
+import c_math
+
+extern "Rust" rust_math:
+    fn add(left: Int, right: Int) -> Int
+
+extern "C" c_math:
+    fn subtract(left: Int, right: Int) -> Int
+
+fn main():
+    return

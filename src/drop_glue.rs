@@ -1402,7 +1402,9 @@ pub fn emit_c_drop_glue_probe(
         out.push_str(&format!("static void vdl_drop_{}({} *v) {{\n", ident(&name), cty));
         match body {
             DropGlueBody::String => {
-                out.push_str("    if (v->ptr != NULL) { vega_drop_string(v); }\n");
+                // lg_drop_str is guarded by heap, and leaves ptr untouched.
+                // Checking ptr would call the destructor again on every pass.
+                out.push_str("    if (v->heap) { vega_drop_string(v); }\n");
             }
             DropGlueBody::Error => {
                 out.push_str("    vdl_drop_String(&v->msg);\n");
@@ -1967,11 +1969,9 @@ void vega_probe_Token_drop(void *raw) {
 }
 
 void vega_drop_string(vdl_String *value) {
-    if (value->ptr != NULL) {
+    if (value->heap) {
         string_drop_count++;
         free((void *)value->ptr);
-        value->ptr = NULL;
-        value->len = 0;
         value->heap = 0;
     }
 }

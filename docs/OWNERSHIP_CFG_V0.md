@@ -94,7 +94,7 @@ El perfil físico inicial es x86-64 Linux/System V (`TargetDataLayout::x86_64_sy
 
 `Future[T]` es una excepción explícita, no un tipo cuyo layout se adivina: el typeck lo produce para funciones `async`, pero todavía no existe el lowering de state machine/cancelación. El CFG conserva un plan `DeferredAsyncFuture` no ejecutable; no se calcula su tamaño, el ejecutor devuelve error y el probe C lo rechaza. La deuda solo se permite dentro de funciones `async`, que los backends actuales ya rechazan. Cuando exista async lowering, deberá materializar los campos de la state machine y su destructor real antes de eliminar este diferimiento.
 
-El ejecutor instrumentable `execute_drop_glue` permite contar llamadas de destructor y comprobar orden y campos movidos. Además, `emit_c_drop_glue_probe` emite un subconjunto de C desde el plan verificado; una prueba lo compila y ejecuta con contadores reales para destructores C opacos y cadenas. Este emisor es **un arnés de conformidad**, no está conectado al backend C de producción.
+El ejecutor instrumentable `execute_drop_glue` permite contar llamadas de destructor y comprobar orden y campos movidos. Además, `emit_c_drop_glue_probe` emite un subconjunto de C desde el plan verificado; una prueba lo compila y ejecuta con contadores reales para destructores C opacos y cadenas. Este emisor es **un arnés de conformidad**, no está conectado al backend C de producción. El probe compara con `_Static_assert` tamaños y offsets C contra el cálculo de Vega, y comprueba variantes activas, campos movidos y llamadas repetidas.
 
 Siguen pendientes antes de habilitar tipos propietarios en los backends:
 

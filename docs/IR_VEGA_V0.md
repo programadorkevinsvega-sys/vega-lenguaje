@@ -1,6 +1,6 @@
 # IR intermedia verificada de Vega — especificación v0
 
-> > Estado: **modelo y verificador low-level implementados** en \`src/verified_ir.rs\`. El frontend también produce un CFG de ownership independiente en \`src/ownership_cfg.rs\`, integrado en \`Module.frontend\` y verificado antes de los backends. Ninguno de esos dos modelos es todavía la representación que consumen los codegens: C usa el AST, ASM su IR escalar histórica y Rust su ruta Cargo/rustc. Los límites están declarados en la sección 10 y en \`docs/OWNERSHIP_CFG_V0.md\`.
+> > Estado: el modelo y verificador low-level CFG/SSA están implementados en `src/verified_ir.rs`; el lowering fuente produce además `Module.frontend` con un CFG de ownership que incluye operaciones ejecutables y eventos verificables. ASM consume este CFG para su subconjunto escalar. C continúa desde AST y Rust usa su ruta Cargo/rustc. La IR low-level SSA todavía no recibe el lowering de programas fuente.
 
 ## 1. Objetivo y reglas
 
@@ -214,7 +214,7 @@ backend seleccionado (C / ASM / Rust / cabecera FFI)
 
 Si el lowering no puede conservar un tipo o modo, devuelve un diagnóstico. Si la IR no pasa el verificador, no se permite ejecutar ningún generador.
 
-**Límite importante de esta etapa:** el frontend estructurado todavía no materializa cada movimiento, préstamo, \`EndBorrow\`, liberación y destructor como instrucciones CFG/SSA de bajo nivel. El checker existente ha validado el flujo de ownership antes del lowering, y la IR conserva los modos de acceso asociados a las expresiones; el siguiente endurecimiento debe exportar esos eventos para que el verificador independiente de IR vuelva a comprobarlos en el CFG. Tampoco se han migrado los generadores a esta representación: C sigue generando desde AST y ASM desde su IR escalar anterior, pero ambos quedan bloqueados por el gate.
+**Límite importante de esta etapa:** el frontend materializa un CFG de ownership con eventos explícitos `Init/Read/Move/BorrowShared/BorrowMut/EndBorrow/Drop`, préstamos identificados, proyecciones por campo, operaciones ejecutables y terminadores. El verificador reconstruye ese CFG y analiza sus caminos. Sin embargo, las operaciones y eventos se guardan en secuencias separadas por bloque, y el lowering fuente aún no genera la IR low-level SSA de `Module.functions`. ASM consume el CFG frontend solo para escalares Copy; C sigue generando desde AST.
 
 ## 10. Pruebas v0
 
@@ -242,14 +242,22 @@ Estos elementos no se pueden fingir con \`Resource(name)\` ni con un puntero gen
 
 Estado de integración:
 
-- \`src/verified_ir.rs\` contiene el modelo de instrucciones CFG/SSA, el modelo frontend tipado y el verificador independiente.
-- \`src/ir_lowering.rs\` traduce el AST y los hechos ya calculados de typeck/ownership a \`Module.frontend\`.
-- \`src/main.rs\` exige lowering y verificación antes de cualquier generación C, ASM, Rust o cabecera FFI.
-- El backend ASM sigue consumiendo la IR escalar histórica de \`src/ir.rs\`.
-- El backend C sigue consumiendo el AST verificado.
-- Ningún backend debe afirmar que genera desde la nueva IR hasta que exista su adaptador, pruebas positivas/negativas y regresión de comportamiento.
+- `src/verified_ir.rs` contiene el modelo de instrucciones CFG/SSA, el modelo frontend tipado y el verificador independiente.
+- `src/ir_lowering.rs` traduce el AST y los hechos ya calculados de typeck/ownership a `Module.frontend`, y construye el CFG de ownership por función.
+- `src/main.rs` exige lowering y verificación antes de cualquier generación C, ASM, Rust o cabecera FFI.
+- ASM consume `Module.frontend` y `FrontendFunction.ownership_cfg` a través de `asm_codegen::generate_verified` para el subconjunto escalar documentado; `src/ir.rs` se conserva solo para tests históricos.
+- C sigue consumiendo el AST verificado y aún no usa las operaciones/eventos del CFG como fuente de codegen.
+- La IR low-level SSA existe y tiene verificador independiente, pero el lowering de programas fuente todavía no la llena.
 
 Orden de trabajo posterior:
+
+1. Endurecer casos límite de ramas anidadas, patrones, bucles, retornos y joins de préstamos; ampliar las regresiones positivas y negativas.
+2. Unificar eventos y operaciones en una secuencia de instrucciones semánticas con orden explícito por bloque.
+3. Conectar el CFG frontend con la IR low-level SSA o consolidar ambos modelos sin perder proyecciones ni estados por campo.
+4. Definir layouts verificados, destructores recursivos, contratos externos de Drop y pruebas de liberación exactamente una vez.
+5. Ampliar el backend ASM sobre el CFG verificado para `for`, `match` y tipos con representación y limpieza demostradas.
+6. Migrar C a la misma IR, conservando su cobertura actual de tipos, colecciones, FFI y destrucción.
+7. Añadir pruebas diferenciales de ambos generadores desde la representación común.
 
 1. Exportar movimientos, préstamos, fin de préstamos/último uso, inicialización y liberaciones como eventos de ownership en IR.
 2. Bajar el frontend estructurado a CFG/SSA preservando esos eventos y limpiar recursos en todos los caminos.

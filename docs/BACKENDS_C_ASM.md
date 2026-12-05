@@ -43,32 +43,31 @@ El uso explícito de `--backend=c` o `--backend=asm` evita la selección automá
 Es importante separar la arquitectura aprobada del código que existe hoy:
 
 - El frontend común ejecuta typeck/contratos y ownership antes de cualquiera de los generadores.
-- `src/ir_lowering.rs` conserva los tipos y modos de acceso calculados por esos análisis y produce `verified_ir::Module.frontend`.
-- `verified_ir::verify` es un gate obligatorio antes de cualquier generación C, ASM, Rust o cabecera FFI. Un error de lowering/verificación detiene la compilación.
-- El frontend estructurado conserva expresiones, llamadas tipadas, modos `read/mut/own`, asignaciones, control de flujo estructurado y metadata de genéricos/async/`from`.
-- El gate todavía no convierte todos los movimientos, préstamos, fines de préstamo, liberaciones y destructores en instrucciones CFG/SSA. El checker actual sigue siendo quien valida el flujo detallado de ownership; exportar esos eventos a la IR es el siguiente endurecimiento.
-- El backend ASM consume su IR escalar inicial y el backend C consume todavía el AST verificado. Por tanto, **los generadores aún no consumen la misma IR**, aunque ya no pueden ejecutarse sin el gate común.
+- `src/ir_lowering.rs` conserva tipos, modos de acceso, declaraciones del módulo y expresiones tipadas en `verified_ir::Module.frontend`.
+- `verified_ir::verify` es un gate obligatorio antes de cualquier generación C, ASM, Rust o cabecera FFI. Para el CFG frontend reconstruye el grafo, contrasta eventos/operaciones/terminadores y verifica los estados de ownership por caminos.
+- El CLI llama a `asm_codegen::generate_verified(&verified_module)`: ASM consume expresiones tipadas, operaciones y bloques del CFG verificado. No vuelve a bajar el AST ni usa la IR escalar histórica. `src/ir.rs` y el generador anterior se compilan solo para tests de regresión.
+- El backend C sigue generando desde el AST verificado. Por tanto, **ASM ya consume la IR frontend verificada, pero C todavía no consume esa misma representación**. Tampoco se ha conectado aún el lowering fuente a la IR low-level SSA de `Module.functions`.
 
-No es necesario modificar, reutilizar ni hacer depender el backend C para desarrollar ASM. ASM debe evolucionar contra la semántica y la IR aprobada de Vega. La futura migración de C a esa IR se realizará como etapa independiente cuando su representación cubra las características existentes y haya pruebas de regresión suficientes.
+El backend ASM sigue independiente de C y no realiza fallback. La migración del generador C a la IR será una etapa separada: debe conservar el soporte actual de tipos, colecciones, FFI y destrucción, y no puede simularse convirtiendo de nuevo el CFG a AST.
 
 ## Subconjunto inicial del backend ASM
 
-El generador ASM consume una IR escalar tipada e independiente de C. En la primera iteración admite:
+El generador ASM consume `Module.frontend` y el CFG verificado de ownership, sin recorrer el AST. La etapa actual admite:
 
 - valores `Int`, `Bool` y `Unit`;
 - parámetros escalares de solo lectura, hasta seis argumentos, y llamadas directas entre funciones Vega;
-- variables locales, asignaciones a variables declaradas `var`;
+- operaciones CFG `Declare`, `AssignLocal` y `Evaluate` sobre locales escalares; las asignaciones proyectadas se rechazan;
 - suma, resta, multiplicación, comparaciones, operadores booleanos con cortocircuito y operadores unarios negación/no;
-- `if/elif/else`, `while`, `break`, `continue` y retornos explícitos para funciones no-Unit;
+- terminadores CFG `Branch`, `Jump` y `Return`, que cubren `if/elif/else`, `while`, `break`, `continue` y retornos;
 - `print(Int)` y `print(Bool)`.
 
 El runtime mínimo de esta etapa usa `printf` de la libc para imprimir escalares. El backend emite instrucciones x86-64 directamente; no traduce a C ni usa el backend C como paso intermedio.
 
-Se rechazan explícitamente Float, String/str, tipos propietarios, structs, enums, traits, impl, colecciones, imports, FFI, genéricos, async/await, closures, lambdas, `for`, `match`, Result/Option, vistas prestadas, parámetros `mut`/`own`, argumentos mutables, división y módulo. También se rechazan funciones sin retorno explícito en todos los caminos cuando su retorno no es Unit. El rechazo es preferible a una traducción incompleta.
+Se rechazan explícitamente Float, String/str, tipos propietarios, structs, enums, traits, impl, colecciones, imports, FFI, genéricos, async/await, closures, lambdas, terminadores `ForNext`, `Match`, `Try` y `Propagate`, Result/Option, vistas prestadas, parámetros `mut`/`own`, argumentos mutables, división y módulo. También se rechazan funciones sin retorno explícito en todos los caminos cuando su retorno no es Unit. El rechazo es preferible a una traducción incompleta.
 
 ## Seguridad y memoria
 
-El frontend común comprueba tipos, contratos y ownership antes de llamar al backend. La IR ASM inicial solo puede contener escalares Copy almacenados en slots de pila. No crea punteros Vega, buffers, handles, referencias ni recursos propietarios. Por eso no introduce una representación alternativa de ownership ni un destructor que pueda omitir liberaciones.
+El frontend común comprueba tipos, contratos y ownership antes de llamar al backend, y el verificador de CFG comprueba de nuevo los estados y eventos de ownership. La ruta ASM admite solo escalares Copy almacenados en slots de pila; rechaza eventos `Move`, préstamos, `Drop` y proyecciones. No crea punteros Vega, buffers, handles, referencias ni recursos propietarios.
 
 El backend rechaza cualquier tipo o instrucción que requiera préstamos, aliasing, movimientos, destrucción o administración dinámica que todavía no tenga lowering verificado. No se convierten tipos desconocidos a enteros/punteros, no se inventan layouts y no se generan stubs para APIs no soportadas. Nunca hay fallback automático de ASM a C.
 

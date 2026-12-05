@@ -2,13 +2,17 @@
 
 ## Estado
 
-El frontend genera un CFG explícito por función en `FrontendFunction.ownership_cfg`, implementado en `src/ownership_cfg.rs`. El lowering lo construye después de typeck y del checker AST; `verified_ir::verify` vuelve a construir el CFG esperado desde el frontend estructurado, compara ambas representaciones y ejecuta el verificador de flujo.
+El frontend genera un CFG explícito por función en `FrontendFunction.ownership_cfg`, implementado en `src/ownership_cfg.rs`. Cada bloque contiene una secuencia de eventos de ownership, una secuencia de operaciones ejecutables y un terminador de control. El lowering lo construye después de typeck y del checker AST; `verified_ir::verify` vuelve a construir el CFG esperado desde el frontend estructurado, compara ambas representaciones y ejecuta el análisis de flujo.
 
-Este modelo cierra una brecha entre el AST estructurado y la verificación por caminos. **No es todavía la IR low-level que consumen los backends** y no significa que C, ASM o Rust generen código a partir de este CFG.
+ASM ya consume directamente este CFG frontend verificado para el subconjunto escalar Copy. C sigue generando desde el AST verificado y Rust conserva su ruta Cargo/rustc. El CFG no es todavía el modelo low-level SSA de `Module.functions`, que aún no se produce desde programas fuente, ni significa que todos los backends ya compartan una representación de codegen.
 
 ## Grafo de control
 
-Cada bloque contiene eventos de ownership y un terminador. Los destinos son IDs densos y se comprueban antes del análisis.
+Cada bloque contiene eventos de ownership, operaciones ejecutables y un terminador. Los destinos son IDs densos y se comprueban antes del análisis.
+
+Las operaciones ejecutables son `Declare(local, value)`, `AssignLocal(local, value)`, `AssignPlace(target, value)` y `Evaluate(value)`. El retorno se transporta en el terminador `Return`; las ramas y bucles se representan mediante terminadores y aristas, no como llamadas ocultas al AST.
+
+Las listas de eventos y operaciones son secuencias separadas dentro del bloque; todavía no forman una única secuencia intercalada de instrucciones low-level. Por eso un backend solo puede ejecutar operaciones si su semántica no depende de ordenar una liberación o un préstamo respecto de otra operación. ASM aplica esta regla rechazando tipos y eventos propietarios, y acepta únicamente el subconjunto escalar Copy. Los destinos son IDs densos y se comprueban antes del análisis.
 
 | Construcción Vega | CFG |
 |---|---|
@@ -36,7 +40,7 @@ Los eventos de la IR representan los cambios de estado que el análisis debe val
 - `Drop(place, type)`: solicitud tipada de destrucción, condicional al estado inicializado del lugar.
 - `AssumeVariant(place, variant)`: registra el discriminante demostrado por la arista del patrón antes de acceder a sus payloads.
 
-Cada préstamo lleva un `LoanId`, un origen estructural y, si es persistente, el local titular. El ID lógico del préstamo del titular se conserva entre reasignaciones y las uniones de caminos combinan los orígenes alternativos cuando el tipo y el titular coinciden. Un ID activo con modos/titulares incompatibles se rechaza.
+Cada generación de un préstamo persistente lleva un `LoanId` propio, un origen estructural y el local titular. Las vistas mutables producen `BorrowMut`; no se degradan a préstamos compartidos. La reasignación finaliza condicionalmente el préstamo anterior y crea una nueva generación. La unión de caminos combina orígenes cuando llega el mismo préstamo con el mismo modo y titular; si quedan activos IDs distintos e incompatibles, el verificador rechaza la unión de forma conservadora.
 
 ## Temporales propietarios
 
@@ -100,8 +104,8 @@ Hasta completar esas piezas, ningún backend puede afirmar que este CFG ya ejecu
 - Las referencias persistentes solo se representan si su origen está demostrado. Las declaraciones externas con cláusula `from` explícita se transportan como contratos de procedencia y se validan contra sus parámetros; si no existe una cláusula `from` válida, el lowering rechaza la vista.
 - Los índices dinámicos se solapan conservadoramente.
 - La extracción de payloads se modela mediante proyecciones de variante, pero la descripción completa de layout y el glue de cada variante siguen pendientes.
-- El CFG de ownership no introduce todavía phi-values ni sustituye la IR low-level SSA.
-- C, ASM y Rust no consumen aún este CFG como representación de codegen.
+- El CFG frontend no introduce todavía phi-values ni sustituye la IR low-level SSA; `Module.functions` sigue sin lowering desde programas fuente.
+- ASM consume este CFG únicamente para el subconjunto escalar Copy y rechaza explícitamente operaciones no soportadas. C y Rust todavía no lo consumen como representación de codegen.
 
 ### Seguimiento de préstamos persistentes (endurecimiento)
 

@@ -417,7 +417,7 @@ fn main() {
     });
 
     if emitir_rust {
-        match rust_codegen::generate_verified(&programa, &verified_module, &verified_drop_plans) {
+        match rust_codegen::generate(&programa) {
             Ok(source) => print!("{}", source),
             Err(error) => { eprintln!("error del backend Rust nativo: {}", error); process::exit(1); }
         }
@@ -476,7 +476,7 @@ fn main() {
     }
 
     if compilar && backend.as_deref() == Some("asm") {
-        let assembly = match asm_codegen::generate_verified(&verified_module) {
+        let assembly = match asm_codegen::generate_verified_with_drop_plans(&verified_module, &verified_drop_plans) {
             Ok(assembly) => assembly,
             Err(errors) => {
                 for error in errors { eprintln!("{}", error); }
@@ -535,7 +535,7 @@ fn main() {
     }
 
     // 4) Backend C ejecutable.
-    let c = match codegen::generate(&programa) {
+    let c = match codegen::generate_verified(&programa, &verified_module, &verified_drop_plans) {
         Ok(c) => c,
         Err(errs) => {
             for e in &errs {

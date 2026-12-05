@@ -39,24 +39,65 @@ pub enum Type {
     F64,
     String,
     Resource(String),
+    /// Fully resolved Vega type. The frontend supplies the canonical head and
+    /// arguments plus its already-computed Copy/owner classification.
+    Vega {
+        head: String,
+        args: Vec<Type>,
+        ownership: ValueOwnership,
+    },
+    Function {
+        params: Vec<Type>,
+        result: Box<Type>,
+    },
+    Unknown(String),
+    /// A checked polymorphic read-only parameter (e.g. print(value)).
+    /// It is valid only as an expected argument type with ParamMode::Read.
+    AnyRead,
     Ref {
         kind: BorrowKind,
         pointee: Box<Type>,
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ValueOwnership {
+    Copy,
+    Owned,
+    View,
+    Unknown,
+}
+
 impl Type {
     pub fn is_copy(&self) -> bool {
         matches!(self, Self::Unit | Self::Bool | Self::I64 | Self::F64)
+            || matches!(self, Self::Vega { ownership: ValueOwnership::Copy, .. })
             || matches!(self, Self::Ref { kind: BorrowKind::Shared, .. })
     }
 
     pub fn is_reference(&self) -> bool {
         matches!(self, Self::Ref { .. })
+            || matches!(self, Self::Vega { ownership: ValueOwnership::View, .. })
     }
 
     pub fn is_resource(&self) -> bool {
-        !self.is_copy() && !self.is_reference() && *self != Self::Unit
+        matches!(self, Self::String | Self::Resource(_))
+            || matches!(self, Self::Vega { ownership: ValueOwnership::Owned, .. })
+    }
+
+    pub fn is_known(&self) -> bool {
+        match self {
+            Self::Unknown(_) => false,
+            Self::Vega { args, ownership, .. } => {
+                *ownership != ValueOwnership::Unknown && args.iter().all(Self::is_known)
+            }
+            Self::Function { params, result } => {
+                params.iter().all(Self::is_known) && result.is_known()
+            }
+            Self::AnyRead => true,
+            Self::Ref { pointee, .. } => pointee.is_known(),
+            _ => true,
+        }
     }
 }
 
@@ -208,7 +249,170 @@ pub struct Function {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Module {
+    /// Low-level CFG functions used by hand-authored IR fixtures and future
+    /// backend lowering.
     pub functions: Vec<Function>,
+    /// Structured, typed mirror lowered from a source Program. Backends are
+    /// gated on this module's independent verification during the migration.
+    pub frontend: Option<FrontendModule>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrontendAccess {
+    Read,
+    Mut,
+    Own,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontendModule {
+    pub functions: Vec<FrontendFunction>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontendParameter {
+    pub local: LocalId,
+    pub mode: ParamMode,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontendLocal {
+    pub id: LocalId,
+    pub name: String,
+    pub ty: Type,
+    pub mutable: bool,
+    pub parameter: Option<ParamMode>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontendFunction {
+    pub name: String,
+    pub params: Vec<FrontendParameter>,
+    pub return_type: Type,
+    pub return_origin: Option<String>,
+    pub locals: Vec<FrontendLocal>,
+    pub expressions: Vec<FrontendExpression>,
+    pub body: Vec<FrontendStatement>,
+    /// True only when the ownership checker returned a checked-function fact
+    /// for this exact function/method label.
+    pub ownership_checked: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontendExpression {
+    pub id: ValueId,
+    pub ty: Type,
+    pub access: FrontendAccess,
+    pub kind: FrontendExpressionKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FrontendExpressionKind {
+    Bool(bool),
+    I64(i64),
+    F64Bits(u64),
+    String(String),
+    Local(LocalId),
+    Symbol(String),
+    Unary {
+        op: UnaryOp,
+        operand: ValueId,
+    },
+    Binary {
+        op: BinaryOp,
+        left: ValueId,
+        right: ValueId,
+    },
+    Call {
+        callee: FrontendCallable,
+        arguments: Vec<ValueId>,
+        argument_modes: Vec<ParamMode>,
+        expected_argument_types: Vec<Type>,
+        receiver_mode: Option<ParamMode>,
+    },
+    Field {
+        base: ValueId,
+        name: String,
+    },
+    Index {
+        base: ValueId,
+        index: ValueId,
+    },
+    Try(ValueId),
+    Await(ValueId),
+    Lambda {
+        parameters: Vec<String>,
+        body: ValueId,
+    },
+    List(Vec<ValueId>),
+    Map(Vec<(ValueId, ValueId)>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FrontendCallable {
+    Named(String),
+    Value(ValueId),
+    Method {
+        receiver: ValueId,
+        name: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontendStatement {
+    pub kind: FrontendStatementKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FrontendStatementKind {
+    Declare {
+        local: LocalId,
+        value: ValueId,
+    },
+    AssignLocal {
+        local: LocalId,
+        value: ValueId,
+    },
+    AssignPlace {
+        target: ValueId,
+        value: ValueId,
+    },
+    Return(Option<ValueId>),
+    If {
+        branches: Vec<(ValueId, Vec<FrontendStatement>)>,
+        else_body: Option<Vec<FrontendStatement>>,
+    },
+    While {
+        condition: ValueId,
+        body: Vec<FrontendStatement>,
+    },
+    For {
+        pattern: FrontendPattern,
+        mutable: bool,
+        iterable: ValueId,
+        body: Vec<FrontendStatement>,
+    },
+    Match {
+        scrutinee: ValueId,
+        arms: Vec<(FrontendPattern, Vec<FrontendStatement>)>,
+    },
+    Break,
+    Continue,
+    Evaluate(ValueId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FrontendPattern {
+    Wildcard,
+    Bool(bool),
+    I64(i64),
+    F64Bits(u64),
+    String(String),
+    Bind(LocalId),
+    Variant {
+        name: String,
+        args: Vec<FrontendPattern>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -371,6 +575,10 @@ pub fn verify(module: &Module) -> Result<(), Vec<Diagnostic>> {
 
     for function in &module.functions {
         verify_function(function, &signatures, &mut diagnostics);
+    }
+
+    if let Some(frontend) = &module.frontend {
+        verify_frontend_module(frontend, &mut diagnostics);
     }
 
     if diagnostics.is_empty() {
@@ -1142,9 +1350,448 @@ fn verify_instruction_types(
     }
 }
 
+fn frontend_error(function: &FrontendFunction, message: impl Into<String>) -> Diagnostic {
+    Diagnostic {
+        function: function.name.clone(),
+        block: None,
+        instruction: None,
+        message: message.into(),
+    }
+}
+
+fn frontend_expr(function: &FrontendFunction, id: ValueId) -> Option<&FrontendExpression> {
+    let expression = function.expressions.get(id.0 as usize)?;
+    (expression.id == id).then_some(expression)
+}
+
+fn frontend_head(ty: &Type) -> Option<&str> {
+    match ty {
+        Type::Vega { head, .. } => Some(head),
+        Type::String => Some("String"),
+        Type::Bool => Some("Bool"),
+        Type::I64 => Some("Int"),
+        Type::F64 => Some("Float"),
+        Type::Unit => Some("Unit"),
+        _ => None,
+    }
+}
+
+fn frontend_matches(actual: &Type, expected: &Type) -> bool {
+    actual == expected || matches!(actual, Type::Unknown(_)) || matches!(expected, Type::Unknown(_))
+}
+
+fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnostic>) {
+    let mut names = BTreeSet::new();
+    for function in &module.functions {
+        if !names.insert(function.name.clone()) {
+            diagnostics.push(frontend_error(function, "función frontend duplicada"));
+        }
+        verify_frontend_function(function, diagnostics);
+    }
+}
+
+fn frontend_type_has_unknown(ty: &Type) -> bool {
+    match ty {
+        Type::Unknown(_) | Type::AnyRead => true,
+        Type::Vega { ownership, args, .. } => {
+            *ownership == ValueOwnership::Unknown || args.iter().any(frontend_type_has_unknown)
+        }
+        Type::Function { params, result } => {
+            params.iter().any(frontend_type_has_unknown) || frontend_type_has_unknown(result)
+        }
+        Type::Ref { pointee, .. } => frontend_type_has_unknown(pointee),
+        _ => false,
+    }
+}
+
+fn check_frontend_child(
+    function: &FrontendFunction,
+    parent_index: usize,
+    child: ValueId,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if child.0 as usize >= parent_index {
+        diagnostics.push(frontend_error(
+            function,
+            format!("ValueId {} no está definido antes de su uso", child.0),
+        ));
+    }
+}
+
+fn frontend_block_returns(statements: &[FrontendStatement]) -> bool {
+    match statements.last().map(|statement| &statement.kind) {
+        Some(FrontendStatementKind::Return(_)) => true,
+        Some(FrontendStatementKind::If { branches, else_body: Some(else_body) }) => {
+            !branches.is_empty()
+                && branches.iter().all(|(_, body)| frontend_block_returns(body))
+                && frontend_block_returns(else_body)
+        }
+        Some(FrontendStatementKind::Match { arms, .. }) => {
+            !arms.is_empty() && arms.iter().all(|(_, body)| frontend_block_returns(body))
+        }
+        _ => false,
+    }
+}
+
+fn verify_frontend_function(function: &FrontendFunction, diagnostics: &mut Vec<Diagnostic>) {
+    if function.return_type != Type::Unit && !frontend_block_returns(&function.body) {
+        diagnostics.push(frontend_error(
+            function,
+            "no todos los caminos del cuerpo frontend terminan en Return explícito o implícito",
+        ));
+    }
+    if function.return_type != Type::Unit && frontend_type_has_unknown(&function.return_type) {
+        diagnostics.push(frontend_error(function, "el tipo de retorno no está completamente resuelto"));
+    }
+    if !function.ownership_checked {
+        diagnostics.push(frontend_error(function, "falta el hecho de que ownership verificó esta función"));
+    }
+
+    for (index, local) in function.locals.iter().enumerate() {
+        if local.id.0 as usize != index {
+            diagnostics.push(frontend_error(function, "LocalId frontend fuera de orden"));
+        }
+        if frontend_type_has_unknown(&local.ty)
+            && !matches!(local.parameter, Some(ParamMode::Read))
+        {
+            diagnostics.push(frontend_error(
+                function,
+                format!("el local '{}' tiene tipo desconocido y no puede tener ownership mutable: {:?}", local.name, local.ty),
+            ));
+        }
+    }
+
+    for parameter in &function.params {
+        match function.locals.get(parameter.local.0 as usize) {
+            Some(local) if local.parameter == Some(parameter.mode) => {
+                if parameter.mode != ParamMode::Read && frontend_type_has_unknown(&local.ty) {
+                    diagnostics.push(frontend_error(function, format!(
+                        "el parámetro {:?} '{}' tiene un tipo sin contrato concreto",
+                        parameter.mode, local.name
+                    )));
+                }
+            }
+            Some(local) => diagnostics.push(frontend_error(
+                function,
+                format!("el modo del parámetro '{}' no coincide con su local", local.name),
+            )),
+            None => diagnostics.push(frontend_error(function, "parámetro con LocalId inexistente")),
+        }
+    }
+
+    if function.return_type.is_reference() {
+        let origin = function.return_origin.as_deref().unwrap_or("");
+        if origin.is_empty()
+            || !function.params.iter().any(|param| {
+                function.locals.get(param.local.0 as usize).is_some_and(|local| local.name == origin)
+            })
+        {
+            diagnostics.push(frontend_error(function, "el retorno prestado no conserva un parámetro de origen válido"));
+        }
+    }
+
+    for (index, expression) in function.expressions.iter().enumerate() {
+        if expression.id.0 as usize != index {
+            diagnostics.push(frontend_error(function, "ValueId frontend fuera de orden"));
+        }
+        if frontend_type_has_unknown(&expression.ty) && expression.access != FrontendAccess::Read {
+            diagnostics.push(frontend_error(
+                function,
+                format!("la expresión {} tiene tipo desconocido y no puede moverse ni prestarse mut", index),
+            ));
+        }
+        match &expression.kind {
+            FrontendExpressionKind::Bool(_) if expression.ty != Type::Bool => {
+                diagnostics.push(frontend_error(function, "literal Bool con tipo incorrecto"));
+            }
+            FrontendExpressionKind::I64(_) if expression.ty != Type::I64 => {
+                diagnostics.push(frontend_error(function, "literal Int con tipo incorrecto"));
+            }
+            FrontendExpressionKind::F64Bits(_) if expression.ty != Type::F64 => {
+                diagnostics.push(frontend_error(function, "literal Float con tipo incorrecto"));
+            }
+            FrontendExpressionKind::String(_) if frontend_head(&expression.ty) != Some("String") => {
+                diagnostics.push(frontend_error(function, "literal String con tipo incorrecto"));
+            }
+            FrontendExpressionKind::Local(local_id) => {
+                if let Some(local) = function.locals.get(local_id.0 as usize) {
+                    if !frontend_matches(&expression.ty, &local.ty) {
+                        diagnostics.push(frontend_error(function, format!("tipo de lectura inconsistente para '{}'", local.name)));
+                    }
+                    if expression.access == FrontendAccess::Mut
+                        && !local.mutable
+                        && !matches!(local.parameter, Some(ParamMode::Mut | ParamMode::Own))
+                    {
+                        diagnostics.push(frontend_error(function, format!("préstamo mut de '{}' sin mutabilidad", local.name)));
+                    }
+                    if expression.access == FrontendAccess::Own
+                        && (local.ty.is_reference()
+                            || frontend_type_has_unknown(&local.ty)
+                            || matches!(local.parameter, Some(ParamMode::Read | ParamMode::Mut)))
+                    {
+                        diagnostics.push(frontend_error(function, format!(
+                            "no se puede mover la vista, un tipo desconocido o el parámetro prestado '{}'",
+                            local.name
+                        )));
+                    }
+                    if expression.access == FrontendAccess::Mut && frontend_type_has_unknown(&local.ty) {
+                        diagnostics.push(frontend_error(function, format!("no se puede prestar mut el tipo desconocido '{}'", local.name)));
+                    }
+                } else {
+                    diagnostics.push(frontend_error(function, "lectura de LocalId inexistente"));
+                }
+            }
+            FrontendExpressionKind::Unary { op, operand } => {
+                check_frontend_child(function, index, *operand, diagnostics);
+                if let Some(value) = frontend_expr(function, *operand) {
+                    let valid = match op {
+                        UnaryOp::Not => value.ty == Type::Bool && expression.ty == Type::Bool,
+                        UnaryOp::Negate => frontend_head(&value.ty) == frontend_head(&expression.ty)
+                            && matches!(frontend_head(&value.ty), Some("Int" | "Float")),
+                    };
+                    if !valid {
+                        diagnostics.push(frontend_error(function, "operación unaria con tipos incompatibles"));
+                    }
+                }
+            }
+            FrontendExpressionKind::Binary { op, left, right } => {
+                check_frontend_child(function, index, *left, diagnostics);
+                check_frontend_child(function, index, *right, diagnostics);
+                if let (Some(lhs), Some(rhs)) = (
+                    frontend_expr(function, *left),
+                    frontend_expr(function, *right),
+                ) {
+                    let lh = frontend_head(&lhs.ty);
+                    let rh = frontend_head(&rhs.ty);
+                    let valid = match op {
+                        BinaryOp::And | BinaryOp::Or => lh == Some("Bool") && rh == Some("Bool") && expression.ty == Type::Bool,
+                        BinaryOp::Eq | BinaryOp::Ne => frontend_matches(&lhs.ty, &rhs.ty) && expression.ty == Type::Bool,
+                        BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => lh == rh && matches!(lh, Some("Int" | "Float")) && expression.ty == Type::Bool,
+                        BinaryOp::Add if lh == Some("String") => rh == Some("String") && frontend_head(&expression.ty) == Some("String"),
+                        BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem => lh == rh && matches!(lh, Some("Int" | "Float")) && frontend_head(&expression.ty) == lh,
+                    };
+                    if !valid {
+                        diagnostics.push(frontend_error(function, "operación binaria con tipos incompatibles"));
+                    }
+                }
+            }
+            FrontendExpressionKind::Call {
+                callee,
+                arguments,
+                argument_modes,
+                expected_argument_types,
+                receiver_mode,
+            } => {
+                if frontend_type_has_unknown(&expression.ty) {
+                    diagnostics.push(frontend_error(function, "la llamada tiene un tipo de retorno sin contrato concreto"));
+                }
+                if arguments.len() != argument_modes.len() || arguments.len() != expected_argument_types.len() {
+                    diagnostics.push(frontend_error(function, "llamada sin aridad, modos y tipos esperados completos"));
+                }
+                for (position, argument) in arguments.iter().enumerate() {
+                    check_frontend_child(function, index, *argument, diagnostics);
+                    let (Some(value), Some(mode), Some(expected)) = (
+                        frontend_expr(function, *argument),
+                        argument_modes.get(position),
+                        expected_argument_types.get(position),
+                    ) else { continue };
+                    let wildcard_read = *expected == Type::AnyRead
+                        && *mode == ParamMode::Read
+                        && !frontend_type_has_unknown(&value.ty);
+                    if (frontend_type_has_unknown(expected) && !wildcard_read)
+                        || frontend_type_has_unknown(&value.ty)
+                    {
+                        diagnostics.push(frontend_error(function, format!("el argumento {position} de la llamada no tiene tipos/contrato completamente resueltos")));
+                    }
+                    if !wildcard_read && !frontend_matches(&value.ty, expected) {
+                        diagnostics.push(frontend_error(function, format!("tipo incompatible en argumento {position}")));
+                    }
+                    let access_matches = matches!(
+                        (mode, value.access),
+                        (ParamMode::Read, FrontendAccess::Read)
+                            | (ParamMode::Mut, FrontendAccess::Mut)
+                            | (ParamMode::Own, FrontendAccess::Own)
+                    );
+                    if !access_matches {
+                        diagnostics.push(frontend_error(function, format!("argumento {position} perdió su modo {mode:?} de ownership")));
+                    }
+                }
+                match callee {
+                    FrontendCallable::Method { receiver, .. } => {
+                        check_frontend_child(function, index, *receiver, diagnostics);
+                        let receiver_access = frontend_expr(function, *receiver).map(|value| value.access);
+                        let mode_matches = matches!(
+                            (receiver_mode, receiver_access),
+                            (Some(ParamMode::Read), Some(FrontendAccess::Read))
+                                | (Some(ParamMode::Mut), Some(FrontendAccess::Mut))
+                                | (Some(ParamMode::Own), Some(FrontendAccess::Own))
+                        );
+                        if !mode_matches {
+                            diagnostics.push(frontend_error(function, "el receptor de método perdió su modo de ownership"));
+                        }
+                    }
+                    FrontendCallable::Value(callee_value) => {
+                        check_frontend_child(function, index, *callee_value, diagnostics);
+                        if let Some(callee_expr) = frontend_expr(function, *callee_value) {
+                            match &callee_expr.ty {
+                                Type::Function { params, result } => {
+                                    if params.len() != arguments.len() {
+                                        diagnostics.push(frontend_error(function, "aridad de llamada indirecta incompatible con su tipo función"));
+                                    }
+                                    for (argument, expected) in arguments.iter().zip(params) {
+                                        if frontend_expr(function, *argument).is_none_or(|value| !frontend_matches(&value.ty, expected)) {
+                                            diagnostics.push(frontend_error(function, "tipo de argumento de llamada indirecta incompatible"));
+                                        }
+                                    }
+                                    if !frontend_matches(&expression.ty, result) {
+                                        diagnostics.push(frontend_error(function, "tipo de retorno de llamada indirecta incompatible"));
+                                    }
+                                }
+                                other => diagnostics.push(frontend_error(
+                                    function,
+                                    format!("la expresión invocada no tiene tipo función verificable: {:?}", other),
+                                )),
+                            }
+                        }
+                    },
+                    FrontendCallable::Named(_) => {}
+                }
+            }
+            FrontendExpressionKind::Field { base, .. } => check_frontend_child(function, index, *base, diagnostics),
+            FrontendExpressionKind::Index { base, index: index_value } => {
+                check_frontend_child(function, index, *base, diagnostics);
+                check_frontend_child(function, index, *index_value, diagnostics);
+                if frontend_expr(function, *index_value).is_none_or(|value| frontend_head(&value.ty) != Some("Int")) {
+                    diagnostics.push(frontend_error(function, "índice de colección no es Int"));
+                }
+            }
+            FrontendExpressionKind::Try(inner) | FrontendExpressionKind::Await(inner) => check_frontend_child(function, index, *inner, diagnostics),
+            FrontendExpressionKind::Lambda { body, .. } => check_frontend_child(function, index, *body, diagnostics),
+            FrontendExpressionKind::List(items) => {
+                for item in items { check_frontend_child(function, index, *item, diagnostics); }
+            }
+            FrontendExpressionKind::Map(items) => {
+                for (key, value) in items { check_frontend_child(function, index, *key, diagnostics); check_frontend_child(function, index, *value, diagnostics); }
+            }
+            FrontendExpressionKind::Bool(_)
+            | FrontendExpressionKind::I64(_)
+            | FrontendExpressionKind::F64Bits(_)
+            | FrontendExpressionKind::String(_)
+            | FrontendExpressionKind::Symbol(_) => {}
+        }
+    }
+
+    verify_frontend_statements(function, &function.body, diagnostics);
+}
+
+fn verify_frontend_statements(
+    function: &FrontendFunction,
+    statements: &[FrontendStatement],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for statement in statements {
+        match &statement.kind {
+            FrontendStatementKind::Declare { local, value } => {
+                if let (Some(local), Some(value)) = (
+                    function.locals.get(local.0 as usize),
+                    frontend_expr(function, *value),
+                ) {
+                    if !frontend_matches(&local.ty, &value.ty) {
+                        diagnostics.push(frontend_error(function, format!("tipo de inicialización incompatible para '{}'", local.name)));
+                    }
+                } else {
+                    diagnostics.push(frontend_error(function, "declaración con referencia inexistente"));
+                }
+            }
+            FrontendStatementKind::AssignLocal { local, value } => {
+                if let (Some(local), Some(value)) = (
+                    function.locals.get(local.0 as usize),
+                    frontend_expr(function, *value),
+                ) {
+                    if !local.mutable {
+                        diagnostics.push(frontend_error(function, format!("asignación a '{}' inmutable", local.name)));
+                    }
+                    if frontend_type_has_unknown(&local.ty) || frontend_type_has_unknown(&value.ty) {
+                        diagnostics.push(frontend_error(function, format!("asignación a '{}' con tipo sin contrato concreto", local.name)));
+                    }
+                    if !frontend_matches(&local.ty, &value.ty) {
+                        diagnostics.push(frontend_error(function, format!("asignación con tipo incompatible para '{}'", local.name)));
+                    }
+                } else {
+                    diagnostics.push(frontend_error(function, "asignación con referencia inexistente"));
+                }
+            }
+            FrontendStatementKind::AssignPlace { target, value } => {
+                if let (Some(target), Some(value)) = (
+                    frontend_expr(function, *target),
+                    frontend_expr(function, *value),
+                ) {
+                    if target.access != FrontendAccess::Mut {
+                        diagnostics.push(frontend_error(function, "asignación de campo/índice sin acceso mut"));
+                    }
+                    if !frontend_matches(&target.ty, &value.ty) {
+                        diagnostics.push(frontend_error(function, "asignación de campo/índice con tipos incompatibles"));
+                    }
+                } else {
+                    diagnostics.push(frontend_error(function, "asignación de campo/índice con referencia inexistente"));
+                }
+            }
+            FrontendStatementKind::Return(value) => match value {
+                Some(value) if frontend_expr(function, *value).is_some_and(|expr| frontend_matches(&expr.ty, &function.return_type)) => {}
+                Some(_) => diagnostics.push(frontend_error(function, "retorno con tipo incompatible")),
+                None if function.return_type != Type::Unit => diagnostics.push(frontend_error(function, "falta valor de retorno")),
+                None => {}
+            },
+            FrontendStatementKind::If { branches, else_body } => {
+                for (condition, body) in branches {
+                    if frontend_expr(function, *condition).is_none_or(|expr| expr.ty != Type::Bool) {
+                        diagnostics.push(frontend_error(function, "condición if no es Bool"));
+                    }
+                    verify_frontend_statements(function, body, diagnostics);
+                }
+                if let Some(body) = else_body { verify_frontend_statements(function, body, diagnostics); }
+            }
+            FrontendStatementKind::While { condition, body } => {
+                if frontend_expr(function, *condition).is_none_or(|expr| expr.ty != Type::Bool) {
+                    diagnostics.push(frontend_error(function, "condición while no es Bool"));
+                }
+                verify_frontend_statements(function, body, diagnostics);
+            }
+            FrontendStatementKind::For { iterable, body, .. } => {
+                if frontend_expr(function, *iterable).is_none() {
+                    diagnostics.push(frontend_error(function, "iterable no existe"));
+                }
+                verify_frontend_statements(function, body, diagnostics);
+            }
+            FrontendStatementKind::Match { scrutinee, arms } => {
+                if frontend_expr(function, *scrutinee).is_none() {
+                    diagnostics.push(frontend_error(function, "scrutinee no existe"));
+                }
+                for (_, body) in arms { verify_frontend_statements(function, body, diagnostics); }
+            }
+            FrontendStatementKind::Break | FrontendStatementKind::Continue => {}
+            FrontendStatementKind::Evaluate(value) => {
+                if frontend_expr(function, *value).is_none() {
+                    diagnostics.push(frontend_error(function, "expresión evaluada no existe"));
+                }
+            }
+        }
+    }
+}
+
 fn valid_type(ty: &Type) -> bool {
     match ty {
         Type::Resource(name) => !name.trim().is_empty(),
+        Type::Vega { head, args, ownership } => {
+            !head.trim().is_empty()
+                && *ownership != ValueOwnership::Unknown
+                && args.iter().all(valid_type)
+        }
+        Type::Function { params, result } => {
+            params.iter().all(valid_type) && valid_type(result)
+        }
+        Type::Unknown(_) => false,
+        Type::AnyRead => true,
         Type::Ref { pointee, .. } => {
             !matches!(pointee.as_ref(), Type::Unit | Type::Ref { .. })
                 && valid_type(pointee)
@@ -1773,6 +2420,7 @@ mod tests {
     fn verified(function: Function) -> Result<(), Vec<Diagnostic>> {
         verify(&Module {
             functions: vec![function],
+            frontend: None,
         })
     }
 
@@ -2214,6 +2862,7 @@ mod tests {
         );
         let result = verify(&Module {
             functions: vec![callee, caller],
+            frontend: None,
         });
         assert!(has_error(result, "después de EndBorrow"));
     }
@@ -2288,6 +2937,7 @@ mod tests {
         );
         let result = verify(&Module {
             functions: vec![callee, caller],
+            frontend: None,
         });
         assert!(has_error(result, "aliasing incompatible"));
     }
@@ -2482,6 +3132,7 @@ mod tests {
         );
         assert!(verify(&Module {
             functions: vec![callee, caller],
+            frontend: None,
         })
         .is_ok());
     }

@@ -124,26 +124,33 @@ La arquitectura anterior es el destino aprobado; **no describe todavía el estad
 
 En el estado actual del proyecto:
 
-- El frontend común ya ejecuta los análisis requeridos antes de los backends.
-- Existe una especificación formal de IR v0 en [IR_VEGA_V0.md](IR_VEGA_V0.md).
-- \`src/verified_ir.rs\` implementa el modelo tipado v0 y un verificador independiente del AST y de los generadores. Comprueba estructura CFG, dominancia SSA, tipos de instrucciones, firmas/modos, ownership de locales, préstamos y análisis de flujo hasta punto fijo. Sus pruebas unitarias positivas y negativas forman parte de \`cargo test\`.
-- La verificación es un módulo independiente: **todavía no está conectada a la compilación normal** porque el frontend aún no baja programas Vega a esta IR.
-- El backend ASM continúa consumiendo la IR escalar histórica de \`src/ir.rs\`, limitada al subconjunto documentado y a x86-64 Linux/System V/GNU AT&T.
-- El backend C existente todavía consume el AST verificado y conserva su generador actual.
-- Por tanto, C y ASM todavía no consumen la misma IR semántica verificada. No se debe afirmar que ambos ya están conectados a \`src/verified_ir.rs\`.
+- El frontend común ejecuta lexer, parser, resolución, typeck/contratos y ownership antes de cualquier generación.
+- \`src/typeck.rs\` entrega al lowering los tipos resueltos de expresiones, tipos esperados de argumentos, tipos concretos de variables y clasificaciones \`Copy/Owned\`. Las identidades de nodos AST usadas para asociar esos hechos son claves efímeras de una compilación; no se serializan ni salen del lowering.
+- \`src/checker.rs\` entrega los modos de acceso comprobados (\`read/mut/own\`) de las expresiones y constancia de las funciones cuyos cuerpos analizó sin errores.
+- \`src/ir_lowering.rs\` transforma el AST y esos hechos en \`verified_ir::Module.frontend\`: IDs locales/expresión, tipos, firmas de parámetros, modos esperados en llamadas, expresiones tipadas, asignaciones, retornos, ramas, bucles, patrones y metadata de genéricos/async/atributos/\`from\`.
+- La compilación normal llama a \`verified_ir::verify\` inmediatamente después de typeck y ownership y **antes de cualquier generación C, ASM, Rust o cabecera FFI**. Si el lowering o el verificador falla, el proceso termina y no se ejecuta ningún generador.
+- \`src/verified_ir.rs\` sigue siendo independiente del AST y de los generadores. Verifica que el snapshot tipado conserva los tipos y accesos entregados por los análisis, y también mantiene el verificador CFG/SSA de la IR de instrucciones de bajo nivel.
 
-La v0 es intencionadamente conservadora: todavía no representa movimientos parciales de campos, agregados con layouts recursivos, Drop glue por tipo, retornos prestados con \`from\`, división/módulo con semántica normativa ni varias capacidades avanzadas. La documentación de IR enumera los límites exactos. No se deben simular mediante punteros genéricos o información perdida.
+Hay que distinguir esta primera conexión de una IR de código final ya completa:
+
+- El módulo producido por el lowering actual contiene la representación estructurada \`frontend\`; todavía no convierte todas las funciones a bloques básicos SSA ni materializa cada movimiento, préstamo, finalización de préstamo y destructor como instrucciones de bajo nivel.
+- Las reglas completas de flujo de ownership, movimientos parciales y último uso siguen siendo comprobadas por el checker existente antes del lowering. La próxima evolución debe exportar esos eventos/estados al CFG IR para que el verificador de IR pueda comprobarlos de forma independiente, no limitarse a la constancia de que el checker pasó.
+- El backend ASM continúa consumiendo la IR escalar histórica de \`src/ir.rs\`, limitada a su subconjunto y target documentados.
+- El backend C existente continúa generando desde el AST verificado. Los backends Rust/FFI también conservan sus generadores actuales. Todos están bloqueados por el nuevo lowering y la verificación, pero **todavía no consumen directamente la nueva IR**.
+- Por tanto, el gate de IR está conectado a la compilación; la migración de los generadores a una única IR semántica común sigue pendiente.
+
+La v0 sigue siendo conservadora: no tiene todavía un CFG frontend completo con movimientos parciales por proyección, lifetime regions verificables, Drop glue recursivo, operaciones de reemplazo propietarias, layouts completos, efectos ni contratos ABI incorporados como instrucciones de bajo nivel. No se simulan con punteros o enteros genéricos.
 
 La transición se hará por etapas pequeñas y verificables:
 
-1. **Especificación y verificador v0:** completados como modelo independiente; ampliar ambos solo con reglas semánticas y pruebas explícitas.
-2. **Lowering desde el frontend:** traducir AST y hechos de typeck/ownership a la IR sin recalcular contratos ni debilitar verificaciones. Ejecutar obligatoriamente \`verified_ir::verify\` antes de generar código.
-3. **Completar semántica de la IR:** incorporar proyecciones de campos, movimiento parcial, layouts y destrucción recursiva, procedencia \`from\` y lifetimes, operaciones y efectos que aún no estén representados.
-4. **Ampliar ASM sobre IR verificada:** portar el subconjunto actual y añadir características gradualmente. Cada tipo u operación necesita lowering, limpieza y pruebas completas para el target/ABI.
-5. **Portar C a la misma IR:** hacerlo cuando la IR pueda representar las semánticas que el backend C ya soporta. Mantener pruebas de regresión del backend C y no retirar su ruta actual hasta demostrar equivalencia.
-6. **Consolidar ambos consumidores:** retirar las rutas temporales de generación desde AST/IR escalar solo después de demostrar paridad y seguridad por familias de características.
+1. **Lowering frontend y gate obligatorio:** implementados para la representación estructurada v0; los análisis existentes suministran hechos tipados y de ownership.
+2. **CFG y eventos de ownership:** exportar movimientos, préstamos, fin de préstamo/último uso, inicialización y liberación a instrucciones/datos verificables en IR. Hacer que el verificador independiente vuelva a validar esas transiciones y uniones de caminos.
+3. **Completar semántica de la IR:** incorporar proyecciones de campos, movimiento parcial, layouts, procedencia \`from\`, lifetimes, Drop glue, efectos, límites y contratos externos.
+4. **Ampliar ASM sobre IR verificada:** sustituir gradualmente la IR escalar histórica. Cada operación debe tener lowering y limpieza probados para su target/ABI.
+5. **Portar C a la misma IR:** hacerlo cuando la representación cubra las capacidades existentes. Mantener pruebas de regresión del backend C y no retirar su generador actual hasta demostrar equivalencia.
+6. **Consolidar consumidores:** hacer que C y ASM consuman la misma IR y retirar las rutas temporales solo después de demostrar paridad por familias de características.
 
-No es necesario modificar ni reutilizar el generador C para avanzar el backend ASM. La migración de C a la IR es una etapa posterior de la arquitectura global, no un requisito para implementar cada nueva instrucción ASM.
+No es necesario modificar ni reutilizar el generador C para avanzar el backend ASM. La migración de C a la IR es una etapa posterior y separada.
 
 
 ## 6. Pruebas y criterios de aceptación

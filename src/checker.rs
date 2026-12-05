@@ -110,10 +110,20 @@ enum Ctx {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Access {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnershipAccess {
     Read,
     Mut,
     Own,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct OwnershipFacts {
+    /// Acceso decidido por el checker para cada Expr del AST actual. Las
+    /// claves son identidades efímeras del nodo y no forman parte de la IR.
+    pub expression_accesses: HashMap<usize, OwnershipAccess>,
+    /// Funciones y métodos cuyo cuerpo recorrió el checker sin errores propios.
+    pub checked_functions: HashSet<String>,
 }
 
 struct ArgUse<'a> {
@@ -258,9 +268,19 @@ fn places_overlap(a: &PlacePath, b: &PlacePath) -> bool {
 
 /// Verifica el ownership usando los hechos de tipos ya calculados.
 pub fn check_program_with(program: &Program, facts: TypeFacts) -> Vec<CheckError> {
-    let mut c = Checker::new(program, facts);
-    c.run(program);
-    c.errors
+    check_program_with_facts(program, facts).0
+}
+
+/// Ejecuta el checker y devuelve además las decisiones de acceso que tomó
+/// sobre las expresiones. La IR consume estos hechos; no vuelve a adivinar
+/// parámetros read/mut/own a partir de los nombres de las funciones.
+pub fn check_program_with_facts(
+    program: &Program,
+    facts: TypeFacts,
+) -> (Vec<CheckError>, OwnershipFacts) {
+    let mut checker = Checker::new(program, facts);
+    checker.run(program);
+    (checker.errors, checker.ownership_facts)
 }
 
 /// Igual que `check_program_with`, calculando los tipos por su cuenta.
@@ -287,6 +307,7 @@ struct Checker {
     cur_return_view: bool,
     facts: TypeFacts,
     contracts: ContractRegistry,
+    ownership_facts: OwnershipFacts,
 }
 
 impl Checker {
@@ -343,6 +364,7 @@ impl Checker {
             cur_return_view: false,
             facts,
             contracts,
+            ownership_facts: OwnershipFacts::default(),
         };
         for item in &program.items {
             match item {
@@ -478,6 +500,24 @@ impl Checker {
             }
         }
         self.block(body, &mut env);
+        self.ownership_facts.checked_functions.insert(self.cur_fn.clone());
+    }
+
+    fn record_expression_access(&mut self, expr: &Expr, access: OwnershipAccess) {
+        let key = expr as *const Expr as usize;
+        self.ownership_facts
+            .expression_accesses
+            .entry(key)
+            .and_modify(|previous| {
+                // Conserva la decisión más restrictiva si el checker recorre
+                // una misma expresión más de una vez al resolver un bucle.
+                *previous = match (*previous, access) {
+                    (OwnershipAccess::Own, _) | (_, OwnershipAccess::Own) => OwnershipAccess::Own,
+                    (OwnershipAccess::Mut, _) | (_, OwnershipAccess::Mut) => OwnershipAccess::Mut,
+                    _ => OwnershipAccess::Read,
+                };
+            })
+            .or_insert(access);
     }
 
     fn err(&mut self, msg: String) {
@@ -637,6 +677,7 @@ impl Checker {
                     self.err("no se puede almacenar una vista en un campo propietario".to_string());
                 }
                 self.eval(value, Ctx::Move, env);
+                self.record_expression_access(target, OwnershipAccess::Mut);
                 self.check_active_loan_access(target, Access::Mut, env);
                 match target {
                     Expr::Name(n) => {
@@ -929,6 +970,13 @@ impl Checker {
     // ---------- expresiones ----------
 
     fn eval(&mut self, e: &Expr, ctx: Ctx, env: &mut Env) {
+        self.record_expression_access(
+            e,
+            match ctx {
+                Ctx::Read => OwnershipAccess::Read,
+                Ctx::Move => OwnershipAccess::Own,
+            },
+        );
         match e {
             Expr::Lit(_) => {}
             Expr::Name(n) => {
@@ -1286,6 +1334,14 @@ impl Checker {
     }
 
     fn eval_use(&mut self, expr: &Expr, access: Access, env: &mut Env) {
+        self.record_expression_access(
+            expr,
+            match access {
+                Access::Read => OwnershipAccess::Read,
+                Access::Mut => OwnershipAccess::Mut,
+                Access::Own => OwnershipAccess::Own,
+            },
+        );
         if access != Access::Read && self.infer(expr, env) == Ty::View {
             self.err("una vista solo puede pasarse por lectura y durante la llamada".to_string());
             return;

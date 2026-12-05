@@ -179,41 +179,83 @@ Comprueba:
 
 La verificación informa diagnósticos estructurados con función, bloque e instrucción. Un módulo que no pase el verificador no se debe entregar a ningún backend.
 
-## 9. Pruebas v0
+## 9. Lowering desde el frontend y gate de compilación
 
-Las pruebas unitarias en el módulo cubren aceptación de retornos escalares, tipos falsificados, valores no dominantes, llamadas no resueltas, transferencia \`own\`, fugas, movimiento/almacenamiento/Drop, doble Drop, mutación con préstamo activo, uniones de préstamos incompatibles, movimiento condicional, uso posterior a EndBorrow, aliasing mutable en llamadas, limpieza antes de Unreachable y política explícita de overflow.
+El lowering de fuente está en \`src/ir_lowering.rs\` y recibe el \`Program\` inmutable, \`TypeFacts\` de typeck y \`OwnershipFacts\` del checker. No vuelve a inferir el tipo ni el modo de una expresión por el nombre de una función.
 
-Estas pruebas validan el verificador IR. No sustituyen las pruebas del frontend Vega, ni demuestran que el compilador ya genere esta IR, ni certifican todavía la ejecución de ambos backends a partir de ella.
+Los hechos que se transfieren son:
 
-## 10. Límites explícitos y siguientes extensiones
+- Tipo resuelto por expresión y tipo esperado de cada argumento.
+- Tipo concreto por variable, head genérico y clasificación \`Copy/Owned\`.
+- Clasificación de \`Copy/Owned\` de expresiones y tipos de retorno.
+- Modo \`read/mut/own\` comprobado por ownership para cada expresión usada.
+- Lista de cuerpos cuyo análisis de ownership terminó sin errores.
+- En las llamadas se conserva el modo de cada argumento y del receptor, además de su tipo esperado. Los intrínsecos polimórficos con parámetro \`dyn read\` se representan como \`AnyRead\`, un comodín permitido exclusivamente como tipo esperado de un argumento \`read\`; no se permite para \`mut\`, \`own\`, almacenamiento ni retorno.
 
-La v0 todavía no representa:
+Las claves basadas en identidad de nodos AST son efímeras y solo sirven para enlazar hechos durante esa compilación. No forman parte de la IR pública ni se serializan.
+
+El lowering crea \`Module.frontend\`, una representación estructurada y tipada independiente del AST. Conserva expresiones, llamadas, declaraciones, asignaciones, retornos explícitos e implícitos, ramas, bucles, patrones, parámetros, atributos, genéricos, async y origen \`from\`.
+
+La compilación ejecuta obligatoriamente:
+
+\`\`\`text
+Lexer / Parser
+     ↓
+typeck + contratos
+     ↓
+ownership checker
+     ↓
+ir_lowering::lower(Program, TypeFacts, OwnershipFacts)
+     ↓
+verified_ir::verify(Module)
+     ↓
+backend seleccionado (C / ASM / Rust / cabecera FFI)
+\`\`\`
+
+Si el lowering no puede conservar un tipo o modo, devuelve un diagnóstico. Si la IR no pasa el verificador, no se permite ejecutar ningún generador.
+
+**Límite importante de esta etapa:** el frontend estructurado todavía no materializa cada movimiento, préstamo, \`EndBorrow\`, liberación y destructor como instrucciones CFG/SSA de bajo nivel. El checker existente ha validado el flujo de ownership antes del lowering, y la IR conserva los modos de acceso asociados a las expresiones; el siguiente endurecimiento debe exportar esos eventos para que el verificador independiente de IR vuelva a comprobarlos en el CFG. Tampoco se han migrado los generadores a esta representación: C sigue generando desde AST y ASM desde su IR escalar anterior, pero ambos quedan bloqueados por el gate.
+
+## 10. Pruebas v0
+
+Las pruebas unitarias del verificador low-level cubren aceptación de retornos escalares, tipos falsificados, valores no dominantes, llamadas no resueltas, transferencia \`own\`, fugas, movimiento/almacenamiento/Drop, doble Drop, mutación con préstamo activo, uniones de préstamos incompatibles, movimiento condicional, uso posterior a EndBorrow, aliasing mutable en llamadas, limpieza antes de Unreachable y política explícita de overflow.
+
+Las pruebas de \`ir_lowering\` ejecutan el lexer, parser, typeck, ownership checker, lowering y verificador reales sobre programas Vega que contienen llamadas, retorno escalar implícito, \`own String\`, intrínsecos \`read\` polimórficos y retornos implícitos a través de ramas \`if/else\`.
+
+Estas pruebas comprueban el gate frontend y el verificador estructurado; no demuestran todavía que los backends generen código desde esta IR ni sustituyen las pruebas semánticas del frontend.
+
+## 11. Límites explícitos y siguientes extensiones
+
+La IR v0 todavía no materializa en su CFG:
 
 - Proyecciones de campos ni movimiento parcial de structs/enums.
-- Layouts recursivos, variantes, colecciones y destrucción recursiva.
+- Layouts recursivos, variantes y destrucción recursiva.
 - Operaciones de reemplazo a través de parámetros \`mut\` propietarios.
-- Retornos de vistas con procedencia \`from\` y lifetimes de retorno.
-- Drop glue verificable por tipo y por campo.
-- Efectos, llamadas indirectas, closures, async/futures, concurrencia y FFI.
+- Lifetimes de préstamos como regiones/IDs de loan en el CFG, incluido el final en último uso.
+- Drop glue verificable por tipo/campo y caminos de limpieza explícitos.
+- Efectos, async/futures como máquina de estados, concurrencia y contratos FFI como instrucciones ABI completas.
 - División y módulo con semántica definida por Vega.
 
-Estos elementos no se pueden fingir con \`Resource(name)\` ni con un puntero genérico. Deben añadirse a la estructura y al análisis antes de habilitar su lowering.
+La representación frontend conserva actualmente metadata de genéricos, async, atributos y \`from\`, pero eso no equivale a que la semántica de monomorfización, suspensión async o procedencia de vistas ya se encuentre materializada en el CFG de bajo nivel.
+
+Estos elementos no se pueden fingir con \`Resource(name)\` ni con un puntero genérico. Deben añadirse a la estructura y al análisis antes de habilitar su lowering a backends.
 
 Estado de integración:
 
-- \`src/verified_ir.rs\` contiene el modelo v0 y el verificador independiente.
-- La unidad está expuesta como módulo del compilador y cuenta con pruebas unitarias.
-- El frontend todavía no baja sus programas a esta representación.
+- \`src/verified_ir.rs\` contiene el modelo de instrucciones CFG/SSA, el modelo frontend tipado y el verificador independiente.
+- \`src/ir_lowering.rs\` traduce el AST y los hechos ya calculados de typeck/ownership a \`Module.frontend\`.
+- \`src/main.rs\` exige lowering y verificación antes de cualquier generación C, ASM, Rust o cabecera FFI.
 - El backend ASM sigue consumiendo la IR escalar histórica de \`src/ir.rs\`.
 - El backend C sigue consumiendo el AST verificado.
-- Ningún backend debe afirmar que usa esta IR hasta que exista su adaptador, la llamada obligatoria al verificador y pruebas positivas/negativas de extremo a extremo.
+- Ningún backend debe afirmar que genera desde la nueva IR hasta que exista su adaptador, pruebas positivas/negativas y regresión de comportamiento.
 
 Orden de trabajo posterior:
 
-1. Bajar los hechos del frontend a esta IR sin recalcular ni debilitar contratos.
-2. Añadir proyecciones de campo, ownership por proyección y uniones compatibles con movimiento parcial.
-3. Definir procedencia de referencias, lifetimes y \`from\`.
-4. Añadir definiciones de tipos, layouts y drop glue verificable.
-5. Hacer que ASM consuma IR verificada en un subconjunto incremental.
+1. Exportar movimientos, préstamos, fin de préstamos/último uso, inicialización y liberaciones como eventos de ownership en IR.
+2. Bajar el frontend estructurado a CFG/SSA preservando esos eventos y limpiar recursos en todos los caminos.
+3. Añadir proyecciones de campo, ownership por proyección y uniones compatibles con movimiento parcial.
+4. Definir layouts, destructores recursivos y procedencia/lifetimes \`from\`.
+5. Hacer que ASM consuma la IR verificada de forma incremental.
 6. Migrar C a la misma IR tras cubrir las capacidades que ya soporta el backend C.
 7. Añadir pruebas diferenciales de ambos generadores desde la misma IR.
+

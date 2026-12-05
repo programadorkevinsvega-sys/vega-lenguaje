@@ -42,11 +42,12 @@ El uso explícito de `--backend=c` o `--backend=asm` evita la selección automá
 
 Es importante separar la arquitectura aprobada del código que existe hoy:
 
-- El frontend común ejecuta el análisis semántico y de ownership antes de cualquiera de los generadores.
-- El backend ASM consume una IR tipada inicial e independiente del backend C.
-- El backend C existente todavía genera desde el AST verificado.
-- Por ello, **todavía no existe una única IR semántica consumida por ambos backends**. La migración del backend C a la IR común está pendiente y no debe darse por completada en la documentación, el código ni los informes de CI.
-- La IR escalar de ASM actual no equivale aún a la IR completa que debe preservar movimientos, préstamos, lifetimes, destrucción, límites y efectos.
+- El frontend común ejecuta typeck/contratos y ownership antes de cualquiera de los generadores.
+- `src/ir_lowering.rs` conserva los tipos y modos de acceso calculados por esos análisis y produce `verified_ir::Module.frontend`.
+- `verified_ir::verify` es un gate obligatorio antes de cualquier generación C, ASM, Rust o cabecera FFI. Un error de lowering/verificación detiene la compilación.
+- El frontend estructurado conserva expresiones, llamadas tipadas, modos `read/mut/own`, asignaciones, control de flujo estructurado y metadata de genéricos/async/`from`.
+- El gate todavía no convierte todos los movimientos, préstamos, fines de préstamo, liberaciones y destructores en instrucciones CFG/SSA. El checker actual sigue siendo quien valida el flujo detallado de ownership; exportar esos eventos a la IR es el siguiente endurecimiento.
+- El backend ASM consume su IR escalar inicial y el backend C consume todavía el AST verificado. Por tanto, **los generadores aún no consumen la misma IR**, aunque ya no pueden ejecutarse sin el gate común.
 
 No es necesario modificar, reutilizar ni hacer depender el backend C para desarrollar ASM. ASM debe evolucionar contra la semántica y la IR aprobada de Vega. La futura migración de C a esa IR se realizará como etapa independiente cuando su representación cubra las características existentes y haya pruebas de regresión suficientes.
 

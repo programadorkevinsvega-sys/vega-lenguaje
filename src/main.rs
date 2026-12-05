@@ -9,6 +9,7 @@ mod rust_toolchain;
 mod rust_codegen;
 mod rust_manifest;
 mod ir;
+mod ir_lowering;
 mod lexer;
 mod parser;
 mod typeck;
@@ -347,10 +348,33 @@ fn main() {
     }
 
     // 2) Ownership
-    let errores = checker::check_program_with(&programa, hechos);
+    let (errores, ownership_facts) =
+        checker::check_program_with_facts(&programa, hechos.clone());
     if !errores.is_empty() {
         for e in &errores {
             eprintln!("{}", e);
+        }
+        process::exit(1);
+    }
+
+    // Todas las rutas de generación pasan por el mismo lowering y el mismo
+    // verificador independiente. Los backends todavía consumen sus entradas
+    // históricas durante esta migración, pero no pueden emitir sin este gate.
+    let verified_module = match ir_lowering::lower(&programa, &hechos, &ownership_facts) {
+        Ok(module) => module,
+        Err(errors) => {
+            for error in errors {
+                eprintln!("error al bajar Vega a IR: {}", error.message);
+            }
+            process::exit(1);
+        }
+    };
+    if let Err(errors) = verified_ir::verify(&verified_module) {
+        for error in errors {
+            eprintln!(
+                "IR de Vega no verificada en '{}': {}",
+                error.function, error.message
+            );
         }
         process::exit(1);
     }

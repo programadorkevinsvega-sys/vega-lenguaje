@@ -4347,6 +4347,60 @@ fn main():
             error.iter().any(|diagnostic| diagnostic.msg.contains("falta DropGluePlan concreto")),
             "{error:#?}"
         );
+
+        if Command::new("cc").arg("--version").output().is_ok() {
+            let mut linked_source = generated;
+            linked_source.push_str(
+                r#"
+static int ffi_drop_count = 0;
+lg_store_Buffer vega_store_create(int64_t value) {
+    lg_store_Buffer result = {0};
+    int64_t *payload = (int64_t *)lg_alloc(sizeof(int64_t));
+    *payload = value;
+    result.ptr = payload;
+    return result;
+}
+void vega_store_Buffer_drop(void *ptr) {
+    if (ptr != NULL) {
+        ffi_drop_count++;
+        lg_free(ptr);
+    }
+}
+__attribute__((destructor)) static void verify_ffi_drop_count(void) {
+    printf("ffi_drop_count=%d\\n", ffi_drop_count);
+}
+"#,
+            );
+            let directory = std::env::temp_dir().join(format!(
+                "vega_verified_ffi_drop_{}",
+                std::process::id(),
+            ));
+            std::fs::create_dir_all(&directory).unwrap();
+            let c_path = directory.join("ffi_drop.c");
+            let executable = directory.join("ffi_drop");
+            std::fs::write(&c_path, linked_source).unwrap();
+            let compile = Command::new("cc")
+                .args(["-std=gnu11", "-O1", "-o"])
+                .arg(&executable)
+                .arg(&c_path)
+                .output()
+                .unwrap();
+            assert!(
+                compile.status.success(),
+                "cc falló al enlazar el destructor FFI:\\n{}",
+                String::from_utf8_lossy(&compile.stderr),
+            );
+            let run = Command::new(&executable).output().unwrap();
+            assert!(
+                run.status.success(),
+                "la ejecución FFI falló:\\n{}",
+                String::from_utf8_lossy(&run.stderr),
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&run.stdout),
+                "ffi_drop_count=1\\n",
+            );
+        }
     }
 
     #[test]

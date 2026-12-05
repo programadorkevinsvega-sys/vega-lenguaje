@@ -59,10 +59,22 @@ pub enum OwnershipEvent {
     AssumeVariant { place: PlacePath, variant: String },
 }
 
+/// Operaciones semánticas que los backends ejecutan. Se mantienen separadas
+/// de los eventos de análisis: ambas secuencias pertenecen al mismo bloque CFG,
+/// pero solo los eventos gobiernan el estado de ownership.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OwnershipOperation {
+    Declare { local: LocalId, value: ValueId },
+    AssignLocal { local: LocalId, value: ValueId },
+    AssignPlace { target: ValueId, value: ValueId },
+    Evaluate(ValueId),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnershipBlock {
     pub id: u32,
     pub events: Vec<OwnershipEvent>,
+    pub operations: Vec<OwnershipOperation>,
     pub terminator: OwnershipTerminator,
 }
 
@@ -305,6 +317,7 @@ impl<'a> Builder<'a> {
         self.cfg.blocks.push(OwnershipBlock {
             id,
             events: Vec::new(),
+            operations: Vec::new(),
             terminator: OwnershipTerminator::Unreachable,
         });
         id
@@ -313,6 +326,12 @@ impl<'a> Builder<'a> {
     fn emit(&mut self, event: OwnershipEvent) {
         if let Some(block) = self.current {
             self.cfg.blocks[block as usize].events.push(event);
+        }
+    }
+
+    fn emit_operation(&mut self, operation: OwnershipOperation) {
+        if let Some(block) = self.current {
+            self.cfg.blocks[block as usize].operations.push(operation);
         }
     }
 
@@ -416,6 +435,7 @@ impl<'a> Builder<'a> {
                 if let Some(scope) = self.scopes.last_mut() {
                     scope.push(*local);
                 }
+                self.emit_operation(OwnershipOperation::Declare { local: *local, value: *value });
             }
             FrontendStatementKind::AssignLocal { local, value } => {
                 let temporary = self.eval_expression_preserving(*value);
@@ -436,6 +456,7 @@ impl<'a> Builder<'a> {
                 if self.expression(*value).is_some_and(|expr| expr.ty.is_reference()) {
                     self.start_persistent_view(*local, *value);
                 }
+                self.emit_operation(OwnershipOperation::AssignLocal { local: *local, value: *value });
             }
             FrontendStatementKind::AssignPlace { target, value } => {
                 let temporary = self.eval_expression_preserving(*value);
@@ -447,6 +468,7 @@ impl<'a> Builder<'a> {
                         self.emit(OwnershipEvent::Drop { place: place.clone(), ty });
                     }
                     self.emit(OwnershipEvent::Init { place });
+                    self.emit_operation(OwnershipOperation::AssignPlace { target: *target, value: *value });
                 } else {
                     self.errors.push(format!("asignación a lugar no representable en ownership CFG: ValueId {}", target.0));
                 }
@@ -491,7 +513,10 @@ impl<'a> Builder<'a> {
                     self.terminate(OwnershipTerminator::Unreachable);
                 }
             }
-            FrontendStatementKind::Evaluate(value) => self.eval_expression(*value),
+            FrontendStatementKind::Evaluate(value) => {
+                self.eval_expression(*value);
+                self.emit_operation(OwnershipOperation::Evaluate(*value));
+            }
         }
     }
 
@@ -1304,6 +1329,31 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
         for target in terminator_targets(&block.terminator) {
             if target as usize >= cfg.blocks.len() {
                 errors.push(format!("ownership CFG: el bloque {} salta al destino inexistente {}", block.id, target));
+            }
+        }
+        for operation in &block.operations {
+            let expression_exists = |value: ValueId| {
+                function.expressions.get(value.0 as usize).is_some_and(|expression| expression.id == value)
+            };
+            let local_exists = |local: LocalId| {
+                function.locals.get(local.0 as usize).is_some_and(|declaration| declaration.id == local)
+            };
+            match operation {
+                OwnershipOperation::Declare { local, value }
+                | OwnershipOperation::AssignLocal { local, value }
+                    if !local_exists(*local) || !expression_exists(*value) =>
+                {
+                    errors.push(format!("ownership CFG: operación de binding inválida en bloque {}", block.id));
+                }
+                OwnershipOperation::AssignPlace { target, value }
+                    if !expression_exists(*target) || !expression_exists(*value) =>
+                {
+                    errors.push(format!("ownership CFG: operación de asignación de lugar inválida en bloque {}", block.id));
+                }
+                OwnershipOperation::Evaluate(value) if !expression_exists(*value) => {
+                    errors.push(format!("ownership CFG: Evaluate referencia ValueId inexistente en bloque {}", block.id));
+                }
+                _ => {}
             }
         }
         match &block.terminator {

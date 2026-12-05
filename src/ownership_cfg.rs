@@ -1169,6 +1169,11 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
             }
             for local in &function.locals {
                 if !local.ty.is_resource() { continue; }
+                if function.params.iter().any(|parameter| {
+                    parameter.local == local.id && parameter.mode != ParamMode::Own
+                }) {
+                    continue;
+                }
                 let place = PlacePath::root(local.id);
                 let place_state = state.state_of(&place);
                 if matches!(place_state, PlaceState::Initialized | PlaceState::Maybe) {

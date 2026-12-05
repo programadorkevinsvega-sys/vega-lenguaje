@@ -1910,7 +1910,7 @@ fn put_drop_value_at_path(
         *root = Some(value);
         return Ok(());
     }
-    let current = root.as_deref_mut().ok_or_else(|| {
+    let current = root.as_mut().ok_or_else(|| {
         "Move intentó instalar un campo dentro de un titular no inicializado".to_string()
     })?;
     put_nested(current, projections, value)

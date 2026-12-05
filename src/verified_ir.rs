@@ -1504,6 +1504,23 @@ fn frontend_matches(actual: &Type, expected: &Type) -> bool {
 }
 
 fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnostic>) {
+    fn contains_unresolved_generic(ty: &Type, parameters: &[String]) -> bool {
+        match ty {
+            Type::Resource(name) => parameters.iter().any(|parameter| parameter == name),
+            Type::Vega { head, args, .. } => {
+                parameters.iter().any(|parameter| parameter == head)
+                    || args.iter().any(|argument| contains_unresolved_generic(argument, parameters))
+            }
+            Type::Ref { pointee, .. } => contains_unresolved_generic(pointee, parameters),
+            Type::Function { params, result } => {
+                params.iter().any(|parameter| contains_unresolved_generic(parameter, parameters))
+                    || contains_unresolved_generic(result, parameters)
+            }
+            Type::Unit | Type::Bool | Type::I64 | Type::F64 | Type::String
+            | Type::Unknown(_) | Type::AnyRead => false,
+        }
+    }
+
     let verified_layouts = match crate::drop_glue::verify_type_layouts(&module.layouts) {
         Ok(layouts) => Some(layouts),
         Err(errors) => {
@@ -1587,11 +1604,10 @@ fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnos
                         // genérico. La obligación de Drop se conserva y debe
                         // resolverse al especializar T; nunca se emite glue
                         // suponiendo que T sea un escalar o un puntero.
-                        let unresolved_parameter = matches!(
-                            ty,
-                            Type::Vega { head, args, .. }
-                                if args.is_empty() && function.generic_params.iter().any(|name| name == head)
-                        );
+                        // Defer the whole concrete plan until monomorphization
+                        // whenever a generic parameter occurs at any depth.
+                        let unresolved_parameter =
+                            contains_unresolved_generic(ty, &function.generic_params);
                         if !unresolved_parameter {
                             let layout_type = crate::drop_glue::layout_type_from_ir_type(ty);
                             let has_native_rust_layout = layout_type.as_ref().is_ok_and(|layout_type| {

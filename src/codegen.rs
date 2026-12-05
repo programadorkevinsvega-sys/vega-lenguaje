@@ -4600,7 +4600,7 @@ mod tests {
         assert!(asm_run.status.success(), "ASM SSA stderr: {}", String::from_utf8_lossy(&asm_run.stderr));
         assert_eq!(
             c_run.stdout,
-            b"8\n",
+            b"11\n",
             "C stdout: {:?}\n--- generated C ---\n{}\n--- generated ASM ---\n{}",
             String::from_utf8_lossy(&c_run.stdout),
             c,

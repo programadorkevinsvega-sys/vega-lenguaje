@@ -2152,6 +2152,162 @@ mod tests {
     }
 
     #[test]
+    fn nested_branch_move_joins_to_maybe_and_drop_cleans_the_remaining_path() {
+        let function = cfg_fixture();
+        let place = PlacePath::root(LocalId(1));
+        let ty = function.locals[1].ty.clone();
+        let cfg = OwnershipCfg {
+            entry: 0,
+            blocks: vec![
+                OwnershipBlock {
+                    id: 0,
+                    events: Vec::new(),
+                    operations: Vec::new(),
+                    terminator: OwnershipTerminator::Branch {
+                        condition: ValueId(0),
+                        then_block: 1,
+                        else_block: 2,
+                    },
+                },
+                OwnershipBlock {
+                    id: 1,
+                    events: Vec::new(),
+                    operations: Vec::new(),
+                    terminator: OwnershipTerminator::Branch {
+                        condition: ValueId(0),
+                        then_block: 3,
+                        else_block: 4,
+                    },
+                },
+                OwnershipBlock {
+                    id: 2,
+                    events: Vec::new(),
+                    operations: Vec::new(),
+                    terminator: OwnershipTerminator::Jump(5),
+                },
+                OwnershipBlock {
+                    id: 3,
+                    events: vec![OwnershipEvent::Move { place: place.clone() }],
+                    operations: Vec::new(),
+                    terminator: OwnershipTerminator::Jump(5),
+                },
+                OwnershipBlock {
+                    id: 4,
+                    events: Vec::new(),
+                    operations: Vec::new(),
+                    terminator: OwnershipTerminator::Jump(5),
+                },
+                OwnershipBlock {
+                    id: 5,
+                    events: vec![OwnershipEvent::Drop { place, ty }],
+                    operations: Vec::new(),
+                    terminator: OwnershipTerminator::Return(None),
+                },
+            ],
+        };
+
+        verify(&function, &cfg).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
+    fn nested_variant_patterns_assume_each_variant_before_moving_payload() {
+        let mut function = cfg_fixture();
+        let string_ty = Type::String;
+        let result_ty = Type::Vega {
+            head: "Result".to_string(),
+            args: vec![string_ty.clone(), string_ty.clone()],
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        };
+        let option_ty = Type::Vega {
+            head: "Option".to_string(),
+            args: vec![result_ty],
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        };
+        function.params = vec![crate::verified_ir::FrontendParameter {
+            local: LocalId(0),
+            mode: ParamMode::Own,
+        }];
+        function.locals = vec![
+            crate::verified_ir::FrontendLocal {
+                id: LocalId(0),
+                name: "nested".to_string(),
+                ty: option_ty,
+                mutable: true,
+                parameter: Some(ParamMode::Own),
+            },
+            crate::verified_ir::FrontendLocal {
+                id: LocalId(1),
+                name: "message".to_string(),
+                ty: string_ty,
+                mutable: false,
+                parameter: None,
+            },
+        ];
+        function.expressions = vec![FrontendExpression {
+            id: ValueId(0),
+            ty: function.locals[0].ty.clone(),
+            access: crate::verified_ir::FrontendAccess::Read,
+            kind: FrontendExpressionKind::Local(LocalId(0)),
+        }];
+        function.body = vec![FrontendStatement {
+            kind: FrontendStatementKind::Match {
+                scrutinee: ValueId(0),
+                arms: vec![
+                    (
+                        FrontendPattern::Variant {
+                            name: "Some".to_string(),
+                            args: vec![FrontendPattern::Variant {
+                                name: "Err".to_string(),
+                                args: vec![FrontendPattern::Bind(LocalId(1))],
+                            }],
+                        },
+                        vec![FrontendStatement {
+                            kind: FrontendStatementKind::Return(None),
+                        }],
+                    ),
+                    (
+                        FrontendPattern::Wildcard,
+                        vec![FrontendStatement {
+                            kind: FrontendStatementKind::Return(None),
+                        }],
+                    ),
+                ],
+            },
+        }];
+
+        let cfg = lower_function(&function, &[], &[]).expect("nested enum pattern CFG");
+        let events = cfg.blocks.iter()
+            .flat_map(|block| block.events.iter())
+            .collect::<Vec<_>>();
+        let root = PlacePath::root(LocalId(0));
+        let some_payload = root.project(Projection::VariantField {
+            variant: "Some".to_string(),
+            index: 0,
+        });
+        let err_payload = some_payload.project(Projection::VariantField {
+            variant: "Err".to_string(),
+            index: 0,
+        });
+
+        let outer_assume = events.iter().position(|event| matches!(
+            event,
+            OwnershipEvent::AssumeVariant { place, variant }
+                if *place == root && variant == "Some"
+        )).expect("Some discriminant proof");
+        let inner_assume = events.iter().position(|event| matches!(
+            event,
+            OwnershipEvent::AssumeVariant { place, variant }
+                if *place == some_payload && variant == "Err"
+        )).expect("Err discriminant proof");
+        let payload_move = events.iter().position(|event| matches!(
+            event,
+            OwnershipEvent::Move { place } if *place == err_payload
+        )).expect("nested Err payload move");
+        assert!(outer_assume < inner_assume && inner_assume < payload_move);
+        verify(&function, &cfg).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
     fn partial_field_move_blocks_whole_value_but_allows_other_field_and_reinit() {
         let function = cfg_fixture();
         let root = PlacePath::root(LocalId(1));

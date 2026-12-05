@@ -3388,6 +3388,46 @@ mod tests {
     }
 
     #[test]
+    fn generic_layout_drop_glue_specializes_from_a_concrete_type_argument() {
+        let layouts = vec![FrontendTypeLayout {
+            name: "Holder".into(),
+            generic_params: vec![LayoutGenericParameter {
+                name: "T".into(),
+                bounds: Vec::new(),
+            }],
+            derives_copy: false,
+            kind: FrontendTypeLayoutKind::Struct {
+                fields: vec![field("value", LayoutType::Parameter("T".into()))],
+            },
+        }];
+        let verified = verify_type_layouts(&layouts)
+            .expect("plantilla genérica verificable");
+        let concrete = LayoutType::Named {
+            name: "Holder".into(),
+            args: vec![LayoutType::String],
+        };
+
+        let physical = compute_type_layout(
+            &verified,
+            &concrete,
+            &TargetDataLayout::x86_64_sysv(),
+        ).expect("layout de Holder[String]");
+        assert_eq!((physical.size, physical.align), (24, 8));
+
+        let plan = DropGluePlan::build(&verified, concrete.clone())
+            .expect("plan genérico especializado")
+            .expect("Holder[String] contiene un recurso");
+        assert_eq!(plan.root, concrete);
+        assert!(plan.functions.contains_key(&LayoutType::String));
+        assert!(plan.functions.values().any(|body| matches!(
+            body,
+            DropGlueBody::Struct { fields }
+                if fields.len() == 1 && fields[0].ty == LayoutType::String
+        )));
+        assert!(!plan.functions.keys().any(|ty| matches!(ty, LayoutType::Parameter(_))));
+    }
+
+    #[test]
     fn generated_c_drop_glue_executes_real_destructors_exactly_once() {
         use std::process::Command;
 

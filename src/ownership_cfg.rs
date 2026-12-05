@@ -987,12 +987,14 @@ impl<'a> Builder<'a> {
                 let Some(events) = self.cfg.blocks.get(block_id as usize).map(|block| block.events.clone()) else { continue; };
                 if events.iter().skip(first_event).any(|event| matches!(
                     event,
-                    OwnershipEvent::EndBorrow { loan }
-                        | OwnershipEvent::EndBorrowIfActive { loan }
-                        if *loan == persistent.id
+                    OwnershipEvent::EndBorrow { loan } if *loan == persistent.id
                 )) {
                     continue;
                 }
+                let has_conditional_end = events.iter().skip(first_event).any(|event| matches!(
+                    event,
+                    OwnershipEvent::EndBorrowIfActive { loan } if *loan == persistent.id
+                ));
                 let live_out = live.1.get(block_id as usize).cloned().unwrap_or_default();
                 let mut live_after = live_out;
                 let mut end_position = None;
@@ -1021,6 +1023,13 @@ impl<'a> Builder<'a> {
 
                 if let Some(position) = end_position {
                     self.insert_end_borrow(block_id, position, persistent.id);
+                    continue;
+                }
+
+                // Una liberación condicional de ámbito ya cierra este camino.
+                // Aun así, el análisis busca primero el último uso anterior para
+                // insertar un EndBorrow estricto tan pronto como deje de ser vivo.
+                if has_conditional_end {
                     continue;
                 }
 

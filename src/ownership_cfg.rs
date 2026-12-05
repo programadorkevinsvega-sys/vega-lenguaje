@@ -1432,7 +1432,7 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
                 OwnershipOperation::Invoke { call }
                     if !function.expressions.get(call.0 as usize)
                         .is_some_and(|expression| expression.id == *call
-                            && matches!(expression.kind, FrontendExpressionKind::Call { .. })) =>
+                            && matches!(&expression.kind, FrontendExpressionKind::Call { .. })) =>
                 {
                     errors.push(format!("ownership CFG: Invoke referencia una llamada inexistente o inválida en bloque {}", block.id));
                 }

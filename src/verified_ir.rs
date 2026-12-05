@@ -2854,6 +2854,476 @@ fn transfer_instruction(
     }
 }
 
+/// Lowers only the scalar Copy subset of the already-verified frontend into
+/// the common block/SSA IR. Unsupported ownership or control-flow operations
+/// fail closed; callers must not silently fall back to an AST backend.
+pub fn lower_scalar_frontend(module: &Module) -> Result<Module, Vec<Diagnostic>> {
+    if !module.functions.is_empty() {
+        return Err(vec![Diagnostic {
+            function: "<module>".into(),
+            block: None,
+            instruction: None,
+            message: "frontend->SSA lowering does not accept pre-existing low-level functions".into(),
+        }]);
+    }
+    let Some(frontend) = module.frontend.as_ref() else {
+        return Err(vec![Diagnostic {
+            function: "<module>".into(),
+            block: None,
+            instruction: None,
+            message: "missing verified frontend module".into(),
+        }]);
+    };
+
+    let mut functions = Vec::with_capacity(frontend.functions.len());
+    let mut errors = Vec::new();
+    for source in &frontend.functions {
+        match ScalarSsaLowerer::new(source).lower() {
+            Ok(function) => functions.push(function),
+            Err(mut function_errors) => errors.append(&mut function_errors),
+        }
+    }
+    if !errors.is_empty() {
+        errors.sort_by(|left, right| {
+            (&left.function, left.block, left.instruction, &left.message)
+                .cmp(&(&right.function, right.block, right.instruction, &right.message))
+        });
+        errors.dedup();
+        return Err(errors);
+    }
+
+    let lowered = Module {
+        functions,
+        frontend: module.frontend.clone(),
+    };
+    verify(&lowered)?;
+    Ok(lowered)
+}
+
+struct ScalarSsaLowerer<'a> {
+    source: &'a FrontendFunction,
+    next_value: u32,
+    value_types: BTreeMap<ValueId, Type>,
+    errors: Vec<Diagnostic>,
+}
+
+impl<'a> ScalarSsaLowerer<'a> {
+    fn new(source: &'a FrontendFunction) -> Self {
+        Self {
+            source,
+            next_value: 0,
+            value_types: BTreeMap::new(),
+            errors: Vec::new(),
+        }
+    }
+
+    fn error(&mut self, block: Option<BlockId>, instruction: Option<usize>, message: impl Into<String>) {
+        self.errors.push(Diagnostic {
+            function: self.source.name.clone(),
+            block,
+            instruction,
+            message: message.into(),
+        });
+    }
+
+    fn lower(mut self) -> Result<Function, Vec<Diagnostic>> {
+        if !self.source.ownership_checked {
+            self.error(None, None, "function has no verified ownership fact");
+        }
+        if !self.source.generic_params.is_empty() || !self.source.generic_bounds.is_empty() {
+            self.error(None, None, "generic function reached scalar SSA without specialization");
+        }
+        if self.source.is_async {
+            self.error(None, None, "async function requires state-machine lowering");
+        }
+        if !self.source.attributes.is_empty() {
+            self.error(None, None, "function attributes have no scalar SSA representation");
+        }
+        if self.source.return_origin.is_some() {
+            self.error(None, None, "borrowed return requires provenance-aware low-level IR");
+        }
+        if !matches!(self.source.return_type, Type::Unit | Type::Bool | Type::I64) {
+            self.error(None, None, format!("unsupported scalar SSA return type {:?}", self.source.return_type));
+        }
+
+        let mut locals = Vec::with_capacity(self.source.locals.len());
+        for local in &self.source.locals {
+            if !matches!(local.ty, Type::I64 | Type::Bool) {
+                self.error(None, None, format!(
+                    "local '{}' has no scalar SSA representation: {:?}",
+                    local.name, local.ty
+                ));
+            }
+            locals.push(LocalDecl {
+                name: local.name.clone(),
+                ty: local.ty.clone(),
+                mutable: local.mutable,
+            });
+        }
+
+        let mut params = Vec::with_capacity(self.source.params.len());
+        for parameter in &self.source.params {
+            if parameter.mode != ParamMode::Read {
+                self.error(None, None, format!(
+                    "parameter LocalId {} uses {:?}; scalar SSA currently requires read",
+                    parameter.local.0, parameter.mode
+                ));
+            }
+            params.push(Parameter {
+                local: parameter.local,
+                mode: parameter.mode,
+            });
+        }
+
+        if self.source.ownership_cfg.blocks.is_empty() {
+            self.error(None, None, "function has no ownership CFG");
+        }
+
+        let mut blocks = Vec::with_capacity(self.source.ownership_cfg.blocks.len());
+        for source_block in &self.source.ownership_cfg.blocks {
+            let mut instructions = Vec::new();
+            let mut cache = BTreeMap::<ValueId, Option<ValueId>>::new();
+
+            for (index, source_instruction) in source_block.instructions.iter().enumerate() {
+                match source_instruction {
+                    crate::ownership_cfg::OwnershipInstruction::Event(event) => {
+                        self.lower_event(source_block.id, index, event);
+                    }
+                    crate::ownership_cfg::OwnershipInstruction::Operation(operation) => {
+                        self.lower_operation(source_block.id, index, operation, &mut instructions, &mut cache);
+                    }
+                }
+            }
+
+            let terminator = self.lower_terminator(
+                source_block.id,
+                &source_block.terminator,
+                &mut instructions,
+                &mut cache,
+            );
+            blocks.push(BasicBlock {
+                id: BlockId(source_block.id),
+                instructions,
+                terminator,
+            });
+        }
+
+        if !self.errors.is_empty() {
+            self.errors.sort_by(|left, right| {
+                (left.block, left.instruction, &left.message)
+                    .cmp(&(right.block, right.instruction, &right.message))
+            });
+            self.errors.dedup();
+            return Err(self.errors);
+        }
+
+        Ok(Function {
+            name: self.source.name.clone(),
+            params,
+            return_type: self.source.return_type.clone(),
+            locals,
+            entry: BlockId(self.source.ownership_cfg.entry),
+            blocks,
+        })
+    }
+
+    fn lower_event(&mut self, block: u32, index: usize, event: &crate::ownership_cfg::OwnershipEvent) {
+        use crate::ownership_cfg::OwnershipEvent as Event;
+        match event {
+            Event::Init { place } | Event::Read { place } => {
+                if !place.projections.is_empty() {
+                    self.error(Some(BlockId(block)), Some(index), "projected place is outside scalar SSA");
+                }
+            }
+            Event::Move { place } => {
+                let Some(local) = self.source.locals.get(place.local.0 as usize) else {
+                    self.error(Some(BlockId(block)), Some(index), "Move references a missing local");
+                    return;
+                };
+                if !local.ty.is_copy() || !place.projections.is_empty() {
+                    self.error(Some(BlockId(block)), Some(index), "Move of a non-Copy/projected place is outside scalar SSA");
+                }
+            }
+            Event::Drop { place, ty } => {
+                if ty.is_resource() || !place.projections.is_empty() {
+                    self.error(Some(BlockId(block)), Some(index), "owner Drop requires low-level Drop glue");
+                }
+            }
+            Event::BorrowShared { .. }
+            | Event::BorrowMut { .. }
+            | Event::EndBorrow { .. }
+            | Event::EndBorrowIfActive { .. }
+            | Event::AssumeVariant { .. } => {
+                self.error(Some(BlockId(block)), Some(index), format!("ownership event {:?} has no scalar SSA lowering", event));
+            }
+        }
+    }
+
+    fn lower_operation(
+        &mut self,
+        block: u32,
+        index: usize,
+        operation: &crate::ownership_cfg::OwnershipOperation,
+        output: &mut Vec<Instruction>,
+        cache: &mut BTreeMap<ValueId, Option<ValueId>>,
+    ) {
+        use crate::ownership_cfg::OwnershipOperation as Op;
+        match operation {
+            Op::Declare { local, value } | Op::AssignLocal { local, value } => {
+                let Some(value) = self.lower_expression(block, Some(index), *value, output, cache) else {
+                    self.error(Some(BlockId(block)), Some(index), "scalar binding has no value");
+                    return;
+                };
+                output.push(Instruction {
+                    result: None,
+                    kind: InstructionKind::Store { local: *local, value },
+                });
+            }
+            Op::Evaluate(value) => {
+                self.lower_expression(block, Some(index), *value, output, cache);
+            }
+            Op::Invoke { .. } => {
+                // The concrete Call is materialized at its value-use operation.
+            }
+            Op::AssignPlace { .. } => {
+                self.error(Some(BlockId(block)), Some(index), "AssignPlace requires projected-place lowering");
+            }
+        }
+    }
+
+    fn lower_terminator(
+        &mut self,
+        block: u32,
+        terminator: &crate::ownership_cfg::OwnershipTerminator,
+        output: &mut Vec<Instruction>,
+        cache: &mut BTreeMap<ValueId, Option<ValueId>>,
+    ) -> Terminator {
+        use crate::ownership_cfg::OwnershipTerminator as Term;
+        match terminator {
+            Term::Jump(target) => Terminator::Jump(BlockId(*target)),
+            Term::Branch { condition, then_block, else_block } => {
+                match self.lower_expression(block, None, *condition, output, cache) {
+                    Some(condition) => Terminator::Branch {
+                        condition,
+                        then_block: BlockId(*then_block),
+                        else_block: BlockId(*else_block),
+                    },
+                    None => {
+                        self.error(Some(BlockId(block)), None, "Branch condition did not produce a scalar value");
+                        Terminator::Unreachable
+                    }
+                }
+            }
+            Term::Return(value) => {
+                let lowered = value.and_then(|value| self.lower_expression(block, None, value, output, cache));
+                if value.is_some() && lowered.is_none() {
+                    self.error(Some(BlockId(block)), None, "Return value did not produce a scalar value");
+                }
+                Terminator::Return(lowered)
+            }
+            Term::Unreachable => Terminator::Unreachable,
+            Term::Match { .. } | Term::ForNext { .. } | Term::Try { .. } | Term::Propagate { .. } => {
+                self.error(Some(BlockId(block)), None, format!("terminator {:?} has no scalar SSA lowering", terminator));
+                Terminator::Unreachable
+            }
+        }
+    }
+
+    fn lower_expression(
+        &mut self,
+        block: u32,
+        instruction: Option<usize>,
+        source_id: ValueId,
+        output: &mut Vec<Instruction>,
+        cache: &mut BTreeMap<ValueId, Option<ValueId>>,
+    ) -> Option<ValueId> {
+        if let Some(cached) = cache.get(&source_id) {
+            return *cached;
+        }
+        let Some(expression) = self.source.expressions.get(source_id.0 as usize)
+            .filter(|expression| expression.id == source_id)
+            .cloned()
+        else {
+            self.error(Some(BlockId(block)), instruction, format!("frontend ValueId {} does not exist", source_id.0));
+            return None;
+        };
+
+        if !matches!(expression.ty, Type::I64 | Type::Bool | Type::Unit) {
+            self.error(Some(BlockId(block)), instruction, format!(
+                "ValueId {} type {:?} is outside scalar SSA",
+                source_id.0, expression.ty
+            ));
+            cache.insert(source_id, None);
+            return None;
+        }
+
+        let result = match expression.kind {
+            FrontendExpressionKind::Bool(value) => self.emit_value(
+                output, Type::Bool, InstructionKind::Const { value: Constant::Bool(value) }
+            ),
+            FrontendExpressionKind::I64(value) => self.emit_value(
+                output, Type::I64, InstructionKind::Const { value: Constant::I64(value) }
+            ),
+            FrontendExpressionKind::Local(local) => self.emit_value(
+                output, expression.ty, InstructionKind::LoadCopy { local }
+            ),
+            FrontendExpressionKind::Unary { op, operand } => {
+                let Some(operand) = self.lower_expression(block, instruction, operand, output, cache) else {
+                    cache.insert(source_id, None);
+                    return None;
+                };
+                let (op, integer_overflow) = match op {
+                    UnaryOp::Negate if expression.ty == Type::I64 =>
+                        (UnaryOp::Negate, Some(OverflowMode::Checked)),
+                    UnaryOp::Not if expression.ty == Type::Bool => (UnaryOp::Not, None),
+                    _ => {
+                        self.error(Some(BlockId(block)), instruction, "unsupported unary operation in scalar SSA");
+                        cache.insert(source_id, None);
+                        return None;
+                    }
+                };
+                self.emit_value(output, expression.ty, InstructionKind::Unary {
+                    op, operand, integer_overflow,
+                })
+            }
+            FrontendExpressionKind::Binary { op, left, right } => {
+                let Some(left) = self.lower_expression(block, instruction, left, output, cache) else {
+                    cache.insert(source_id, None);
+                    return None;
+                };
+                let Some(right) = self.lower_expression(block, instruction, right, output, cache) else {
+                    cache.insert(source_id, None);
+                    return None;
+                };
+                let left_type = self.value_types.get(&left).cloned();
+                let right_type = self.value_types.get(&right).cloned();
+                let mapped = match op {
+                    crate::verified_ir::FrontendBinaryOp::Add if expression.ty == Type::I64 =>
+                        Some((BinaryOp::Add, BinarySemantics::Integer { overflow: OverflowMode::Checked })),
+                    crate::verified_ir::FrontendBinaryOp::Sub if expression.ty == Type::I64 =>
+                        Some((BinaryOp::Subtract, BinarySemantics::Integer { overflow: OverflowMode::Checked })),
+                    crate::verified_ir::FrontendBinaryOp::Mul if expression.ty == Type::I64 =>
+                        Some((BinaryOp::Multiply, BinarySemantics::Integer { overflow: OverflowMode::Checked })),
+                    crate::verified_ir::FrontendBinaryOp::Eq | crate::verified_ir::FrontendBinaryOp::Ne
+                        if left_type == right_type && matches!(left_type, Some(Type::I64 | Type::Bool)) =>
+                    {
+                        Some((
+                            if op == crate::verified_ir::FrontendBinaryOp::Eq { BinaryOp::Equal } else { BinaryOp::NotEqual },
+                            BinarySemantics::Equality,
+                        ))
+                    }
+                    crate::verified_ir::FrontendBinaryOp::Lt
+                    | crate::verified_ir::FrontendBinaryOp::Le
+                    | crate::verified_ir::FrontendBinaryOp::Gt
+                    | crate::verified_ir::FrontendBinaryOp::Ge
+                        if left_type == Some(Type::I64) && right_type == Some(Type::I64) =>
+                    {
+                        let op = match op {
+                            crate::verified_ir::FrontendBinaryOp::Lt => BinaryOp::Less,
+                            crate::verified_ir::FrontendBinaryOp::Le => BinaryOp::LessEqual,
+                            crate::verified_ir::FrontendBinaryOp::Gt => BinaryOp::Greater,
+                            crate::verified_ir::FrontendBinaryOp::Ge => BinaryOp::GreaterEqual,
+                            _ => unreachable!(),
+                        };
+                        Some((op, BinarySemantics::IntegerComparison))
+                    }
+                    _ => None,
+                };
+                let Some((op, semantics)) = mapped else {
+                    self.error(Some(BlockId(block)), instruction, format!(
+                        "binary operation {:?} is outside scalar SSA or lacks explicit semantics",
+                        op
+                    ));
+                    cache.insert(source_id, None);
+                    return None;
+                };
+                self.emit_value(output, expression.ty, InstructionKind::Binary {
+                    op, left, right, semantics,
+                })
+            }
+            FrontendExpressionKind::Call {
+                callee, arguments, argument_modes, expected_argument_types, receiver_mode,
+            } => {
+                if receiver_mode.is_some()
+                    || arguments.len() != argument_modes.len()
+                    || arguments.len() != expected_argument_types.len()
+                    || argument_modes.iter().any(|mode| *mode != ParamMode::Read)
+                {
+                    self.error(Some(BlockId(block)), instruction, "call is not a direct read-only scalar call");
+                    cache.insert(source_id, None);
+                    return None;
+                }
+                let FrontendCallable::Named(name) = callee else {
+                    self.error(Some(BlockId(block)), instruction, "indirect/method calls need dedicated low-level call metadata");
+                    cache.insert(source_id, None);
+                    return None;
+                };
+                let mut args = Vec::with_capacity(arguments.len());
+                for (argument, expected) in arguments.into_iter().zip(expected_argument_types) {
+                    let Some(lowered) = self.lower_expression(block, instruction, argument, output, cache) else {
+                        cache.insert(source_id, None);
+                        return None;
+                    };
+                    if expected != Type::AnyRead && self.value_types.get(&lowered) != Some(&expected) {
+                        self.error(Some(BlockId(block)), instruction, format!(
+                            "argument type mismatch in call '{}': expected {:?}, got {:?}",
+                            name, expected, self.value_types.get(&lowered)
+                        ));
+                        cache.insert(source_id, None);
+                        return None;
+                    }
+                    args.push(lowered);
+                }
+                if name == "print" {
+                    if expression.ty != Type::Unit || args.len() != 1
+                        || !matches!(self.value_types.get(&args[0]), Some(Type::I64 | Type::Bool))
+                    {
+                        self.error(Some(BlockId(block)), instruction, "print requires one Int/Bool argument and Unit result");
+                        cache.insert(source_id, None);
+                        return None;
+                    }
+                    output.push(Instruction { result: None, kind: InstructionKind::Print { value: args[0] } });
+                    None
+                } else if expression.ty == Type::Unit {
+                    output.push(Instruction { result: None, kind: InstructionKind::Call { callee: name, args } });
+                    None
+                } else {
+                    self.emit_value(output, expression.ty, InstructionKind::Call { callee: name, args })
+                }
+            }
+            other => {
+                self.error(Some(BlockId(block)), instruction, format!(
+                    "expression {:?} has no scalar SSA lowering",
+                    other
+                ));
+                None
+            }
+        };
+        cache.insert(source_id, result);
+        result
+    }
+
+    fn emit_value(
+        &mut self,
+        output: &mut Vec<Instruction>,
+        ty: Type,
+        kind: InstructionKind,
+    ) -> Option<ValueId> {
+        let id = ValueId(self.next_value);
+        let Some(next) = self.next_value.checked_add(1) else {
+            self.error(None, None, "SSA ValueId space exhausted");
+            return None;
+        };
+        self.next_value = next;
+        self.value_types.insert(id, ty.clone());
+        output.push(Instruction {
+            result: Some(ValueDef { id, ty }),
+            kind,
+        });
+        Some(id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3670,476 +4140,5 @@ mod tests {
             frontend: None,
         })
         .is_ok());
-    }
-}
-
-
-/// Lowers only the scalar Copy subset of the already-verified frontend into
-/// the common block/SSA IR. Unsupported ownership or control-flow operations
-/// fail closed; callers must not silently fall back to an AST backend.
-pub fn lower_scalar_frontend(module: &Module) -> Result<Module, Vec<Diagnostic>> {
-    if !module.functions.is_empty() {
-        return Err(vec![Diagnostic {
-            function: "<module>".into(),
-            block: None,
-            instruction: None,
-            message: "frontend->SSA lowering does not accept pre-existing low-level functions".into(),
-        }]);
-    }
-    let Some(frontend) = module.frontend.as_ref() else {
-        return Err(vec![Diagnostic {
-            function: "<module>".into(),
-            block: None,
-            instruction: None,
-            message: "missing verified frontend module".into(),
-        }]);
-    };
-
-    let mut functions = Vec::with_capacity(frontend.functions.len());
-    let mut errors = Vec::new();
-    for source in &frontend.functions {
-        match ScalarSsaLowerer::new(source).lower() {
-            Ok(function) => functions.push(function),
-            Err(mut function_errors) => errors.append(&mut function_errors),
-        }
-    }
-    if !errors.is_empty() {
-        errors.sort_by(|left, right| {
-            (&left.function, left.block, left.instruction, &left.message)
-                .cmp(&(&right.function, right.block, right.instruction, &right.message))
-        });
-        errors.dedup();
-        return Err(errors);
-    }
-
-    let lowered = Module {
-        functions,
-        frontend: module.frontend.clone(),
-    };
-    verify(&lowered)?;
-    Ok(lowered)
-}
-
-struct ScalarSsaLowerer<'a> {
-    source: &'a FrontendFunction,
-    next_value: u32,
-    value_types: BTreeMap<ValueId, Type>,
-    errors: Vec<Diagnostic>,
-}
-
-impl<'a> ScalarSsaLowerer<'a> {
-    fn new(source: &'a FrontendFunction) -> Self {
-        Self {
-            source,
-            next_value: 0,
-            value_types: BTreeMap::new(),
-            errors: Vec::new(),
-        }
-    }
-
-    fn error(&mut self, block: Option<BlockId>, instruction: Option<usize>, message: impl Into<String>) {
-        self.errors.push(Diagnostic {
-            function: self.source.name.clone(),
-            block,
-            instruction,
-            message: message.into(),
-        });
-    }
-
-    fn lower(mut self) -> Result<Function, Vec<Diagnostic>> {
-        if !self.source.ownership_checked {
-            self.error(None, None, "function has no verified ownership fact");
-        }
-        if !self.source.generic_params.is_empty() || !self.source.generic_bounds.is_empty() {
-            self.error(None, None, "generic function reached scalar SSA without specialization");
-        }
-        if self.source.is_async {
-            self.error(None, None, "async function requires state-machine lowering");
-        }
-        if !self.source.attributes.is_empty() {
-            self.error(None, None, "function attributes have no scalar SSA representation");
-        }
-        if self.source.return_origin.is_some() {
-            self.error(None, None, "borrowed return requires provenance-aware low-level IR");
-        }
-        if !matches!(self.source.return_type, Type::Unit | Type::Bool | Type::I64) {
-            self.error(None, None, format!("unsupported scalar SSA return type {:?}", self.source.return_type));
-        }
-
-        let mut locals = Vec::with_capacity(self.source.locals.len());
-        for local in &self.source.locals {
-            if !matches!(local.ty, Type::I64 | Type::Bool) {
-                self.error(None, None, format!(
-                    "local '{}' has no scalar SSA representation: {:?}",
-                    local.name, local.ty
-                ));
-            }
-            locals.push(LocalDecl {
-                name: local.name.clone(),
-                ty: local.ty.clone(),
-                mutable: local.mutable,
-            });
-        }
-
-        let mut params = Vec::with_capacity(self.source.params.len());
-        for parameter in &self.source.params {
-            if parameter.mode != ParamMode::Read {
-                self.error(None, None, format!(
-                    "parameter LocalId {} uses {:?}; scalar SSA currently requires read",
-                    parameter.local.0, parameter.mode
-                ));
-            }
-            params.push(Parameter {
-                local: parameter.local,
-                mode: parameter.mode,
-            });
-        }
-
-        if self.source.ownership_cfg.blocks.is_empty() {
-            self.error(None, None, "function has no ownership CFG");
-        }
-
-        let mut blocks = Vec::with_capacity(self.source.ownership_cfg.blocks.len());
-        for source_block in &self.source.ownership_cfg.blocks {
-            let mut instructions = Vec::new();
-            let mut cache = BTreeMap::<ValueId, Option<ValueId>>::new();
-
-            for (index, source_instruction) in source_block.instructions.iter().enumerate() {
-                match source_instruction {
-                    crate::ownership_cfg::OwnershipInstruction::Event(event) => {
-                        self.lower_event(source_block.id, index, event);
-                    }
-                    crate::ownership_cfg::OwnershipInstruction::Operation(operation) => {
-                        self.lower_operation(source_block.id, index, operation, &mut instructions, &mut cache);
-                    }
-                }
-            }
-
-            let terminator = self.lower_terminator(
-                source_block.id,
-                &source_block.terminator,
-                &mut instructions,
-                &mut cache,
-            );
-            blocks.push(BasicBlock {
-                id: BlockId(source_block.id),
-                instructions,
-                terminator,
-            });
-        }
-
-        if !self.errors.is_empty() {
-            self.errors.sort_by(|left, right| {
-                (left.block, left.instruction, &left.message)
-                    .cmp(&(right.block, right.instruction, &right.message))
-            });
-            self.errors.dedup();
-            return Err(self.errors);
-        }
-
-        Ok(Function {
-            name: self.source.name.clone(),
-            params,
-            return_type: self.source.return_type.clone(),
-            locals,
-            entry: BlockId(self.source.ownership_cfg.entry),
-            blocks,
-        })
-    }
-
-    fn lower_event(&mut self, block: u32, index: usize, event: &crate::ownership_cfg::OwnershipEvent) {
-        use crate::ownership_cfg::OwnershipEvent as Event;
-        match event {
-            Event::Init { place } | Event::Read { place } => {
-                if !place.projections.is_empty() {
-                    self.error(Some(BlockId(block)), Some(index), "projected place is outside scalar SSA");
-                }
-            }
-            Event::Move { place } => {
-                let Some(local) = self.source.locals.get(place.local.0 as usize) else {
-                    self.error(Some(BlockId(block)), Some(index), "Move references a missing local");
-                    return;
-                };
-                if !local.ty.is_copy() || !place.projections.is_empty() {
-                    self.error(Some(BlockId(block)), Some(index), "Move of a non-Copy/projected place is outside scalar SSA");
-                }
-            }
-            Event::Drop { place, ty } => {
-                if ty.is_resource() || !place.projections.is_empty() {
-                    self.error(Some(BlockId(block)), Some(index), "owner Drop requires low-level Drop glue");
-                }
-            }
-            Event::BorrowShared { .. }
-            | Event::BorrowMut { .. }
-            | Event::EndBorrow { .. }
-            | Event::EndBorrowIfActive { .. }
-            | Event::AssumeVariant { .. } => {
-                self.error(Some(BlockId(block)), Some(index), format!("ownership event {:?} has no scalar SSA lowering", event));
-            }
-        }
-    }
-
-    fn lower_operation(
-        &mut self,
-        block: u32,
-        index: usize,
-        operation: &crate::ownership_cfg::OwnershipOperation,
-        output: &mut Vec<Instruction>,
-        cache: &mut BTreeMap<ValueId, Option<ValueId>>,
-    ) {
-        use crate::ownership_cfg::OwnershipOperation as Op;
-        match operation {
-            Op::Declare { local, value } | Op::AssignLocal { local, value } => {
-                let Some(value) = self.lower_expression(block, Some(index), *value, output, cache) else {
-                    self.error(Some(BlockId(block)), Some(index), "scalar binding has no value");
-                    return;
-                };
-                output.push(Instruction {
-                    result: None,
-                    kind: InstructionKind::Store { local: *local, value },
-                });
-            }
-            Op::Evaluate(value) => {
-                self.lower_expression(block, Some(index), *value, output, cache);
-            }
-            Op::Invoke { .. } => {
-                // The concrete Call is materialized at its value-use operation.
-            }
-            Op::AssignPlace { .. } => {
-                self.error(Some(BlockId(block)), Some(index), "AssignPlace requires projected-place lowering");
-            }
-        }
-    }
-
-    fn lower_terminator(
-        &mut self,
-        block: u32,
-        terminator: &crate::ownership_cfg::OwnershipTerminator,
-        output: &mut Vec<Instruction>,
-        cache: &mut BTreeMap<ValueId, Option<ValueId>>,
-    ) -> Terminator {
-        use crate::ownership_cfg::OwnershipTerminator as Term;
-        match terminator {
-            Term::Jump(target) => Terminator::Jump(BlockId(*target)),
-            Term::Branch { condition, then_block, else_block } => {
-                match self.lower_expression(block, None, *condition, output, cache) {
-                    Some(condition) => Terminator::Branch {
-                        condition,
-                        then_block: BlockId(*then_block),
-                        else_block: BlockId(*else_block),
-                    },
-                    None => {
-                        self.error(Some(BlockId(block)), None, "Branch condition did not produce a scalar value");
-                        Terminator::Unreachable
-                    }
-                }
-            }
-            Term::Return(value) => {
-                let lowered = value.and_then(|value| self.lower_expression(block, None, value, output, cache));
-                if value.is_some() && lowered.is_none() {
-                    self.error(Some(BlockId(block)), None, "Return value did not produce a scalar value");
-                }
-                Terminator::Return(lowered)
-            }
-            Term::Unreachable => Terminator::Unreachable,
-            Term::Match { .. } | Term::ForNext { .. } | Term::Try { .. } | Term::Propagate { .. } => {
-                self.error(Some(BlockId(block)), None, format!("terminator {:?} has no scalar SSA lowering", terminator));
-                Terminator::Unreachable
-            }
-        }
-    }
-
-    fn lower_expression(
-        &mut self,
-        block: u32,
-        instruction: Option<usize>,
-        source_id: ValueId,
-        output: &mut Vec<Instruction>,
-        cache: &mut BTreeMap<ValueId, Option<ValueId>>,
-    ) -> Option<ValueId> {
-        if let Some(cached) = cache.get(&source_id) {
-            return *cached;
-        }
-        let Some(expression) = self.source.expressions.get(source_id.0 as usize)
-            .filter(|expression| expression.id == source_id)
-            .cloned()
-        else {
-            self.error(Some(BlockId(block)), instruction, format!("frontend ValueId {} does not exist", source_id.0));
-            return None;
-        };
-
-        if !matches!(expression.ty, Type::I64 | Type::Bool | Type::Unit) {
-            self.error(Some(BlockId(block)), instruction, format!(
-                "ValueId {} type {:?} is outside scalar SSA",
-                source_id.0, expression.ty
-            ));
-            cache.insert(source_id, None);
-            return None;
-        }
-
-        let result = match expression.kind {
-            FrontendExpressionKind::Bool(value) => self.emit_value(
-                output, Type::Bool, InstructionKind::Const { value: Constant::Bool(value) }
-            ),
-            FrontendExpressionKind::I64(value) => self.emit_value(
-                output, Type::I64, InstructionKind::Const { value: Constant::I64(value) }
-            ),
-            FrontendExpressionKind::Local(local) => self.emit_value(
-                output, expression.ty, InstructionKind::LoadCopy { local }
-            ),
-            FrontendExpressionKind::Unary { op, operand } => {
-                let Some(operand) = self.lower_expression(block, instruction, operand, output, cache) else {
-                    cache.insert(source_id, None);
-                    return None;
-                };
-                let (op, integer_overflow) = match op {
-                    UnaryOp::Negate if expression.ty == Type::I64 =>
-                        (UnaryOp::Negate, Some(OverflowMode::Checked)),
-                    UnaryOp::Not if expression.ty == Type::Bool => (UnaryOp::Not, None),
-                    _ => {
-                        self.error(Some(BlockId(block)), instruction, "unsupported unary operation in scalar SSA");
-                        cache.insert(source_id, None);
-                        return None;
-                    }
-                };
-                self.emit_value(output, expression.ty, InstructionKind::Unary {
-                    op, operand, integer_overflow,
-                })
-            }
-            FrontendExpressionKind::Binary { op, left, right } => {
-                let Some(left) = self.lower_expression(block, instruction, left, output, cache) else {
-                    cache.insert(source_id, None);
-                    return None;
-                };
-                let Some(right) = self.lower_expression(block, instruction, right, output, cache) else {
-                    cache.insert(source_id, None);
-                    return None;
-                };
-                let left_type = self.value_types.get(&left).cloned();
-                let right_type = self.value_types.get(&right).cloned();
-                let mapped = match op {
-                    crate::verified_ir::FrontendBinaryOp::Add if expression.ty == Type::I64 =>
-                        Some((BinaryOp::Add, BinarySemantics::Integer { overflow: OverflowMode::Checked })),
-                    crate::verified_ir::FrontendBinaryOp::Sub if expression.ty == Type::I64 =>
-                        Some((BinaryOp::Subtract, BinarySemantics::Integer { overflow: OverflowMode::Checked })),
-                    crate::verified_ir::FrontendBinaryOp::Mul if expression.ty == Type::I64 =>
-                        Some((BinaryOp::Multiply, BinarySemantics::Integer { overflow: OverflowMode::Checked })),
-                    crate::verified_ir::FrontendBinaryOp::Eq | crate::verified_ir::FrontendBinaryOp::Ne
-                        if left_type == right_type && matches!(left_type, Some(Type::I64 | Type::Bool)) =>
-                    {
-                        Some((
-                            if op == crate::verified_ir::FrontendBinaryOp::Eq { BinaryOp::Equal } else { BinaryOp::NotEqual },
-                            BinarySemantics::Equality,
-                        ))
-                    }
-                    crate::verified_ir::FrontendBinaryOp::Lt
-                    | crate::verified_ir::FrontendBinaryOp::Le
-                    | crate::verified_ir::FrontendBinaryOp::Gt
-                    | crate::verified_ir::FrontendBinaryOp::Ge
-                        if left_type == Some(Type::I64) && right_type == Some(Type::I64) =>
-                    {
-                        let op = match op {
-                            crate::verified_ir::FrontendBinaryOp::Lt => BinaryOp::Less,
-                            crate::verified_ir::FrontendBinaryOp::Le => BinaryOp::LessEqual,
-                            crate::verified_ir::FrontendBinaryOp::Gt => BinaryOp::Greater,
-                            crate::verified_ir::FrontendBinaryOp::Ge => BinaryOp::GreaterEqual,
-                            _ => unreachable!(),
-                        };
-                        Some((op, BinarySemantics::IntegerComparison))
-                    }
-                    _ => None,
-                };
-                let Some((op, semantics)) = mapped else {
-                    self.error(Some(BlockId(block)), instruction, format!(
-                        "binary operation {:?} is outside scalar SSA or lacks explicit semantics",
-                        op
-                    ));
-                    cache.insert(source_id, None);
-                    return None;
-                };
-                self.emit_value(output, expression.ty, InstructionKind::Binary {
-                    op, left, right, semantics,
-                })
-            }
-            FrontendExpressionKind::Call {
-                callee, arguments, argument_modes, expected_argument_types, receiver_mode,
-            } => {
-                if receiver_mode.is_some()
-                    || arguments.len() != argument_modes.len()
-                    || arguments.len() != expected_argument_types.len()
-                    || argument_modes.iter().any(|mode| *mode != ParamMode::Read)
-                {
-                    self.error(Some(BlockId(block)), instruction, "call is not a direct read-only scalar call");
-                    cache.insert(source_id, None);
-                    return None;
-                }
-                let FrontendCallable::Named(name) = callee else {
-                    self.error(Some(BlockId(block)), instruction, "indirect/method calls need dedicated low-level call metadata");
-                    cache.insert(source_id, None);
-                    return None;
-                };
-                let mut args = Vec::with_capacity(arguments.len());
-                for (argument, expected) in arguments.into_iter().zip(expected_argument_types) {
-                    let Some(lowered) = self.lower_expression(block, instruction, argument, output, cache) else {
-                        cache.insert(source_id, None);
-                        return None;
-                    };
-                    if expected != Type::AnyRead && self.value_types.get(&lowered) != Some(&expected) {
-                        self.error(Some(BlockId(block)), instruction, format!(
-                            "argument type mismatch in call '{}': expected {:?}, got {:?}",
-                            name, expected, self.value_types.get(&lowered)
-                        ));
-                        cache.insert(source_id, None);
-                        return None;
-                    }
-                    args.push(lowered);
-                }
-                if name == "print" {
-                    if expression.ty != Type::Unit || args.len() != 1
-                        || !matches!(self.value_types.get(&args[0]), Some(Type::I64 | Type::Bool))
-                    {
-                        self.error(Some(BlockId(block)), instruction, "print requires one Int/Bool argument and Unit result");
-                        cache.insert(source_id, None);
-                        return None;
-                    }
-                    output.push(Instruction { result: None, kind: InstructionKind::Print { value: args[0] } });
-                    None
-                } else if expression.ty == Type::Unit {
-                    output.push(Instruction { result: None, kind: InstructionKind::Call { callee: name, args } });
-                    None
-                } else {
-                    self.emit_value(output, expression.ty, InstructionKind::Call { callee: name, args })
-                }
-            }
-            other => {
-                self.error(Some(BlockId(block)), instruction, format!(
-                    "expression {:?} has no scalar SSA lowering",
-                    other
-                ));
-                None
-            }
-        };
-        cache.insert(source_id, result);
-        result
-    }
-
-    fn emit_value(
-        &mut self,
-        output: &mut Vec<Instruction>,
-        ty: Type,
-        kind: InstructionKind,
-    ) -> Option<ValueId> {
-        let id = ValueId(self.next_value);
-        let Some(next) = self.next_value.checked_add(1) else {
-            self.error(None, None, "SSA ValueId space exhausted");
-            return None;
-        };
-        self.next_value = next;
-        self.value_types.insert(id, ty.clone());
-        output.push(Instruction {
-            result: Some(ValueDef { id, ty }),
-            kind,
-        });
-        Some(id)
     }
 }

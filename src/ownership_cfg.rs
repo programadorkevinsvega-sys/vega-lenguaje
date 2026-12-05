@@ -119,6 +119,14 @@ struct ActiveLoan {
     holder: Option<LocalId>,
 }
 
+#[derive(Clone, Copy)]
+struct LoanRequest<'a> {
+    id: LoanId,
+    origin: &'a PlacePath,
+    holder: Option<LocalId>,
+    kind: LoanKind,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 struct FlowState {
     places: BTreeMap<PlacePath, PlaceState>,
@@ -1110,11 +1118,12 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
                     errors.push(format!("ownership CFG: scrutinee inexistente en bloque {}", block.id));
                 }
             }
-            OwnershipTerminator::ForNext { iterable, .. } => {
-                if function.expressions.get(iterable.0 as usize).is_none() {
-                    errors.push(format!("ownership CFG: iterable inexistente en bloque {}", block.id));
-                }
+            OwnershipTerminator::ForNext { iterable, .. }
+                if function.expressions.get(iterable.0 as usize).is_none() =>
+            {
+                errors.push(format!("ownership CFG: iterable inexistente en bloque {}", block.id));
             }
+            OwnershipTerminator::ForNext { .. } => {}
             _ => {}
         }
     }
@@ -1344,10 +1353,24 @@ fn transfer_event(
             }
         }
         OwnershipEvent::BorrowShared { loan, origin, holder } => {
-            start_loan(*loan, origin, *holder, LoanKind::Shared, function, block, index, state, errors);
+            start_loan(
+                LoanRequest { id: *loan, origin, holder: *holder, kind: LoanKind::Shared },
+                function,
+                block,
+                index,
+                state,
+                errors,
+            );
         }
         OwnershipEvent::BorrowMut { loan, origin, holder } => {
-            start_loan(*loan, origin, *holder, LoanKind::Mutable, function, block, index, state, errors);
+            start_loan(
+                LoanRequest { id: *loan, origin, holder: *holder, kind: LoanKind::Mutable },
+                function,
+                block,
+                index,
+                state,
+                errors,
+            );
         }
         OwnershipEvent::EndBorrow { loan } => {
             if state.loans.remove(loan).is_none() {
@@ -1392,33 +1415,30 @@ fn transfer_event(
 }
 
 fn start_loan(
-    id: LoanId,
-    origin: &PlacePath,
-    holder: Option<LocalId>,
-    kind: LoanKind,
+    request: LoanRequest<'_>,
     function: &FrontendFunction,
     block: u32,
     index: usize,
     state: &mut FlowState,
     errors: &mut Vec<String>,
 ) {
-    if state.loans.contains_key(&id) {
-        errors.push(format!("ownership CFG: LoanId {} reutilizado en bloque {block}", id.0));
+    if state.loans.contains_key(&request.id) {
+        errors.push(format!("ownership CFG: LoanId {} reutilizado en bloque {block}", request.id.0));
         return;
     }
-    if !ensure_place_available(state, origin, function, block, index, errors) { return; }
+    if !ensure_place_available(state, request.origin, function, block, index, errors) { return; }
     let conflict = state.loans.values().any(|active| {
-        active.origins.iter().any(|active_origin| places_overlap(active_origin, origin))
-            && (kind == LoanKind::Mutable || active.kind == LoanKind::Mutable)
+        active.origins.iter().any(|active_origin| places_overlap(active_origin, request.origin))
+            && (request.kind == LoanKind::Mutable || active.kind == LoanKind::Mutable)
     });
     if conflict {
-        errors.push(format!("ownership CFG: préstamo {:?} incompatible con otro préstamo solapado en bloque {block}", kind));
+        errors.push(format!("ownership CFG: préstamo {:?} incompatible con otro préstamo solapado en bloque {block}", request.kind));
         return;
     }
-    state.loans.insert(id, ActiveLoan {
-        origins: BTreeSet::from([origin.clone()]),
-        kind,
-        holder,
+    state.loans.insert(request.id, ActiveLoan {
+        origins: BTreeSet::from([request.origin.clone()]),
+        kind: request.kind,
+        holder: request.holder,
     });
 }
 

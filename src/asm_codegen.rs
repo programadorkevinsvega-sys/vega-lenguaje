@@ -32,15 +32,33 @@ pub fn generate_verified_with_drop_plans(
         crate::drop_glue::DropGluePlan,
     >,
 ) -> Result<String, Vec<String>> {
-    if module.frontend.as_ref().is_some_and(|frontend| {
-        frontend.declarations.iter().any(|declaration| {
+    if let Some(frontend) = module.frontend.as_ref() {
+        if frontend.declarations.iter().any(|declaration| {
             declaration.kind == crate::verified_ir::FrontendDeclarationKind::Extern
-        })
-    }) {
-        return Err(vec![
-            "backend ASM: no se admite FFI ni bloques extern en esta etapa".into(),
-        ]);
+        }) {
+            return Err(vec![
+                "backend ASM: no se admite FFI ni bloques extern en esta etapa".into(),
+            ]);
+        }
+        if !frontend.declarations.is_empty() {
+            return Err(frontend.declarations.iter().map(|declaration| {
+                format!(
+                    "backend ASM: {:?} '{}' todavía no tiene representación en la IR scalar SSA",
+                    declaration.kind, declaration.name
+                )
+            }).collect());
+        }
+        if !frontend.borrow_contracts.is_empty() {
+            return Err(vec![
+                "backend ASM: los contratos de retorno prestado requieren metadatos de préstamo low-level".into(),
+            ]);
+        }
     }
+    crate::verified_ir::verify(module).map_err(|errors| {
+        errors.into_iter().map(|error| {
+            format!("backend ASM: IR frontend no verificada en '{}': {}", error.function, error.message)
+        }).collect::<Vec<_>>()
+    })?;
     if !drop_plans.is_empty() {
         let roots = drop_plans.keys().map(|root| format!("{root:?}"))
             .collect::<Vec<_>>()

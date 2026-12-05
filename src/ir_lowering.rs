@@ -1134,6 +1134,12 @@ fn main():
 
 
     #[test]
+    fn lowers_the_repository_generic_example() {
+        let source = include_str!("../ejemplos/genericos.lang");
+        verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
     fn resolves_nested_generic_result_return_from_context() {
         let source = r#"
 fn build() -> Result[Int, Error]:

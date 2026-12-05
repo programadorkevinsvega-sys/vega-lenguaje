@@ -613,7 +613,7 @@ impl Tc {
         let resolved = self
             .facts.expected_argument_types
             .iter()
-            .map(|(key, ty)| (*key, self.resolve(ty)))
+            .map(|(key, ty)| (*key, self.resolve_deep(ty)))
             .collect();
         self.facts.expected_argument_types = resolved;
 

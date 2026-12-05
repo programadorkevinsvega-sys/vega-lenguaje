@@ -1115,14 +1115,7 @@ pub fn build_module_drop_plans(
     let mut errors = Vec::new();
     for root in roots {
         let plan = match DropGluePlan::build(&verified_layouts, root.clone()) {
-            Ok(Some(plan)) => plan,
-            Ok(None) => {
-                errors.push(format!(
-                    "el tipo propietario {:?} no produjo un DropGluePlan",
-                    root
-                ));
-                continue;
-            }
+            Ok(plan) => plan,
             Err(mut plan_errors) => {
                 errors.append(&mut plan_errors);
                 continue;
@@ -1142,7 +1135,11 @@ pub fn build_module_drop_plans(
                 continue;
             }
         }
-        plans.insert(root, plan);
+        // Owned/move-only values with no resources (e.g. a struct of integers)
+        // have no destructor and therefore correctly produce no Drop plan.
+        if let Some(plan) = plan {
+            plans.insert(root, plan);
+        }
     }
 
     if errors.is_empty() {

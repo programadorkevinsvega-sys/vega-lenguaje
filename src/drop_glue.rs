@@ -1691,7 +1691,7 @@ fn take_drop_value_at_path(
     if projections.is_empty() {
         return Ok(root.take());
     }
-    match root.as_deref_mut() {
+    match root.as_mut() {
         Some(value) => take_nested(value, projections),
         None => Ok(None),
     }
@@ -1975,7 +1975,7 @@ mod tests {
             OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction,
             OwnershipTerminator,
         };
-        use crate::verified_ir::{FrontendTypeLayout, FrontendTypeLayoutKind, Type};
+        use crate::verified_ir::{FrontendTypeLayout, FrontendTypeLayoutKind, Type, ValueId};
 
         let layouts = vec![
             opaque("probe.Token", "vega_probe_Token_drop"),

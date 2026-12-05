@@ -1517,9 +1517,6 @@ pub fn execute_drop_glue(
     value: DropValue,
     runtime: &mut impl DropRuntime,
 ) -> Result<(), String> {
-    if !plan.is_fully_executable() {
-        return Err(format!("Drop glue diferido no ejecutable para {:?}", plan.root));
-    }
     execute_type(&plan.root, value, &plan.functions, runtime)
 }
 
@@ -1913,6 +1910,238 @@ mod tests {
         DropValue::Struct(entries.into_iter()
             .map(|(name, value)| (name.into(), Some(Box::new(value))))
             .collect())
+    }
+
+    fn drop_path_function(
+        resource_type: crate::verified_ir::Type,
+        ownership_cfg: crate::ownership_cfg::OwnershipCfg,
+    ) -> FrontendFunction {
+        use crate::verified_ir::{
+            FrontendAccess, FrontendExpression, FrontendExpressionKind, FrontendLocal,
+            FrontendParameter, FrontendStatement, ParamMode, Type, ValueId,
+        };
+        FrontendFunction {
+            name: "drop_path_fixture".into(),
+            params: vec![
+                FrontendParameter { local: LocalId(0), mode: ParamMode::Read },
+                FrontendParameter { local: LocalId(1), mode: ParamMode::Own },
+            ],
+            generic_params: Vec::new(),
+            generic_bounds: Vec::new(),
+            attributes: Vec::new(),
+            is_async: false,
+            return_type: Type::Unit,
+            return_origin: None,
+            locals: vec![
+                FrontendLocal {
+                    id: LocalId(0), name: "condition".into(), ty: Type::Bool,
+                    mutable: false, parameter: Some(ParamMode::Read),
+                },
+                FrontendLocal {
+                    id: LocalId(1), name: "owner".into(), ty: resource_type,
+                    mutable: true, parameter: Some(ParamMode::Own),
+                },
+            ],
+            expressions: vec![FrontendExpression {
+                id: ValueId(0), ty: Type::Bool, access: FrontendAccess::Read,
+                kind: FrontendExpressionKind::Local(LocalId(0)),
+            }],
+            temporary_values: Vec::new(),
+            body: vec![FrontendStatement { kind: crate::verified_ir::FrontendStatementKind::Return(None) }],
+            ownership_cfg,
+            ownership_checked: true,
+        }
+    }
+
+    fn pair_value(left: Option<DropValue>, right: Option<DropValue>) -> DropValue {
+        DropValue::Struct(BTreeMap::from([
+            ("left".into(), left.map(Box::new)),
+            ("right".into(), right.map(Box::new)),
+        ]))
+    }
+
+    fn counting_runtime() -> CountingRuntime {
+        CountingRuntime {
+            external_drops: Arc::new(AtomicUsize::new(0)),
+            strings_dropped: Arc::new(AtomicUsize::new(0)),
+            released_lists: Arc::new(AtomicUsize::new(0)),
+            order: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn verified_cfg_join_drops_a_nested_owner_exactly_once_on_both_branch_paths() {
+        use crate::ownership_cfg::{
+            OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction,
+            OwnershipTerminator,
+        };
+        use crate::verified_ir::{FrontendTypeLayout, FrontendTypeLayoutKind, Type};
+
+        let layouts = vec![
+            opaque("probe.Token", "vega_probe_Token_drop"),
+            FrontendTypeLayout {
+                name: "Pair".into(),
+                generic_params: Vec::new(),
+                derives_copy: false,
+                kind: FrontendTypeLayoutKind::Struct {
+                    fields: vec![
+                        field("left", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
+                        field("right", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
+                    ],
+                },
+            },
+        ];
+        let verified = verify_type_layouts(&layouts).expect("layouts verificados");
+        let root = LayoutType::Named { name: "Pair".into(), args: vec![] };
+        let plan = DropGluePlan::build(&verified, root.clone()).unwrap().unwrap();
+        let plans = BTreeMap::from([(root, plan)]);
+
+        // Una rama destruye el recurso antes de la unión; la otra lo deja
+        // vivo. El Drop común debe actuar solo en la rama que aún lo posee.
+        let place = crate::ownership_cfg::PlacePath::root(LocalId(1));
+        let cfg = OwnershipCfg {
+            entry: 0,
+            blocks: vec![
+                OwnershipBlock {
+                    id: 0, instructions: Vec::new(),
+                    terminator: OwnershipTerminator::Branch {
+                        condition: ValueId(0), then_block: 1, else_block: 2,
+                    },
+                },
+                OwnershipBlock {
+                    id: 1,
+                    instructions: vec![OwnershipInstruction::Event(OwnershipEvent::Drop {
+                        place: place.clone(), ty: Type::Resource("Pair".into()),
+                    })],
+                    terminator: OwnershipTerminator::Jump(3),
+                },
+                OwnershipBlock {
+                    id: 2, instructions: Vec::new(),
+                    terminator: OwnershipTerminator::Jump(3),
+                },
+                OwnershipBlock {
+                    id: 3,
+                    instructions: vec![OwnershipInstruction::Event(OwnershipEvent::Drop {
+                        place, ty: Type::Resource("Pair".into()),
+                    })],
+                    terminator: OwnershipTerminator::Return(None),
+                },
+            ],
+        };
+        let function = drop_path_function(Type::Resource("Pair".into()), cfg);
+
+        for path in [&[0, 1, 3][..], &[0, 2, 3][..]] {
+            let mut slots = BTreeMap::from([(
+                LocalId(1),
+                Some(pair_value(
+                    Some(DropValue::External(11)),
+                    Some(DropValue::External(22)),
+                )),
+            )]);
+            let mut runtime = counting_runtime();
+
+            let exit = execute_verified_drop_path(
+                &function, path, &mut slots, &plans, &mut runtime,
+            ).expect("ruta CFG y Drop glue válidos");
+
+            assert_eq!(exit, DropPathExit::Return);
+            assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 2);
+            assert_eq!(runtime.order, vec![11, 22]);
+            assert!(slots[&LocalId(1)].is_none(), "el slot debe quedar consumido");
+        }
+    }
+
+    #[test]
+    fn verified_cfg_drop_skips_a_partially_moved_field_and_drops_the_rest_once() {
+        use crate::ownership_cfg::{
+            OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction,
+            OwnershipTerminator,
+        };
+        use crate::verified_ir::{FrontendTypeLayout, FrontendTypeLayoutKind, Type};
+
+        let layouts = vec![
+            opaque("probe.Token", "vega_probe_Token_drop"),
+            FrontendTypeLayout {
+                name: "Pair".into(),
+                generic_params: Vec::new(),
+                derives_copy: false,
+                kind: FrontendTypeLayoutKind::Struct {
+                    fields: vec![
+                        field("left", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
+                        field("right", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
+                    ],
+                },
+            },
+        ];
+        let verified = verify_type_layouts(&layouts).unwrap();
+        let root = LayoutType::Named { name: "Pair".into(), args: vec![] };
+        let plan = DropGluePlan::build(&verified, root.clone()).unwrap().unwrap();
+        let plans = BTreeMap::from([(root, plan)]);
+        let place = crate::ownership_cfg::PlacePath {
+            local: LocalId(1),
+            projections: vec![crate::ownership_cfg::Projection::Field("left".into())],
+        };
+        let cfg = OwnershipCfg {
+            entry: 0,
+            blocks: vec![
+                OwnershipBlock {
+                    id: 0,
+                    instructions: vec![OwnershipInstruction::Event(OwnershipEvent::Move { place })],
+                    terminator: OwnershipTerminator::Jump(1),
+                },
+                OwnershipBlock {
+                    id: 1,
+                    instructions: vec![OwnershipInstruction::Event(OwnershipEvent::Drop {
+                        place: crate::ownership_cfg::PlacePath::root(LocalId(1)),
+                        ty: Type::Resource("Pair".into()),
+                    })],
+                    terminator: OwnershipTerminator::Return(None),
+                },
+            ],
+        };
+        let function = drop_path_function(Type::Resource("Pair".into()), cfg);
+        let mut slots = BTreeMap::from([(
+            LocalId(1),
+            Some(pair_value(
+                Some(DropValue::External(11)),
+                Some(DropValue::External(22)),
+            )),
+        )]);
+        let mut runtime = counting_runtime();
+
+        execute_verified_drop_path(
+            &function, &[0, 1], &mut slots, &plans, &mut runtime,
+        ).expect("Move parcial y Drop recursivo");
+
+        assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 1);
+        assert_eq!(runtime.order, vec![22], "el campo movido no debe destruirse; el resto sí");
+        assert!(slots[&LocalId(1)].is_none());
+    }
+
+    #[test]
+    fn verified_drop_path_rejects_an_edge_not_present_in_the_cfg() {
+        use crate::ownership_cfg::{OwnershipBlock, OwnershipCfg, OwnershipTerminator};
+        use crate::verified_ir::Type;
+
+        let cfg = OwnershipCfg {
+            entry: 0,
+            blocks: vec![
+                OwnershipBlock {
+                    id: 0, instructions: Vec::new(),
+                    terminator: OwnershipTerminator::Jump(1),
+                },
+                OwnershipBlock {
+                    id: 1, instructions: Vec::new(),
+                    terminator: OwnershipTerminator::Return(None),
+                },
+            ],
+        };
+        let function = drop_path_function(Type::Resource("Pair".into()), cfg);
+        let error = execute_verified_drop_path(
+            &function, &[0, 0, 1], &mut BTreeMap::new(), &BTreeMap::new(),
+            &mut counting_runtime(),
+        ).expect_err("el harness no debe inventar una arista");
+        assert!(error.contains("arista"));
     }
 
     #[test]

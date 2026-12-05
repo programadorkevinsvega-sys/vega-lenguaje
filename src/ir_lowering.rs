@@ -1129,6 +1129,18 @@ fn main():
     }
 
     #[test]
+    fn lowers_own_parameter_of_copy_type_as_copy_not_move() {
+        let source = r#"
+fn consume(value: own Int) -> Int:
+    value
+
+fn main():
+    print(consume(2))
+"#;
+        verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
     fn lowers_owned_arguments_and_read_only_intrinsics() {
         let source = r#"
 fn consume(value: own String):

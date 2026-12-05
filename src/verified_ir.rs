@@ -1644,7 +1644,9 @@ fn verify_frontend_function(function: &FrontendFunction, diagnostics: &mut Vec<D
                         (ParamMode::Read, FrontendAccess::Read)
                             | (ParamMode::Mut, FrontendAccess::Mut)
                             | (ParamMode::Own, FrontendAccess::Own)
-                    );
+                    ) || (*mode == ParamMode::Own
+                        && value.access == FrontendAccess::Read
+                        && value.ty.is_copy());
                     if !access_matches {
                         diagnostics.push(frontend_error(function, format!("argumento {position} perdió su modo {mode:?} de ownership")));
                     }

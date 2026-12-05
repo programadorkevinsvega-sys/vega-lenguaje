@@ -951,19 +951,8 @@ fn execute_frame<R: DropRuntime>(
                         continue;
                     };
 
-                    let layout = layout_type_from_ir_type(ty)?;
-                    let plan = context.plans.get(&layout).ok_or_else(|| format!(
-                        "falta DropGluePlan verificado para {:?} en '{}'",
-                        layout, function.name
-                    ))?;
-                    if plan.root != layout || !plan.is_fully_executable() {
-                        return Err(format!(
-                            "DropGluePlan no ejecutable para {:?} en '{}'",
-                            layout, function.name
-                        ));
-                    }
                     context.state.mark_destroyed(place, &mut owners)?;
-                    execute_drop_glue(plan, value, context.runtime)?;
+                    execute_typed_drop(context, ty, value)?;
                 }
                 OwnershipInstruction::Event(_) => {}
                 OwnershipInstruction::Operation(OwnershipOperation::Invoke { call }) => {
@@ -1014,10 +1003,19 @@ fn execute_frame<R: DropRuntime>(
                         callee_owners,
                     )?;
                     if outcome.exit == DropPathExit::Unreachable {
-                        return Err(format!(
-                            "la llamada a '{}' terminó en Unreachable; panic/unwind y limpieza de frames caller no están modelados",
-                            callee.name
-                        ));
+                        unwind_frame(
+                            context,
+                            function,
+                            &mut slots,
+                            &mut owners,
+                            &mut pending_local,
+                            &mut pending_calls,
+                            &mut outgoing,
+                        )?;
+                        return Ok(FrameOutcome {
+                            exit: DropPathExit::Unreachable,
+                            returned: None,
+                        });
                     }
 
                     let call_returns_owner = expression.ty.is_resource();
@@ -1074,11 +1072,16 @@ fn execute_frame<R: DropRuntime>(
                     function.name, block_id
                 ));
             }
-            if exit == DropPathExit::Unreachable && !outgoing.is_empty() {
-                return Err(format!(
-                    "'{}' no puede transferir un propietario por Unreachable",
-                    function.name
-                ));
+            if exit == DropPathExit::Unreachable {
+                unwind_frame(
+                    context,
+                    function,
+                    &mut slots,
+                    &mut owners,
+                    &mut pending_local,
+                    &mut pending_calls,
+                    &mut outgoing,
+                )?;
             }
             return finish_frame(
                 function, exit, outgoing, &owners, &pending_local, &pending_calls
@@ -1230,6 +1233,7 @@ pub fn execute_verified_drop_program_path(
         returned,
         calls: state.calls,
         destroyed_owners: state.destroyed.into_iter().collect(),
+        unwound_frames: state.unwound_frames,
         max_call_depth: state.max_call_depth,
     })
 }

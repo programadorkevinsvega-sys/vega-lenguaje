@@ -618,3 +618,396 @@ fn finish_frame(
     Ok(FrameOutcome { exit, returned: None })
 }
 
+
+fn execute_frame(
+    module: &FrontendModule,
+    function: &FrontendFunction,
+    paths: &DropProgramPaths,
+    plans: &BTreeMap<LayoutType, DropGluePlan>,
+    runtime: &mut impl DropRuntime,
+    state: &mut ExecutionState,
+    depth: usize,
+    mut slots: DropPathSlots,
+    mut owners: BTreeMap<PlacePath, DropOwnerId>,
+) -> Result<FrameOutcome, String> {
+    if depth > MAX_CALL_DEPTH {
+        return Err(format!(
+            "la ejecución excedió el límite de profundidad de llamadas ({MAX_CALL_DEPTH})"
+        ));
+    }
+    state.max_call_depth = state.max_call_depth.max(depth);
+    if !function.ownership_checked {
+        return Err(format!(
+            "la función '{}' no tiene hecho de ownership verificado",
+            function.name
+        ));
+    }
+    ownership_cfg::verify(function, &function.ownership_cfg)
+        .map_err(|errors| format!(
+            "CFG de '{}' no verificado: {}",
+            function.name,
+            errors.join("; ")
+        ))?;
+
+    let path = paths.get(&function.name).ok_or_else(|| format!(
+        "falta la ruta CFG seleccionada para '{}'",
+        function.name
+    ))?;
+    let cfg = &function.ownership_cfg;
+    if path.is_empty() || path[0] != cfg.entry {
+        return Err(format!(
+            "la ruta de '{}' debe comenzar en su bloque entry",
+            function.name
+        ));
+    }
+
+    let mut pending_local: Vec<(PlacePath, PendingValue)> = Vec::new();
+    let mut pending_calls: BTreeMap<ValueId, PendingCallTransfers> = BTreeMap::new();
+    let mut outgoing = Vec::new();
+
+    for (position, block_id) in path.iter().copied().enumerate() {
+        let block = cfg.blocks.get(block_id as usize)
+            .filter(|block| block.id == block_id)
+            .ok_or_else(|| format!(
+                "la ruta de '{}' referencia el bloque inexistente {}",
+                function.name, block_id
+            ))?;
+
+        for (instruction_index, instruction) in block.instructions.iter().enumerate() {
+            match instruction {
+                OwnershipInstruction::Event(OwnershipEvent::Move { place }) => {
+                    let pending = take_pending(place, &mut slots, &mut owners, state)?;
+                    match infer_drop_path_move_destination(
+                        function, block, instruction_index, place
+                    ) {
+                        Some(DropPathDestination::Place(destination)) => {
+                            if crate::drop_glue::drop_path_places_overlap(place, &destination) {
+                                return Err(format!(
+                                    "Move solapado en '{}': {:?} -> {:?}",
+                                    function.name, place, destination
+                                ));
+                            }
+                            pending_local.push((destination, pending));
+                        }
+                        Some(DropPathDestination::CallArgument { call, index }) => {
+                            let transfer = pending_calls.entry(call).or_default();
+                            if transfer.arguments.insert(index, pending).is_some() {
+                                return Err(format!(
+                                    "argumento own {} duplicado en Invoke ValueId {}",
+                                    index, call.0
+                                ));
+                            }
+                        }
+                        Some(DropPathDestination::CallReceiver { call }) => {
+                            let transfer = pending_calls.entry(call).or_default();
+                            if transfer.receiver.replace(pending).is_some() {
+                                return Err(format!(
+                                    "receptor own duplicado en Invoke ValueId {}",
+                                    call.0
+                                ));
+                            }
+                        }
+                        Some(DropPathDestination::Return | DropPathDestination::Propagate) => {
+                            outgoing.push(pending);
+                        }
+                        None => {
+                            return Err(format!(
+                                "Move de {:?} en '{}' no tiene destino verificable",
+                                place, function.name
+                            ));
+                        }
+                    }
+                }
+                OwnershipInstruction::Event(OwnershipEvent::Init { place }) => {
+                    if let Some(index) = pending_local.iter().rposition(
+                        |(destination, _)| destination == place
+                    ) {
+                        let (destination, pending) = pending_local.remove(index);
+                        install_pending(
+                            pending, &destination, &mut slots, &mut owners, state
+                        )?;
+                    }
+                }
+                OwnershipInstruction::Event(OwnershipEvent::Drop { place, ty }) => {
+                    let slot = slots.get_mut(&place.local).ok_or_else(|| {
+                        format!(
+                            "falta el slot para Drop LocalId {} en '{}'",
+                            place.local.0, function.name
+                        )
+                    })?;
+                    let Some(value) = take_drop_value_at_path(slot, &place.projections)? else {
+                        if owners.keys().any(|owner_place| place_is_within(owner_place, place)) {
+                            return Err(format!(
+                                "Drop condicional de {:?} dejó identidades de propietario huérfanas",
+                                place
+                            ));
+                        }
+                        continue;
+                    };
+
+                    let layout = layout_type_from_ir_type(ty)?;
+                    let plan = plans.get(&layout).ok_or_else(|| format!(
+                        "falta DropGluePlan verificado para {:?} en '{}'",
+                        layout, function.name
+                    ))?;
+                    if plan.root != layout || !plan.is_fully_executable() {
+                        return Err(format!(
+                            "DropGluePlan no ejecutable para {:?} en '{}'",
+                            layout, function.name
+                        ));
+                    }
+                    state.mark_destroyed(place, &mut owners)?;
+                    execute_drop_glue(plan, value, runtime)?;
+                }
+                OwnershipInstruction::Event(_) => {}
+                OwnershipInstruction::Operation(OwnershipOperation::Invoke { call }) => {
+                    let expression = function.expressions.get(call.0 as usize)
+                        .filter(|expression| expression.id == *call)
+                        .ok_or_else(|| format!(
+                            "Invoke ValueId {} no existe en '{}'",
+                            call.0, function.name
+                        ))?;
+                    let (callee, receiver) = resolve_function(module, function, expression)?;
+                    let transfers = pending_calls.remove(call).unwrap_or_default();
+                    let (callee_slots, callee_owners, receiver_owner, argument_owners) =
+                        prepare_callee_frame(
+                            function,
+                            expression,
+                            callee,
+                            receiver,
+                            transfers,
+                            state,
+                        )?;
+
+                    let trace_index = state.calls.len();
+                    state.calls.push(DropCallTrace {
+                        caller: function.name.clone(),
+                        call: *call,
+                        callee: callee.name.clone(),
+                        receiver_owner,
+                        argument_owners,
+                        returned_owner: None,
+                    });
+
+                    let outcome = execute_frame(
+                        module,
+                        callee,
+                        paths,
+                        plans,
+                        runtime,
+                        state,
+                        depth + 1,
+                        callee_slots,
+                        callee_owners,
+                    )?;
+                    if outcome.exit == DropPathExit::Unreachable {
+                        return Err(format!(
+                            "la llamada a '{}' terminó en Unreachable; panic/unwind y limpieza de frames caller no están modelados",
+                            callee.name
+                        ));
+                    }
+
+                    let call_returns_owner = expression.ty.is_resource();
+                    if outcome.returned.is_some() != call_returns_owner {
+                        return Err(format!(
+                            "el resultado de '{}' no coincide con el ownership de la expresión de llamada",
+                            callee.name
+                        ));
+                    }
+                    if let Some(returned) = outcome.returned {
+                        let id = pending_root_identity(&returned)?;
+                        let temporary = function.temporary_values.iter()
+                            .find(|(value, _)| *value == *call)
+                            .map(|(_, local)| *local)
+                            .ok_or_else(|| format!(
+                                "la llamada propietaria ValueId {} no tiene slot temporal de resultado",
+                                call.0
+                            ))?;
+                        let destination = PlacePath::root(temporary);
+                        let declaration = local_declaration(function, temporary)?;
+                        if !declaration.ty.is_resource() || declaration.ty != expression.ty {
+                            return Err(format!(
+                                "el slot temporal de ValueId {} no conserva el tipo propietario del resultado",
+                                call.0
+                            ));
+                        }
+                        install_pending(
+                            returned, &destination, &mut slots, &mut owners, state
+                        )?;
+                        state.calls[trace_index].returned_owner = Some(id);
+                    }
+                }
+                OwnershipInstruction::Operation(
+                    OwnershipOperation::Declare { .. }
+                    | OwnershipOperation::AssignLocal { .. }
+                    | OwnershipOperation::AssignPlace { .. }
+                    | OwnershipOperation::Evaluate(_)
+                ) => {}
+            }
+        }
+
+        let terminal = match &block.terminator {
+            OwnershipTerminator::Return(_) => Some(DropPathExit::Return),
+            OwnershipTerminator::Propagate { .. } => Some(DropPathExit::Propagate),
+            OwnershipTerminator::Unreachable => Some(DropPathExit::Unreachable),
+            _ => None,
+        };
+        if let Some(exit) = terminal {
+            if position + 1 != path.len() {
+                return Err(format!(
+                    "la ruta de '{}' continúa después del terminador del bloque {}",
+                    function.name, block_id
+                ));
+            }
+            if exit == DropPathExit::Unreachable && !outgoing.is_empty() {
+                return Err(format!(
+                    "'{}' no puede transferir un propietario por Unreachable",
+                    function.name
+                ));
+            }
+            return finish_frame(
+                function, exit, outgoing, &owners, &pending_local, &pending_calls
+            );
+        }
+
+        let next = path.get(position + 1).copied().ok_or_else(|| format!(
+            "la ruta de '{}' termina antes del terminador del bloque {}",
+            function.name, block_id
+        ))?;
+        let valid_edge = match &block.terminator {
+            OwnershipTerminator::Jump(target) => *target == next,
+            OwnershipTerminator::Branch { then_block, else_block, .. } => {
+                *then_block == next || *else_block == next
+            }
+            OwnershipTerminator::Match { arms, otherwise, .. } => {
+                *otherwise == next || arms.iter().any(|(_, target)| *target == next)
+            }
+            OwnershipTerminator::ForNext { body, exit, .. } => {
+                *body == next || *exit == next
+            }
+            OwnershipTerminator::Try { success, error, .. } => {
+                *success == next || *error == next
+            }
+            OwnershipTerminator::Return(_)
+            | OwnershipTerminator::Propagate { .. }
+            | OwnershipTerminator::Unreachable => false,
+        };
+        if !valid_edge {
+            return Err(format!(
+                "arista {} -> {} no corresponde al terminador de '{}'",
+                block_id, next, function.name
+            ));
+        }
+    }
+
+    Err(format!("la ruta de '{}' no alcanzó un terminador", function.name))
+}
+
+/// Runs a selected CFG path per function and orchestrates direct Vega calls,
+/// own arguments, owned returns, and recursive Drop glue. Branch choices are
+/// supplied by the caller; this function does not evaluate conditions.
+pub fn execute_verified_drop_program_path(
+    module: &FrontendModule,
+    entry: &str,
+    entry_slots: DropPathSlots,
+    paths: &DropProgramPaths,
+    plans: &BTreeMap<LayoutType, DropGluePlan>,
+    runtime: &mut impl DropRuntime,
+) -> Result<DropProgramResult, String> {
+    let mut matches = module.functions.iter().filter(|function| function.name == entry);
+    let function = matches.next().ok_or_else(|| format!(
+        "no existe la función de entrada Vega '{}'",
+        entry
+    ))?;
+    if matches.next().is_some() {
+        return Err(format!("la función de entrada '{}' es ambigua", entry));
+    }
+
+    let mut slots = empty_frame_slots(function);
+    for (local, value) in entry_slots {
+        let declaration = local_declaration(function, local)?;
+        if !function.params.iter().any(|parameter| {
+            parameter.local == local && parameter.mode == ParamMode::Own
+        }) {
+            return Err(format!(
+                "LocalId {} no es un parámetro own de entrada",
+                local.0
+            ));
+        }
+        if declaration.ty.is_resource() && value.is_none() {
+            return Err(format!(
+                "falta el valor instrumentado del parámetro own '{}.{}'",
+                function.name, declaration.name
+            ));
+        }
+        slots.insert(local, value);
+    }
+
+    for parameter in &function.params {
+        let declaration = local_declaration(function, parameter.local)?;
+        if parameter.mode == ParamMode::Own
+            && declaration.ty.is_resource()
+            && slots.get(&parameter.local).is_none_or(Option::is_none)
+        {
+            return Err(format!(
+                "falta el valor instrumentado del parámetro own '{}.{}'",
+                function.name, declaration.name
+            ));
+        }
+    }
+
+    let mut state = ExecutionState::default();
+    let mut owners = BTreeMap::new();
+    for (local, value) in &slots {
+        if let Some(value) = value {
+            state.register_owner_tree(&PlacePath::root(*local), value, &mut owners);
+        }
+    }
+
+    let outcome = execute_frame(
+        module, function, paths, plans, runtime, &mut state, 1, slots, owners
+    )?;
+
+    let returned = match outcome.returned {
+        Some(value) => {
+            let identity = pending_root_identity(&value)?;
+            state.escape_returned(&value)?;
+            let child_identities = value.owners.iter()
+                .filter(|(path, _)| !path.is_empty())
+                .map(|(path, id)| (path.clone(), *id))
+                .collect::<Vec<_>>();
+            Some(DropProgramOwnedValue {
+                identity,
+                value: value.value,
+                child_identities,
+            })
+        }
+        None => None,
+    };
+
+    let returned_identity_count = returned.as_ref()
+        .map_or(0, |value| 1 + value.child_identities.len());
+    if state.escaped.len() != returned_identity_count {
+        return Err("las identidades escapadas no coinciden con el propietario retornado".into());
+    }
+    if !state.in_transit.is_empty() {
+        return Err(format!(
+            "la ejecución terminó con {} propietarios en tránsito sin titular",
+            state.in_transit.len()
+        ));
+    }
+    if !state.active.is_empty() {
+        return Err(format!(
+            "la ejecución terminó con {} propietarios vivos sin Drop ni retorno",
+            state.active.len()
+        ));
+    }
+
+    Ok(DropProgramResult {
+        exit: outcome.exit,
+        returned,
+        calls: state.calls,
+        destroyed_owners: state.destroyed.into_iter().collect(),
+        max_call_depth: state.max_call_depth,
+    })
+}

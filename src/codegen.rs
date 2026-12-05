@@ -4671,6 +4671,67 @@ mod tests {
     }
 
     #[test]
+    fn runtime_retires_each_dynamic_list_and_map_element_id_once() {
+        let source = r#"fn main():
+    var first: List[String] = []
+    first.push("left" + "right")
+    item = first.pop()
+
+    var second: List[String] = []
+    second.push("keep" + "me")
+
+    var values: Map[String, String] = {}
+    values["key" + "1"] = "value" + "1"
+    values["key" + "1"] = "value" + "2"
+"#;
+        let mut generated = genera(source).expect("codegen de contenedores");
+        generated.insert_str(0, "#define LG_TEST_MEMORY_ACCOUNTING\n");
+        generated.push_str(
+            r#"
+__attribute__((destructor)) static void verify_dynamic_element_ids(void) {
+    printf("dynamic_ids=%llu/%llu\\n",
+        (unsigned long long)lg_test_dynamic_ids_created,
+        (unsigned long long)lg_test_dynamic_ids_retired);
+    if (lg_test_dynamic_ids_created != lg_test_dynamic_ids_retired) {
+        _Exit(97);
+    }
+}
+"#,
+        );
+
+        if Command::new("cc").arg("--version").output().is_err() {
+            return;
+        }
+        let directory = std::env::temp_dir().join(format!(
+            "vega_dynamic_container_ids_{}",
+            std::process::id(),
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let c_path = directory.join("dynamic_ids.c");
+        let executable = directory.join("dynamic_ids");
+        std::fs::write(&c_path, generated).unwrap();
+
+        let compile = Command::new("cc")
+            .args(["-std=gnu11", "-O1", "-o"])
+            .arg(&executable)
+            .arg(&c_path)
+            .output()
+            .unwrap();
+        assert!(
+            compile.status.success(),
+            "no se pudo compilar el runtime de contenedores:\\n{}",
+            String::from_utf8_lossy(&compile.stderr),
+        );
+        let run = Command::new(&executable).output().unwrap();
+        assert!(
+            run.status.success(),
+            "los IDs de elementos dinámicos quedaron sin retirar:\\n{}",
+            String::from_utf8_lossy(&run.stderr),
+        );
+        assert_eq!(run.stdout, b"dynamic_ids=5/5\\n");
+    }
+
+    #[test]
     fn mapas_funcionan_y_no_tienen_fugas() {
         let src = include_str!("../ejemplos/mapas.lang");
         if let Some((stdout, stderr, ok)) = construye_y_ejecuta(src, "mapas", true) {

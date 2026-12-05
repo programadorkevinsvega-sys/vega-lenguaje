@@ -1582,7 +1582,8 @@ fn main():
         assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
         let module = lower(&program, &type_facts, &ownership_facts).unwrap();
         let frontend = module.frontend.as_ref().expect("frontend module");
-        assert_eq!(frontend.layouts.len(), 3);
+        assert_eq!(frontend.layouts.len(), 4);
+        assert!(frontend.layouts.iter().any(|layout| layout.name == "Request"));
         assert!(frontend.layouts.iter().any(|layout| layout.name == "Inner"));
         assert!(frontend.layouts.iter().any(|layout| layout.name == "Envelope"));
         assert!(frontend.layouts.iter().any(|layout| {

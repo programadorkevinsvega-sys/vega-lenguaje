@@ -196,6 +196,18 @@ pub fn generate_verified(
             msg: message,
         }).collect::<Vec<_>>())?;
 
+    // The scalar Copy subset is emitted by C from the same low-level SSA
+    // module consumed by ASM. Owner/FFI/container modules continue through the
+    // existing C resource backend until their full Drop operations are in SSA.
+    if plans.is_empty()
+        && frontend.declarations.is_empty()
+        && frontend.borrow_contracts.is_empty()
+    {
+        if let Ok(low_level) = crate::verified_ir::lower_scalar_frontend(module) {
+            return generate_low_level_verified(&low_level);
+        }
+    }
+
     for function in &frontend.functions {
         for block in &function.ownership_cfg.blocks {
             for event in block.events() {
@@ -260,6 +272,332 @@ pub fn generate_verified(
         }
     }
     Ok(generated)
+}
+
+/// C emitter for the common low-level scalar SSA module. This path is
+/// intentionally independent of the source AST and shares its instruction
+/// and terminator semantics with the x86-64 ASM backend.
+fn generate_low_level_verified(
+    module: &crate::verified_ir::Module,
+) -> Result<String, Vec<CodegenError>> {
+    use crate::verified_ir::{BinaryOp, InstructionKind as Inst, Terminator as Term, Type};
+
+    crate::verified_ir::verify(module).map_err(|errors| {
+        errors.into_iter().map(|error| CodegenError {
+            func: error.function,
+            msg: format!("IR low-level no verificada: {}", error.message),
+        }).collect::<Vec<_>>()
+    })?;
+
+    if module.functions.is_empty() {
+        return Err(vec![CodegenError {
+            func: "<módulo>".into(),
+            msg: "el módulo SSA no contiene funciones".into(),
+        }]);
+    }
+
+    let mut symbols = HashMap::new();
+    let mut used_symbols = HashSet::new();
+    for function in &module.functions {
+        let symbol = if function.name == "main" {
+            "main".to_string()
+        } else {
+            format!("vega_{}", c_ident(&function.name))
+        };
+        if !used_symbols.insert(symbol.clone()) || symbols.insert(function.name.clone(), symbol.clone()).is_some() {
+            return Err(vec![CodegenError {
+                func: function.name.clone(),
+                msg: format!("colisión de símbolo C '{}'", symbol),
+            }]);
+        }
+        if function.params.iter().any(|parameter| parameter.mode != crate::verified_ir::ParamMode::Read)
+            || function.params.len() > 6
+        {
+            return Err(vec![CodegenError {
+                func: function.name.clone(),
+                msg: "el subset C SSA requiere parámetros read y máximo seis argumentos".into(),
+            }]);
+        }
+        if !matches!(function.return_type, Type::Unit | Type::I64 | Type::Bool)
+            || function.locals.iter().any(|local| !matches!(local.ty, Type::I64 | Type::Bool))
+        {
+            return Err(vec![CodegenError {
+                func: function.name.clone(),
+                msg: "el subset C SSA solo representa Unit, Int y Bool".into(),
+            }]);
+        }
+    }
+    let Some(main) = module.functions.iter().find(|function| function.name == "main") else {
+        return Err(vec![CodegenError {
+            func: "<módulo>".into(),
+            msg: "el backend C SSA requiere fn main()".into(),
+        }]);
+    };
+    if !main.params.is_empty() || !matches!(main.return_type, Type::Unit | Type::I64) {
+        return Err(vec![CodegenError {
+            func: "main".into(),
+            msg: "main debe recibir cero parámetros y retornar Unit o Int".into(),
+        }]);
+    }
+
+    let mut output = String::from(
+        "#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <limits.h>\n\n"
+    );
+    output.push_str("static void vega_scalar_overflow(void) { fputs(\"panic: integer overflow\\n\", stderr); exit(101); }\n\n");
+
+    // Forward declarations allow direct calls regardless of definition order.
+    for function in &module.functions {
+        let return_type = c_scalar_type(&function.return_type).ok_or_else(|| vec![CodegenError {
+            func: function.name.clone(),
+            msg: format!("retorno SSA {:?} no tiene tipo C escalar", function.return_type),
+        }])?;
+        let params = if function.params.is_empty() {
+            "void".to_string()
+        } else {
+            function.params.iter().enumerate().map(|(index, parameter)| {
+                let ty = &function.locals[parameter.local.0 as usize].ty;
+                format!("{} arg_{}", c_scalar_type(ty).unwrap_or("void"), index)
+            }).collect::<Vec<_>>().join(", ")
+        };
+        let symbol = &symbols[&function.name];
+        output.push_str(&format!(
+            "{} {}({});\n",
+            if function.name == "main" { "int" } else { return_type },
+            symbol,
+            params
+        ));
+    }
+    output.push('\n');
+
+    for function in &module.functions {
+        let symbol = &symbols[&function.name];
+        let local_types = function.locals.iter().map(|local| local.ty.clone()).collect::<Vec<_>>();
+        let value_types = function.blocks.iter()
+            .flat_map(|block| block.instructions.iter())
+            .filter_map(|instruction| instruction.result.as_ref())
+            .map(|result| (result.id, result.ty.clone()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+
+        let return_type = if function.name == "main" {
+            "int"
+        } else {
+            c_scalar_type(&function.return_type).ok_or_else(|| vec![CodegenError {
+                func: function.name.clone(),
+                msg: format!("retorno {:?} no tiene tipo C escalar", function.return_type),
+            }])?
+        };
+        let params = if function.params.is_empty() {
+            "void".to_string()
+        } else {
+            function.params.iter().enumerate().map(|(index, parameter)| {
+                let ty = &function.locals[parameter.local.0 as usize].ty;
+                format!("{} arg_{}", c_scalar_type(ty).unwrap_or("void"), index)
+            }).collect::<Vec<_>>().join(", ")
+        };
+        output.push_str(&format!("{return_type} {symbol}({params}) {{\n"));
+
+        for (index, local) in function.locals.iter().enumerate() {
+            let ty = c_scalar_type(&local.ty).ok_or_else(|| vec![CodegenError {
+                func: function.name.clone(),
+                msg: format!("local '{}' sin representación C escalar", local.name),
+            }])?;
+            output.push_str(&format!("    {ty} local_{index} = 0;\n"));
+        }
+        for (value, ty) in &value_types {
+            let ty = c_scalar_type(ty).ok_or_else(|| vec![CodegenError {
+                func: function.name.clone(),
+                msg: format!("ValueId {} sin representación C escalar", value.0),
+            }])?;
+            output.push_str(&format!("    {ty} ssa_{} = 0;\n", value.0));
+        }
+        for (index, parameter) in function.params.iter().enumerate() {
+            output.push_str(&format!(
+                "    local_{} = arg_{};\n",
+                parameter.local.0, index
+            ));
+        }
+        output.push_str(&format!("    goto vega_block_{};\n", function.entry.0));
+
+        for block in &function.blocks {
+            output.push_str(&format!("vega_block_{}: ;\n", block.id.0));
+            for instruction in &block.instructions {
+                match &instruction.kind {
+                    Inst::Const { value } => {
+                        let result = instruction.result.as_ref().ok_or_else(|| vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: "Const SSA sin resultado".into(),
+                        }])?;
+                        let expression = match value {
+                            crate::verified_ir::Constant::I64(value) => format!("INT64_C({value})"),
+                            crate::verified_ir::Constant::Bool(value) => value.to_string(),
+                            crate::verified_ir::Constant::F64Bits(_) => {
+                                return Err(vec![CodegenError {
+                                    func: function.name.clone(),
+                                    msg: "Float aún no está habilitado en el backend C SSA".into(),
+                                }]);
+                            }
+                        };
+                        output.push_str(&format!("    ssa_{} = {};\n", result.id.0, expression));
+                    }
+                    Inst::LoadCopy { local } => {
+                        let result = instruction.result.as_ref().ok_or_else(|| vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: "LoadCopy SSA sin resultado".into(),
+                        }])?;
+                        output.push_str(&format!(
+                            "    ssa_{} = local_{};\n",
+                            result.id.0, local.0
+                        ));
+                    }
+                    Inst::Store { local, value } => {
+                        output.push_str(&format!(
+                            "    local_{} = ssa_{};\n",
+                            local.0, value.0
+                        ));
+                    }
+                    Inst::Unary { op, operand, integer_overflow } => {
+                        let result = instruction.result.as_ref().ok_or_else(|| vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: "Unary SSA sin resultado".into(),
+                        }])?;
+                        match op {
+                            crate::verified_ir::UnaryOp::Not => {
+                                output.push_str(&format!("    ssa_{} = !ssa_{};\n", result.id.0, operand.0));
+                            }
+                            crate::verified_ir::UnaryOp::Negate => {
+                                if *integer_overflow != Some(crate::verified_ir::OverflowMode::Checked) {
+                                    return Err(vec![CodegenError {
+                                        func: function.name.clone(),
+                                        msg: "negación Int requiere overflow checked".into(),
+                                    }]);
+                                }
+                                output.push_str(&format!(
+                                    "    if (ssa_{} == INT64_MIN) vega_scalar_overflow();\n    ssa_{} = -ssa_{};\n",
+                                    operand.0, result.id.0, operand.0
+                                ));
+                            }
+                        }
+                    }
+                    Inst::Binary { op, left, right, semantics } => {
+                        let result = instruction.result.as_ref().ok_or_else(|| vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: "Binary SSA sin resultado".into(),
+                        }])?;
+                        match op {
+                            BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply => {
+                                if !matches!(semantics, crate::verified_ir::BinarySemantics::Integer {
+                                    overflow: crate::verified_ir::OverflowMode::Checked
+                                }) {
+                                    return Err(vec![CodegenError {
+                                        func: function.name.clone(),
+                                        msg: "aritmética Int requiere overflow checked".into(),
+                                    }]);
+                                }
+                                let builtin = match op {
+                                    BinaryOp::Add => "__builtin_add_overflow",
+                                    BinaryOp::Subtract => "__builtin_sub_overflow",
+                                    BinaryOp::Multiply => "__builtin_mul_overflow",
+                                    _ => unreachable!(),
+                                };
+                                output.push_str(&format!(
+                                    "    if ({builtin}(ssa_{}, ssa_{}, &ssa_{})) vega_scalar_overflow();\n",
+                                    left.0, right.0, result.id.0
+                                ));
+                            }
+                            BinaryOp::Equal => output.push_str(&format!(
+                                "    ssa_{} = (ssa_{} == ssa_{});\n", result.id.0, left.0, right.0
+                            )),
+                            BinaryOp::NotEqual => output.push_str(&format!(
+                                "    ssa_{} = (ssa_{} != ssa_{});\n", result.id.0, left.0, right.0
+                            )),
+                            BinaryOp::Less => output.push_str(&format!(
+                                "    ssa_{} = (ssa_{} < ssa_{});\n", result.id.0, left.0, right.0
+                            )),
+                            BinaryOp::LessEqual => output.push_str(&format!(
+                                "    ssa_{} = (ssa_{} <= ssa_{});\n", result.id.0, left.0, right.0
+                            )),
+                            BinaryOp::Greater => output.push_str(&format!(
+                                "    ssa_{} = (ssa_{} > ssa_{});\n", result.id.0, left.0, right.0
+                            )),
+                            BinaryOp::GreaterEqual => output.push_str(&format!(
+                                "    ssa_{} = (ssa_{} >= ssa_{});\n", result.id.0, left.0, right.0
+                            )),
+                            BinaryOp::And | BinaryOp::Or => {
+                                return Err(vec![CodegenError {
+                                    func: function.name.clone(),
+                                    msg: "And/Or requieren short-circuit explícito en CFG".into(),
+                                }]);
+                            }
+                        }
+                    }
+                    Inst::Call { callee, args } => {
+                        let target = symbols.get(callee).ok_or_else(|| vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: format!("llamada SSA a función no declarada '{callee}'"),
+                        }])?;
+                        let args = args.iter().map(|value| format!("ssa_{}", value.0)).collect::<Vec<_>>().join(", ");
+                        if let Some(result) = &instruction.result {
+                            output.push_str(&format!(
+                                "    ssa_{} = {}({});\n",
+                                result.id.0, target, args
+                            ));
+                        } else {
+                            output.push_str(&format!("    {}({});\n", target, args));
+                        }
+                    }
+                    Inst::Print { value } => match value_types.get(value) {
+                        Some(Type::I64) => output.push_str(&format!(
+                            "    printf(\"%lld\\n\", (long long)ssa_{});\n", value.0
+                        )),
+                        Some(Type::Bool) => output.push_str(&format!(
+                            "    puts(ssa_{} ? \"true\" : \"false\");\n", value.0
+                        )),
+                        _ => return Err(vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: format!("Print solo acepta Int/Bool; ValueId {}", value.0),
+                        }]),
+                    },
+                    Inst::MoveOut { .. }
+                    | Inst::Borrow { .. }
+                    | Inst::EndBorrow { .. }
+                    | Inst::Drop { .. } => {
+                        return Err(vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: format!("instrucción de ownership {:?} fuera del subset C SSA", instruction.kind),
+                        }]);
+                    }
+                }
+            }
+
+            match &block.terminator {
+                Term::Jump(target) => output.push_str(&format!("    goto vega_block_{};\n", target.0)),
+                Term::Branch { condition, then_block, else_block } => output.push_str(&format!(
+                    "    if (ssa_{}) goto vega_block_{}; else goto vega_block_{};\n",
+                    condition.0, then_block.0, else_block.0
+                )),
+                Term::Return(value) => match (function.name.as_str(), value) {
+                    ("main", Some(value)) => output.push_str(&format!("    return (int)ssa_{};\n", value.0)),
+                    ("main", None) => output.push_str("    return 0;\n"),
+                    (_, Some(value)) => output.push_str(&format!("    return ssa_{};\n", value.0)),
+                    (_, None) => output.push_str("    return;\n"),
+                },
+                Term::Unreachable => output.push_str("    abort();\n"),
+            }
+        }
+        output.push_str("}\n\n");
+        let _ = &local_types;
+    }
+
+    Ok(output)
+}
+
+fn c_scalar_type(ty: &crate::verified_ir::Type) -> Option<&'static str> {
+    match ty {
+        crate::verified_ir::Type::I64 => Some("int64_t"),
+        crate::verified_ir::Type::Bool => Some("bool"),
+        crate::verified_ir::Type::Unit => Some("void"),
+        _ => None,
+    }
 }
 
 fn c_drop_symbol_for_layout(ty: &crate::verified_ir::LayoutType) -> Option<String> {

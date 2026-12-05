@@ -222,6 +222,63 @@ jobs:
 
           echo "ABI Rust nativo: ownership, préstamos, String/str, Result/From/? y rechazos explícitos de async, genéricos, mezcla C/Rust y panic comprobados."
 
+      - name: Verificar backends C y ensamblador nativo
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler="./target/debug/lenguaje"
+          source="tests/fixtures/asm/scalars.lang"
+          c_executable="/tmp/vega-scalar-c"
+          asm_executable="/tmp/vega-scalar-asm"
+          expected="$(printf '42\\n1\\n0\\n1\\n2')"
+
+          "$compiler" --build --backend=c -o "$c_executable" "$source"
+          "$compiler" --build --backend=asm -o "$asm_executable" "$source"
+
+          c_output="$("$c_executable")"
+          asm_output="$("$asm_executable")"
+          if [[ "$c_output" != "$expected" ]]; then
+            echo "::error::Salida inesperada del backend C"
+            printf 'Esperado:\\n%s\\nObtenido:\\n%s\\n' "$expected" "$c_output"
+            exit 1
+          fi
+          if [[ "$asm_output" != "$expected" ]]; then
+            echo "::error::Salida inesperada del backend ASM"
+            printf 'Esperado:\\n%s\\nObtenido:\\n%s\\n' "$expected" "$asm_output"
+            exit 1
+          fi
+          if [[ "$c_output" != "$asm_output" ]]; then
+            echo "::error::Los backends C y ASM no producen el mismo resultado"
+            exit 1
+          fi
+
+          "$compiler" --emit-asm "$source" > /tmp/vega-scalar-generated.s
+          grep -Fq '.globl main' /tmp/vega-scalar-generated.s
+          grep -Fq 'call printf@PLT' /tmp/vega-scalar-generated.s
+
+          unsupported="tests/fixtures/asm/unsupported-string.lang"
+          if "$compiler" --build --backend=asm -o /tmp/vega-asm-must-reject "$unsupported" > /dev/null 2> /tmp/vega-asm-reject.txt; then
+            echo "::error::El backend ASM aceptó String aunque todavía no tiene representación segura"
+            exit 1
+          fi
+          if ! grep -Fq "String" /tmp/vega-asm-reject.txt; then
+            echo "::error::ASM no explicó el rechazo del tipo String"
+            cat /tmp/vega-asm-reject.txt
+            exit 1
+          fi
+
+          if "$compiler" --emit-asm tests/fixtures/rust-native/main.lang > /dev/null 2> /tmp/vega-asm-ffi-reject.txt; then
+            echo "::error::El backend ASM aceptó contratos FFI Rust"
+            exit 1
+          fi
+          if ! grep -Fq "no se admite FFI" /tmp/vega-asm-ffi-reject.txt; then
+            echo "::error::ASM no rechazó explícitamente FFI"
+            cat /tmp/vega-asm-ffi-reject.txt
+            exit 1
+          fi
+
+          echo "Backends C y ASM: mismo fixture escalar, salida equivalente y rechazos ASM explícitos comprobados."
+
       - name: Validar y compilar todos los ejemplos Vega
         shell: bash
         run: |

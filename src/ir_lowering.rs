@@ -199,14 +199,16 @@ pub fn lower(
     // Las plantillas genéricas no llegan a CFG ni a los backends. Primero
     // resolvemos cada llamada comprobada a una instancia concreta y luego
     // construimos ownership CFG para las funciones ya monomorfizadas.
-    functions = crate::monomorphize::specialize_functions(functions).map_err(|messages| {
-        messages.into_iter().map(|message| verified_ir::Diagnostic {
-            function: "<monomorphization>".into(),
-            block: None,
-            instruction: None,
-            message,
-        }).collect::<Vec<_>>()
-    })?;
+    let specialization_output =
+        crate::monomorphize::specialize_functions_with_metadata(functions).map_err(|messages| {
+            messages.into_iter().map(|message| verified_ir::Diagnostic {
+                function: "<monomorphization>".into(),
+                block: None,
+                instruction: None,
+                message,
+            }).collect::<Vec<_>>()
+        })?;
+    functions = specialization_output.functions;
 
     for index in 0..functions.len() {
         match crate::ownership_cfg::lower_function(&functions[index], &functions, &borrow_contracts) {
@@ -229,9 +231,37 @@ pub fn lower(
         return Err(errors);
     }
 
+    let mut frontend = FrontendModule {
+        functions,
+        declarations,
+        layouts,
+        borrow_contracts,
+        monomorphized_instances: Vec::new(),
+    };
+    let target = crate::drop_glue::TargetDataLayout::x86_64_sysv();
+    let drop_plans = crate::drop_glue::build_module_drop_plans(&frontend, &target)
+        .map_err(|messages| messages.into_iter().map(|message| verified_ir::Diagnostic {
+            function: "<Drop/layout>".into(),
+            block: None,
+            instruction: None,
+            message,
+        }).collect::<Vec<_>>())?;
+    frontend.monomorphized_instances =
+        crate::monomorphize::build_runtime_instances(
+            &specialization_output.instances,
+            &frontend,
+            &drop_plans,
+            &target,
+        ).map_err(|messages| messages.into_iter().map(|message| verified_ir::Diagnostic {
+            function: "<monomorphization>".into(),
+            block: None,
+            instruction: None,
+            message,
+        }).collect::<Vec<_>>())?;
+
     let module = verified_ir::Module {
         functions: Vec::new(),
-        frontend: Some(FrontendModule { functions, declarations, layouts, borrow_contracts }),
+        frontend: Some(frontend),
     };
     Ok(module)
 }

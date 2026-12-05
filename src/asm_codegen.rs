@@ -981,6 +981,296 @@ impl<'a> Emitter<'a> {
     }
 }
 
+
+/// Emits the verified low-level block/SSA module. SSA values are spilled to
+/// deterministic frame slots until a register allocator is implemented.
+fn generate_low_level_verified(
+    module: &crate::verified_ir::Module,
+) -> Result<String, Vec<String>> {
+    use crate::verified_ir::{InstructionKind as Inst, Terminator as Term, Type};
+
+    crate::verified_ir::verify(module).map_err(|errors| {
+        errors.into_iter().map(|error| format!(
+            "backend ASM: IR low-level no verificada en '{}': {}",
+            error.function, error.message
+        )).collect::<Vec<_>>()
+    })?;
+    if module.functions.is_empty() {
+        return Err(vec!["backend ASM: el módulo low-level no contiene funciones".into()]);
+    }
+
+    let mut symbols = HashMap::new();
+    let mut used_symbols = HashMap::new();
+    for function in &module.functions {
+        let asm_symbol = symbol(&function.name);
+        if symbols.insert(function.name.clone(), asm_symbol.clone()).is_some()
+            || used_symbols.insert(asm_symbol.clone(), function.name.clone()).is_some()
+        {
+            return Err(vec![format!("backend ASM: colisión de símbolo para '{}'", function.name)]);
+        }
+        if function.params.len() > ARG_REGS.len()
+            || function.params.iter().any(|parameter| parameter.mode != crate::verified_ir::ParamMode::Read)
+        {
+            return Err(vec![format!("backend ASM: parámetros fuera del ABI scalar read en '{}'", function.name)]);
+        }
+        if !matches!(function.return_type, Type::Unit | Type::I64 | Type::Bool)
+            || function.locals.iter().any(|local| !matches!(local.ty, Type::I64 | Type::Bool))
+        {
+            return Err(vec![format!("backend ASM: tipos fuera del subset Int/Bool/Unit en '{}'", function.name)]);
+        }
+    }
+    if !symbols.contains_key("main") {
+        return Err(vec!["backend ASM: falta fn main()".into()]);
+    }
+    let main = module.functions.iter().find(|function| function.name == "main").unwrap();
+    if !main.params.is_empty() || !matches!(main.return_type, Type::Unit | Type::I64) {
+        return Err(vec!["backend ASM: main debe recibir cero parámetros y retornar Unit o Int".into()]);
+    }
+
+    let mut output = String::from(
+        ".section .rodata\n.Lvega_fmt_int:\n    .string \"%ld\\n\"\n.Lvega_fmt_bool:\n    .string \"%d\\n\"\n.text\n"
+    );
+    let mut needs_overflow_trap = false;
+
+    for (function_index, function) in module.functions.iter().enumerate() {
+        let asm_name = &symbols[&function.name];
+        let local_count = function.locals.len();
+        let value_types = function.blocks.iter()
+            .flat_map(|block| block.instructions.iter())
+            .filter_map(|instruction| instruction.result.as_ref())
+            .map(|result| (result.id, result.ty.clone()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let value_count = value_types.keys().map(|id| id.0 as usize + 1).max().unwrap_or(0);
+        let slot_count = local_count.checked_add(value_count)
+            .ok_or_else(|| vec![format!("backend ASM: frame size overflow en '{}'", function.name)])?;
+        let frame_bytes = slot_count.saturating_mul(8).div_ceil(16) * 16;
+        let local_offset = |local: crate::verified_ir::LocalId| offset(local.0 as usize);
+        let value_offset = |value: crate::verified_ir::ValueId| offset(local_count + value.0 as usize);
+        let block_label = |block: u32| format!(".Lvega_{}_block_{}", function_index, block);
+        let return_label = format!(".Lvega_{}_return", function_index);
+
+        let mut body = String::new();
+        let mut emit = |text: &str| {
+            body.push_str(text);
+            body.push('\n');
+        };
+
+        emit("    pushq %rbp");
+        emit("    movq %rsp, %rbp");
+        if frame_bytes != 0 {
+            let mut allocation = String::from("    subq $");
+            allocation.push_str(&frame_bytes.to_string());
+            allocation.push_str(", %rsp");
+            emit(&allocation);
+        }
+        for (index, parameter) in function.params.iter().enumerate() {
+            emit(&format!(
+                "    movq {}, {}(%rbp)",
+                ARG_REGS[index],
+                local_offset(parameter.local)
+            ));
+        }
+        emit(&format!("    jmp {}", block_label(function.entry.0)));
+
+        for block in &function.blocks {
+            emit(&format!("{}:", block_label(block.id.0)));
+            for instruction in &block.instructions {
+                match &instruction.kind {
+                    Inst::Const { value } => {
+                        let result = instruction.result.as_ref().ok_or_else(|| {
+                            vec![format!("backend ASM: Const sin resultado en '{}'", function.name)]
+                        })?;
+                        match value {
+                            crate::verified_ir::Constant::I64(value) => {
+                                let mut assembly = String::from("    movabsq $");
+                                assembly.push_str(&value.to_string());
+                                assembly.push_str(", %rax");
+                                emit(&assembly);
+                            }
+                            crate::verified_ir::Constant::Bool(value) => {
+                                let mut assembly = String::from("    movq $");
+                                assembly.push_str(&i32::from(*value).to_string());
+                                assembly.push_str(", %rax");
+                                emit(&assembly);
+                            }
+                            crate::verified_ir::Constant::F64Bits(_) => {
+                                return Err(vec![format!("backend ASM: Float aún no soportado en '{}'", function.name)]);
+                            }
+                        }
+                        emit(&format!("    movq %rax, {}(%rbp)", value_offset(result.id)));
+                    }
+                    Inst::LoadCopy { local } => {
+                        let result = instruction.result.as_ref().ok_or_else(|| {
+                            vec![format!("backend ASM: LoadCopy sin resultado en '{}'", function.name)]
+                        })?;
+                        emit(&format!("    movq {}(%rbp), %rax", local_offset(*local)));
+                        emit(&format!("    movq %rax, {}(%rbp)", value_offset(result.id)));
+                    }
+                    Inst::Store { local, value } => {
+                        emit(&format!("    movq {}(%rbp), %rax", value_offset(*value)));
+                        emit(&format!("    movq %rax, {}(%rbp)", local_offset(*local)));
+                    }
+                    Inst::Unary { op, operand, integer_overflow } => {
+                        let result = instruction.result.as_ref().ok_or_else(|| {
+                            vec![format!("backend ASM: Unary sin resultado en '{}'", function.name)]
+                        })?;
+                        emit(&format!("    movq {}(%rbp), %rax", value_offset(*operand)));
+                        match op {
+                            crate::verified_ir::UnaryOp::Not => {
+                                emit("    testq %rax, %rax");
+                                emit("    sete %al");
+                                emit("    movzbq %al, %rax");
+                            }
+                            crate::verified_ir::UnaryOp::Negate => {
+                                if *integer_overflow != Some(crate::verified_ir::OverflowMode::Checked) {
+                                    return Err(vec![format!("backend ASM: negación Int sin política checked en '{}'", function.name)]);
+                                }
+                                emit("    negq %rax");
+                                emit("    jo .Lvega_overflow");
+                                needs_overflow_trap = true;
+                            }
+                        }
+                        emit(&format!("    movq %rax, {}(%rbp)", value_offset(result.id)));
+                    }
+                    Inst::Binary { op, left, right, semantics } => {
+                        let result = instruction.result.as_ref().ok_or_else(|| {
+                            vec![format!("backend ASM: Binary sin resultado en '{}'", function.name)]
+                        })?;
+                        emit(&format!("    movq {}(%rbp), %rax", value_offset(*left)));
+                        emit("    pushq %rax");
+                        emit(&format!("    movq {}(%rbp), %rcx", value_offset(*right)));
+                        emit("    popq %rax");
+                        match op {
+                            crate::verified_ir::BinaryOp::Add
+                            | crate::verified_ir::BinaryOp::Subtract
+                            | crate::verified_ir::BinaryOp::Multiply => {
+                                if !matches!(semantics, crate::verified_ir::BinarySemantics::Integer {
+                                    overflow: crate::verified_ir::OverflowMode::Checked
+                                }) {
+                                    return Err(vec![format!("backend ASM: aritmética Int sin overflow checked en '{}'", function.name)]);
+                                }
+                                match op {
+                                    crate::verified_ir::BinaryOp::Add => emit("    addq %rcx, %rax"),
+                                    crate::verified_ir::BinaryOp::Subtract => emit("    subq %rcx, %rax"),
+                                    crate::verified_ir::BinaryOp::Multiply => emit("    imulq %rcx, %rax"),
+                                    _ => unreachable!(),
+                                }
+                                emit("    jo .Lvega_overflow");
+                                needs_overflow_trap = true;
+                            }
+                            crate::verified_ir::BinaryOp::Equal
+                            | crate::verified_ir::BinaryOp::NotEqual
+                            | crate::verified_ir::BinaryOp::Less
+                            | crate::verified_ir::BinaryOp::LessEqual
+                            | crate::verified_ir::BinaryOp::Greater
+                            | crate::verified_ir::BinaryOp::GreaterEqual => {
+                                emit("    cmpq %rcx, %rax");
+                                let set_instruction = match op {
+                                    crate::verified_ir::BinaryOp::Equal => "sete",
+                                    crate::verified_ir::BinaryOp::NotEqual => "setne",
+                                    crate::verified_ir::BinaryOp::Less => "setl",
+                                    crate::verified_ir::BinaryOp::LessEqual => "setle",
+                                    crate::verified_ir::BinaryOp::Greater => "setg",
+                                    crate::verified_ir::BinaryOp::GreaterEqual => "setge",
+                                    _ => unreachable!(),
+                                };
+                                emit(&format!("    {} %al", set_instruction));
+                                emit("    movzbq %al, %rax");
+                            }
+                            crate::verified_ir::BinaryOp::And | crate::verified_ir::BinaryOp::Or => {
+                                return Err(vec!["backend ASM: And/Or requiere short-circuit bajado a CFG".into()]);
+                            }
+                        }
+                        emit(&format!("    movq %rax, {}(%rbp)", value_offset(result.id)));
+                    }
+                    Inst::Call { callee, args } => {
+                        let target = symbols.get(callee).ok_or_else(|| {
+                            vec![format!("backend ASM: llamada a símbolo no definido '{}'", callee)]
+                        })?;
+                        let callee_function = module.functions.iter()
+                            .find(|candidate| candidate.name == *callee)
+                            .ok_or_else(|| vec![format!("backend ASM: firma ausente para '{}'", callee)])?;
+                        if args.len() != callee_function.params.len() || args.len() > ARG_REGS.len() {
+                            return Err(vec![format!("backend ASM: aridad incompatible en llamada a '{}'", callee)]);
+                        }
+                        for (index, argument) in args.iter().enumerate() {
+                            emit(&format!(
+                                "    movq {}(%rbp), {}",
+                                value_offset(*argument),
+                                ARG_REGS[index]
+                            ));
+                        }
+                        emit(&format!("    call {}", target));
+                        if let Some(result) = &instruction.result {
+                            emit(&format!("    movq %rax, {}(%rbp)", value_offset(result.id)));
+                        }
+                    }
+                    Inst::Print { value } => {
+                        let value_type = value_types.get(value).ok_or_else(|| {
+                            vec![format!("backend ASM: tipo de Print ausente para ValueId {}", value.0)]
+                        })?;
+                        let format_label = match value_type {
+                            Type::I64 => ".Lvega_fmt_int",
+                            Type::Bool => ".Lvega_fmt_bool",
+                            _ => return Err(vec!["backend ASM: Print solo admite Int/Bool".into()]),
+                        };
+                        emit(&format!("    movq {}(%rbp), %rsi", value_offset(*value)));
+                        emit(&format!("    leaq {}(%rip), %rdi", format_label));
+                        emit("    xorl %eax, %eax");
+                        emit("    call printf@PLT");
+                        emit("    xorl %eax, %eax");
+                    }
+                    Inst::MoveOut { .. }
+                    | Inst::Borrow { .. }
+                    | Inst::EndBorrow { .. }
+                    | Inst::Drop { .. } => {
+                        return Err(vec![format!(
+                            "backend ASM: instrucción de ownership {:?} fuera del subset scalar",
+                            instruction.kind
+                        )]);
+                    }
+                }
+            }
+
+            match &block.terminator {
+                Term::Jump(target) => emit(&format!("    jmp {}", block_label(target.0))),
+                Term::Branch { condition, then_block, else_block } => {
+                    emit(&format!("    movq {}(%rbp), %rax", value_offset(*condition)));
+                    emit("    testq %rax, %rax");
+                    emit(&format!("    jne {}", block_label(then_block.0)));
+                    emit(&format!("    jmp {}", block_label(else_block.0)));
+                }
+                Term::Return(value) => {
+                    if let Some(value) = value {
+                        emit(&format!("    movq {}(%rbp), %rax", value_offset(*value)));
+                    } else {
+                        emit("    xorl %eax, %eax");
+                    }
+                    emit(&format!("    jmp {}", return_label));
+                }
+                Term::Unreachable => emit("    ud2"),
+            }
+        }
+
+        emit(&format!("{}:", return_label));
+        emit("    leave");
+        emit("    ret");
+        drop(emit);
+        output.push_str(&format!(
+            "\n.globl {}\n.type {}, @function\n{}:\n",
+            asm_name, asm_name, asm_name
+        ));
+        output.push_str(&body);
+        output.push_str(&format!(".size {}, .-{}\n", asm_name, asm_name));
+    }
+
+    if needs_overflow_trap {
+        output.push_str("\n.Lvega_overflow:\n    ud2\n");
+    }
+    output.push_str("\n.section .note.GNU-stack,\"\",@progbits\n");
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

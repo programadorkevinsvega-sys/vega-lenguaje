@@ -7,9 +7,9 @@ use crate::ast::{
     self, Expr, FnDecl, Item, Literal, Mode, Pattern, Program, Stmt, StmtKind, TypeRef,
 };
 use crate::checker::{OwnershipAccess, OwnershipFacts};
-use crate::typeck::{self, Type as CheckedType, TypeFacts, VarKind};
+use crate::typeck::{Type as CheckedType, TypeFacts, VarKind};
 use crate::verified_ir::{
-    self, FrontendAccess, FrontendCallable, FrontendExpression, FrontendExpressionKind,
+    self, FrontendAccess, FrontendBinaryOp, FrontendCallable, FrontendExpression, FrontendExpressionKind,
     FrontendFunction, FrontendLocal, FrontendModule, FrontendParameter, FrontendPattern,
     FrontendStatement, FrontendStatementKind, LocalId, ParamMode, Type, ValueId, ValueOwnership,
 };
@@ -760,19 +760,19 @@ impl<'a> FunctionLowerer<'a> {
                 let right = self.lower_expression(rhs, None)?;
                 FrontendExpressionKind::Binary {
                     op: match op {
-                        ast::BinOp::Add => verified_ir::BinaryOp::Add,
-                        ast::BinOp::Sub => verified_ir::BinaryOp::Subtract,
-                        ast::BinOp::Mul => verified_ir::BinaryOp::Multiply,
-                        ast::BinOp::Div => verified_ir::BinaryOp::Divide,
-                        ast::BinOp::Rem => verified_ir::BinaryOp::Remainder,
-                        ast::BinOp::Eq => verified_ir::BinaryOp::Equal,
-                        ast::BinOp::Ne => verified_ir::BinaryOp::NotEqual,
-                        ast::BinOp::Lt => verified_ir::BinaryOp::Less,
-                        ast::BinOp::Le => verified_ir::BinaryOp::LessEqual,
-                        ast::BinOp::Gt => verified_ir::BinaryOp::Greater,
-                        ast::BinOp::Ge => verified_ir::BinaryOp::GreaterEqual,
-                        ast::BinOp::And => verified_ir::BinaryOp::And,
-                        ast::BinOp::Or => verified_ir::BinaryOp::Or,
+                        ast::BinOp::Add => FrontendBinaryOp::Add,
+                        ast::BinOp::Sub => FrontendBinaryOp::Sub,
+                        ast::BinOp::Mul => FrontendBinaryOp::Mul,
+                        ast::BinOp::Div => FrontendBinaryOp::Div,
+                        ast::BinOp::Rem => FrontendBinaryOp::Rem,
+                        ast::BinOp::Eq => FrontendBinaryOp::Eq,
+                        ast::BinOp::Ne => FrontendBinaryOp::Ne,
+                        ast::BinOp::Lt => FrontendBinaryOp::Lt,
+                        ast::BinOp::Le => FrontendBinaryOp::Le,
+                        ast::BinOp::Gt => FrontendBinaryOp::Gt,
+                        ast::BinOp::Ge => FrontendBinaryOp::Ge,
+                        ast::BinOp::And => FrontendBinaryOp::And,
+                        ast::BinOp::Or => FrontendBinaryOp::Or,
                     },
                     left,
                     right,
@@ -792,7 +792,13 @@ impl<'a> FunctionLowerer<'a> {
                     },
                     Expr::Field { obj, name } => {
                         let receiver = self.lower_expression(obj, None)?;
-                        let mode = self.mode_for_access(obj)?;
+                        let mode = match self.mode_for_access(obj) {
+                            Ok(mode) => mode,
+                            Err(error) => {
+                                self.errors.push(error);
+                                return None;
+                            }
+                        };
                         (FrontendCallable::Method { receiver, name: name.clone() }, Some(mode))
                     }
                     other => (
@@ -805,7 +811,13 @@ impl<'a> FunctionLowerer<'a> {
                 let mut expected_argument_types = Vec::new();
                 for argument in args {
                     let value = self.lower_expression(&argument.value, None)?;
-                    let mode = self.mode_for_access(&argument.value)?;
+                    let mode = match self.mode_for_access(&argument.value) {
+                        Ok(mode) => mode,
+                        Err(error) => {
+                            self.errors.push(error);
+                            return None;
+                        }
+                    };
                     let argument_key = &argument.value as *const Expr as usize;
                     let expected = match (
                         self.type_facts.expected_argument_types.get(&argument_key),
@@ -918,7 +930,7 @@ mod tests {
             .parse_program()
             .map_err(|error| vec![error.to_string()])?;
 
-        let (type_errors, type_facts) = typeck::analyze(&program);
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
         if !type_errors.is_empty() {
             return Err(type_errors.iter().map(ToString::to_string).collect());
         }

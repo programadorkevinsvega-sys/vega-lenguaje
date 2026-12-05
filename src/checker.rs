@@ -109,7 +109,13 @@ enum Ctx {
     Move,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Access {
+    Read,
+    Mut,
+    Own,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OwnershipAccess {
     Read,

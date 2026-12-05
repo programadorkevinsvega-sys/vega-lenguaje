@@ -288,6 +288,10 @@ pub struct FrontendLocal {
 pub struct FrontendFunction {
     pub name: String,
     pub params: Vec<FrontendParameter>,
+    pub generic_params: Vec<String>,
+    pub generic_bounds: Vec<(String, Vec<String>)>,
+    pub attributes: Vec<(String, Vec<String>)>,
+    pub is_async: bool,
     pub return_type: Type,
     pub return_origin: Option<String>,
     pub locals: Vec<FrontendLocal>,
@@ -306,6 +310,23 @@ pub struct FrontendExpression {
     pub kind: FrontendExpressionKind,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrontendBinaryOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FrontendExpressionKind {
     Bool(bool),
@@ -319,7 +340,7 @@ pub enum FrontendExpressionKind {
         operand: ValueId,
     },
     Binary {
-        op: BinaryOp,
+        op: FrontendBinaryOp,
         left: ValueId,
         right: ValueId,
     },
@@ -1564,11 +1585,11 @@ fn verify_frontend_function(function: &FrontendFunction, diagnostics: &mut Vec<D
                     let lh = frontend_head(&lhs.ty);
                     let rh = frontend_head(&rhs.ty);
                     let valid = match op {
-                        BinaryOp::And | BinaryOp::Or => lh == Some("Bool") && rh == Some("Bool") && expression.ty == Type::Bool,
-                        BinaryOp::Eq | BinaryOp::Ne => frontend_matches(&lhs.ty, &rhs.ty) && expression.ty == Type::Bool,
-                        BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => lh == rh && matches!(lh, Some("Int" | "Float")) && expression.ty == Type::Bool,
-                        BinaryOp::Add if lh == Some("String") => rh == Some("String") && frontend_head(&expression.ty) == Some("String"),
-                        BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem => lh == rh && matches!(lh, Some("Int" | "Float")) && frontend_head(&expression.ty) == lh,
+                        FrontendBinaryOp::And | FrontendBinaryOp::Or => lh == Some("Bool") && rh == Some("Bool") && expression.ty == Type::Bool,
+                        FrontendBinaryOp::Eq | FrontendBinaryOp::Ne => frontend_matches(&lhs.ty, &rhs.ty) && expression.ty == Type::Bool,
+                        FrontendBinaryOp::Lt | FrontendBinaryOp::Le | FrontendBinaryOp::Gt | FrontendBinaryOp::Ge => lh == rh && matches!(lh, Some("Int" | "Float")) && expression.ty == Type::Bool,
+                        FrontendBinaryOp::Add if lh == Some("String") => rh == Some("String") && frontend_head(&expression.ty) == Some("String"),
+                        FrontendBinaryOp::Add | FrontendBinaryOp::Sub | FrontendBinaryOp::Mul | FrontendBinaryOp::Div | FrontendBinaryOp::Rem => lh == rh && matches!(lh, Some("Int" | "Float")) && frontend_head(&expression.ty) == lh,
                     };
                     if !valid {
                         diagnostics.push(frontend_error(function, "operación binaria con tipos incompatibles"));

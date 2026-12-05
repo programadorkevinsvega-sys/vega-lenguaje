@@ -4598,7 +4598,14 @@ mod tests {
         let asm_run = Command::new(&asm_executable).output().unwrap();
         assert!(c_run.status.success(), "C SSA stderr: {}", String::from_utf8_lossy(&c_run.stderr));
         assert!(asm_run.status.success(), "ASM SSA stderr: {}", String::from_utf8_lossy(&asm_run.stderr));
-        assert_eq!(c_run.stdout, b"8\n");
+        assert_eq!(
+            c_run.stdout,
+            b"8\n",
+            "C stdout: {:?}\n--- generated C ---\n{}\n--- generated ASM ---\n{}",
+            String::from_utf8_lossy(&c_run.stdout),
+            c,
+            assembly,
+        );
         assert_eq!(asm_run.stdout, c_run.stdout);
     }
 

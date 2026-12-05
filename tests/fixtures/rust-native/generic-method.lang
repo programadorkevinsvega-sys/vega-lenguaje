@@ -1,0 +1,8 @@
+import rust_math
+
+extern "Rust" rust_math:
+    type Counter
+    fn transform[T](self: read rust_math.Counter, value: T) -> T
+
+fn main():
+    return

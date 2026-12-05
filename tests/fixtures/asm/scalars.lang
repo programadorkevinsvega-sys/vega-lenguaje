@@ -1,7 +1,7 @@
 fn add(a: Int, b: Int) -> Int:
     return a + b
 
-fn main() -> Int:
+fn main():
     var total = add(19, 23)
     print(total)
     if total == 42:
@@ -12,4 +12,3 @@ fn main() -> Int:
     while i < 3:
         print(i)
         i = i + 1
-    return 0

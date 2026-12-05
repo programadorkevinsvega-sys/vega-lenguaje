@@ -14,6 +14,112 @@ use crate::verified_ir::{
     FrontendStatement, FrontendStatementKind, LocalId, ParamMode, Type, ValueId, ValueOwnership,
 };
 
+
+fn register_statement_expr_pairs(
+    original: &[Stmt],
+    lowered: &[Stmt],
+    origins: &mut HashMap<usize, usize>,
+) {
+    for (original, lowered) in original.iter().zip(lowered) {
+        match (&original.kind, &lowered.kind) {
+            (StmtKind::Let { value: a, .. }, StmtKind::Let { value: b, .. }) => {
+                register_expr_pair(a, b, origins);
+            }
+            (
+                StmtKind::Assign { target: at, value: av },
+                StmtKind::Assign { target: bt, value: bv },
+            ) => {
+                register_expr_pair(at, bt, origins);
+                register_expr_pair(av, bv, origins);
+            }
+            (StmtKind::Return(Some(a)), StmtKind::Return(Some(b)))
+            | (StmtKind::Expr(a), StmtKind::Expr(b)) => register_expr_pair(a, b, origins),
+            (StmtKind::If { branches: ab, else_body: ae }, StmtKind::If { branches: bb, else_body: be }) => {
+                for ((ac, abody), (bc, bbody)) in ab.iter().zip(bb) {
+                    register_expr_pair(ac, bc, origins);
+                    register_statement_expr_pairs(abody, bbody, origins);
+                }
+                if let (Some(a), Some(b)) = (ae, be) {
+                    register_statement_expr_pairs(a, b, origins);
+                }
+            }
+            (StmtKind::While { cond: ac, body: ab }, StmtKind::While { cond: bc, body: bb }) => {
+                register_expr_pair(ac, bc, origins);
+                register_statement_expr_pairs(ab, bb, origins);
+            }
+            (StmtKind::For { iter: ai, body: ab, .. }, StmtKind::For { iter: bi, body: bb, .. }) => {
+                register_expr_pair(ai, bi, origins);
+                register_statement_expr_pairs(ab, bb, origins);
+            }
+            (StmtKind::Match { scrutinee: ae, arms: aa }, StmtKind::Match { scrutinee: be, arms: ba }) => {
+                register_expr_pair(ae, be, origins);
+                for (a, b) in aa.iter().zip(ba) {
+                    register_statement_expr_pairs(&a.body, &b.body, origins);
+                }
+            }
+            (StmtKind::Return(None), StmtKind::Return(None))
+            | (StmtKind::Break, StmtKind::Break)
+            | (StmtKind::Continue, StmtKind::Continue) => {}
+            _ => {}
+        }
+    }
+}
+
+fn register_expr_pair(
+    original: &Expr,
+    lowered: &Expr,
+    origins: &mut HashMap<usize, usize>,
+) {
+    origins.insert(
+        lowered as *const Expr as usize,
+        original as *const Expr as usize,
+    );
+    match (original, lowered) {
+        (Expr::Unary { expr: a, .. }, Expr::Unary { expr: b, .. })
+        | (Expr::Try(a), Expr::Try(b))
+        | (Expr::Await(a), Expr::Await(b)) => register_expr_pair(a, b, origins),
+        (
+            Expr::Binary { lhs: al, rhs: ar, .. },
+            Expr::Binary { lhs: bl, rhs: br, .. },
+        ) => {
+            register_expr_pair(al, bl, origins);
+            register_expr_pair(ar, br, origins);
+        }
+        (Expr::Call { callee: ac, args: aa }, Expr::Call { callee: bc, args: ba }) => {
+            register_expr_pair(ac, bc, origins);
+            for (a, b) in aa.iter().zip(ba) {
+                register_expr_pair(&a.value, &b.value, origins);
+            }
+        }
+        (Expr::Field { obj: a, .. }, Expr::Field { obj: b, .. }) => {
+            register_expr_pair(a, b, origins);
+        }
+        (
+            Expr::Index { obj: ao, index: ai },
+            Expr::Index { obj: bo, index: bi },
+        ) => {
+            register_expr_pair(ao, bo, origins);
+            register_expr_pair(ai, bi, origins);
+        }
+        (Expr::Lambda { body: a, .. }, Expr::Lambda { body: b, .. }) => {
+            register_expr_pair(a, b, origins);
+        }
+        (Expr::List(a), Expr::List(b)) => {
+            for (a, b) in a.iter().zip(b) {
+                register_expr_pair(a, b, origins);
+            }
+        }
+        (Expr::Map(a), Expr::Map(b)) => {
+            for ((ak, av), (bk, bv)) in a.iter().zip(b) {
+                register_expr_pair(ak, bk, origins);
+                register_expr_pair(av, bv, origins);
+            }
+        }
+        (Expr::Lit(_) | Expr::Name(_), Expr::Lit(_) | Expr::Name(_)) => {}
+        _ => {}
+    }
+}
+
 pub fn lower(
     program: &Program,
     type_facts: &TypeFacts,
@@ -159,6 +265,9 @@ struct FunctionLowerer<'a> {
     locals: Vec<FrontendLocal>,
     params: Vec<FrontendParameter>,
     expressions: Vec<FrontendExpression>,
+    /// Clone -> nodo equivalente del AST original, para consultar los hechos
+    /// efímeros de typeck/ownership sin perder su identidad.
+    expression_origins: HashMap<usize, usize>,
     loop_depth: usize,
     errors: Vec<verified_ir::Diagnostic>,
 }
@@ -190,6 +299,7 @@ impl<'a> FunctionLowerer<'a> {
             locals: Vec::new(),
             params: Vec::new(),
             expressions: Vec::new(),
+            expression_origins: HashMap::new(),
             loop_depth: 0,
             errors: Vec::new(),
         }
@@ -197,6 +307,13 @@ impl<'a> FunctionLowerer<'a> {
 
     fn lower(mut self) -> Result<FrontendFunction, Vec<verified_ir::Diagnostic>> {
         let source_body = self.source.body.clone().unwrap_or_default();
+        if let Some(original_body) = self.source.body.as_deref() {
+            register_statement_expr_pairs(
+                original_body,
+                &source_body,
+                &mut self.expression_origins,
+            );
+        }
         let mut return_type = self
             .source
             .ret
@@ -405,7 +522,7 @@ impl<'a> FunctionLowerer<'a> {
     }
 
     fn expression_type(&self, expression: &Expr) -> Option<Type> {
-        let key = expression as *const Expr as usize;
+        let key = self.fact_key(expression);
         self.type_facts.expression_types.get(&key).map(|ty| {
             let checked = self.checked_type(ty);
             match self.type_facts.expression_kinds.get(&key).copied() {
@@ -465,7 +582,7 @@ impl<'a> FunctionLowerer<'a> {
         if let Some(access) = override_access {
             return Ok(frontend_access(access));
         }
-        let key = expression as *const Expr as usize;
+        let key = self.fact_key(expression);
         match self.ownership_facts.expression_accesses.get(&key).copied() {
             Some(access) => Ok(frontend_access(access)),
             None if matches!(expression, Expr::Lit(_)) => Ok(FrontendAccess::Read),
@@ -818,7 +935,7 @@ impl<'a> FunctionLowerer<'a> {
                             return None;
                         }
                     };
-                    let argument_key = &argument.value as *const Expr as usize;
+                    let argument_key = self.fact_key(&argument.value);
                     let expected = match (
                         self.type_facts.expected_argument_types.get(&argument_key),
                         self.type_facts.expected_argument_kinds.get(&argument_key),
@@ -900,8 +1017,16 @@ impl<'a> FunctionLowerer<'a> {
         Some(id)
     }
 
+    fn fact_key(&self, expression: &Expr) -> usize {
+        let lowered_key = expression as *const Expr as usize;
+        self.expression_origins
+            .get(&lowered_key)
+            .copied()
+            .unwrap_or(lowered_key)
+    }
+
     fn mode_for_access(&self, expression: &Expr) -> Result<ParamMode, verified_ir::Diagnostic> {
-        let key = expression as *const Expr as usize;
+        let key = self.fact_key(expression);
         self.ownership_facts
             .expression_accesses
             .get(&key)

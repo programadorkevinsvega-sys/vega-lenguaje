@@ -604,6 +604,15 @@ impl<'a> FunctionLowerer<'a> {
         }
         let key = self.fact_key(expression);
         match self.ownership_facts.expression_accesses.get(&key).copied() {
+            Some(OwnershipAccess::Own)
+                if self
+                    .expression_type(expression)
+                    .is_some_and(|ty| ty.is_copy()) =>
+            {
+                // Ctx::Move del checker describe el contexto sintáctico. Un
+                // valor Copy se lee/copia realmente y no transfiere ownership.
+                Ok(FrontendAccess::Read)
+            }
             Some(access) => Ok(frontend_access(access)),
             None if matches!(expression, Expr::Lit(_)) => Ok(FrontendAccess::Read),
             None => Err(self.diagnostic(format!(
@@ -1132,6 +1141,12 @@ fn main():
         verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
     }
 
+
+    #[test]
+    fn lowers_the_repository_hola_example_with_copy_parameters() {
+        let source = include_str!("../ejemplos/hola.lang");
+        verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
 
     #[test]
     fn lowers_the_repository_generic_example() {

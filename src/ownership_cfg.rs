@@ -303,8 +303,10 @@ impl<'a> Builder<'a> {
         let entry = builder.new_block();
         builder.cfg.entry = entry;
         builder.current = Some(entry);
+        // Los parámetros empiezan inicializados en el estado de entrada
+        // del verificador. No emitimos Init de nuevo: hacerlo ocultaría una
+        // sobrescritura accidental de un recurso propietario ya vivo.
         for parameter in &function.params {
-            builder.emit(OwnershipEvent::Init { place: PlacePath::root(parameter.local) });
             if parameter.mode == ParamMode::Own {
                 builder.scopes[0].push(parameter.local);
             }
@@ -1585,6 +1587,15 @@ fn transfer_event(
                     candidate.local != place.local || !is_prefix(place, candidate) || candidate == place
                 });
             } else {
+                if function.locals.get(place.local.0 as usize).is_some_and(|local| local.ty.is_resource())
+                    && matches!(state.state_of(place), PlaceState::Initialized | PlaceState::Maybe)
+                {
+                    errors.push(format!(
+                        "ownership CFG: Init sobrescribe el recurso '{}' sin Drop o transferencia previa en bloque {block}",
+                        function.locals[place.local.0 as usize].name
+                    ));
+                    return;
+                }
                 state.variants.remove(place);
                 state.places.retain(|candidate, _| candidate.local != place.local || candidate.projections.is_empty());
             }
@@ -2084,6 +2095,60 @@ mod tests {
         assert!(inner_end < outer_end, "los préstamos se cierran de dentro hacia fuera");
         assert!(outer_end < drop, "todos los préstamos deben finalizar antes de Drop");
         verify(&function, &cfg).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
+    fn init_cannot_overwrite_a_live_owned_local_without_drop() {
+        let function = cfg_fixture();
+        let place = PlacePath::root(LocalId(1));
+        let mut state = FlowState::default();
+        state.places.insert(place.clone(), PlaceState::Initialized);
+        let mut errors = Vec::new();
+
+        transfer_event(
+            &function,
+            0,
+            0,
+            &OwnershipEvent::Init { place: place.clone() },
+            &mut state,
+            &mut errors,
+        );
+
+        assert!(
+            errors.iter().any(|error| error.contains("sobrescribe el recurso")),
+            "una inicialización nueva no debe perder un recurso vivo: {errors:#?}"
+        );
+        assert_eq!(state.state_of(&place), PlaceState::Initialized);
+    }
+
+    #[test]
+    fn init_after_drop_reinitializes_owned_local() {
+        let function = cfg_fixture();
+        let place = PlacePath::root(LocalId(1));
+        let ty = function.locals[1].ty.clone();
+        let mut state = FlowState::default();
+        state.places.insert(place.clone(), PlaceState::Initialized);
+        let mut errors = Vec::new();
+
+        transfer_event(
+            &function,
+            0,
+            0,
+            &OwnershipEvent::Drop { place: place.clone(), ty },
+            &mut state,
+            &mut errors,
+        );
+        transfer_event(
+            &function,
+            0,
+            1,
+            &OwnershipEvent::Init { place: place.clone() },
+            &mut state,
+            &mut errors,
+        );
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(state.state_of(&place), PlaceState::Initialized);
     }
 
     #[test]

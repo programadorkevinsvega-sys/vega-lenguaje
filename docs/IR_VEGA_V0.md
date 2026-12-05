@@ -231,7 +231,7 @@ La IR v0 todavía no materializa en su CFG:
 - Proyecciones de campos ni movimiento parcial de structs/enums.
 - Perfiles físicos completos para targets distintos de x86-64 Linux/System V y AArch64 Linux LP64; los perfiles de layout no implican soporte de codegen ni del runtime para ese target.
 - Glue de producción integrado en los generadores C y ASM y ejecución real del runtime para todos los contenedores/FFI.
-- Especialización/monomorfización completa de layouts genéricos y sus planes de Drop.
+- Integración completa de la monomorfización de funciones con la especialización y verificación de layouts/planes de Drop genéricos.
 - Operaciones de reemplazo a través de parámetros \`mut\` propietarios.
 - Lifetimes de préstamos como regiones/IDs de loan en el CFG, incluido el final en último uso.
 - Pruebas exhaustivas de destrucción exactamente una vez en todos los caminos del CFG.

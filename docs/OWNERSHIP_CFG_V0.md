@@ -32,6 +32,7 @@ Los eventos de la IR representan los cambios de estado que el análisis debe val
 - `BorrowShared(loan, origin, holder)`: inicia un préstamo compartido.
 - `BorrowMut(loan, origin, holder)`: inicia un préstamo mutable exclusivo.
 - `EndBorrow(loan)`: finaliza exactamente el préstamo activo identificado por ese ID.
+- `EndBorrowIfActive(loan)`: limpieza idempotente del titular al abandonar un ámbito; si el préstamo sigue activo, lo finaliza; si ya expiró por último uso o no nació en esa rama, no modifica el estado. `EndBorrow` sigue siendo estricto.
 - `Drop(place, type)`: solicitud tipada de destrucción, condicional al estado inicializado del lugar.
 - `AssumeVariant(place, variant)`: registra el discriminante demostrado por la arista del patrón antes de acceder a sus payloads.
 

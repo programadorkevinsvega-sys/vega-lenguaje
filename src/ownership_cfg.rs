@@ -48,6 +48,9 @@ pub enum OwnershipEvent {
     BorrowShared { loan: LoanId, origin: PlacePath, holder: Option<LocalId> },
     BorrowMut { loan: LoanId, origin: PlacePath, holder: Option<LocalId> },
     EndBorrow { loan: LoanId },
+    /// Libera un préstamo titular al abandonar su ámbito. Es idempotente porque
+    /// pudo haber terminado antes por liveness o no existir en esta rama.
+    EndBorrowIfActive { loan: LoanId },
     /// Drop es limpieza condicional: destruye las partes aún inicializadas.
     /// Esto permite liberar agregados después de un movimiento parcial.
     /// Drop condicional y tipado; el descriptor identifica el glue que debe resolver
@@ -361,7 +364,7 @@ impl<'a> Builder<'a> {
         for holder in &cleanup {
             if let Some(loan) = self.holder_loan_ids.get(holder).copied() {
                 if ended.insert(loan) {
-                    self.emit(OwnershipEvent::EndBorrow { loan });
+                    self.emit(OwnershipEvent::EndBorrowIfActive { loan });
                 }
             }
         }
@@ -982,7 +985,12 @@ impl<'a> Builder<'a> {
             while let Some((block_id, first_event)) = queue.pop_front() {
                 if !visited.insert(block_id) { continue; }
                 let Some(events) = self.cfg.blocks.get(block_id as usize).map(|block| block.events.clone()) else { continue; };
-                if events.iter().skip(first_event).any(|event| matches!(event, OwnershipEvent::EndBorrow { loan } if *loan == persistent.id)) {
+                if events.iter().skip(first_event).any(|event| matches!(
+                    event,
+                    OwnershipEvent::EndBorrow { loan }
+                        | OwnershipEvent::EndBorrowIfActive { loan }
+                        if *loan == persistent.id
+                )) {
                     continue;
                 }
                 let live_out = live.1.get(block_id as usize).cloned().unwrap_or_default();
@@ -1190,7 +1198,7 @@ fn event_use_def(event: &OwnershipEvent) -> (BTreeSet<LocalId>, BTreeSet<LocalId
             uses.insert(origin.local);
             if let Some(holder) = holder { defs.insert(*holder); }
         }
-        OwnershipEvent::EndBorrow { .. } => {}
+        OwnershipEvent::EndBorrow { .. } | OwnershipEvent::EndBorrowIfActive { .. } => {}
     }
     (uses, defs)
 }
@@ -1544,6 +1552,9 @@ fn transfer_event(
             if state.loans.remove(loan).is_none() {
                 errors.push(format!("ownership CFG: EndBorrow del préstamo {} inexistente o ya finalizado en bloque {block}", loan.0));
             }
+        }
+        OwnershipEvent::EndBorrowIfActive { loan } => {
+            state.loans.remove(loan);
         }
         OwnershipEvent::Drop { place, ty } => {
             let Some(local) = function.locals.get(place.local.0 as usize) else {
@@ -1971,5 +1982,39 @@ mod tests {
         let error_block = cfg.blocks.iter().find(|block| matches!(&block.terminator, OwnershipTerminator::Propagate { .. })).unwrap();
         assert!(error_block.events.iter().any(|event| matches!(event, OwnershipEvent::EndBorrow { .. })));
         verify(&function, &cfg).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
+    fn end_borrow_if_active_is_safe_on_paths_without_that_loan() {
+        let function = cfg_fixture();
+        let mut empty = FlowState::default();
+        let mut errors = Vec::new();
+        transfer_event(
+            &function,
+            0,
+            0,
+            &OwnershipEvent::EndBorrowIfActive { loan: LoanId(99) },
+            &mut empty,
+            &mut errors,
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+
+        let id = LoanId(3);
+        let mut active = FlowState::default();
+        active.loans.insert(id, ActiveLoan {
+            origins: BTreeSet::from([PlacePath::root(LocalId(1))]),
+            kind: LoanKind::Shared,
+            holder: Some(LocalId(2)),
+        });
+        transfer_event(
+            &function,
+            0,
+            1,
+            &OwnershipEvent::EndBorrowIfActive { loan: id },
+            &mut active,
+            &mut errors,
+        );
+        assert!(!active.loans.contains_key(&id));
+        assert!(errors.is_empty(), "{errors:#?}");
     }
 }

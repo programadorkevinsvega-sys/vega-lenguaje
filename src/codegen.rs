@@ -4720,7 +4720,7 @@ mod tests {
         generated.push_str(
             r#"
 __attribute__((destructor)) static void verify_dynamic_element_ids(void) {
-    printf("dynamic_ids=%llu/%llu\\n",
+    printf("dynamic_ids=%llu/%llu\n",
         (unsigned long long)lg_test_dynamic_ids_created,
         (unsigned long long)lg_test_dynamic_ids_retired);
     if (lg_test_dynamic_ids_created != lg_test_dynamic_ids_retired

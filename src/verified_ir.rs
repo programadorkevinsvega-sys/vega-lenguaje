@@ -264,7 +264,7 @@ pub enum FrontendAccess {
     Own,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FrontendDeclarationKind {
     Import,
     Struct,

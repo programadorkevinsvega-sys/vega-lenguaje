@@ -1495,6 +1495,17 @@ fn frontend_matches(actual: &Type, expected: &Type) -> bool {
 }
 
 fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnostic>) {
+    if let Err(errors) = crate::drop_glue::verify_type_layouts(&module.layouts) {
+        for error in errors {
+            diagnostics.push(Diagnostic {
+                function: "<layouts>".to_string(),
+                block: None,
+                instruction: None,
+                message: error,
+            });
+        }
+    }
+
     let mut declaration_names = BTreeSet::new();
     for declaration in &module.declarations {
         let key = (declaration.kind, declaration.name.clone());

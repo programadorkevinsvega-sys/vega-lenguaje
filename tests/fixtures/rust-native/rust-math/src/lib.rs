@@ -112,3 +112,10 @@ pub fn checked_text(text: &str) -> Result<String, Failure> {
         Ok(text.to_uppercase())
     }
 }
+
+
+/// Prueba que los panics siguen siendo panics nativos y no se convierten
+/// automáticamente en errores Result de Vega.
+pub fn panic_probe() {
+    panic!("native Rust panic probe");
+}

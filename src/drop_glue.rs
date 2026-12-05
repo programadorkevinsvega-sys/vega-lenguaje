@@ -1,0 +1,1042 @@
+//! Verified type layouts and recursive, target-independent Drop glue.
+//!
+//! This layer deliberately does not enable a backend. It validates by-value
+//! layout recursion and produces an explicit graph of destructor calls that a
+//! backend or the execution harness can consume.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::verified_ir::{
+    DestructorContract, FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField,
+    LayoutType, LayoutVariant,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedTypeLayouts {
+    layouts: BTreeMap<String, FrontendTypeLayout>,
+}
+
+impl VerifiedTypeLayouts {
+    pub fn get(&self, name: &str) -> Option<&FrontendTypeLayout> {
+        self.layouts.get(name)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &FrontendTypeLayout)> {
+        self.layouts.iter()
+    }
+}
+
+pub fn verify_type_layouts(
+    layouts: &[FrontendTypeLayout],
+) -> Result<VerifiedTypeLayouts, Vec<String>> {
+    let mut errors = Vec::new();
+    let mut by_name = BTreeMap::new();
+
+    for layout in layouts {
+        if layout.name.trim().is_empty() {
+            errors.push("layout con nombre vacío".to_string());
+            continue;
+        }
+        if by_name.insert(layout.name.clone(), layout.clone()).is_some() {
+            errors.push(format!("layout duplicado para '{}'", layout.name));
+        }
+
+        let mut generic_names = BTreeSet::new();
+        for parameter in &layout.generic_params {
+            if parameter.name.trim().is_empty() || !generic_names.insert(parameter.name.clone()) {
+                errors.push(format!(
+                    "parámetro genérico vacío o duplicado en layout '{}'",
+                    layout.name
+                ));
+            }
+            let mut bounds = BTreeSet::new();
+            if parameter.bounds.iter().any(|bound| !bounds.insert(bound.clone())) {
+                errors.push(format!(
+                    "cota genérica duplicada para '{}.{}'",
+                    layout.name, parameter.name
+                ));
+            }
+        }
+
+        match &layout.kind {
+            FrontendTypeLayoutKind::Struct { fields } => {
+                verify_fields(&layout.name, fields, &generic_names, &mut errors);
+            }
+            FrontendTypeLayoutKind::Enum { variants } => {
+                let mut variant_names = BTreeSet::new();
+                for variant in variants {
+                    if variant.name.trim().is_empty() || !variant_names.insert(variant.name.clone()) {
+                        errors.push(format!(
+                            "variante vacía o duplicada en enum '{}'",
+                            layout.name
+                        ));
+                    }
+                    verify_fields(
+                        &format!("{}::{}", layout.name, variant.name),
+                        &variant.fields,
+                        &generic_names,
+                        &mut errors,
+                    );
+                }
+                if variants.is_empty() {
+                    errors.push(format!("enum '{}' no tiene variantes", layout.name));
+                }
+            }
+            FrontendTypeLayoutKind::Opaque { destructor } => {
+                if !layout.generic_params.is_empty() {
+                    errors.push(format!(
+                        "tipo opaco '{}' no puede declarar parámetros genéricos",
+                        layout.name
+                    ));
+                }
+                match destructor {
+                    DestructorContract::C { symbol } if !valid_c_symbol(symbol) => {
+                        errors.push(format!(
+                            "símbolo destructor C inválido para '{}'",
+                            layout.name
+                        ));
+                    }
+                    DestructorContract::RustNative { type_path } if type_path.trim().is_empty() => {
+                        errors.push(format!(
+                            "ruta de destructor Rust vacía para '{}'",
+                            layout.name
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        if layout.derives_copy {
+            let parameter_bounds = layout.generic_params.iter()
+                .map(|parameter| (parameter.name.as_str(), parameter.bounds.iter().any(|bound| bound == "Copy")))
+                .collect::<BTreeMap<_, _>>();
+            match &layout.kind {
+                FrontendTypeLayoutKind::Struct { fields } => {
+                    for field in fields {
+                        if !layout_type_is_copy(&field.ty, &parameter_bounds, &by_name) {
+                            errors.push(format!(
+                                "layout '{}': deriva Copy pero el campo '{}' no es Copy",
+                                layout.name, field.name
+                            ));
+                        }
+                    }
+                }
+                FrontendTypeLayoutKind::Enum { variants } => {
+                    for variant in variants {
+                        for field in &variant.fields {
+                            if !layout_type_is_copy(&field.ty, &parameter_bounds, &by_name) {
+                                errors.push(format!(
+                                    "layout '{}': deriva Copy pero '{}.{}' no es Copy",
+                                    layout.name, variant.name, field.name
+                                ));
+                            }
+                        }
+                    }
+                }
+                FrontendTypeLayoutKind::Opaque { .. } => {
+                    errors.push(format!(
+                        "tipo opaco '{}' no puede derivar Copy",
+                        layout.name
+                    ));
+                }
+            }
+        }
+    }
+
+    for layout in layouts {
+        let parameters = layout.generic_params.iter().map(|p| p.name.clone()).collect::<BTreeSet<_>>();
+        let mut check = |ty: &LayoutType, where_: &str| {
+            validate_layout_type(ty, &parameters, &by_name, where_, &mut errors);
+        };
+        match &layout.kind {
+            FrontendTypeLayoutKind::Struct { fields } => {
+                for field in fields {
+                    check(&field.ty, &format!("{}.{}", layout.name, field.name));
+                }
+            }
+            FrontendTypeLayoutKind::Enum { variants } => {
+                for variant in variants {
+                    for field in &variant.fields {
+                        check(
+                            &field.ty,
+                            &format!("{}::{}.{}", layout.name, variant.name, field.name),
+                        );
+                    }
+                }
+            }
+            FrontendTypeLayoutKind::Opaque { .. } => {}
+        }
+    }
+
+    if errors.is_empty() {
+        let verified = VerifiedTypeLayouts { layouts: by_name };
+        verify_no_inline_recursion(&verified, &mut errors);
+        if errors.is_empty() {
+            Ok(verified)
+        } else {
+            errors.sort();
+            errors.dedup();
+            Err(errors)
+        }
+    } else {
+        errors.sort();
+        errors.dedup();
+        Err(errors)
+    }
+}
+
+fn verify_fields(
+    owner: &str,
+    fields: &[LayoutField],
+    parameters: &BTreeSet<String>,
+    errors: &mut Vec<String>,
+) {
+    let mut names = BTreeSet::new();
+    for field in fields {
+        if field.name.trim().is_empty() || !names.insert(field.name.clone()) {
+            errors.push(format!("campo vacío o duplicado en layout '{}'", owner));
+        }
+        if matches!(field.ty, LayoutType::View) {
+            errors.push(format!(
+                "layout '{}': el campo '{}' almacena una vista/referencia",
+                owner, field.name
+            ));
+        }
+        if let LayoutType::Parameter(name) = &field.ty {
+            if !parameters.contains(name) {
+                errors.push(format!(
+                    "layout '{}': parámetro genérico '{}' no declarado en campo '{}'",
+                    owner, name, field.name
+                ));
+            }
+        }
+    }
+}
+
+fn valid_c_symbol(symbol: &str) -> bool {
+    let mut chars = symbol.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn is_builtin_primitive(name: &str) -> bool {
+    matches!(
+        name,
+        "Unit" | "Bool" | "Int" | "Int64" | "UInt" | "UInt64" |
+        "Char" | "Float" | "Float64" | "String" | "Error"
+    )
+}
+
+fn builtin_arity(name: &str) -> Option<usize> {
+    match name {
+        "Option" | "List" => Some(1),
+        "Result" | "Map" => Some(2),
+        "Unit" | "Bool" | "Int" | "Int64" | "UInt" | "UInt64" |
+        "Char" | "Float" | "Float64" | "String" | "Error" |
+        "Listener" | "Conn" => Some(0),
+        _ => None,
+    }
+}
+
+fn validate_layout_type(
+    ty: &LayoutType,
+    parameters: &BTreeSet<String>,
+    layouts: &BTreeMap<String, FrontendTypeLayout>,
+    where_: &str,
+    errors: &mut Vec<String>,
+) {
+    match ty {
+        LayoutType::Parameter(name) => {
+            if !parameters.contains(name) {
+                errors.push(format!(
+                    "{}: parámetro genérico '{}' fuera de alcance",
+                    where_, name
+                ));
+            }
+        }
+        LayoutType::View => {
+            errors.push(format!("{}: una vista no puede almacenarse en un layout propietario", where_));
+        }
+        LayoutType::Named { name, args } => {
+            if let Some(arity) = builtin_arity(name) {
+                if args.len() != arity {
+                    errors.push(format!(
+                        "{}: '{}' requiere {} argumentos de tipo, recibió {}",
+                        where_, name, arity, args.len()
+                    ));
+                }
+            } else if let Some(layout) = layouts.get(name) {
+                if args.len() != layout.generic_params.len() {
+                    errors.push(format!(
+                        "{}: '{}' requiere {} argumentos genéricos, recibió {}",
+                        where_, name, layout.generic_params.len(), args.len()
+                    ));
+                }
+            } else {
+                errors.push(format!(
+                    "{}: tipo '{}' no tiene layout declarado ni builtin conocido",
+                    where_, name
+                ));
+            }
+            for argument in args {
+                validate_layout_type(argument, parameters, layouts, where_, errors);
+            }
+        }
+        LayoutType::Unit
+        | LayoutType::Bool
+        | LayoutType::I64
+        | LayoutType::F64
+        | LayoutType::String => {}
+    }
+}
+
+fn layout_type_is_copy(
+    ty: &LayoutType,
+    parameters: &BTreeMap<&str, bool>,
+    layouts: &BTreeMap<String, FrontendTypeLayout>,
+) -> bool {
+    match ty {
+        LayoutType::Unit | LayoutType::Bool | LayoutType::I64 | LayoutType::F64 => true,
+        LayoutType::Parameter(name) => parameters.get(name.as_str()).copied().unwrap_or(false),
+        LayoutType::Named { name, args } if name == "Option" || name == "Result" => {
+            args.iter().all(|arg| layout_type_is_copy(arg, parameters, layouts))
+        }
+        LayoutType::Named { name, args } => {
+            let Some(layout) = layouts.get(name) else { return false; };
+            if !layout.derives_copy { return false; }
+            if args.iter().any(|arg| !layout_type_is_copy(arg, parameters, layouts)) {
+                return false;
+            }
+            true
+        }
+        LayoutType::String | LayoutType::View => false,
+    }
+}
+
+fn verify_no_inline_recursion(
+    layouts: &VerifiedTypeLayouts,
+    errors: &mut Vec<String>,
+) {
+    fn visit(
+        ty: &LayoutType,
+        layouts: &VerifiedTypeLayouts,
+        stack: &mut Vec<LayoutType>,
+        depth: usize,
+        errors: &mut Vec<String>,
+    ) {
+        if depth > 128 {
+            errors.push(format!(
+                "layout recursivo sin indirección supera el límite de expansión en {:?}",
+                ty
+            ));
+            return;
+        }
+        match ty {
+            LayoutType::Named { name, args } if name == "List" || name == "Map" => {
+                // Estos contenedores almacenan sus elementos fuera del layout
+                // inline. La recursión de elementos se destruye en runtime.
+                return;
+            }
+            LayoutType::Named { name, args } if name == "Option" || name == "Result" => {
+                for argument in args {
+                    visit(argument, layouts, stack, depth + 1, errors);
+                }
+            }
+            LayoutType::Named { name, args } if builtin_arity(name).is_some() => {
+                let _ = args;
+            }
+            LayoutType::Named { name, args } => {
+                let key = LayoutType::Named { name: name.clone(), args: args.clone() };
+                if stack.contains(&key) {
+                    errors.push(format!(
+                        "layout con recursión por valor sin indirección: '{}'",
+                        name
+                    ));
+                    return;
+                }
+                let Some(layout) = layouts.get(name) else { return; };
+                let substitutions = layout.generic_params.iter().zip(args.iter())
+                    .map(|(parameter, argument)| (parameter.name.clone(), argument.clone()))
+                    .collect::<BTreeMap<_, _>>();
+                stack.push(key);
+                match &layout.kind {
+                    FrontendTypeLayoutKind::Struct { fields } => {
+                        for field in fields {
+                            visit(&substitute(&field.ty, &substitutions), layouts, stack, depth + 1, errors);
+                        }
+                    }
+                    FrontendTypeLayoutKind::Enum { variants } => {
+                        for variant in variants {
+                            for field in &variant.fields {
+                                visit(&substitute(&field.ty, &substitutions), layouts, stack, depth + 1, errors);
+                            }
+                        }
+                    }
+                    FrontendTypeLayoutKind::Opaque { .. } => {}
+                }
+                stack.pop();
+            }
+            LayoutType::Unit
+            | LayoutType::Bool
+            | LayoutType::I64
+            | LayoutType::F64
+            | LayoutType::String
+            | LayoutType::Parameter(_)
+            | LayoutType::View => {}
+        }
+    }
+
+    for layout in layouts.layouts.values() {
+        let root = LayoutType::Named {
+            name: layout.name.clone(),
+            args: layout.generic_params.iter()
+                .map(|parameter| LayoutType::Parameter(parameter.name.clone()))
+                .collect(),
+        };
+        visit(&root, layouts, &mut Vec::new(), 0, errors);
+    }
+}
+
+fn substitute(
+    ty: &LayoutType,
+    substitutions: &BTreeMap<String, LayoutType>,
+) -> LayoutType {
+    match ty {
+        LayoutType::Parameter(name) => substitutions.get(name).cloned().unwrap_or_else(|| ty.clone()),
+        LayoutType::Named { name, args } => LayoutType::Named {
+            name: name.clone(),
+            args: args.iter().map(|argument| substitute(argument, substitutions)).collect(),
+        },
+        _ => ty.clone(),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DropGluePlan {
+    pub root: LayoutType,
+    pub functions: BTreeMap<LayoutType, DropGlueBody>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DropGlueBody {
+    String,
+    Error,
+    External(DestructorContract),
+    BuiltinHandle { name: String },
+    Struct { fields: Vec<DropFieldCall> },
+    Enum { variants: Vec<DropVariantCall> },
+    Option { payload: Option<LayoutType> },
+    Result { ok: Option<LayoutType>, error: Option<LayoutType> },
+    List { element: Option<LayoutType> },
+    Map { key: Option<LayoutType>, value: Option<LayoutType> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DropFieldCall {
+    pub name: String,
+    pub ty: LayoutType,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DropVariantCall {
+    pub name: String,
+    pub field_count: usize,
+    pub fields: Vec<(usize, LayoutType)>,
+}
+
+impl DropGluePlan {
+    pub fn build(
+        layouts: &VerifiedTypeLayouts,
+        root: LayoutType,
+    ) -> Result<Option<Self>, Vec<String>> {
+        let mut builder = PlanBuilder {
+            layouts,
+            functions: BTreeMap::new(),
+            building: BTreeSet::new(),
+            errors: Vec::new(),
+        };
+        let has_drop = builder.register(&root, 0);
+        if !builder.errors.is_empty() {
+            builder.errors.sort();
+            builder.errors.dedup();
+            return Err(builder.errors);
+        }
+        if has_drop {
+            Ok(Some(Self { root, functions: builder.functions }))
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+struct PlanBuilder<'a> {
+    layouts: &'a VerifiedTypeLayouts,
+    functions: BTreeMap<LayoutType, DropGlueBody>,
+    building: BTreeSet<LayoutType>,
+    errors: Vec<String>,
+}
+
+impl PlanBuilder<'_> {
+    fn register(&mut self, ty: &LayoutType, depth: usize) -> bool {
+        if depth > 128 {
+            self.errors.push(format!("Drop glue supera el límite de expansión para {:?}", ty));
+            return false;
+        }
+        if self.functions.contains_key(ty) || self.building.contains(ty) {
+            return true;
+        }
+        match ty {
+            LayoutType::Unit | LayoutType::Bool | LayoutType::I64 |
+            LayoutType::F64 | LayoutType::Parameter(_) | LayoutType::View => false,
+            LayoutType::String => {
+                self.functions.insert(ty.clone(), DropGlueBody::String);
+                true
+            }
+            LayoutType::Named { name, args } => {
+                if let Some(arity) = builtin_arity(name) {
+                    if args.len() != arity {
+                        self.errors.push(format!(
+                            "Drop glue: '{}' esperaba {} argumentos, recibió {}",
+                            name, arity, args.len()
+                        ));
+                        return false;
+                    }
+                    return self.register_builtin(name, args, ty, depth);
+                }
+                self.register_user_type(name, args, ty, depth)
+            }
+        }
+    }
+
+    fn register_builtin(
+        &mut self,
+        name: &str,
+        args: &[LayoutType],
+        key: &LayoutType,
+        depth: usize,
+    ) -> bool {
+        match name {
+            "Error" => {
+                self.functions.insert(key.clone(), DropGlueBody::Error);
+                true
+            }
+            "Listener" | "Conn" => {
+                self.functions.insert(key.clone(), DropGlueBody::BuiltinHandle { name: name.to_string() });
+                true
+            }
+            "List" => {
+                self.building.insert(key.clone());
+                let element = self.register(&args[0], depth + 1).then(|| args[0].clone());
+                self.building.remove(key);
+                self.functions.insert(key.clone(), DropGlueBody::List { element });
+                true
+            }
+            "Map" => {
+                self.building.insert(key.clone());
+                let key_drop = self.register(&args[0], depth + 1).then(|| args[0].clone());
+                let value_drop = self.register(&args[1], depth + 1).then(|| args[1].clone());
+                self.building.remove(key);
+                self.functions.insert(key.clone(), DropGlueBody::Map {
+                    key: key_drop,
+                    value: value_drop,
+                });
+                true
+            }
+            "Option" => {
+                self.building.insert(key.clone());
+                let payload = self.register(&args[0], depth + 1).then(|| args[0].clone());
+                self.building.remove(key);
+                if payload.is_some() {
+                    self.functions.insert(key.clone(), DropGlueBody::Option { payload });
+                    true
+                } else {
+                    false
+                }
+            }
+            "Result" => {
+                self.building.insert(key.clone());
+                let ok = self.register(&args[0], depth + 1).then(|| args[0].clone());
+                let error = self.register(&args[1], depth + 1).then(|| args[1].clone());
+                self.building.remove(key);
+                if ok.is_some() || error.is_some() {
+                    self.functions.insert(key.clone(), DropGlueBody::Result { ok, error });
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
+    fn register_user_type(
+        &mut self,
+        name: &str,
+        args: &[LayoutType],
+        key: &LayoutType,
+        depth: usize,
+    ) -> bool {
+        let Some(layout) = self.layouts.get(name).cloned() else {
+            self.errors.push(format!("Drop glue: no existe layout para '{}'", name));
+            return false;
+        };
+        if args.len() != layout.generic_params.len() {
+            self.errors.push(format!(
+                "Drop glue: '{}' requiere {} argumentos, recibió {}",
+                name, layout.generic_params.len(), args.len()
+            ));
+            return false;
+        }
+        let substitutions = layout.generic_params.iter().zip(args.iter())
+            .map(|(parameter, argument)| (parameter.name.clone(), argument.clone()))
+            .collect::<BTreeMap<_, _>>();
+        self.building.insert(key.clone());
+        let body = match &layout.kind {
+            FrontendTypeLayoutKind::Opaque { destructor } => Some(DropGlueBody::External(destructor.clone())),
+            FrontendTypeLayoutKind::Struct { fields } => {
+                let mut calls = Vec::new();
+                for field in fields {
+                    let field_ty = substitute(&field.ty, &substitutions);
+                    if self.register(&field_ty, depth + 1) {
+                        calls.push(DropFieldCall { name: field.name.clone(), ty: field_ty });
+                    }
+                }
+                (!calls.is_empty()).then_some(DropGlueBody::Struct { fields: calls })
+            }
+            FrontendTypeLayoutKind::Enum { variants } => {
+                let mut calls = Vec::new();
+                let mut any = false;
+                for variant in variants {
+                    let mut fields_to_drop = Vec::new();
+                    for (index, field) in variant.fields.iter().enumerate() {
+                        let field_ty = substitute(&field.ty, &substitutions);
+                        if self.register(&field_ty, depth + 1) {
+                            any = true;
+                            fields_to_drop.push((index, field_ty));
+                        }
+                    }
+                    calls.push(DropVariantCall {
+                        name: variant.name.clone(),
+                        field_count: variant.fields.len(),
+                        fields: fields_to_drop,
+                    });
+                }
+                any.then_some(DropGlueBody::Enum { variants: calls })
+            }
+        };
+        self.building.remove(key);
+        if let Some(body) = body {
+            self.functions.insert(key.clone(), body);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContainerKind {
+    List,
+    Map,
+}
+
+pub enum DropValue {
+    Unit,
+    Bool(bool),
+    I64(i64),
+    F64(f64),
+    String(String),
+    External(u64),
+    Struct(BTreeMap<String, Option<Box<DropValue>>>),
+    Enum {
+        variant: String,
+        fields: Vec<Option<Box<DropValue>>>,
+    },
+    Option(Option<Box<DropValue>>),
+    Result(Result<Box<DropValue>, Box<DropValue>>),
+    List(Vec<DropValue>),
+    Map(Vec<(DropValue, DropValue)>),
+}
+
+/// Runtime adapter used by the executable Drop glue. A backend supplies the
+/// actual allocator/FFI/native destructor calls; the walker owns the recursive
+/// order and invokes each registered child glue once.
+pub trait DropRuntime {
+    fn drop_string(&mut self, value: String) {
+        drop(value);
+    }
+
+    fn drop_external(&mut self, _symbol: &str, _handle: u64) {}
+
+    fn drop_rust_native(&mut self, _type_path: &str, _handle: u64) {}
+
+    fn drop_builtin_handle(&mut self, _name: &str, _handle: u64) {}
+
+    fn release_container(&mut self, _kind: ContainerKind, _elements: usize) {}
+}
+
+pub fn execute_drop_glue(
+    plan: &DropGluePlan,
+    value: DropValue,
+    runtime: &mut impl DropRuntime,
+) -> Result<(), String> {
+    execute_type(&plan.root, value, &plan.functions, runtime)
+}
+
+fn execute_type(
+    ty: &LayoutType,
+    value: DropValue,
+    functions: &BTreeMap<LayoutType, DropGlueBody>,
+    runtime: &mut impl DropRuntime,
+) -> Result<(), String> {
+    let Some(body) = functions.get(ty) else {
+        return Ok(());
+    };
+    match (body, value) {
+        (DropGlueBody::String, DropValue::String(value)) => runtime.drop_string(value),
+        (DropGlueBody::Error, DropValue::String(value)) => runtime.drop_string(value),
+        (DropGlueBody::External(DestructorContract::C { symbol }), DropValue::External(handle)) => {
+            runtime.drop_external(symbol, handle);
+        }
+        (DropGlueBody::External(DestructorContract::RustNative { type_path }), DropValue::External(handle)) => {
+            runtime.drop_rust_native(type_path, handle);
+        }
+        (DropGlueBody::BuiltinHandle { name }, DropValue::External(handle)) => {
+            runtime.drop_builtin_handle(name, handle);
+        }
+        (DropGlueBody::Struct { fields }, DropValue::Struct(mut values)) => {
+            for field in fields {
+                let slot = values.remove(&field.name).ok_or_else(|| {
+                    format!("Drop glue: falta el campo '{}' en el valor", field.name)
+                })?;
+                if let Some(value) = slot {
+                    execute_type(&field.ty, *value, functions, runtime)?;
+                }
+            }
+        }
+        (DropGlueBody::Enum { variants }, DropValue::Enum { variant, fields }) => {
+            let active = variants.iter().find(|candidate| candidate.name == variant)
+                .ok_or_else(|| format!("Drop glue: variante '{}' inexistente", variant))?;
+            if fields.len() != active.field_count {
+                return Err(format!(
+                    "Drop glue: variante '{}' esperaba {} campos, recibió {}",
+                    variant, active.field_count, fields.len()
+                ));
+            }
+            for (index, field_ty) in &active.fields {
+                if let Some(value) = fields[*index].as_ref() {
+                    execute_type(field_ty, *value.clone(), functions, runtime)?;
+                }
+            }
+        }
+        (DropGlueBody::Option { payload }, DropValue::Option(value)) => {
+            if let (Some(payload_ty), Some(value)) = (payload, value) {
+                execute_type(payload_ty, *value, functions, runtime)?;
+            }
+        }
+        (DropGlueBody::Result { ok, error }, DropValue::Result(value)) => match value {
+            Ok(value) => {
+                if let Some(ok_ty) = ok { execute_type(ok_ty, *value, functions, runtime)?; }
+            }
+            Err(value) => {
+                if let Some(error_ty) = error { execute_type(error_ty, *value, functions, runtime)?; }
+            }
+        },
+        (DropGlueBody::List { element }, DropValue::List(values)) => {
+            let len = values.len();
+            if let Some(element_ty) = element {
+                for value in values {
+                    execute_type(element_ty, value, functions, runtime)?;
+                }
+            }
+            runtime.release_container(ContainerKind::List, len);
+        }
+        (DropGlueBody::Map { key, value }, DropValue::Map(entries)) => {
+            let len = entries.len();
+            for (entry_key, entry_value) in entries {
+                if let Some(key_ty) = key { execute_type(key_ty, entry_key, functions, runtime)?; }
+                if let Some(value_ty) = value { execute_type(value_ty, entry_value, functions, runtime)?; }
+            }
+            runtime.release_container(ContainerKind::Map, len);
+        }
+        (_, value) => {
+            return Err(format!(
+                "Drop glue: valor de runtime incompatible con el tipo {:?}: {:?}",
+                ty,
+                value_kind(&value)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn value_kind(value: &DropValue) -> &'static str {
+    match value {
+        DropValue::Unit => "Unit",
+        DropValue::Bool(_) => "Bool",
+        DropValue::I64(_) => "Int",
+        DropValue::F64(_) => "Float",
+        DropValue::String(_) => "String",
+        DropValue::External(_) => "External",
+        DropValue::Struct(_) => "Struct",
+        DropValue::Enum { .. } => "Enum",
+        DropValue::Option(_) => "Option",
+        DropValue::Result(_) => "Result",
+        DropValue::List(_) => "List",
+        DropValue::Map(_) => "Map",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::verified_ir::{
+        DestructorContract, FrontendTypeLayout, FrontendTypeLayoutKind,
+        LayoutField, LayoutGenericParameter, LayoutType, LayoutVariant,
+    };
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    fn field(name: &str, ty: LayoutType) -> LayoutField {
+        LayoutField { name: name.into(), ty }
+    }
+
+    fn opaque(name: &str, symbol: &str) -> FrontendTypeLayout {
+        FrontendTypeLayout {
+            name: name.into(),
+            generic_params: Vec::new(),
+            derives_copy: false,
+            kind: FrontendTypeLayoutKind::Opaque {
+                destructor: DestructorContract::C { symbol: symbol.into() },
+            },
+        }
+    }
+
+    fn layouts_fixture() -> Vec<FrontendTypeLayout> {
+        vec![
+            opaque("probe.Token", "vega_probe_Token_drop"),
+            FrontendTypeLayout {
+                name: "Inner".into(),
+                generic_params: Vec::new(),
+                derives_copy: false,
+                kind: FrontendTypeLayoutKind::Struct {
+                    fields: vec![
+                        field("token", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
+                        field("text", LayoutType::String),
+                    ],
+                },
+            },
+            FrontendTypeLayout {
+                name: "Envelope".into(),
+                generic_params: Vec::new(),
+                derives_copy: false,
+                kind: FrontendTypeLayoutKind::Enum {
+                    variants: vec![
+                        LayoutVariant {
+                            name: "Data".into(),
+                            fields: vec![
+                                field("inner", LayoutType::Named { name: "Inner".into(), args: vec![] }),
+                                field("second", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
+                            ],
+                        },
+                        LayoutVariant {
+                            name: "Failed".into(),
+                            fields: vec![field("error", LayoutType::Named { name: "probe.Token".into(), args: vec![] })],
+                        },
+                        LayoutVariant { name: "Empty".into(), fields: vec![] },
+                    ],
+                },
+            },
+        ]
+    }
+
+    #[derive(Clone)]
+    struct CountingRuntime {
+        external_drops: Arc<AtomicUsize>,
+        strings_dropped: Arc<AtomicUsize>,
+        released_lists: Arc<AtomicUsize>,
+        order: Vec<u64>,
+    }
+
+    impl DropRuntime for CountingRuntime {
+        fn drop_string(&mut self, value: String) {
+            self.strings_dropped.fetch_add(1, Ordering::SeqCst);
+            drop(value);
+        }
+
+        fn drop_external(&mut self, symbol: &str, handle: u64) {
+            assert_eq!(symbol, "vega_probe_Token_drop");
+            self.external_drops.fetch_add(1, Ordering::SeqCst);
+            self.order.push(handle);
+        }
+
+        fn release_container(&mut self, kind: ContainerKind, elements: usize) {
+            if kind == ContainerKind::List {
+                self.released_lists.fetch_add(elements, Ordering::SeqCst);
+            }
+        }
+    }
+
+    fn struct_value(entries: Vec<(&str, DropValue)>) -> DropValue {
+        DropValue::Struct(entries.into_iter()
+            .map(|(name, value)| (name.into(), Some(Box::new(value))))
+            .collect())
+    }
+
+    #[test]
+    fn nested_struct_and_active_enum_variant_drop_each_owner_once_in_declaration_order() {
+        let verified = verify_type_layouts(&layouts_fixture()).expect("layouts válidos");
+        let root = LayoutType::Named { name: "Envelope".into(), args: vec![] };
+        let plan = DropGluePlan::build(&verified, root).expect("plan").expect("enum propietario");
+        let mut runtime = CountingRuntime {
+            external_drops: Arc::new(AtomicUsize::new(0)),
+            strings_dropped: Arc::new(AtomicUsize::new(0)),
+            released_lists: Arc::new(AtomicUsize::new(0)),
+            order: Vec::new(),
+        };
+        let value = DropValue::Enum {
+            variant: "Data".into(),
+            fields: vec![
+                Some(Box::new(struct_value(vec![
+                    ("token", DropValue::External(11)),
+                    ("text", DropValue::String("owned".into())),
+                ]))),
+                Some(Box::new(DropValue::External(22))),
+            ],
+        };
+        execute_drop_glue(&plan, value, &mut runtime).expect("drop recursivo");
+        assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 2);
+        assert_eq!(runtime.strings_dropped.load(Ordering::SeqCst), 1);
+        assert_eq!(runtime.order, vec![11, 22]);
+    }
+
+    #[test]
+    fn enum_drop_touches_only_the_active_variant_and_moved_fields_are_skipped() {
+        let verified = verify_type_layouts(&layouts_fixture()).expect("layouts válidos");
+        let root = LayoutType::Named { name: "Envelope".into(), args: vec![] };
+        let plan = DropGluePlan::build(&verified, root).unwrap().unwrap();
+        let mut runtime = CountingRuntime {
+            external_drops: Arc::new(AtomicUsize::new(0)),
+            strings_dropped: Arc::new(AtomicUsize::new(0)),
+            released_lists: Arc::new(AtomicUsize::new(0)),
+            order: Vec::new(),
+        };
+        execute_drop_glue(&plan, DropValue::Enum {
+            variant: "Failed".into(),
+            fields: vec![Some(Box::new(DropValue::External(99)))],
+        }, &mut runtime).unwrap();
+        assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 1);
+        assert_eq!(runtime.order, vec![99]);
+
+        let mut moved_runtime = CountingRuntime {
+            external_drops: Arc::new(AtomicUsize::new(0)),
+            strings_dropped: Arc::new(AtomicUsize::new(0)),
+            released_lists: Arc::new(AtomicUsize::new(0)),
+            order: Vec::new(),
+        };
+        execute_drop_glue(&plan, struct_value(vec![]), &mut moved_runtime).unwrap_err();
+    }
+
+    #[test]
+    fn generic_layouts_are_instantiated_and_list_indirection_allows_recursive_nodes() {
+        let layouts = vec![
+            FrontendTypeLayout {
+                name: "Node".into(),
+                generic_params: vec![LayoutGenericParameter { name: "T".into(), bounds: vec![] }],
+                derives_copy: false,
+                kind: FrontendTypeLayoutKind::Struct {
+                    fields: vec![
+                        field("value", LayoutType::Parameter("T".into())),
+                        field("children", LayoutType::Named {
+                            name: "List".into(),
+                            args: vec![LayoutType::Named {
+                                name: "Node".into(),
+                                args: vec![LayoutType::Parameter("T".into())],
+                            }],
+                        }),
+                    ],
+                },
+            },
+        ];
+        let verified = verify_type_layouts(&layouts).expect("List corta recursión inline");
+        let root = LayoutType::Named { name: "Node".into(), args: vec![LayoutType::String] };
+        let plan = DropGluePlan::build(&verified, root).unwrap().unwrap();
+        assert!(plan.functions.keys().any(|ty| matches!(ty, LayoutType::Named { name, .. } if name == "List")));
+    }
+
+    #[test]
+    fn by_value_recursion_is_rejected_but_heap_indirection_is_accepted() {
+        let recursive = vec![FrontendTypeLayout {
+            name: "Cycle".into(),
+            generic_params: Vec::new(),
+            derives_copy: false,
+            kind: FrontendTypeLayoutKind::Struct {
+                fields: vec![field("next", LayoutType::Named { name: "Cycle".into(), args: vec![] })],
+            },
+        }];
+        let errors = verify_type_layouts(&recursive).expect_err("recursión inline infinita");
+        assert!(errors.iter().any(|error| error.contains("recursión por valor")));
+
+        let indirect = vec![FrontendTypeLayout {
+            name: "Link".into(),
+            generic_params: Vec::new(),
+            derives_copy: false,
+            kind: FrontendTypeLayoutKind::Struct {
+                fields: vec![field("children", LayoutType::Named {
+                    name: "List".into(),
+                    args: vec![LayoutType::Named { name: "Link".into(), args: vec![] }],
+                })],
+            },
+        }];
+        verify_type_layouts(&indirect).expect("List es indirección de heap");
+    }
+
+    #[test]
+    fn copy_layout_with_owner_and_unknown_or_missing_types_are_rejected() {
+        let invalid_copy = vec![FrontendTypeLayout {
+            name: "BadCopy".into(),
+            generic_params: Vec::new(),
+            derives_copy: true,
+            kind: FrontendTypeLayoutKind::Struct {
+                fields: vec![field("text", LayoutType::String)],
+            },
+        }];
+        assert!(verify_type_layouts(&invalid_copy).is_err());
+
+        let unknown_field = vec![FrontendTypeLayout {
+            name: "Broken".into(),
+            generic_params: Vec::new(),
+            derives_copy: false,
+            kind: FrontendTypeLayoutKind::Struct {
+                fields: vec![field("value", LayoutType::Named { name: "NotDeclared".into(), args: vec![] })],
+            },
+        }];
+        assert!(verify_type_layouts(&unknown_field).is_err());
+    }
+
+    #[test]
+    fn list_and_result_drop_children_and_release_the_container_once() {
+        let layouts = vec![opaque("probe.Token", "vega_probe_Token_drop")];
+        let verified = verify_type_layouts(&layouts).unwrap();
+        let root = LayoutType::Named {
+            name: "Result".into(),
+            args: vec![
+                LayoutType::Named { name: "List".into(), args: vec![LayoutType::Named { name: "probe.Token".into(), args: vec![] }] },
+                LayoutType::String,
+            ],
+        };
+        let plan = DropGluePlan::build(&verified, root).unwrap().unwrap();
+        let mut runtime = CountingRuntime {
+            external_drops: Arc::new(AtomicUsize::new(0)),
+            strings_dropped: Arc::new(AtomicUsize::new(0)),
+            released_lists: Arc::new(AtomicUsize::new(0)),
+            order: Vec::new(),
+        };
+        execute_drop_glue(&plan, DropValue::Result(Ok(Box::new(DropValue::List(vec![
+            DropValue::External(1), DropValue::External(2),
+        ])))), &mut runtime).unwrap();
+        assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 2);
+        assert_eq!(runtime.released_lists.load(Ordering::SeqCst), 2);
+        assert_eq!(runtime.strings_dropped.load(Ordering::SeqCst), 0);
+    }
+}

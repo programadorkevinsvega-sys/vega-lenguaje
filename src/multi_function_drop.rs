@@ -977,9 +977,16 @@ pub fn execute_verified_drop_program_path(
         }
     }
 
-    let outcome = execute_frame(
-        module, function, paths, plans, runtime, &mut state, 1, slots, owners
-    )?;
+    let outcome = {
+        let mut context = ExecutionContext {
+            module,
+            paths,
+            plans,
+            runtime,
+            state: &mut state,
+        };
+        execute_frame(&mut context, function, 1, slots, owners)?
+    };
 
     let returned = match outcome.returned {
         Some(value) => {

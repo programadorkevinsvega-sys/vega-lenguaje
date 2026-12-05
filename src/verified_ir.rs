@@ -1593,15 +1593,21 @@ fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnos
                                 if args.is_empty() && function.generic_params.iter().any(|name| name == head)
                         );
                         if !unresolved_parameter {
-                            if let Err(error) = crate::drop_glue::compute_layout_for_ir_type(
-                                layouts,
-                                ty,
-                                &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
-                            ) {
-                                diagnostics.push(frontend_error(
-                                    function,
-                                    format!("Drop sin layout físico verificable: {error}"),
-                                ));
+                            let layout_type = crate::drop_glue::layout_type_from_ir_type(ty);
+                            let has_native_rust_layout = layout_type.as_ref().is_ok_and(|layout_type| {
+                                crate::drop_glue::layout_contains_rust_native_abi(layouts, layout_type)
+                            });
+                            if !has_native_rust_layout {
+                                if let Err(error) = crate::drop_glue::compute_layout_for_ir_type(
+                                    layouts,
+                                    ty,
+                                    &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+                                ) {
+                                    diagnostics.push(frontend_error(
+                                        function,
+                                        format!("Drop sin layout físico verificable: {error}"),
+                                    ));
+                                }
                             }
                             if let Err(errors) = crate::drop_glue::build_drop_glue_for_type(layouts, ty) {
                                 for error in errors {

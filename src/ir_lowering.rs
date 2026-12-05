@@ -257,8 +257,17 @@ fn collect_type_layouts(program: &Program) -> Vec<verified_ir::FrontendTypeLayou
         match (ty.name.as_str(), ty.args.len()) {
             ("Unit", 0) => LayoutType::Unit,
             ("Bool", 0) => LayoutType::Bool,
-            ("Int" | "Int64" | "UInt" | "UInt64" | "Char", 0) => LayoutType::I64,
+            ("Int8", 0) => LayoutType::I8,
+            ("Int16", 0) => LayoutType::I16,
+            ("Int32", 0) => LayoutType::I32,
+            ("Int" | "Int64", 0) => LayoutType::I64,
+            ("UInt8", 0) => LayoutType::U8,
+            ("UInt16", 0) => LayoutType::U16,
+            ("UInt32", 0) => LayoutType::U32,
+            ("UInt" | "UInt64", 0) => LayoutType::U64,
+            ("Float32", 0) => LayoutType::F32,
             ("Float" | "Float64", 0) => LayoutType::F64,
+            ("Char", 0) => LayoutType::Char,
             ("String", 0) => LayoutType::String,
             ("str" | "Slice", _) => LayoutType::View,
             _ => LayoutType::Named {

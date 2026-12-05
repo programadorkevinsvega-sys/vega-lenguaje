@@ -1,0 +1,1389 @@
+//! Lowering from the checked Vega AST and its existing semantic facts into
+//! the AST-independent frontend portion of verified_ir::Module.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::ast::{
+    self, Expr, FnDecl, Item, Literal, Mode, Pattern, Program, Stmt, StmtKind, TypeRef,
+};
+use crate::checker::{OwnershipAccess, OwnershipFacts};
+use crate::typeck::{Type as CheckedType, TypeFacts, VarKind};
+use crate::verified_ir::{
+    self, FrontendAccess, FrontendBinaryOp, FrontendCallable, FrontendExpression, FrontendExpressionKind,
+    FrontendFunction, FrontendLocal, FrontendModule, FrontendParameter, FrontendPattern,
+    FrontendStatement, FrontendStatementKind, LocalId, ParamMode, Type, ValueId, ValueOwnership,
+};
+
+
+fn register_statement_expr_pairs(
+    original: &[Stmt],
+    lowered: &[Stmt],
+    origins: &mut HashMap<usize, usize>,
+) {
+    for (original, lowered) in original.iter().zip(lowered) {
+        match (&original.kind, &lowered.kind) {
+            (StmtKind::Let { value: a, .. }, StmtKind::Let { value: b, .. }) => {
+                register_expr_pair(a, b, origins);
+            }
+            (
+                StmtKind::Assign { target: at, value: av },
+                StmtKind::Assign { target: bt, value: bv },
+            ) => {
+                register_expr_pair(at, bt, origins);
+                register_expr_pair(av, bv, origins);
+            }
+            (StmtKind::Return(Some(a)), StmtKind::Return(Some(b)))
+            | (StmtKind::Expr(a), StmtKind::Expr(b)) => register_expr_pair(a, b, origins),
+            (StmtKind::If { branches: ab, else_body: ae }, StmtKind::If { branches: bb, else_body: be }) => {
+                for ((ac, abody), (bc, bbody)) in ab.iter().zip(bb) {
+                    register_expr_pair(ac, bc, origins);
+                    register_statement_expr_pairs(abody, bbody, origins);
+                }
+                if let (Some(a), Some(b)) = (ae, be) {
+                    register_statement_expr_pairs(a, b, origins);
+                }
+            }
+            (StmtKind::While { cond: ac, body: ab }, StmtKind::While { cond: bc, body: bb }) => {
+                register_expr_pair(ac, bc, origins);
+                register_statement_expr_pairs(ab, bb, origins);
+            }
+            (StmtKind::For { iter: ai, body: ab, .. }, StmtKind::For { iter: bi, body: bb, .. }) => {
+                register_expr_pair(ai, bi, origins);
+                register_statement_expr_pairs(ab, bb, origins);
+            }
+            (StmtKind::Match { scrutinee: ae, arms: aa }, StmtKind::Match { scrutinee: be, arms: ba }) => {
+                register_expr_pair(ae, be, origins);
+                for (a, b) in aa.iter().zip(ba) {
+                    register_statement_expr_pairs(&a.body, &b.body, origins);
+                }
+            }
+            (StmtKind::Return(None), StmtKind::Return(None))
+            | (StmtKind::Break, StmtKind::Break)
+            | (StmtKind::Continue, StmtKind::Continue) => {}
+            _ => {}
+        }
+    }
+}
+
+fn register_expr_pair(
+    original: &Expr,
+    lowered: &Expr,
+    origins: &mut HashMap<usize, usize>,
+) {
+    origins.insert(
+        lowered as *const Expr as usize,
+        original as *const Expr as usize,
+    );
+    match (original, lowered) {
+        (Expr::Unary { expr: a, .. }, Expr::Unary { expr: b, .. })
+        | (Expr::Try(a), Expr::Try(b))
+        | (Expr::Await(a), Expr::Await(b)) => register_expr_pair(a, b, origins),
+        (
+            Expr::Binary { lhs: al, rhs: ar, .. },
+            Expr::Binary { lhs: bl, rhs: br, .. },
+        ) => {
+            register_expr_pair(al, bl, origins);
+            register_expr_pair(ar, br, origins);
+        }
+        (Expr::Call { callee: ac, args: aa }, Expr::Call { callee: bc, args: ba }) => {
+            register_expr_pair(ac, bc, origins);
+            for (a, b) in aa.iter().zip(ba) {
+                register_expr_pair(&a.value, &b.value, origins);
+            }
+        }
+        (Expr::Field { obj: a, .. }, Expr::Field { obj: b, .. }) => {
+            register_expr_pair(a, b, origins);
+        }
+        (
+            Expr::Index { obj: ao, index: ai },
+            Expr::Index { obj: bo, index: bi },
+        ) => {
+            register_expr_pair(ao, bo, origins);
+            register_expr_pair(ai, bi, origins);
+        }
+        (Expr::Lambda { body: a, .. }, Expr::Lambda { body: b, .. }) => {
+            register_expr_pair(a, b, origins);
+        }
+        (Expr::List(a), Expr::List(b)) => {
+            for (a, b) in a.iter().zip(b) {
+                register_expr_pair(a, b, origins);
+            }
+        }
+        (Expr::Map(a), Expr::Map(b)) => {
+            for ((ak, av), (bk, bv)) in a.iter().zip(b) {
+                register_expr_pair(ak, bk, origins);
+                register_expr_pair(av, bv, origins);
+            }
+        }
+        (Expr::Lit(_) | Expr::Name(_), Expr::Lit(_) | Expr::Name(_)) => {}
+        _ => {}
+    }
+}
+
+pub fn lower(
+    program: &Program,
+    type_facts: &TypeFacts,
+    ownership_facts: &OwnershipFacts,
+) -> Result<verified_ir::Module, Vec<verified_ir::Diagnostic>> {
+    let copy_types = collect_copy_types(program);
+    let module_names = collect_module_names(program);
+    let borrow_contracts = collect_borrow_contracts(program);
+    let declarations = collect_declarations(program);
+    let mut functions = Vec::new();
+    let mut errors = Vec::new();
+
+    for item in &program.items {
+        match item {
+            Item::Fn(function) if function.body.is_some() => {
+                let lowerer = FunctionLowerer::new(
+                    function,
+                    function.name.clone(),
+                    None,
+                    type_facts,
+                    ownership_facts,
+                    &copy_types,
+                    &module_names,
+                );
+                match lowerer.lower() {
+                    Ok(function) => functions.push(function),
+                    Err(mut diagnostics) => errors.append(&mut diagnostics),
+                }
+            }
+            Item::Impl(implementation) => {
+                let owner = implementation
+                    .for_type
+                    .as_ref()
+                    .unwrap_or(&implementation.target);
+                let label_head = owner.name.clone();
+                for function in &implementation.fns {
+                    if function.body.is_none() {
+                        continue;
+                    }
+                    let label = format!("{label_head}.{}", function.name);
+                    let lowerer = FunctionLowerer::new(
+                        function,
+                        label,
+                        Some(owner),
+                        type_facts,
+                        ownership_facts,
+                        &copy_types,
+                        &module_names,
+                    );
+                    match lowerer.lower() {
+                        Ok(function) => functions.push(function),
+                        Err(mut diagnostics) => errors.append(&mut diagnostics),
+                    }
+                }
+            }
+            // Trait declarations are templates. Their bodies are specialized
+            // through concrete impls by the existing frontend/codegen; they
+            // do not become standalone runtime functions in this IR version.
+            Item::Import(_)
+            | Item::Struct(_)
+            | Item::Enum(_)
+            | Item::Trait(_)
+            | Item::Extern(_) => {}
+            Item::Fn(_) => {}
+        }
+    }
+
+    if !errors.is_empty() {
+        errors.sort_by(|left, right| {
+            (&left.function, &left.message).cmp(&(&right.function, &right.message))
+        });
+        errors.dedup();
+        return Err(errors);
+    }
+
+    for index in 0..functions.len() {
+        match crate::ownership_cfg::lower_function(&functions[index], &functions, &borrow_contracts) {
+            Ok(cfg) => functions[index].ownership_cfg = cfg,
+            Err(messages) => {
+                errors.extend(messages.into_iter().map(|message| verified_ir::Diagnostic {
+                    function: functions[index].name.clone(),
+                    block: None,
+                    instruction: None,
+                    message,
+                }));
+            }
+        }
+    }
+    if !errors.is_empty() {
+        errors.sort_by(|left, right| {
+            (&left.function, &left.message).cmp(&(&right.function, &right.message))
+        });
+        errors.dedup();
+        return Err(errors);
+    }
+
+    let module = verified_ir::Module {
+        functions: Vec::new(),
+        frontend: Some(FrontendModule { functions, declarations, borrow_contracts }),
+    };
+    Ok(module)
+}
+
+
+fn collect_declarations(program: &Program) -> Vec<verified_ir::FrontendDeclaration> {
+    program.items.iter().filter_map(|item| {
+        use verified_ir::{FrontendDeclaration, FrontendDeclarationKind as Kind};
+        let (kind, name) = match item {
+            Item::Fn(_) => return None,
+            Item::Import(path) => (Kind::Import, path.join(".")),
+            Item::Struct(declaration) => (Kind::Struct, declaration.name.clone()),
+            Item::Enum(declaration) => (Kind::Enum, declaration.name.clone()),
+            Item::Trait(declaration) => (Kind::Trait, declaration.name.clone()),
+            Item::Impl(declaration) => (
+                Kind::Impl,
+                declaration.for_type.as_ref().unwrap_or(&declaration.target).name.clone(),
+            ),
+            Item::Extern(declaration) => (Kind::Extern, declaration.module.clone()),
+        };
+        Some(FrontendDeclaration { kind, name })
+    }).collect()
+}
+
+fn collect_borrow_contracts(program: &Program) -> Vec<verified_ir::FrontendBorrowContract> {
+    let mut contracts = Vec::new();
+    for item in &program.items {
+        let Item::Extern(external) = item else { continue };
+        for function in &external.functions {
+            let Some(return_origin) = function.from.as_ref() else { continue };
+            let params: Vec<String> = function.params.iter().map(|parameter| parameter.name.clone()).collect();
+            if let Some(receiver) = function.params.iter().find(|parameter| parameter.name == "self") {
+                if let Some(receiver_ty) = receiver.ty.as_ref() {
+                    let base = receiver_ty.name.clone();
+                    for callee in [
+                        format!("{base}.{}", function.name),
+                        format!("{}.{}.{}", external.module, base, function.name),
+                    ] {
+                        contracts.push(verified_ir::FrontendBorrowContract {
+                            callee,
+                            params: params.clone(),
+                            return_origin: return_origin.clone(),
+                        });
+                    }
+                }
+            } else {
+                for callee in [
+                    format!("{}::{}", external.module, function.name),
+                    format!("{}.{}", external.module, function.name),
+                ] {
+                    contracts.push(verified_ir::FrontendBorrowContract {
+                        callee,
+                        params: params.clone(),
+                        return_origin: return_origin.clone(),
+                    });
+                }
+            }
+        }
+    }
+    contracts.sort_by(|left, right| left.callee.cmp(&right.callee));
+    contracts.dedup_by(|left, right| left.callee == right.callee);
+    contracts
+}
+
+fn collect_module_names(program: &Program) -> HashSet<String> {
+    let mut modules = HashSet::new();
+    for item in &program.items {
+        match item {
+            Item::Import(path) => {
+                if let Some(module) = path.first() {
+                    modules.insert(module.clone());
+                }
+            }
+            Item::Extern(external) => {
+                modules.insert(external.module.clone());
+            }
+            _ => {}
+        }
+    }
+    modules
+}
+
+fn collect_copy_types(program: &Program) -> HashSet<String> {
+    let mut names: HashSet<String> = [
+        "Unit", "Bool", "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8",
+        "UInt16", "UInt32", "UInt64", "Float", "Float32", "Float64", "Char",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    for item in &program.items {
+        match item {
+            Item::Struct(declaration) if derives_copy(&declaration.attrs) => {
+                names.insert(declaration.name.clone());
+            }
+            Item::Enum(declaration) if derives_copy(&declaration.attrs) => {
+                names.insert(declaration.name.clone());
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+fn derives_copy(attrs: &[ast::Attr]) -> bool {
+    attrs.iter().any(|attribute| {
+        attribute.name == "derive" && attribute.args.iter().any(|trait_name| trait_name == "Copy")
+    })
+}
+
+fn param_mode(mode: Mode) -> ParamMode {
+    match mode {
+        Mode::Read => ParamMode::Read,
+        Mode::Mut => ParamMode::Mut,
+        Mode::Own => ParamMode::Own,
+    }
+}
+
+fn param_mode_from_access(access: OwnershipAccess) -> ParamMode {
+    match access {
+        OwnershipAccess::Read => ParamMode::Read,
+        OwnershipAccess::Mut => ParamMode::Mut,
+        OwnershipAccess::Own => ParamMode::Own,
+    }
+}
+
+fn frontend_access(access: OwnershipAccess) -> FrontendAccess {
+    match access {
+        OwnershipAccess::Read => FrontendAccess::Read,
+        OwnershipAccess::Mut => FrontendAccess::Mut,
+        OwnershipAccess::Own => FrontendAccess::Own,
+    }
+}
+
+fn is_upper(name: &str) -> bool {
+    name.chars().next().is_some_and(char::is_uppercase)
+}
+
+struct FunctionLowerer<'a> {
+    source: &'a FnDecl,
+    label: String,
+    owner_type: Option<&'a TypeRef>,
+    type_facts: &'a TypeFacts,
+    ownership_facts: &'a OwnershipFacts,
+    copy_types: &'a HashSet<String>,
+    module_names: HashSet<String>,
+    copy_generics: HashSet<String>,
+    scopes: Vec<HashMap<String, LocalId>>,
+    locals: Vec<FrontendLocal>,
+    params: Vec<FrontendParameter>,
+    expressions: Vec<FrontendExpression>,
+    temporary_values: Vec<(ValueId, LocalId)>,
+    /// Clone -> nodo equivalente del AST original, para consultar los hechos
+    /// efímeros de typeck/ownership sin perder su identidad.
+    expression_origins: HashMap<usize, usize>,
+    loop_depth: usize,
+    errors: Vec<verified_ir::Diagnostic>,
+}
+
+impl<'a> FunctionLowerer<'a> {
+    fn new(
+        source: &'a FnDecl,
+        label: String,
+        owner_type: Option<&'a TypeRef>,
+        type_facts: &'a TypeFacts,
+        ownership_facts: &'a OwnershipFacts,
+        copy_types: &'a HashSet<String>,
+        module_names: &HashSet<String>,
+    ) -> Self {
+        let mut copy_generics = HashSet::new();
+        for generic in &source.generics {
+            if generic.bounds.iter().any(|bound| bound.name == "Copy") {
+                copy_generics.insert(generic.name.clone());
+            }
+        }
+        Self {
+            source,
+            label,
+            owner_type,
+            type_facts,
+            ownership_facts,
+            copy_types,
+            module_names: module_names.clone(),
+            copy_generics,
+            scopes: vec![HashMap::new()],
+            locals: Vec::new(),
+            params: Vec::new(),
+            expressions: Vec::new(),
+            temporary_values: Vec::new(),
+            expression_origins: HashMap::new(),
+            loop_depth: 0,
+            errors: Vec::new(),
+        }
+    }
+
+    fn lower(mut self) -> Result<FrontendFunction, Vec<verified_ir::Diagnostic>> {
+        let source_body = self.source.body.clone().unwrap_or_default();
+        if let Some(original_body) = self.source.body.as_deref() {
+            register_statement_expr_pairs(
+                original_body,
+                &source_body,
+                &mut self.expression_origins,
+            );
+        }
+        let mut return_type = self
+            .source
+            .ret
+            .as_ref()
+            .map(|ty| self.type_ref(ty))
+            .unwrap_or(Type::Unit);
+        if let Some(kind) = self.type_facts.return_kinds.get(&self.label).copied() {
+            return_type = Self::with_ownership_kind(return_type, kind);
+        }
+        let return_origin = self.source.from.clone();
+
+        for parameter in &self.source.params {
+            let ty = match &parameter.ty {
+                Some(ty) => self.type_ref(ty),
+                None if parameter.name == "self" => self
+                    .owner_type
+                    .map(|ty| self.type_ref(ty))
+                    .unwrap_or_else(|| Type::Unknown("Self".into())),
+                None => Type::Unknown(format!("parámetro {}", parameter.name)),
+            };
+            let ty = self.binding_type(&parameter.name, ty);
+            let mode = param_mode(parameter.mode);
+            let local = self.add_local(
+                &parameter.name,
+                ty,
+                parameter.mode != Mode::Read,
+                Some(mode),
+            );
+            self.params.push(FrontendParameter { local, mode });
+        }
+
+        let body = self.lower_statements_with_tail(
+            &source_body,
+            false,
+            return_type != Type::Unit,
+        );
+        if !self.errors.is_empty() {
+            return Err(self.errors);
+        }
+
+        if !self.ownership_facts.checked_functions.contains(&self.label) {
+            return Err(vec![self.diagnostic(
+                "el frontend no entregó un hecho de verificación de ownership para esta función",
+            )]);
+        }
+
+        Ok(FrontendFunction {
+            name: self.label,
+            params: self.params,
+            generic_params: self
+                .source
+                .generics
+                .iter()
+                .map(|generic| generic.name.clone())
+                .collect(),
+            generic_bounds: self
+                .source
+                .generics
+                .iter()
+                .map(|generic| {
+                    (
+                        generic.name.clone(),
+                        generic.bounds.iter().map(|bound| bound.name.clone()).collect(),
+                    )
+                })
+                .collect(),
+            attributes: self
+                .source
+                .attrs
+                .iter()
+                .map(|attribute| (attribute.name.clone(), attribute.args.clone()))
+                .collect(),
+            is_async: self.source.is_async,
+            return_type,
+            return_origin,
+            locals: self.locals,
+            expressions: self.expressions,
+            temporary_values: self.temporary_values,
+            body,
+            ownership_cfg: crate::ownership_cfg::OwnershipCfg::default(),
+            ownership_checked: true,
+        })
+    }
+
+    fn diagnostic(&self, message: impl Into<String>) -> verified_ir::Diagnostic {
+        verified_ir::Diagnostic {
+            function: self.label.clone(),
+            block: None,
+            instruction: None,
+            message: message.into(),
+        }
+    }
+
+    fn add_local(
+        &mut self,
+        name: &str,
+        ty: Type,
+        mutable: bool,
+        parameter: Option<ParamMode>,
+    ) -> LocalId {
+        let id = LocalId(self.locals.len() as u32);
+        self.locals.push(FrontendLocal {
+            id,
+            name: name.to_string(),
+            ty,
+            mutable,
+            parameter,
+        });
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_string(), id);
+        }
+        id
+    }
+
+    fn lookup_local(&self, name: &str) -> Option<LocalId> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name).copied())
+    }
+
+    fn push_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+
+    fn pop_scope(&mut self) {
+        if self.scopes.len() > 1 {
+            self.scopes.pop();
+        }
+    }
+
+    fn type_ref(&self, ty: &TypeRef) -> Type {
+        if ty.name == "str" {
+            return Type::Ref {
+                kind: verified_ir::BorrowKind::Shared,
+                pointee: Box::new(Type::String),
+            };
+        }
+        if ty.name == "Slice" {
+            let args = ty.args.iter().map(|arg| self.type_ref(arg)).collect();
+            return Type::Vega {
+                head: "Slice".into(),
+                args,
+                ownership: ValueOwnership::View,
+            };
+        }
+        let args = ty.args.iter().map(|arg| self.type_ref(arg)).collect::<Vec<_>>();
+        self.named_type(&ty.name, args)
+    }
+
+    fn checked_type(&self, ty: &CheckedType) -> Type {
+        match ty {
+            CheckedType::Con(name, args) => {
+                let args = args.iter().map(|arg| self.checked_type(arg)).collect::<Vec<_>>();
+                if name == "str" {
+                    Type::Ref {
+                        kind: verified_ir::BorrowKind::Shared,
+                        pointee: Box::new(Type::String),
+                    }
+                } else if name == "Slice" {
+                    Type::Vega {
+                        head: name.clone(),
+                        args,
+                        ownership: ValueOwnership::View,
+                    }
+                } else {
+                    self.named_type(name, args)
+                }
+            }
+            CheckedType::Fn(params, result) => Type::Function {
+                params: params.iter().map(|param| self.checked_type(param)).collect(),
+                result: Box::new(self.checked_type(result)),
+            },
+            CheckedType::Never => Type::Unit,
+            CheckedType::Var(index) => Type::Unknown(format!("tipo sin resolver {index}")),
+            CheckedType::Dyn => Type::Unknown("dyn".into()),
+        }
+    }
+
+    fn named_type(&self, name: &str, args: Vec<Type>) -> Type {
+        match name {
+            "Unit" => Type::Unit,
+            "Bool" => Type::Bool,
+            "Int" | "Int64" => Type::I64,
+            "Float" | "Float64" => Type::F64,
+            "String" => Type::String,
+            _ => {
+                let ownership = if self.copy_types.contains(name)
+                    || self.copy_generics.contains(name)
+                    || ((name == "Option" || name == "Result")
+                        && args.iter().all(Type::is_copy))
+                {
+                    ValueOwnership::Copy
+                } else {
+                    ValueOwnership::Owned
+                };
+                Type::Vega {
+                    head: name.to_string(),
+                    args,
+                    ownership,
+                }
+            }
+        }
+    }
+
+    fn expression_type(&self, expression: &Expr) -> Option<Type> {
+        let key = self.fact_key(expression);
+        self.type_facts.expression_types.get(&key).map(|ty| {
+            let checked = self.checked_type(ty);
+            match self.type_facts.expression_kinds.get(&key).copied() {
+                Some(kind) => Self::with_ownership_kind(checked, kind),
+                None => checked,
+            }
+        })
+    }
+
+    fn binding_type(&self, name: &str, fallback: Type) -> Type {
+        let key = (self.label.clone(), name.to_string());
+        let ty = self
+            .type_facts
+            .variable_types
+            .get(&key)
+            .map(|ty| self.checked_type(ty))
+            .unwrap_or(fallback);
+        match self.type_facts.kinds.get(&key).copied() {
+            Some(kind) => Self::with_ownership_kind(ty, kind),
+            None => ty,
+        }
+    }
+
+    fn with_ownership_kind(ty: Type, kind: VarKind) -> Type {
+        match ty {
+            Type::Vega { head, args, .. } => Type::Vega {
+                head,
+                args,
+                ownership: match kind {
+                    VarKind::Copy => ValueOwnership::Copy,
+                    VarKind::Owned => ValueOwnership::Owned,
+                    VarKind::Unknown => ValueOwnership::Unknown,
+                },
+            },
+            other => other,
+        }
+    }
+
+    fn checked_argument_type(
+        &self,
+        ty: &CheckedType,
+        mode: ParamMode,
+        kind: VarKind,
+    ) -> Type {
+        let checked = match ty {
+            CheckedType::Dyn if mode == ParamMode::Read => Type::AnyRead,
+            _ => self.checked_type(ty),
+        };
+        Self::with_ownership_kind(checked, kind)
+    }
+
+    fn access_for(
+        &self,
+        expression: &Expr,
+        override_access: Option<OwnershipAccess>,
+    ) -> Result<FrontendAccess, verified_ir::Diagnostic> {
+        if let Some(access) = override_access {
+            return Ok(frontend_access(access));
+        }
+        let key = self.fact_key(expression);
+        match self.ownership_facts.expression_accesses.get(&key).copied() {
+            Some(OwnershipAccess::Own)
+                if self
+                    .expression_type(expression)
+                    .is_some_and(|ty| ty.is_copy()) =>
+            {
+                // Ctx::Move del checker describe el contexto sintáctico. Un
+                // valor Copy se lee/copia realmente y no transfiere ownership.
+                Ok(FrontendAccess::Read)
+            }
+            Some(access) => Ok(frontend_access(access)),
+            None if matches!(expression, Expr::Lit(_)) => Ok(FrontendAccess::Read),
+            None => Err(self.diagnostic(format!(
+                "ownership no produjo un modo de acceso para la expresión {:?}",
+                expression
+            ))),
+        }
+    }
+
+    fn lower_statements(
+        &mut self,
+        statements: &[Stmt],
+        scoped: bool,
+    ) -> Vec<FrontendStatement> {
+        self.lower_statements_with_tail(statements, scoped, false)
+    }
+
+    fn lower_statements_with_tail(
+        &mut self,
+        statements: &[Stmt],
+        scoped: bool,
+        implicit_return: bool,
+    ) -> Vec<FrontendStatement> {
+        if scoped {
+            self.push_scope();
+        }
+        let mut lowered = Vec::new();
+        for (index, statement) in statements.iter().enumerate() {
+            let is_tail = implicit_return && index + 1 == statements.len();
+            if let Some(statement) = self.lower_statement(statement, is_tail) {
+                lowered.push(statement);
+            }
+        }
+        if scoped {
+            self.pop_scope();
+        }
+        lowered
+    }
+
+    fn lower_statement(
+        &mut self,
+        statement: &Stmt,
+        implicit_return: bool,
+    ) -> Option<FrontendStatement> {
+        let kind = match &statement.kind {
+            StmtKind::Let {
+                name,
+                mutable,
+                ty,
+                value,
+            } => {
+                let value_id = self.lower_expression(value, None)?;
+                let value_type = self.expression_ir(value_id)?.ty.clone();
+                let local_type = self.binding_type(
+                    name,
+                    ty.as_ref()
+                        .map(|annotation| self.type_ref(annotation))
+                        .unwrap_or(value_type),
+                );
+                let local = self.add_local(name, local_type, *mutable, None);
+                FrontendStatementKind::Declare {
+                    local,
+                    value: value_id,
+                }
+            }
+            StmtKind::Assign { target, value } => {
+                let value_id = self.lower_expression(value, None)?;
+                match target {
+                    Expr::Name(name) => match self.lookup_local(name) {
+                        Some(local) => FrontendStatementKind::AssignLocal {
+                            local,
+                            value: value_id,
+                        },
+                        None => {
+                            let value_type = self.expression_ir(value_id)?.ty.clone();
+                            let local = self.add_local(name, value_type, false, None);
+                            FrontendStatementKind::Declare {
+                                local,
+                                value: value_id,
+                            }
+                        }
+                    },
+                    _ => {
+                        let target_id = self.lower_expression(
+                            target,
+                            Some(OwnershipAccess::Mut),
+                        )?;
+                        FrontendStatementKind::AssignPlace {
+                            target: target_id,
+                            value: value_id,
+                        }
+                    }
+                }
+            }
+            StmtKind::Return(value) => {
+                FrontendStatementKind::Return(match value {
+                    Some(expression) => Some(self.lower_expression(expression, None)?),
+                    None => None,
+                })
+            }
+            StmtKind::If {
+                branches,
+                else_body,
+            } => {
+                let mut lowered_branches = Vec::new();
+                for (condition, body) in branches {
+                    let condition = self.lower_expression(condition, None)?;
+                    let body = self.lower_statements_with_tail(body, true, implicit_return);
+                    lowered_branches.push((condition, body));
+                }
+                let else_body = else_body
+                    .as_ref()
+                    .map(|body| self.lower_statements_with_tail(body, true, implicit_return));
+                FrontendStatementKind::If {
+                    branches: lowered_branches,
+                    else_body,
+                }
+            }
+            StmtKind::While { cond, body } => {
+                let condition = self.lower_expression(cond, None)?;
+                self.loop_depth += 1;
+                let body = self.lower_statements(body, true);
+                self.loop_depth -= 1;
+                FrontendStatementKind::While { condition, body }
+            }
+            StmtKind::For {
+                pattern,
+                mutable,
+                iter,
+                body,
+            } => {
+                let iterable = self.lower_expression(iter, None)?;
+                self.loop_depth += 1;
+                self.push_scope();
+                let pattern = self.lower_pattern(pattern);
+                let body = self.lower_statements(body, false);
+                self.pop_scope();
+                self.loop_depth -= 1;
+                FrontendStatementKind::For {
+                    pattern,
+                    mutable: *mutable,
+                    iterable,
+                    body,
+                }
+            }
+            StmtKind::Match { scrutinee, arms } => {
+                let scrutinee = self.lower_expression(scrutinee, None)?;
+                let mut lowered_arms = Vec::new();
+                for arm in arms {
+                    self.push_scope();
+                    let pattern = self.lower_pattern(&arm.pattern);
+                    let body = self.lower_statements_with_tail(&arm.body, false, implicit_return);
+                    self.pop_scope();
+                    lowered_arms.push((pattern, body));
+                }
+                FrontendStatementKind::Match {
+                    scrutinee,
+                    arms: lowered_arms,
+                }
+            }
+            StmtKind::Break => {
+                if self.loop_depth == 0 {
+                    self.errors.push(self.diagnostic("break fuera de un bucle durante lowering"));
+                }
+                FrontendStatementKind::Break
+            }
+            StmtKind::Continue => {
+                if self.loop_depth == 0 {
+                    self.errors.push(self.diagnostic("continue fuera de un bucle durante lowering"));
+                }
+                FrontendStatementKind::Continue
+            }
+            StmtKind::Expr(expression) => {
+                let value = self.lower_expression(expression, None)?;
+                if implicit_return {
+                    FrontendStatementKind::Return(Some(value))
+                } else {
+                    FrontendStatementKind::Evaluate(value)
+                }
+            }
+        };
+        Some(FrontendStatement { kind })
+    }
+
+    fn lower_pattern(&mut self, pattern: &Pattern) -> FrontendPattern {
+        match pattern {
+            Pattern::Wildcard => FrontendPattern::Wildcard,
+            Pattern::Lit(Literal::Bool(value)) => FrontendPattern::Bool(*value),
+            Pattern::Lit(Literal::Int(value)) => FrontendPattern::I64(*value),
+            Pattern::Lit(Literal::Float(value)) => FrontendPattern::F64Bits(value.to_bits()),
+            Pattern::Lit(Literal::Str(value)) => FrontendPattern::String(value.clone()),
+            Pattern::Bind(name) if is_upper(name) => FrontendPattern::Variant {
+                name: name.clone(),
+                args: Vec::new(),
+            },
+            Pattern::Bind(name) => {
+                let ty = self.local_type_from_facts(name);
+                let local = self.add_local(name, ty, false, None);
+                FrontendPattern::Bind(local)
+            }
+            Pattern::Variant { name, args } => FrontendPattern::Variant {
+                name: name.clone(),
+                args: args.iter().map(|arg| self.lower_pattern(arg)).collect(),
+            },
+        }
+    }
+
+    fn local_type_from_facts(&self, name: &str) -> Type {
+        let key = (self.label.clone(), name.to_string());
+        if let Some(ty) = self.type_facts.variable_types.get(&key) {
+            let checked = self.checked_type(ty);
+            return match self.type_facts.kinds.get(&key).copied() {
+                Some(kind) => Self::with_ownership_kind(checked, kind),
+                None => checked,
+            };
+        }
+        let Some(head) = self.type_facts.heads.get(&key) else {
+            return Type::Unknown(format!("patrón {name}"));
+        };
+        if head == "?" {
+            return Type::Unknown(format!("patrón {name}"));
+        }
+        match self.type_facts.kinds.get(&key).copied() {
+            Some(VarKind::Copy) => Type::Vega {
+                head: head.clone(),
+                args: Vec::new(),
+                ownership: ValueOwnership::Copy,
+            },
+            Some(VarKind::Owned) => Type::Vega {
+                head: head.clone(),
+                args: Vec::new(),
+                ownership: ValueOwnership::Owned,
+            },
+            Some(VarKind::Unknown) | None => Type::Unknown(format!("patrón {name}")),
+        }
+    }
+
+    fn expression_ir(&self, id: ValueId) -> Option<&FrontendExpression> {
+        self.expressions.get(id.0 as usize)
+    }
+
+    fn lower_expression(
+        &mut self,
+        expression: &Expr,
+        access_override: Option<OwnershipAccess>,
+    ) -> Option<ValueId> {
+        let ty = match self.expression_type(expression) {
+            Some(ty) => ty,
+            None => match expression {
+                Expr::Name(name) => self.lookup_local(name)
+                    .and_then(|local| self.locals.get(local.0 as usize))
+                    .map(|local| local.ty.clone())
+                    .unwrap_or_else(|| Type::Unknown(format!("símbolo {name}"))),
+                _ => {
+                    self.errors.push(self.diagnostic(format!(
+                        "typeck no produjo el tipo de la expresión {:?}",
+                        expression
+                    )));
+                    return None;
+                }
+            },
+        };
+        let access = match self.access_for(expression, access_override) {
+            Ok(access) => access,
+            Err(error) => {
+                self.errors.push(error);
+                return None;
+            }
+        };
+        let kind = match expression {
+            Expr::Lit(Literal::Bool(value)) => FrontendExpressionKind::Bool(*value),
+            Expr::Lit(Literal::Int(value)) => FrontendExpressionKind::I64(*value),
+            Expr::Lit(Literal::Float(value)) => FrontendExpressionKind::F64Bits(value.to_bits()),
+            Expr::Lit(Literal::Str(value)) => FrontendExpressionKind::String(value.clone()),
+            Expr::Name(name) => match self.lookup_local(name) {
+                Some(local) => FrontendExpressionKind::Local(local),
+                None => FrontendExpressionKind::Symbol(name.clone()),
+            },
+            Expr::Unary { op, expr } => {
+                let operand = self.lower_expression(expr, None)?;
+                FrontendExpressionKind::Unary {
+                    op: match op {
+                        ast::UnOp::Neg => verified_ir::UnaryOp::Negate,
+                        ast::UnOp::Not => verified_ir::UnaryOp::Not,
+                    },
+                    operand,
+                }
+            }
+            Expr::Binary { op, lhs, rhs } => {
+                let left = self.lower_expression(lhs, None)?;
+                let right = self.lower_expression(rhs, None)?;
+                FrontendExpressionKind::Binary {
+                    op: match op {
+                        ast::BinOp::Add => FrontendBinaryOp::Add,
+                        ast::BinOp::Sub => FrontendBinaryOp::Sub,
+                        ast::BinOp::Mul => FrontendBinaryOp::Mul,
+                        ast::BinOp::Div => FrontendBinaryOp::Div,
+                        ast::BinOp::Rem => FrontendBinaryOp::Rem,
+                        ast::BinOp::Eq => FrontendBinaryOp::Eq,
+                        ast::BinOp::Ne => FrontendBinaryOp::Ne,
+                        ast::BinOp::Lt => FrontendBinaryOp::Lt,
+                        ast::BinOp::Le => FrontendBinaryOp::Le,
+                        ast::BinOp::Gt => FrontendBinaryOp::Gt,
+                        ast::BinOp::Ge => FrontendBinaryOp::Ge,
+                        ast::BinOp::And => FrontendBinaryOp::And,
+                        ast::BinOp::Or => FrontendBinaryOp::Or,
+                    },
+                    left,
+                    right,
+                }
+            }
+            Expr::Call { callee, args } => {
+                let (callable, receiver_mode) = match &**callee {
+                    Expr::Name(name) => match self.lookup_local(name) {
+                        Some(_) => (
+                            FrontendCallable::Value(self.lower_expression(
+                                callee,
+                                Some(OwnershipAccess::Read),
+                            )?),
+                            None,
+                        ),
+                        None => (FrontendCallable::Named(name.clone()), None),
+                    },
+                    Expr::Field { obj: namespace, name }
+                        if matches!(&**namespace, Expr::Name(module) if self.module_names.contains(module) && self.lookup_local(module).is_none()) =>
+                    {
+                        let Expr::Name(module) = &**namespace else {
+                            unreachable!("la guarda anterior exige un nombre de módulo");
+                        };
+                        (
+                            FrontendCallable::Named(format!("{module}::{name}")),
+                            None,
+                        )
+                    }
+                    Expr::Field { obj, name } => {
+                        let receiver = self.lower_expression(obj, None)?;
+                        let mode = match self.mode_for_access(obj) {
+                            Ok(mode) => mode,
+                            Err(error) => {
+                                self.errors.push(error);
+                                return None;
+                            }
+                        };
+                        (FrontendCallable::Method { receiver, name: name.clone() }, Some(mode))
+                    }
+                    other => (
+                        FrontendCallable::Value(self.lower_expression(other, None)?),
+                        None,
+                    ),
+                };
+                let mut arguments = Vec::new();
+                let mut argument_modes = Vec::new();
+                let mut expected_argument_types = Vec::new();
+                for argument in args {
+                    let value = self.lower_expression(&argument.value, None)?;
+                    let mode = match self.mode_for_access(&argument.value) {
+                        Ok(mode) => mode,
+                        Err(error) => {
+                            self.errors.push(error);
+                            return None;
+                        }
+                    };
+                    let argument_key = self.fact_key(&argument.value);
+                    let expected = match (
+                        self.type_facts.expected_argument_types.get(&argument_key),
+                        self.type_facts.expected_argument_kinds.get(&argument_key),
+                    ) {
+                        (Some(ty), Some(kind)) => {
+                            self.checked_argument_type(ty, mode, *kind)
+                        }
+                        _ => {
+                            self.errors.push(self.diagnostic(
+                                "typeck no conservó el tipo y la clasificación del argumento de llamada",
+                            ));
+                            return None;
+                        }
+                    };
+                    arguments.push(value);
+                    argument_modes.push(mode);
+                    expected_argument_types.push(expected);
+                }
+                FrontendExpressionKind::Call {
+                    callee: callable,
+                    arguments,
+                    argument_modes,
+                    expected_argument_types,
+                    receiver_mode,
+                }
+            }
+            Expr::Field { obj, name } => {
+                let base = self.lower_expression(obj, Some(OwnershipAccess::Read))?;
+                FrontendExpressionKind::Field {
+                    base,
+                    name: name.clone(),
+                }
+            }
+            Expr::Index { obj, index } => {
+                let base = self.lower_expression(obj, Some(OwnershipAccess::Read))?;
+                let index = self.lower_expression(index, None)?;
+                FrontendExpressionKind::Index { base, index }
+            }
+            Expr::Try(inner) => FrontendExpressionKind::Try(self.lower_expression(inner, None)?),
+            Expr::Await(inner) => FrontendExpressionKind::Await(self.lower_expression(inner, None)?),
+            Expr::Lambda { params, body } => {
+                self.push_scope();
+                for parameter in params {
+                    let ty = self.local_type_from_facts(parameter);
+                    self.add_local(parameter, ty, false, None);
+                }
+                let body = self.lower_expression(body, None)?;
+                self.pop_scope();
+                FrontendExpressionKind::Lambda {
+                    parameters: params.clone(),
+                    body,
+                }
+            }
+            Expr::List(items) => {
+                let mut lowered = Vec::new();
+                for item in items {
+                    lowered.push(self.lower_expression(item, None)?);
+                }
+                FrontendExpressionKind::List(lowered)
+            }
+            Expr::Map(entries) => {
+                let mut lowered = Vec::new();
+                for (key, value) in entries {
+                    lowered.push((
+                        self.lower_expression(key, None)?,
+                        self.lower_expression(value, None)?,
+                    ));
+                }
+                FrontendExpressionKind::Map(lowered)
+            }
+        };
+        let id = ValueId(self.expressions.len() as u32);
+        let needs_temporary = ty.is_resource()
+            && !matches!(
+                &kind,
+                FrontendExpressionKind::Local(_)
+                    | FrontendExpressionKind::Field { .. }
+                    | FrontendExpressionKind::Index { .. }
+            );
+        self.expressions.push(FrontendExpression {
+            id,
+            ty: ty.clone(),
+            access,
+            kind,
+        });
+        if needs_temporary {
+            let local = LocalId(self.locals.len() as u32);
+            self.locals.push(FrontendLocal {
+                id: local,
+                name: format!("$tmp_{}", id.0),
+                ty,
+                mutable: true,
+                parameter: None,
+            });
+            self.temporary_values.push((id, local));
+        }
+        Some(id)
+    }
+
+    fn fact_key(&self, expression: &Expr) -> usize {
+        let lowered_key = expression as *const Expr as usize;
+        self.expression_origins
+            .get(&lowered_key)
+            .copied()
+            .unwrap_or(lowered_key)
+    }
+
+    fn mode_for_access(&self, expression: &Expr) -> Result<ParamMode, verified_ir::Diagnostic> {
+        let key = self.fact_key(expression);
+        self.ownership_facts
+            .expression_accesses
+            .get(&key)
+            .copied()
+            .map(param_mode_from_access)
+            .ok_or_else(|| {
+                self.diagnostic(format!(
+                    "la llamada no conserva el modo ownership del argumento {:?}",
+                    expression
+                ))
+            })
+    }
+
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{checker, lexer::Lexer, parser::Parser};
+
+    fn lower_and_verify_source(source: &str) -> Result<verified_ir::Module, Vec<String>> {
+        let tokens = Lexer::new(source)
+            .tokenize()
+            .map_err(|error| vec![error.to_string()])?;
+        let program = Parser::new(tokens)
+            .parse_program()
+            .map_err(|error| vec![error.to_string()])?;
+
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        if !type_errors.is_empty() {
+            return Err(type_errors.iter().map(ToString::to_string).collect());
+        }
+        let (ownership_errors, ownership_facts) =
+            checker::check_program_with_facts(&program, type_facts.clone());
+        if !ownership_errors.is_empty() {
+            return Err(ownership_errors.into_iter().map(|error| error.msg).collect());
+        }
+
+        let module = lower(&program, &type_facts, &ownership_facts)
+            .map_err(|errors| {
+                errors
+                    .into_iter()
+                    .map(|error| error.message)
+                    .collect::<Vec<String>>()
+            })?;
+        verified_ir::verify(&module)
+            .map_err(|errors| errors.into_iter().map(|error| error.message).collect::<Vec<String>>())?;
+        Ok(module)
+    }
+
+    fn verify_source(source: &str) -> Result<(), Vec<String>> {
+        lower_and_verify_source(source).map(|_| ())
+    }
+
+    #[test]
+    fn lowers_calls_and_implicit_scalar_returns() {
+        let source = r#"
+fn answer() -> Int:
+    40 + 2
+
+fn main():
+    print(answer())
+"#;
+        verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
+    fn lowers_own_parameter_of_copy_type_as_copy_not_move() {
+        let source = r#"
+fn consume(value: own Int) -> Int:
+    value
+
+fn main():
+    print(consume(2))
+"#;
+        verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
+    fn lowers_owned_arguments_and_read_only_intrinsics() {
+        let source = r#"
+fn consume(value: own String):
+    print(value)
+
+fn main():
+    var greeting = "Vega"
+    consume(greeting)
+"#;
+        verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+
+    #[test]
+    fn lowers_the_repository_option_result_example_with_copy_receivers() {
+        let source = include_str!("../tests/seguridad/positivos/option_result.lang");
+        verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
+    fn lowers_try_into_explicit_propagation_edges_with_cleanup() {
+        let source = include_str!("../tests/seguridad/positivos/option_result.lang");
+        let module = lower_and_verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+        let frontend = module.frontend.expect("frontend module");
+        assert!(frontend.functions.iter().any(|function| {
+            function.ownership_cfg.blocks.iter().any(|block| {
+                matches!(&block.terminator, crate::ownership_cfg::OwnershipTerminator::Try { .. })
+            })
+        }));
+        assert!(frontend.functions.iter().any(|function| {
+            function.ownership_cfg.blocks.iter().any(|block| {
+                matches!(&block.terminator, crate::ownership_cfg::OwnershipTerminator::Propagate { .. })
+            })
+        }));
+    }
+
+    #[test]
+    fn tracks_owned_expression_temporaries_and_moves_them_into_bindings() {
+        let source = r#"
+fn build() -> String:
+    "Vega" + " language"
+
+fn main():
+    value = build()
+    print(value)
+"#;
+        let module = lower_and_verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+        let frontend = module.frontend.expect("frontend module");
+        let main = frontend.functions.iter().find(|function| function.name == "main").expect("main");
+        assert!(!main.temporary_values.is_empty());
+        let temporary_locals: std::collections::BTreeSet<_> =
+            main.temporary_values.iter().map(|(_, local)| *local).collect();
+        assert!(temporary_locals.iter().any(|local| {
+            main.locals.get(local.0 as usize).is_some_and(|decl| decl.name.starts_with("$tmp_"))
+        }));
+        let events: Vec<_> = main.ownership_cfg.blocks.iter().flat_map(|block| block.events.iter()).collect();
+        assert!(events.iter().any(|event| matches!(
+            event,
+            crate::ownership_cfg::OwnershipEvent::Move { place }
+                if temporary_locals.contains(&place.local)
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            crate::ownership_cfg::OwnershipEvent::Drop { place, .. }
+                if temporary_locals.contains(&place.local)
+        )));
+    }
+
+    #[test]
+    fn lowers_the_repository_maps_example_with_typed_keys() {
+        let source = include_str!("../ejemplos/mapas.lang");
+        verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
+    fn lowers_the_repository_hola_example_with_copy_parameters() {
+        let source = include_str!("../ejemplos/hola.lang");
+        verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
+    fn lowers_the_repository_generic_example() {
+        let source = include_str!("../ejemplos/genericos.lang");
+        verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
+    fn resolves_nested_generic_result_return_from_context() {
+        let source = r#"
+fn build() -> Result[Int, Error]:
+    Ok(42)
+
+fn main():
+    print(1)
+"#;
+        verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
+    fn lowers_implicit_returns_through_if_branches() {
+        let source = r#"
+fn choose(flag: Bool) -> Int:
+    if flag:
+        10
+    else:
+        20
+
+fn main():
+    print(choose(true))
+"#;
+        verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+ 
+    #[test]
+    fn collects_external_from_contracts_for_free_functions_and_methods() {
+        let source = r#"
+extern "Rust" rust_math:
+    type TextSource
+    fn prefix(text: read String) -> str from text
+    fn source_view(self: read rust_math.TextSource) -> str from self
+"#;
+        let tokens = crate::lexer::Lexer::new(source).tokenize().expect("lexer");
+        let program = crate::parser::Parser::new(tokens).parse_program().expect("parser");
+        let contracts = collect_borrow_contracts(&program);
+        assert!(contracts.iter().any(|contract| {
+            contract.callee == "rust_math::prefix"
+                && contract.params == vec!["text".to_string()]
+                && contract.return_origin == "text"
+        }));
+        assert!(contracts.iter().any(|contract| {
+            contract.callee == "rust_math.TextSource.source_view"
+                && contract.params == vec!["self".to_string()]
+                && contract.return_origin == "self"
+        }));
+    }
+}

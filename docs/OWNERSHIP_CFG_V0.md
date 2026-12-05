@@ -1,0 +1,114 @@
+# CFG de ownership del frontend Vega — v0
+
+## Estado
+
+El frontend genera un CFG explícito por función en `FrontendFunction.ownership_cfg`, implementado en `src/ownership_cfg.rs`. Cada bloque contiene una secuencia de eventos de ownership, una secuencia de operaciones ejecutables y un terminador de control. El lowering lo construye después de typeck y del checker AST; `verified_ir::verify` vuelve a construir el CFG esperado desde el frontend estructurado, compara ambas representaciones y ejecuta el análisis de flujo.
+
+ASM ya consume directamente este CFG frontend verificado para el subconjunto escalar Copy. C sigue generando desde el AST verificado y Rust conserva su ruta Cargo/rustc. El CFG no es todavía el modelo low-level SSA de `Module.functions`, que aún no se produce desde programas fuente, ni significa que todos los backends ya compartan una representación de codegen.
+
+## Grafo de control
+
+Cada bloque contiene eventos de ownership, operaciones ejecutables y un terminador. Los destinos son IDs densos y se comprueban antes del análisis.
+
+Las operaciones ejecutables son `Declare(local, value)`, `AssignLocal(local, value)`, `AssignPlace(target, value)` y `Evaluate(value)`. El retorno se transporta en el terminador `Return`; las ramas y bucles se representan mediante terminadores y aristas, no como llamadas ocultas al AST.
+
+Las listas de eventos y operaciones son secuencias separadas dentro del bloque; todavía no forman una única secuencia intercalada de instrucciones low-level. Por eso un backend solo puede ejecutar operaciones si su semántica no depende de ordenar una liberación o un préstamo respecto de otra operación. ASM aplica esta regla rechazando tipos y eventos propietarios, y acepta únicamente el subconjunto escalar Copy. Los destinos son IDs densos y se comprueban antes del análisis.
+
+| Construcción Vega | CFG |
+|---|---|
+| `if / else` y cadenas `else if` | `Branch` y bloque de unión |
+| `while` | bloque de condición, bifurcación, cuerpo y arista de retorno |
+| `for` | `ForNext`, cuerpo, arista de retorno y salida |
+| `match` | terminador `Match` con una arista por patrón |
+| `break` | salto al bloque de salida del bucle |
+| `continue` | salto al bloque de condición/siguiente iteración |
+| `return` | terminador `Return` tras cerrar préstamos de iteradores y emitir limpieza |
+
+Los bloques creados para ramas sin continuación no se confunden con una caída implícita al bloque siguiente. La verificación no inventa destinos ni caminos.
+
+## Eventos de ownership
+
+Los eventos de la IR representan los cambios de estado que el análisis debe validar:
+
+- `Init(place)`: inicializa un binding o una proyección. Los parámetros llegan inicializados en el estado de entrada y no reciben un `Init` redundante. Inicializar de nuevo un local propietario todavía vivo se rechaza hasta que exista un `Drop` o una transferencia explícita; reinicializar un campo exige que el agregado siga inicializado.
+- `Read(place)`: lee un lugar completamente disponible y respeta préstamos mutables activos.
+- `Move(place)`: transfiere el valor y marca el lugar como movido. Mover desde parámetros `read/mut`, vistas o referencias se rechaza.
+- `BorrowShared(loan, origin, holder)`: inicia un préstamo compartido.
+- `BorrowMut(loan, origin, holder)`: inicia un préstamo mutable exclusivo.
+- `EndBorrow(loan)`: finaliza exactamente el préstamo activo identificado por ese ID.
+- `EndBorrowIfActive(loan)`: limpieza idempotente del titular al abandonar un ámbito; si el préstamo sigue activo, lo finaliza; si ya expiró por último uso o no nació en esa rama, no modifica el estado. `EndBorrow` sigue siendo estricto.
+- `Drop(place, type)`: solicitud tipada de destrucción, condicional al estado inicializado del lugar.
+- `AssumeVariant(place, variant)`: registra el discriminante demostrado por la arista del patrón antes de acceder a sus payloads.
+
+Cada generación de un préstamo persistente lleva un `LoanId` propio, un origen estructural y el local titular. Las vistas mutables producen `BorrowMut`; no se degradan a préstamos compartidos. La reasignación finaliza condicionalmente el préstamo anterior y crea una nueva generación. La unión de caminos combina orígenes cuando llega el mismo préstamo con el mismo modo y titular; si quedan activos IDs distintos e incompatibles, el verificador rechaza la unión de forma conservadora.
+
+## Temporales propietarios
+
+Cada expresión propietaria que no sea un lugar estable (`Local`, `Field` o `Index`) recibe un slot temporal oculto con una relación explícita `ValueId -> LocalId`. El verificador comprueba que el tipo del slot coincide con el tipo propietario de la expresión, que los IDs no se duplican y que ninguna expresión propietaria no-place se queda sin slot.
+
+El CFG inicializa el slot y conserva el valor hasta el punto de consumo. Una declaración, asignación o retorno registra `Move` desde el temporal y luego inicializa el destino o transfiere el resultado. Los temporales intermedios se destruyen al finalizar la expresión; los usados como iterable de `for` o scrutinee de `match` sobreviven hasta la salida del constructo. Una solicitud `Drop` posterior a un movimiento es condicional y no vuelve a destruir el valor movido.
+
+## Propagación con `?`
+
+Una expresión `?` cuyo operando tiene tipo `Option` o `Result` se representa mediante un terminador `Try` con dos destinos: éxito y error. El éxito continúa la evaluación normal. El error termina en `Propagate`, después de finalizar préstamos temporales, destruir temporales aún inicializados y ejecutar la limpieza de los ámbitos activos. El verificador comprueba que el operando existe y conserva uno de esos tipos. Si la propagación ocurre dentro de uno o varios bucles, el camino de error finaliza primero los préstamos activos de sus iteradores (del bucle interior al exterior) antes de destruir temporales o iterables. La ruta normal conserva esos préstamos hasta el bloque de salida de cada bucle.
+
+Los préstamos persistentes de vistas titularizadas que abandonan ámbitos se finalizan antes de emitir los `Drop` de sus orígenes. El análisis de último uso también inserta `EndBorrow` en las aristas que salen hacia terminadores terminales o caminos donde el titular deja de estar vivo.
+
+## Préstamos y último uso
+
+El lowering crea préstamos temporales para accesos de llamada y préstamos persistentes para vistas cuyo origen puede demostrarse. El análisis de liveness calcula los usos vivos sobre el CFG hasta estabilizarse. Inserta `EndBorrow`:
+
+1. después del último uso del titular;
+2. antes de que el titular sea reinicializado;
+3. en la arista que deja de necesitar el titular cuando solo un camino termina su vida.
+
+Los bucles participan en el mismo análisis de liveness de punto fijo. El préstamo del iterable de un `for` permanece activo a través del cuerpo y de las aristas `continue`; se finaliza al tomar la salida o al retornar desde dentro del bucle.
+
+No se inventa un origen para una vista. Si el origen de una vista no puede resolverse a un lugar local o a un contrato de retorno `from` conocido, el lowering falla de forma conservadora.
+
+## Estado por campo y enum
+
+`PlacePath` está compuesto por un `LocalId` raíz y una secuencia de proyecciones:
+
+- `Field(name)`: campo de un agregado.
+- `VariantField(variant, index)`: payload de una variante demostrada.
+- `DynamicIndex`: índice dinámico, que se trata conservadoramente como alias solapado.
+
+Dos campos estructurales distintos son disjuntos; dos índices dinámicos pueden solaparse. Los payloads se acceden solo después de registrar la variante activa en el bloque correspondiente.
+
+Los estados se mantienen por proyección, no solo por variable. Mover un campo no mueve automáticamente a sus hermanos; leer el agregado completo queda prohibido mientras haya partes movidas o no inicializadas. Reinicializar una proyección restablece sus descendientes. Una unión de caminos combina los estados de cada proyección y conserva `Maybe` cuando las ramas no coinciden.
+
+## Uniones y bucles
+
+El verificador usa una worklist de bloques y vuelve a procesar destinos cuando cambia el estado entrante. El dominio contiene estados de inicialización/movimiento por lugar, préstamos activos y variantes conocidas. Las uniones de estados se repiten hasta alcanzar el punto fijo; existe un límite defensivo de iteraciones para detectar errores de convergencia.
+
+Un recurso que llega a una salida como inicializado o posiblemente inicializado sin una solicitud de Drop/transferencia se rechaza. Los préstamos que siguen activos en `Return` o `Unreachable` también se rechazan. Las uniones no pueden ocultar un préstamo presente solo en una rama si el titular todavía necesita ese préstamo.
+
+## Drop glue: alcance y límite actual
+
+`Drop` ahora es explícito, tipado y condicional. En un agregado con movimientos parciales, la solicitud de Drop sobre la raíz representa la limpieza de las partes que continúan inicializadas; una parte movida no debe destruirse de nuevo. El verificador comprueba el tipo declarado de un Drop sobre una raíz y comprueba que los lugares no sigan prestados.
+
+Esto es **la preparación verificable del contrato de destrucción**, no el Drop glue final. Todavía falta:
+
+- un registro de layouts verificados de structs y enums;
+- la resolución recursiva de destructores por campo/variante;
+- contratos de destructor para recursos externos y FFI;
+- lowering de esas solicitudes a operaciones concretas en C y ASM;
+- pruebas de ejecución que cuenten destrucciones reales por camino.
+
+Hasta completar esas piezas, ningún backend puede afirmar que este CFG ya ejecuta los destructores. Los codegens actuales siguen fuera de esta representación.
+
+## Límites deliberados
+
+- El checker AST sigue siendo obligatorio y aporta la comprobación semántica previa. El CFG no lo reemplaza.
+- Las referencias persistentes solo se representan si su origen está demostrado. Las declaraciones externas con cláusula `from` explícita se transportan como contratos de procedencia y se validan contra sus parámetros; si no existe una cláusula `from` válida, el lowering rechaza la vista.
+- Los índices dinámicos se solapan conservadoramente.
+- La extracción de payloads se modela mediante proyecciones de variante, pero la descripción completa de layout y el glue de cada variante siguen pendientes.
+- El CFG frontend no introduce todavía phi-values ni sustituye la IR low-level SSA; `Module.functions` sigue sin lowering desde programas fuente.
+- ASM consume este CFG únicamente para el subconjunto escalar Copy y rechaza explícitamente operaciones no soportadas. C y Rust todavía no lo consumen como representación de codegen.
+
+### Seguimiento de préstamos persistentes (endurecimiento)
+
+Cada generación de una vista persistente recibe un `LoanId` nuevo. Las vistas `Ref[Mutable, T]` y las vistas Vega cuyo acceso comprobado es mutable generan `BorrowMut`; no se degradan a `BorrowShared`. Al reasignar el titular se finaliza condicionalmente el préstamo anterior y se reemplaza su procedencia.
+
+El análisis de último uso vuelve a localizar el evento de creación por `LoanId` y titular, porque la inserción de `EndBorrow` puede desplazar índices. Las visitas del recorrido de liveness distinguen la posición inicial del bloque de una entrada por backedge. La propagación con `?` cierra los préstamos de iteradores de todos los bucles envolventes, del interior hacia el exterior, antes de destruir temporales o iterables.

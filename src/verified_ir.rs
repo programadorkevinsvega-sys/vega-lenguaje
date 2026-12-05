@@ -672,6 +672,18 @@ struct FunctionContext<'a> {
 }
 
 pub fn verify(module: &Module) -> Result<(), Vec<Diagnostic>> {
+    verify_with_target(module, &crate::drop_glue::TargetDataLayout::x86_64_sysv())
+}
+
+/// Verify the module against an explicitly selected physical layout profile.
+///
+/// The default `verify` entry point remains x86-64 Linux/System V during the
+/// backend migration. Selecting another layout profile does not make the
+/// production C or ASM backend support that target.
+pub fn verify_with_target(
+    module: &Module,
+    target: &crate::drop_glue::TargetDataLayout,
+) -> Result<(), Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
     let mut signatures = BTreeMap::new();
 
@@ -701,7 +713,7 @@ pub fn verify(module: &Module) -> Result<(), Vec<Diagnostic>> {
     }
 
     if let Some(frontend) = &module.frontend {
-        verify_frontend_module(frontend, &mut diagnostics);
+        verify_frontend_module(frontend, target, &mut diagnostics);
     }
 
     if diagnostics.is_empty() {
@@ -1503,7 +1515,11 @@ fn frontend_matches(actual: &Type, expected: &Type) -> bool {
     actual == expected || matches!(actual, Type::Unknown(_)) || matches!(expected, Type::Unknown(_))
 }
 
-fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnostic>) {
+fn verify_frontend_module(
+    module: &FrontendModule,
+    target: &crate::drop_glue::TargetDataLayout,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     fn contains_unresolved_generic(ty: &Type, parameters: &[String]) -> bool {
         match ty {
             Type::Resource(name) => parameters.iter().any(|parameter| parameter == name),
@@ -1627,7 +1643,7 @@ fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnos
                                 if let Err(error) = crate::drop_glue::compute_layout_for_ir_type(
                                     layouts,
                                     ty,
-                                    &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+                                    target,
                                 ) {
                                     diagnostics.push(frontend_error(
                                         function,

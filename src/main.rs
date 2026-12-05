@@ -1,4 +1,5 @@
 mod ast;
+mod asm_codegen;
 mod checker;
 mod codegen;
 mod contracts;
@@ -7,13 +8,14 @@ mod ffi_toolchain;
 mod rust_toolchain;
 mod rust_codegen;
 mod rust_manifest;
+mod ir;
 mod lexer;
 mod parser;
 mod typeck;
 
 use std::{env, fs, path::{Path, PathBuf}, process};
 
-const USO: &str = "uso: lenguaje --rust-toolchain [--rustc COMPILADOR] [--cargo CARGO] | lenguaje [--seal-ffi-manifest borrador.json | --check-ffi-manifest archivo.json] [--cc COMPILADOR] <programa.lang> | lenguaje [--tokens | --ast | --emit-c | --emit-rust | --emit-ffi-header | --build [--cargo-manifest Cargo.toml] [-o salida] [--link-arg ARG ...]] <archivo>";
+const USO: &str = "uso: lenguaje [--backend=c|asm] [--tokens | --ast | --emit-c | --emit-asm | --emit-rust | --emit-ffi-header | --build] [-o salida] [--cc COMPILADOR] [--link-arg ARG ...] <programa.lang>";
 
 fn main() {
     let mut path: Option<String> = None;
@@ -21,6 +23,8 @@ fn main() {
     let mut solo_tokens = false;
     let mut solo_ast = false;
     let mut emitir_c = false;
+    let mut emitir_asm = false;
+    let mut backend: Option<String> = None;
     let mut emitir_rust = false;
     let mut emitir_ffi_header = false;
     let mut compilar = false;
@@ -39,6 +43,9 @@ fn main() {
             "--tokens" => solo_tokens = true,
             "--ast" => solo_ast = true,
             "--emit-c" => emitir_c = true,
+            "--emit-asm" => emitir_asm = true,
+            "--backend" => backend = Some(required_arg(&mut args, "--backend")),
+            s if s.starts_with("--backend=") => backend = Some(s[10..].to_string()),
             "--emit-rust" => emitir_rust = true,
             "--emit-ffi-header" => emitir_ffi_header = true,
             "--build" => compilar = true,
@@ -78,6 +85,8 @@ fn main() {
             || solo_tokens
             || solo_ast
             || emitir_c
+            || emitir_asm
+            || backend.is_some()
             || emitir_rust
             || emitir_ffi_header
             || compilar
@@ -122,6 +131,8 @@ fn main() {
             || solo_tokens
             || solo_ast
             || emitir_c
+            || emitir_asm
+            || backend.is_some()
             || emitir_ffi_header
             || compilar
             || !link_args.is_empty()
@@ -237,8 +248,38 @@ fn main() {
         eprintln!("--cargo-manifest solo se usa con --build");
         process::exit(2);
     }
-    if compilar && (emitir_c || emitir_rust || emitir_ffi_header) {
-        eprintln!("--build no se combina con --emit-c, --emit-rust ni --emit-ffi-header");
+    if compilar && (emitir_c || emitir_asm || emitir_rust || emitir_ffi_header) {
+        eprintln!("--build no se combina con --emit-c, --emit-asm, --emit-rust ni --emit-ffi-header");
+        process::exit(2);
+    }
+    let emission_modes = [emitir_c, emitir_asm, emitir_rust, emitir_ffi_header]
+        .into_iter()
+        .filter(|enabled| *enabled)
+        .count();
+    if emission_modes > 1 {
+        eprintln!("elige un solo modo de emisión: --emit-c, --emit-asm, --emit-rust o --emit-ffi-header");
+        process::exit(2);
+    }
+    if let Some(selected) = backend.as_deref() {
+        if !matches!(selected, "c" | "asm") {
+            eprintln!("backend desconocido '{}'; los backends seleccionables son c y asm", selected);
+            process::exit(2);
+        }
+        if (selected == "c" && emitir_asm) || (selected == "asm" && (emitir_c || emitir_ffi_header)) {
+            eprintln!("el modo de emisión no coincide con --backend={}", selected);
+            process::exit(2);
+        }
+        if !compilar && !emitir_c && !emitir_asm && !emitir_ffi_header {
+            eprintln!("--backend requiere --build, --emit-c, --emit-asm o --emit-ffi-header");
+            process::exit(2);
+        }
+    }
+    if emitir_rust && backend.is_some() {
+        eprintln!("--emit-rust es una ruta independiente y no se combina con --backend");
+        process::exit(2);
+    }
+    if !link_args.is_empty() && !compilar {
+        eprintln!("--link-arg solo se usa con --build");
         process::exit(2);
     }
     if c_compiler.is_some() && !compilar {
@@ -313,7 +354,7 @@ fn main() {
         process::exit(1);
     }
 
-    if !emitir_c && !emitir_rust && !emitir_ffi_header && !compilar {
+    if !emitir_c && !emitir_asm && !emitir_rust && !emitir_ffi_header && !compilar {
         println!("ok: sin errores de tipos ni de ownership");
         return;
     }
@@ -330,7 +371,7 @@ fn main() {
         return;
     }
 
-    if compilar && has_rust_abi {
+    if compilar && has_rust_abi && backend.is_none() {
         if c_compiler.is_some() || !link_args.is_empty() {
             eprintln!("--cc y --link-arg no se aplican al backend Rust nativo; declara las dependencias C desde Cargo/build.rs");
             process::exit(2);
@@ -368,7 +409,64 @@ fn main() {
         process::exit(2);
     }
 
-    // 3) Cabecera ABI para el adaptador C, sin exigir un main Vega.
+    // 3) Backend de ensamblador nativo. La IR escalar rechaza cualquier
+    // construcción sin representación probada; nunca cae al backend C.
+    if emitir_asm {
+        match asm_codegen::generate(&programa) {
+            Ok(assembly) => print!("{}", assembly),
+            Err(errors) => {
+                for error in errors { eprintln!("{}", error); }
+                process::exit(1);
+            }
+        }
+        return;
+    }
+
+    if compilar && backend.as_deref() == Some("asm") {
+        let assembly = match asm_codegen::generate(&programa) {
+            Ok(assembly) => assembly,
+            Err(errors) => {
+                for error in errors { eprintln!("{}", error); }
+                process::exit(1);
+            }
+        };
+        let executable = salida.unwrap_or_else(|| "a.out".to_string());
+        let asm_file = format!("{}.s", executable);
+        if let Err(error) = fs::write(&asm_file, &assembly) {
+            eprintln!("no pude escribir {}: {}", asm_file, error);
+            process::exit(1);
+        }
+        let toolchain = match ffi_toolchain::resolve_c_toolchain(c_compiler.as_deref()) {
+            Ok(toolchain) => toolchain,
+            Err(error) => { eprintln!("{}", error); process::exit(1); }
+        };
+        if !toolchain.target.starts_with("x86_64-") || !toolchain.target.contains("linux") {
+            eprintln!(
+                "backend ASM actual requiere x86-64 Linux (SysV/GNU as); el driver C informa target {}",
+                toolchain.target
+            );
+            process::exit(1);
+        }
+        let mut linker = toolchain.command();
+        let status = linker.arg("-o").arg(&executable).arg(&asm_file).args(&link_args).status();
+        match status {
+            Ok(result) if result.success() => println!(
+                "compilado: {} (ensamblador x86-64; fuente {})",
+                executable, asm_file
+            ),
+            Ok(_) => {
+                eprintln!("el driver GCC/Clang no pudo ensamblar/enlazar {}", asm_file);
+                process::exit(1);
+            }
+            Err(error) => {
+                eprintln!("no pude ejecutar el driver GCC/Clang: {}", error);
+                process::exit(1);
+            }
+        }
+        return;
+    }
+
+    // 4) Cabecera ABI para el adaptador C, sin exigir un main Vega.
     if emitir_ffi_header {
         let header = match codegen::generate_ffi_header(&programa) {
             Ok(header) => header,

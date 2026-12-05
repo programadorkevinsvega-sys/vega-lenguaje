@@ -1306,7 +1306,7 @@ fn main():
         assert!(temporary_locals.iter().any(|local| {
             main.locals.get(local.0 as usize).is_some_and(|decl| decl.name.starts_with("$tmp_"))
         }));
-        let events: Vec<_> = main.ownership_cfg.blocks.iter().flat_map(|block| block.events.iter()).collect();
+        let events: Vec<_> = main.ownership_cfg.blocks.iter().flat_map(|block| block.events()).collect();
         assert!(events.iter().any(|event| matches!(
             event,
             crate::ownership_cfg::OwnershipEvent::Move { place }

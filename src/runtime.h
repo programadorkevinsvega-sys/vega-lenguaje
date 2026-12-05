@@ -38,12 +38,39 @@ __attribute__((noreturn)) static inline void lg_panic(const char *m) {
 #ifdef LG_TEST_MEMORY_ACCOUNTING
 static size_t lg_test_allocations = 0;
 static size_t lg_test_frees = 0;
+static uint64_t lg_test_dynamic_ids_created = 0;
+static uint64_t lg_test_dynamic_ids_retired = 0;
 #define LG_TEST_ALLOC_HIT() (++lg_test_allocations)
 #define LG_TEST_FREE_HIT() (++lg_test_frees)
+#define LG_TEST_DYNAMIC_ID_CREATED() (++lg_test_dynamic_ids_created)
+#define LG_TEST_DYNAMIC_ID_RETIRED() (++lg_test_dynamic_ids_retired)
 #else
 #define LG_TEST_ALLOC_HIT() ((void)0)
 #define LG_TEST_FREE_HIT() ((void)0)
+#define LG_TEST_DYNAMIC_ID_CREATED() ((void)0)
+#define LG_TEST_DYNAMIC_ID_RETIRED() ((void)0)
 #endif
+
+/* Identidad no reutilizable de cada elemento dinámico que entra en un
+ * contenedor. El ID de slot se retira al destruir o mover el elemento fuera. */
+static uint64_t lg_dynamic_id_counter = 1;
+
+static inline uint64_t lg_dynamic_id_next(void) {
+    uint64_t id = __atomic_fetch_add(&lg_dynamic_id_counter, 1, __ATOMIC_RELAXED);
+    if (id == 0 || id == UINT64_MAX) {
+        lg_panic("se agotaron los IDs de elementos dinámicos");
+    }
+    LG_TEST_DYNAMIC_ID_CREATED();
+    return id;
+}
+
+static inline void lg_dynamic_id_retire(uint64_t *id) {
+    if (id == NULL || *id == 0) {
+        lg_panic("ID dinámico ausente o destruido dos veces");
+    }
+    *id = 0;
+    LG_TEST_DYNAMIC_ID_RETIRED();
+}
 
 static inline void *lg_alloc(size_t n) {
     void *p = malloc(n ? n : 1);

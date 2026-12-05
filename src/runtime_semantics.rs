@@ -4,7 +4,7 @@
 //! allocator, FFI, unwinding, or target-specific operations. A backend may
 //! consume a plan only after its verifier accepts the complete contract.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DynamicContainerId(pub u64);
@@ -92,7 +92,7 @@ pub enum ConcreteType {
 impl ConcreteType {
     pub fn verify_concrete(&self) -> Result<(), String> {
         match self {
-            Self::Named { path, args } if path.is_empty() => {
+            Self::Named { path, .. } if path.is_empty() => {
                 Err("instancia monomorfizada con ruta de tipo vacía".into())
             }
             Self::Named { args, .. } => {

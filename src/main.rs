@@ -438,7 +438,7 @@ fn main() {
     // 3) Backend de ensamblador nativo. La IR escalar rechaza cualquier
     // construcción sin representación probada; nunca cae al backend C.
     if emitir_asm {
-        match asm_codegen::generate(&programa) {
+        match asm_codegen::generate_verified(&verified_module) {
             Ok(assembly) => print!("{}", assembly),
             Err(errors) => {
                 for error in errors { eprintln!("{}", error); }
@@ -449,7 +449,7 @@ fn main() {
     }
 
     if compilar && backend.as_deref() == Some("asm") {
-        let assembly = match asm_codegen::generate(&programa) {
+        let assembly = match asm_codegen::generate_verified(&verified_module) {
             Ok(assembly) => assembly,
             Err(errors) => {
                 for error in errors { eprintln!("{}", error); }

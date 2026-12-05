@@ -266,11 +266,6 @@ fn ffi_symbol(module: &str, receiver: Option<&str>, name: &str) -> String {
     }
 }
 
-fn ffi_drop_symbol(ty: &str) -> String {
-    let (module, name) = ty.split_once('.').unwrap_or(("", ty));
-    format!("vega_{}_{}_drop", c_ident(module), c_ident(name))
-}
-
 fn c_name_of(f: &FnDecl, owner: Option<&str>, suffix: Option<&str>) -> String {
     match (owner, suffix) {
         (None, _) => format!("lg_{}", f.name),
@@ -881,7 +876,7 @@ impl Gen {
 
         match ty {
             Ty::ExternHandle(n) => {
-                let symbol = ffi_drop_symbol(n);
+                let symbol = crate::ffi_manifest::ffi_drop_symbol(n);
                 self.type_defs.push_str(&format!("extern void {}(void *);\n", symbol));
                 d = format!(
                     " if (v->ptr != NULL) {{ {}(v->ptr); v->ptr = NULL; }}",

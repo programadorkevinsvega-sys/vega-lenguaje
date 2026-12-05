@@ -8,6 +8,7 @@ mod ffi_toolchain;
 mod rust_toolchain;
 mod rust_codegen;
 mod rust_manifest;
+#[cfg(test)]
 mod ir;
 mod ir_lowering;
 pub mod ownership_cfg;

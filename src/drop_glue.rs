@@ -441,6 +441,38 @@ pub struct DropVariantCall {
     pub fields: Vec<(usize, LayoutType)>,
 }
 
+pub fn build_drop_glue_for_type(
+    layouts: &VerifiedTypeLayouts,
+    ty: &crate::verified_ir::Type,
+) -> Result<Option<DropGluePlan>, Vec<String>> {
+    fn lower(ty: &crate::verified_ir::Type) -> Result<LayoutType, String> {
+        use crate::verified_ir::{Type, ValueOwnership};
+        match ty {
+            Type::Unit => Ok(LayoutType::Unit),
+            Type::Bool => Ok(LayoutType::Bool),
+            Type::I64 => Ok(LayoutType::I64),
+            Type::F64 => Ok(LayoutType::F64),
+            Type::String => Ok(LayoutType::String),
+            Type::Resource(name) => Ok(LayoutType::Named { name: name.clone(), args: Vec::new() }),
+            Type::Vega { head, args, ownership } => {
+                if *ownership == ValueOwnership::View {
+                    return Ok(LayoutType::View);
+                }
+                Ok(LayoutType::Named {
+                    name: head.clone(),
+                    args: args.iter().map(lower).collect::<Result<Vec<_>, _>>()?,
+                })
+            }
+            Type::Ref { .. } => Ok(LayoutType::View),
+            Type::Function { .. } => Err("un Drop glue no acepta un tipo Function".into()),
+            Type::Unknown(name) => Err(format!("tipo desconocido '{}' en Drop glue", name)),
+            Type::AnyRead => Err("AnyRead no puede tener Drop glue".into()),
+        }
+    }
+    let root = lower(ty).map_err(|message| vec![message])?;
+    DropGluePlan::build(layouts, root)
+}
+
 impl DropGluePlan {
     pub fn build(
         layouts: &VerifiedTypeLayouts,

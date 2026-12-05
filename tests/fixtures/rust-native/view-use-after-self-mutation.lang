@@ -1,0 +1,13 @@
+import rust_math
+
+extern "Rust" rust_math:
+    type TextSource
+    fn new_text_source(value: own String) -> rust_math.TextSource
+    fn source_view(self: read rust_math.TextSource) -> str from self
+    fn replace_source(self: mut rust_math.TextSource, value: own String) -> Unit
+
+fn main():
+    var source = rust_math.new_text_source("view")
+    view = source.source_view()
+    source.replace_source("new")
+    print(view)

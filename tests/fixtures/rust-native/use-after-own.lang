@@ -1,0 +1,14 @@
+import rust_math
+
+extern "Rust" rust_math:
+    type Counter
+    fn new_counter(value: Int) -> rust_math.Counter
+    fn into_value(self: own rust_math.Counter) -> Int
+    fn value(self: read rust_math.Counter) -> Int
+
+fn main():
+    counter = rust_math.new_counter(7)
+    consumed = counter.into_value()
+    invalid = counter.value()
+    print(consumed)
+    print(invalid)

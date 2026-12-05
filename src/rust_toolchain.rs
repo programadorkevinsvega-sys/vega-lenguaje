@@ -1,7 +1,4 @@
-//! Detección reproducible del toolchain Rust requerido por el puente ABI.
-//!
-//! Esta etapa solo identifica las herramientas y valida el target host. No
-//! declara todavía que el backend o el puente Rust estén habilitados.
+//! Identidad del toolchain que compila el backend Rust nativo de Vega.
 
 use std::env;
 use std::path::Path;
@@ -15,11 +12,6 @@ pub struct ResolvedRustToolchain {
     pub commit_hash: Option<String>,
     pub host: String,
     pub cargo_version: String,
-    /// Edición fijada para los puentes generados por Vega en esta etapa.
-    pub bridge_edition: String,
-    /// Política solicitada para el puente; no describe la estrategia de la
-    /// biblioteca dependiente hasta que se inspeccione su artefacto.
-    pub bridge_panic_strategy: String,
 }
 
 pub fn resolve_rust_toolchain(
@@ -51,15 +43,6 @@ pub fn resolve_rust_toolchain(
     let cargo_text = String::from_utf8_lossy(&cargo_output.stdout);
     let cargo_version = parse_cargo_version(&cargo_text)?;
 
-    let bridge_panic_strategy = env::var("VEGA_RUST_PANIC_STRATEGY")
-        .unwrap_or_else(|_| "unwind".to_string());
-    if bridge_panic_strategy != "unwind" && bridge_panic_strategy != "abort" {
-        return Err(format!(
-            "VEGA_RUST_PANIC_STRATEGY debe ser unwind o abort, no {}",
-            bridge_panic_strategy
-        ));
-    }
-
     Ok(ResolvedRustToolchain {
         rustc_command: rustc_command.join(" "),
         cargo_command: cargo_command.join(" "),
@@ -67,8 +50,6 @@ pub fn resolve_rust_toolchain(
         commit_hash,
         host,
         cargo_version,
-        bridge_edition: "2021".to_string(),
-        bridge_panic_strategy,
     })
 }
 

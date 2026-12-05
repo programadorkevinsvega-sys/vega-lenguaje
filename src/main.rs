@@ -5,13 +5,15 @@ mod contracts;
 mod ffi_manifest;
 mod ffi_toolchain;
 mod rust_toolchain;
+mod rust_codegen;
+mod rust_manifest;
 mod lexer;
 mod parser;
 mod typeck;
 
-use std::{env, fs, process};
+use std::{env, fs, path::{Path, PathBuf}, process};
 
-const USO: &str = "uso: lenguaje --rust-toolchain [--rustc COMPILADOR] [--cargo CARGO] | lenguaje [--seal-ffi-manifest borrador.json | --check-ffi-manifest archivo.json] [--cc COMPILADOR] <programa.lang> | lenguaje [--tokens | --ast | --emit-c | --emit-ffi-header | --build [-o salida] [--link-arg ARG ...]] [--cc COMPILADOR] <archivo>";
+const USO: &str = "uso: lenguaje --rust-toolchain [--rustc COMPILADOR] [--cargo CARGO] | lenguaje [--seal-ffi-manifest borrador.json | --check-ffi-manifest archivo.json] [--cc COMPILADOR] <programa.lang> | lenguaje [--tokens | --ast | --emit-c | --emit-rust | --emit-ffi-header | --build [--cargo-manifest Cargo.toml] [-o salida] [--link-arg ARG ...]] <archivo>";
 
 fn main() {
     let mut path: Option<String> = None;
@@ -19,12 +21,14 @@ fn main() {
     let mut solo_tokens = false;
     let mut solo_ast = false;
     let mut emitir_c = false;
+    let mut emitir_rust = false;
     let mut emitir_ffi_header = false;
     let mut compilar = false;
     let mut link_args: Vec<String> = Vec::new();
     let mut manifest_path: Option<String> = None;
     let mut seal_manifest_path: Option<String> = None;
     let mut c_compiler: Option<String> = None;
+    let mut cargo_manifest_path: Option<String> = None;
     let mut show_rust_toolchain = false;
     let mut rustc_override: Option<String> = None;
     let mut cargo_override: Option<String> = None;
@@ -35,6 +39,7 @@ fn main() {
             "--tokens" => solo_tokens = true,
             "--ast" => solo_ast = true,
             "--emit-c" => emitir_c = true,
+            "--emit-rust" => emitir_rust = true,
             "--emit-ffi-header" => emitir_ffi_header = true,
             "--build" => compilar = true,
             "--rust-toolchain" => show_rust_toolchain = true,
@@ -49,6 +54,9 @@ fn main() {
             }
             "--cc" => {
                 c_compiler = Some(required_arg(&mut args, "--cc"));
+            }
+            "--cargo-manifest" => {
+                cargo_manifest_path = Some(required_arg(&mut args, "--cargo-manifest"));
             }
             "--link-arg" => match args.next() {
                 Some(arg) => link_args.push(arg),
@@ -70,11 +78,13 @@ fn main() {
             || solo_tokens
             || solo_ast
             || emitir_c
+            || emitir_rust
             || emitir_ffi_header
             || compilar
             || manifest_path.is_some()
             || seal_manifest_path.is_some()
             || c_compiler.is_some()
+            || cargo_manifest_path.is_some()
             || !link_args.is_empty()
         {
             eprintln!("--rust-toolchain no se combina con un programa ni con otros modos\n{}", USO);
@@ -94,9 +104,7 @@ fn main() {
         println!("rustc commit: {}", toolchain.commit_hash.as_deref().unwrap_or("no disponible"));
         println!("host/target nativo: {}", toolchain.host);
         println!("Cargo: {} ({})", toolchain.cargo_version, toolchain.cargo_command);
-        println!("edición del puente Vega: {}", toolchain.bridge_edition);
-        println!("panic strategy solicitada para el puente: {}", toolchain.bridge_panic_strategy);
-        println!("nota: esto identifica el toolchain; no habilita todavía el backend ABI Rust.");
+        println!("ABI: llamadas Rust nativas compiladas por el toolchain detectado.");
         return;
     }
     if rustc_override.is_some() || cargo_override.is_some() {
@@ -225,6 +233,14 @@ fn main() {
         return;
     }
 
+    if cargo_manifest_path.is_some() && !compilar {
+        eprintln!("--cargo-manifest solo se usa con --build");
+        process::exit(2);
+    }
+    if compilar && (emitir_c || emitir_rust || emitir_ffi_header) {
+        eprintln!("--build no se combina con --emit-c, --emit-rust ni --emit-ffi-header");
+        process::exit(2);
+    }
     if c_compiler.is_some() && !compilar {
         eprintln!("--cc solo se usa con --build o con comandos de manifiesto");
         process::exit(2);
@@ -297,9 +313,59 @@ fn main() {
         process::exit(1);
     }
 
-    if !emitir_c && !emitir_ffi_header && !compilar {
+    if !emitir_c && !emitir_rust && !emitir_ffi_header && !compilar {
         println!("ok: sin errores de tipos ni de ownership");
         return;
+    }
+
+    let has_rust_abi = programa.items.iter().any(|item| {
+        matches!(item, ast::Item::Extern(external) if external.abi == ast::ExternAbi::Rust)
+    });
+
+    if emitir_rust {
+        match rust_codegen::generate(&programa) {
+            Ok(source) => print!("{}", source),
+            Err(error) => { eprintln!("error del backend Rust nativo: {}", error); process::exit(1); }
+        }
+        return;
+    }
+
+    if compilar && has_rust_abi {
+        if c_compiler.is_some() || !link_args.is_empty() {
+            eprintln!("--cc y --link-arg no se aplican al backend Rust nativo; declara las dependencias C desde Cargo/build.rs");
+            process::exit(2);
+        }
+        let rust_source = match rust_codegen::generate(&programa) {
+            Ok(source) => source,
+            Err(error) => { eprintln!("error del backend Rust nativo: {}", error); process::exit(1); }
+        };
+        let cargo_manifest = match cargo_manifest_path {
+            Some(path) => PathBuf::from(path),
+            None => match rust_manifest::discover_manifest(Path::new(&path)) {
+                Ok(manifest) => manifest,
+                Err(error) => { eprintln!("{}", error); process::exit(1); }
+            },
+        };
+        let toolchain = match rust_toolchain::resolve_rust_toolchain(None, None) {
+            Ok(toolchain) => toolchain,
+            Err(error) => { eprintln!("{}", error); process::exit(1); }
+        };
+        let executable = PathBuf::from(salida.unwrap_or_else(|| "a.out".to_string()));
+        match rust_manifest::build_native(
+            &programa, Path::new(&path), &cargo_manifest, &rust_source, &executable, &toolchain,
+        ) {
+            Ok(result) => println!(
+                "compilado: {} (Rust nativo; manifiesto {}; fingerprint {})",
+                result.executable.display(), result.manifest.display(), result.fingerprint
+            ),
+            Err(error) => { eprintln!("{}", error); process::exit(1); }
+        }
+        return;
+    }
+
+    if cargo_manifest_path.is_some() {
+        eprintln!("--cargo-manifest solo tiene sentido cuando el programa declara extern Rust");
+        process::exit(2);
     }
 
     // 3) Cabecera ABI para el adaptador C, sin exigir un main Vega.

@@ -1,0 +1,62 @@
+import rust_math
+
+extern "Rust" rust_math:
+    type Counter
+    type Failure
+    type OtherFailure
+    type TextSource
+    fn add(left: Int, right: Int) -> Int
+    fn new_counter(value: Int) -> rust_math.Counter
+    fn drop_count() -> Int
+    fn value(self: read rust_math.Counter) -> Int
+    fn increment(self: mut rust_math.Counter, amount: Int) -> Unit
+    fn into_value(self: own rust_math.Counter) -> Int
+    fn prefix(text: read String) -> str from text
+    fn append_exclamation(text: mut String) -> Unit
+    fn consume_text(text: own String) -> Int
+    fn checked_length(text: read String) -> Result[Int, rust_math.Failure]
+    fn fail() -> Result[Unit, rust_math.Failure]
+    fn new_text_source(value: own String) -> rust_math.TextSource
+    fn source_view(self: read rust_math.TextSource) -> str from self
+    fn replace_source(self: mut rust_math.TextSource, value: own String) -> Unit
+    fn count_chars(text: read str) -> Int
+    fn make_text() -> String
+    fn checked_text(text: read String) -> Result[String, rust_math.Failure]
+
+fn main() -> Result[Unit, rust_math.OtherFailure]:
+    total = rust_math.add(40, 2)
+    var counter = rust_math.new_counter(total)
+    original = counter.value()
+    counter.increment(8)
+    updated = counter.value()
+    consumed = counter.into_value()
+    drops = rust_math.drop_count()
+    print(original)
+    print(updated)
+    print(consumed)
+    print(drops)
+
+    var greeting = "hola"
+    view = rust_math.prefix(greeting)
+    print(view)
+    rust_math.append_exclamation(mut greeting)
+    text_length = rust_math.consume_text(greeting)
+    print(text_length)
+
+    checked = rust_math.checked_length("Vega")?
+    print(checked)
+
+    var source = rust_math.new_text_source("view")
+    source_view = source.source_view()
+    print(source_view)
+    chars = rust_math.count_chars(source_view)
+    print(chars)
+    source.replace_source("new")
+    next_view = source.source_view()
+    print(next_view)
+
+    rust_owned = rust_math.make_text()
+    print(rust_owned)
+    result_owned = rust_math.checked_text("hola")?
+    print(result_owned)
+    return Ok(unit)

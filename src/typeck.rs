@@ -245,6 +245,7 @@ struct Tc {
     external_fns: HashMap<(String, String), FnInfo>,
     external_types: HashSet<String>,
     external_opaque_types: HashSet<String>,
+    external_rust_types: HashSet<String>,
     /// trait -> método -> (firma, tiene cuerpo por defecto)
     traits: HashMap<String, HashMap<String, (FnInfo, bool)>>,
     /// tipo -> método -> firma (impls propios y de traits)
@@ -277,6 +278,7 @@ impl Tc {
             external_fns: HashMap::new(),
             external_types: HashSet::new(),
             external_opaque_types: HashSet::new(),
+            external_rust_types: HashSet::new(),
             traits: HashMap::new(),
             methods: HashMap::new(),
             trait_impls: HashSet::new(),
@@ -606,7 +608,15 @@ impl Tc {
                 let ty = self.lower(type_ref, &generics);
                 let direct_string = matches!(&ty, Type::Con(name, args) if args.is_empty() && (name == "String" || name == "str"));
                 let opaque = matches!(&ty, Type::Con(name, args) if args.is_empty() && self.external_opaque_types.contains(name));
-                if (param.mode == Mode::Read && (direct_string || opaque)) || (param.mode == Mode::Mut && opaque) { continue; }
+                let rust_mut_string = external.abi == ExternAbi::Rust
+                    && param.mode == Mode::Mut
+                    && matches!(&ty, Type::Con(name, args) if name == "String" && args.is_empty());
+                if (param.mode == Mode::Read && (direct_string || opaque))
+                    || (param.mode == Mode::Mut && opaque)
+                    || rust_mut_string
+                {
+                    continue;
+                }
                 let mut seen = HashSet::new();
                 if matches!(param.mode, Mode::Read | Mode::Mut) && self.ffi_has_owned_resources(&ty, &generics, &mut seen) {
                     self.err(format!("el parámetro externo `{}` usa {:?} sobre un tipo con recursos; no existe una vista ABI no propietaria recursiva para esa firma", param.name, param.mode));
@@ -660,6 +670,34 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                 }))
         {
             self.err("una función async no puede recibir ni retornar vistas".to_string());
+        }
+        let returns_view = f.ret.as_ref().is_some_and(|ret| ret.name == "str" || ret.name == "Slice");
+        match (returns_view, f.from.as_deref()) {
+            (true, None) => self.err("una función que retorna una vista debe declarar su origen con `from`".to_string()),
+            (true, Some("self")) => {
+                let receiver = f.params.first().filter(|param| param.name == "self");
+                if !receiver.is_some_and(|param| param.mode == Mode::Read) {
+                    self.err("una vista `from self` requiere un receptor `read`".to_string());
+                }
+            }
+            (true, Some(origin)) => {
+                let source = f.params.iter().find(|param| param.name == origin);
+                let requires_text_source = f.ret.as_ref().is_some_and(|ret| ret.name == "str");
+                if !source.is_some_and(|param| {
+                    param.mode == Mode::Read
+                        && param.ty.as_ref().is_some_and(|ty| {
+                            !requires_text_source || ty.name == "String" || ty.name == "str"
+                        })
+                }) {
+                    let expected = if requires_text_source { "read String o read str" } else { "un parámetro read" };
+                    self.err(format!(
+                        "el origen `from {}` debe ser {}",
+                        origin, expected
+                    ));
+                }
+            }
+            (false, Some(_)) => self.err("`from` solo puede declararse cuando la función retorna una vista".to_string()),
+            (false, None) => {}
         }
         let generics = names_of(&f.generics);
         let mut bounds = Vec::new();
@@ -725,6 +763,7 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                             self.err(format!("tipo externo duplicado `{}`", full_name));
                         }
                         if external_type.fields.is_empty() { self.external_opaque_types.insert(full_name.clone()); }
+                        if external.abi == ExternAbi::Rust { self.external_rust_types.insert(full_name.clone()); }
                         self.type_names.insert(full_name);
                     }
                 }
@@ -1534,7 +1573,11 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                     if !self.unify(&a[1], &ra[1]) {
                         let src = self.head(&a[1]);
                         let dst = self.head(&ra[1]);
-                        if !self.from_impls.contains(&(src.clone(), dst.clone())) {
+                        let rustc_must_verify_from = self.external_rust_types.contains(&src)
+                            && self.external_rust_types.contains(&dst);
+                        if !self.from_impls.contains(&(src.clone(), dst.clone()))
+                            && !rustc_must_verify_from
+                        {
                             self.err(format!(
                                 "`?` no puede convertir el error `{}` en `{}`: falta `impl From[{}] for {}`",
                                 src, dst, src, dst
@@ -2204,6 +2247,64 @@ mod tests {
     fn typeck_rechaza_mut_string_en_contrato_externo() {
         let errors = tipos("import store\n\nextern store:\n    fn mutate(value: mut String) -> Unit\n");
         assert!(contiene(&errors, "vista ABI no propietaria recursiva"), "{:?}", errors);
+    }
+
+    #[test]
+    fn contratos_rust_admiten_string_str_result_y_from() {
+        let src = r#"
+import rust_math
+extern "Rust" rust_math:
+    type Failure
+    type OtherFailure
+    fn prefix(text: read String) -> str from text
+    fn append(text: mut String) -> Unit
+    fn consume(text: own String) -> Int
+    fn checked(text: read String) -> Result[Int, rust_math.Failure]
+    fn fail() -> Result[Unit, rust_math.Failure]
+
+fn main() -> Result[Unit, rust_math.OtherFailure]:
+    var text = "Vega"
+    view = rust_math.prefix(text)
+    print(view)
+    rust_math.append(mut text)
+    length = rust_math.consume(text)
+    checked = rust_math.checked("input")?
+    rust_math.fail()?
+    print(length + checked)
+    return Ok(unit)
+"#;
+        let errors = tipos(src);
+        assert!(errors.is_empty(), "{:?}", errors);
+    }
+
+    #[test]
+    fn rechaza_from_rust_que_no_es_un_prestamo_read_del_origen() {
+        let missing = tipos(
+            "import rust_math\nextern \"Rust\" rust_math:\n    fn prefix(text: read String) -> str\n"
+        );
+        assert!(contiene(&missing, "debe declarar su origen"), "{:?}", missing);
+
+        let moved_origin = tipos(
+            "import rust_math\nextern \"Rust\" rust_math:\n    fn prefix(text: own String) -> str from text\n"
+        );
+        assert!(contiene(&moved_origin, "origen"), "{:?}", moved_origin);
+    }
+
+    #[test]
+    fn result_rust_difiere_from_se_verifica_en_rustc_y_no_por_supocision() {
+        let accepted = tipos(
+            r#"
+import rust_math
+extern "Rust" rust_math:
+    type Failure
+    type OtherFailure
+    fn fail() -> Result[Unit, rust_math.Failure]
+fn main() -> Result[Unit, rust_math.OtherFailure]:
+    rust_math.fail()?
+    return Ok(unit)
+"#
+        );
+        assert!(accepted.is_empty(), "{:?}", accepted);
     }
 
     #[test]

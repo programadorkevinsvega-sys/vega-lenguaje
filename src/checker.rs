@@ -399,8 +399,10 @@ impl Checker {
             self_mode: f.params.iter().find(|p| p.name == "self").map(|p| p.mode),
             ret: match &f.ret { Some(t) => self.ty_of(t), None => Ty::Copy },
             ret_head: f.ret.as_ref().map(|t| t.name.clone()),
-            from: f.from.as_ref().and_then(|name| f.params.iter().filter(|p| p.name != "self").position(|p| &p.name == name)),
-            from_self: false,
+            from: f.from.as_ref().and_then(|name| {
+                f.params.iter().filter(|p| p.name != "self").position(|p| &p.name == name)
+            }),
+            from_self: f.from.as_deref() == Some("self"),
         }
     }
 
@@ -1851,6 +1853,40 @@ mod tests {
         };
         checker.check_active_loan_access(&Expr::Name("data".into()), Access::Mut, &env);
         assert!(checker.errors.iter().any(|e| e.msg.contains("préstamo compartido")), "{:?}", checker.errors);
+    }
+
+    #[test]
+    fn vista_rust_from_param_conserva_prestamo_hasta_el_ultimo_uso() {
+        let source = r#"
+import rust_math
+extern "Rust" rust_math:
+    fn prefix(text: read String) -> str from text
+    fn append(text: mut String) -> Unit
+fn main():
+    var text = "Vega"
+    view = rust_math.prefix(text)
+    rust_math.append(mut text)
+    print(view)
+"#;
+        let errors = errores(source);
+        assert!(contiene(&errors, "préstamo compartido"), "{:?}", errors);
+    }
+
+    #[test]
+    fn vista_rust_from_param_libera_prestamo_tras_el_ultimo_uso() {
+        let source = r#"
+import rust_math
+extern "Rust" rust_math:
+    fn prefix(text: read String) -> str from text
+    fn append(text: mut String) -> Unit
+fn main():
+    var text = "Vega"
+    view = rust_math.prefix(text)
+    print(view)
+    rust_math.append(mut text)
+"#;
+        let errors = errores(source);
+        assert!(errors.is_empty(), "{:?}", errors);
     }
 
     #[test]

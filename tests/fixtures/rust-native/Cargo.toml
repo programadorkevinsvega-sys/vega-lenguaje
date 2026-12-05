@@ -1,0 +1,9 @@
+[package]
+name = "vega-rust-native-fixture"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rust_math = { package = "rust-math", path = "rust-math" }
+
+[workspace]

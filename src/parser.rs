@@ -244,7 +244,12 @@ impl Parser {
             ret = Some(self.type_ref()?);
             if matches!(self.peek(), K::Ident(s) if s == "from") {
                 self.advance();
-                from = Some(self.expect_ident()?);
+                let origin = if self.eat(&K::SelfKw) {
+                    "self".to_string()
+                } else {
+                    self.expect_ident()?
+                };
+                from = Some(origin);
             }
         }
 
@@ -270,6 +275,21 @@ impl Parser {
         })
     }
 
+    /// Los parámetros usan read por defecto, pero aceptan los tres modos explícitos.
+    /// read es contextual para no convertirlo en palabra reservada global.
+    fn param_mode(&mut self) -> Mode {
+        if self.eat(&K::Mut) {
+            Mode::Mut
+        } else if self.eat(&K::Own) {
+            Mode::Own
+        } else if matches!(self.peek(), K::Ident(name) if name == "read") {
+            self.advance();
+            Mode::Read
+        } else {
+            Mode::Read
+        }
+    }
+
     /// Lee los parámetros y consume el `)` final.
     fn params(&mut self, allow_typed_self: bool) -> PResult<Vec<Param>> {
         let mut params = Vec::new();
@@ -280,13 +300,7 @@ impl Parser {
             {
                 self.advance(); // self
                 self.advance(); // :
-                let mode = if self.eat(&K::Mut) {
-                    Mode::Mut
-                } else if self.eat(&K::Own) {
-                    Mode::Own
-                } else {
-                    Mode::Read
-                };
+                let mode = self.param_mode();
                 let ty = Some(self.type_ref()?);
                 params.push(Param {
                     name: "self".to_string(),
@@ -309,13 +323,7 @@ impl Parser {
                 } else {
                 let name = self.expect_ident()?;
                 self.expect(&K::Colon, "':' después del nombre del parámetro")?;
-                let mode = if self.eat(&K::Mut) {
-                    Mode::Mut
-                } else if self.eat(&K::Own) {
-                    Mode::Own
-                } else {
-                    Mode::Read
-                };
+                let mode = self.param_mode();
                 let ty = Some(self.type_ref()?);
                     params.push(Param { name, mode, ty });
                 }
@@ -1164,6 +1172,16 @@ mod tests {
     }
 
     #[test]
+    fn from_self_se_acepta_como_origen_contextual() {
+        let source = "import rust_math\nextern \"Rust\" rust_math:\n    type TextSource\n    fn view(self: read rust_math.TextSource) -> str from self\n";
+        let program = parse(source);
+        let Some(Item::Extern(external)) = program.items.last() else {
+            panic!("se esperaba extern Rust");
+        };
+        assert_eq!(external.functions[0].from.as_deref(), Some("self"));
+    }
+
+    #[test]
     fn from_contextual_y_atributo_de_variante() {
         let src = "@derive(Error)\nenum E:\n    @from Db(DbError)\n    NoEncontrado\n\nfn primera(a: str, b: str) -> str from a:\n    return a\n";
         let p = parse(src);
@@ -1248,6 +1266,19 @@ mod tests {
         let tokens = Lexer::new(src).tokenize().expect("lexer");
         let program = Parser::new(tokens).parse_program().expect("extern parse");
         assert!(matches!(program.items.last(), Some(Item::Extern(ex)) if ex.module == "db" && ex.types.len() == 2 && ex.functions.len() == 2));
+    }
+
+    #[test]
+    fn modo_read_explicito_en_parametros_externos() {
+        let src = "import mathkit\n\nextern \"Rust\" mathkit:\n    type Counter\n    fn inspect(value: read mathkit.Counter) -> Int\n    fn value(self: read mathkit.Counter) -> Int\n";
+        let program = Parser::new(Lexer::new(src).tokenize().expect("lexer"))
+            .parse_program()
+            .expect("extern read parse");
+        let Some(Item::Extern(external)) = program.items.last() else {
+            panic!("se esperaba extern Rust");
+        };
+        assert_eq!(external.functions[0].params[0].mode, Mode::Read);
+        assert_eq!(external.functions[1].params[0].mode, Mode::Read);
     }
 
     #[test]

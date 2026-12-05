@@ -1569,7 +1569,15 @@ mod tests {
                 Type::Resource("Pair".into()),
                 Some(ParamMode::Own),
             )],
-            vec![local_owner_expression(0, 0), call],
+            vec![
+                FrontendExpression {
+                    id: ValueId(0),
+                    ty: Type::Resource("Pair".into()),
+                    access: FrontendAccess::Own,
+                    kind: FrontendExpressionKind::Local(LocalId(0)),
+                },
+                call,
+            ],
             vec![FrontendStatement {
                 kind: FrontendStatementKind::Evaluate(ValueId(1)),
             }],

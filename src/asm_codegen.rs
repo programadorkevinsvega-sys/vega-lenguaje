@@ -18,6 +18,27 @@ pub fn generate(program: &crate::ast::Program) -> Result<String, Vec<String>> {
 
 /// Emite ensamblador directamente desde la IR frontend y el CFG de ownership
 /// verificados. Esta ruta no vuelve a recorrer el AST ni la IR escalar histórica.
+/// Backend entry point that receives the same concrete Drop plans as C.
+/// x86-64 ASM currently implements only scalar Copy values, so any owner plan
+/// is rejected rather than bypassing verified destruction semantics.
+pub fn generate_verified_with_drop_plans(
+    module: &crate::verified_ir::Module,
+    drop_plans: &std::collections::BTreeMap<
+        crate::verified_ir::LayoutType,
+        crate::drop_glue::DropGluePlan,
+    >,
+) -> Result<String, Vec<String>> {
+    if !drop_plans.is_empty() {
+        let roots = drop_plans.keys().map(|root| format!("{root:?}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(vec![format!(
+            "backend ASM: no puede bajar Drop glue propietario; planes requeridos: {roots}"
+        )]);
+    }
+    generate_verified(module)
+}
+
 pub fn generate_verified(module: &crate::verified_ir::Module) -> Result<String, Vec<String>> {
     use crate::verified_ir::{FrontendDeclarationKind, ParamMode, Type};
 

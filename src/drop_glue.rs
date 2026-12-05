@@ -1826,6 +1826,9 @@ fn infer_drop_path_move_destination(
     }
 
     if let OwnershipTerminator::Return(Some(value)) = &block.terminator {
+        if let Some(destination) = infer_call_transfer_destination(function, *value, source) {
+            return Some(destination);
+        }
         if drop_path_place_of(function, *value).as_ref() == Some(source) {
             return Some(DropPathDestination::Return);
         }

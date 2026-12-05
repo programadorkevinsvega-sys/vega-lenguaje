@@ -1489,7 +1489,8 @@ fn main():
  
     #[test]
     fn source_lowering_preserves_and_verifies_struct_enum_and_external_layouts() {
-        let source = r#"extern probe:
+        let source = r#"import probe
+extern probe:
     type Token
 struct Inner:
     token: probe.Token

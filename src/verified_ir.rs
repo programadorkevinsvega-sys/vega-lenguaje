@@ -755,7 +755,7 @@ fn verify_value_use(
     use_instruction: Option<usize>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let Some(definition = context.definitions.get(&value) else {
+    let Some(definition) = context.definitions.get(&value) else {
         diagnostics.push(Diagnostic::at(
             context.function,
             use_block,

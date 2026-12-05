@@ -3841,6 +3841,40 @@ int main(void) {
     }
 
     #[test]
+    fn list_and_map_layouts_include_dynamic_element_identity_storage() {
+        let verified = verify_type_layouts(&[]).unwrap();
+        let target = TargetDataLayout::x86_64_sysv();
+
+        let list = LayoutType::Named {
+            name: "List".into(),
+            args: vec![LayoutType::String],
+        };
+        let list_layout = compute_type_layout(&verified, &list, &target).unwrap();
+        assert_eq!((list_layout.size, list_layout.align), (32, 8));
+
+        let map = LayoutType::Named {
+            name: "Map".into(),
+            args: vec![LayoutType::I64, LayoutType::String],
+        };
+        let map_layout = compute_type_layout(&verified, &map, &target).unwrap();
+        assert_eq!((map_layout.size, map_layout.align), (48, 8));
+        let ComputedLayoutKind::Map {
+            entry_fields,
+            entry_size,
+            entry_align,
+        } = map_layout.kind else {
+            panic!("Map debe conservar el layout independiente de sus entradas");
+        };
+        assert_eq!((entry_size, entry_align), (64, 8));
+        assert_eq!(
+            entry_fields.iter().map(|field| field.name.as_str()).collect::<Vec<_>>(),
+            vec!["key", "value", "hash", "key_id", "value_id", "live"],
+        );
+        assert_eq!(entry_fields[3].offset, 40);
+        assert_eq!(entry_fields[4].offset, 48);
+    }
+
+    #[test]
     fn list_and_result_drop_children_and_release_the_container_once() {
         let layouts = vec![opaque("probe.Token", "vega_probe_Token_drop")];
         let verified = verify_type_layouts(&layouts).unwrap();

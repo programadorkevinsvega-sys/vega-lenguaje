@@ -67,6 +67,9 @@ pub enum OwnershipOperation {
     Declare { local: LocalId, value: ValueId },
     AssignLocal { local: LocalId, value: ValueId },
     AssignPlace { target: ValueId, value: ValueId },
+    /// Ejecuta una llamada ya resuelta por el frontend, después de evaluar
+    /// receptor y argumentos y de emitir sus movimientos/préstamos.
+    Invoke { call: ValueId },
     Evaluate(ValueId),
 }
 
@@ -907,6 +910,10 @@ impl<'a> Builder<'a> {
                 for argument in arguments {
                     self.eval_expression_inner(*argument, temporary_loans, temporary_drops, None);
                 }
+                // La llamada forma parte del orden de evaluación. Los eventos
+                // Move/Borrow de argumentos quedan antes y la inicialización
+                // del temporal de resultado queda después de Invoke.
+                self.emit_operation(OwnershipOperation::Invoke { call: id });
             }
             FrontendExpressionKind::Lambda { body, .. } => self.eval_expression_inner(*body, temporary_loans, temporary_drops, None),
             FrontendExpressionKind::List(items) => {

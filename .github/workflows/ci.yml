@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, feature/c-asm-backends]
+    branches: [main, feature/c-asm-backends, 'feature/**']
   pull_request:
     branches: [main]
   workflow_dispatch:

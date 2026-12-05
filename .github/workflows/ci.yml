@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, feature/c-asm-backends, 'feature/**']
   pull_request:
-    branches: [main]
+    branches: [main, feature/c-asm-backends]
   workflow_dispatch:
 
 permissions:

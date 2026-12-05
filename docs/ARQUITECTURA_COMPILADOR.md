@@ -134,7 +134,7 @@ En el estado actual del proyecto:
 Hay que distinguir el progreso del CFG frontend de la IR low-level SSA:
 
 - El módulo producido por el lowering contiene `Module.frontend`, con expresiones tipadas, operaciones ejecutables (`Declare`, `AssignLocal`, `AssignPlace`, `Evaluate`) y un CFG de ownership por función.
-- Cada bloque del CFG conserva eventos de ownership explícitos (`Init`, `Read`, `Move`, préstamos, finalizaciones y `Drop`) y un terminador para ramas, bucles, patrones y salidas. El verificador reconstruye el CFG esperado y vuelve a comprobar estados por proyección, préstamos, uniones y caminos de limpieza.
+- Cada bloque del CFG conserva una sola secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`, más su terminador para ramas, bucles, patrones y salidas. El verificador reconstruye el CFG esperado y procesa los eventos en orden, comprobando estados por proyección, préstamos, uniones y caminos de limpieza.
 - El backend ASM de producción consume directamente `verified_ir::Module.frontend` y `FrontendFunction.ownership_cfg` para su subconjunto escalar. Ya no usa `src/ir.rs` en el binario normal; ese lowering histórico se conserva solo como regresión de tests.
 - El backend C existente continúa generando desde el AST verificado. Los backends Rust/FFI también conservan sus generadores actuales. Por tanto, **ASM ya consume el CFG frontend verificado, pero C todavía no consume esa misma representación**.
 - La IR low-level SSA de `Module.functions` sigue siendo un modelo separado y todavía no se llena desde programas fuente. El CFG frontend ejecutable es el consumidor actual de ASM; no debemos afirmar que la migración completa a SSA común está terminada.
@@ -144,7 +144,7 @@ El CFG v0 ya modela proyecciones de campos y payloads de variantes, movimientos 
 La transición se hará por etapas pequeñas y verificables:
 
 1. **Lowering frontend y gate obligatorio:** implementados.
-2. **CFG, operaciones y eventos de ownership:** implementados en v0, con más endurecimiento de casos límite y pruebas de caminos todavía pendiente.
+2. **CFG, operaciones y eventos de ownership:** implementada la secuencia ordenada y la unión conservadora de préstamos persistentes por titular/modo. Sigue pendiente endurecer ramas anidadas, patrones, loops y caminos de terminación, además de las pruebas exhaustivas.
 3. **Completar layouts y destrucción:** registrar layouts tipados, resolver destructores recursivos, validar recursos externos y probar liberación exactamente una vez.
 4. **Ampliar ASM sobre el CFG verificado:** implementado para escalares Copy, llamadas directas y control `if/while`; quedan `for`, `match`, recursos y tipos compuestos.
 5. **Portar C a la misma representación:** migrar el generador C desde AST de forma independiente, sin reducir las capacidades existentes ni omitir los eventos verificados.

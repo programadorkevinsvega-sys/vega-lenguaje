@@ -1109,11 +1109,6 @@ impl<'a> Builder<'a> {
 
     fn insert_end_borrow(&mut self, block: u32, position: usize, loan: LoanId) {
         self.cfg.blocks[block as usize].events.insert(position, OwnershipEvent::EndBorrow { loan });
-        for pending in &mut self.persistent_loans {
-            if pending.block == block && pending.event >= position {
-                pending.event += 1;
-            }
-        }
     }
 
     fn prune_unreachable_blocks(&mut self) {
@@ -1921,7 +1916,7 @@ mod tests {
             ownership_checked: true,
         };
 
-        let cfg = lower_function(&caller, &[], &[borrow_contract]).expect("CFG lowering for persistent borrow");
+        let cfg = lower_function(&caller, &[], &[borrow_contract.clone()]).expect("CFG lowering for persistent borrow");
         let events: Vec<&OwnershipEvent> = cfg.blocks.iter().flat_map(|block| block.events.iter()).collect();
         let borrow_index = events.iter().position(|event| matches!(
             event,

@@ -196,6 +196,18 @@ pub fn lower(
         return Err(errors);
     }
 
+    // Las plantillas genéricas no llegan a CFG ni a los backends. Primero
+    // resolvemos cada llamada comprobada a una instancia concreta y luego
+    // construimos ownership CFG para las funciones ya monomorfizadas.
+    functions = crate::monomorphize::specialize_functions(functions).map_err(|messages| {
+        messages.into_iter().map(|message| verified_ir::Diagnostic {
+            function: "<monomorphization>".into(),
+            block: None,
+            instruction: None,
+            message,
+        }).collect::<Vec<_>>()
+    })?;
+
     for index in 0..functions.len() {
         match crate::ownership_cfg::lower_function(&functions[index], &functions, &borrow_contracts) {
             Ok(cfg) => functions[index].ownership_cfg = cfg,

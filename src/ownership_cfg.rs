@@ -233,7 +233,7 @@ struct Builder<'a> {
     errors: Vec<String>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct LoopTargets {
     break_block: u32,
     continue_block: u32,
@@ -411,7 +411,7 @@ impl<'a> Builder<'a> {
                 self.lower_match(*scrutinee, arms);
             }
             FrontendStatementKind::Break => {
-                if let Some(targets) = self.loops.last().copied() {
+                if let Some(targets) = self.loops.last().cloned() {
                     self.cleanup_from(targets.cleanup_depth);
                     self.terminate(OwnershipTerminator::Jump(targets.break_block));
                 } else {
@@ -420,7 +420,7 @@ impl<'a> Builder<'a> {
                 }
             }
             FrontendStatementKind::Continue => {
-                if let Some(targets) = self.loops.last().copied() {
+                if let Some(targets) = self.loops.last().cloned() {
                     self.cleanup_from(targets.cleanup_depth);
                     self.terminate(OwnershipTerminator::Jump(targets.continue_block));
                 } else {

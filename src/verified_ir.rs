@@ -1654,13 +1654,17 @@ fn verify_frontend_function(function: &FrontendFunction, diagnostics: &mut Vec<D
                 match callee {
                     FrontendCallable::Method { receiver, .. } => {
                         check_frontend_child(function, index, *receiver, diagnostics);
-                        let receiver_access = frontend_expr(function, *receiver).map(|value| value.access);
+                        let receiver_value = frontend_expr(function, *receiver);
+                        let receiver_access = receiver_value.map(|value| value.access);
+                        let own_copy_receiver = *receiver_mode == Some(ParamMode::Own)
+                            && receiver_access == Some(FrontendAccess::Read)
+                            && receiver_value.is_some_and(|value| value.ty.is_copy());
                         let mode_matches = matches!(
                             (receiver_mode, receiver_access),
                             (Some(ParamMode::Read), Some(FrontendAccess::Read))
                                 | (Some(ParamMode::Mut), Some(FrontendAccess::Mut))
                                 | (Some(ParamMode::Own), Some(FrontendAccess::Own))
-                        );
+                        ) || own_copy_receiver;
                         if !mode_matches {
                             diagnostics.push(frontend_error(function, "el receptor de método perdió su modo de ownership"));
                         }

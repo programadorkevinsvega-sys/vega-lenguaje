@@ -352,11 +352,11 @@ fn collect_type_layouts(program: &Program) -> Vec<verified_ir::FrontendTypeLayou
                         // contract documents fields; never reinterpret them as C.
                         let destructor = match external.abi {
                             ast::ExternAbi::C => DestructorContract::C {
-                                symbol: format!(
-                                    "vega_{}_{}_drop",
-                                    layout_c_ident(&external.module),
-                                    layout_c_ident(&declaration.name),
-                                ),
+                                symbol: crate::ffi_manifest::ffi_drop_symbol(&format!(
+                                    "{}.{}",
+                                    external.module,
+                                    declaration.name,
+                                )),
                             },
                             ast::ExternAbi::Rust => DestructorContract::RustNative {
                                 type_path: format!("{}::{}", external.module.replace('.', "::"), declaration.name),
@@ -384,21 +384,6 @@ fn collect_type_layouts(program: &Program) -> Vec<verified_ir::FrontendTypeLayou
     }
     layouts.sort_by(|left, right| left.name.cmp(&right.name));
     layouts
-}
-
-fn layout_c_ident(name: &str) -> String {
-    let mut output = String::new();
-    for (index, ch) in name.chars().enumerate() {
-        if ch.is_ascii_alphanumeric() || ch == '_' {
-            if index == 0 && ch.is_ascii_digit() {
-                output.push('_');
-            }
-            output.push(ch);
-        } else {
-            output.push('_');
-        }
-    }
-    if output.is_empty() { "_".to_string() } else { output }
 }
 
 fn collect_borrow_contracts(program: &Program) -> Vec<verified_ir::FrontendBorrowContract> {

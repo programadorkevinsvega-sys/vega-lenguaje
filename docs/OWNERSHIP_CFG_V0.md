@@ -58,7 +58,7 @@ Los préstamos persistentes de vistas titularizadas que abandonan ámbitos se fi
 
 El lowering crea préstamos temporales para accesos de llamada y préstamos persistentes para vistas cuyo origen puede demostrarse. El análisis de liveness calcula los usos vivos sobre el CFG hasta estabilizarse. Inserta `EndBorrow`:
 
-1. después del último uso del titular;
+1. después del último uso del titular, mediante `EndBorrowIfActive` para tolerar IDs alternativos o caminos donde el préstamo no nació;
 2. antes de que el titular sea reinicializado;
 3. en la arista que deja de necesitar el titular cuando solo un camino termina su vida.
 

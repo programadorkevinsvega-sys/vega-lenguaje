@@ -34,7 +34,7 @@ jobs:
         run: cargo check --all-targets
 
       - name: Ejecutar pruebas Rust
-        # CI también exige Clippy estricto sobre el verificador y el probe C recursivo.
+        # CI contrasta offsets ABI x86-64 con C y cuenta destructores en ejecución.
         run: cargo test --all-targets
 
       - name: Analizar con Clippy

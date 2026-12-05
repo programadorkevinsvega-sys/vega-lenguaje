@@ -129,6 +129,7 @@ pub fn lower(
     let module_names = collect_module_names(program);
     let borrow_contracts = collect_borrow_contracts(program);
     let declarations = collect_declarations(program);
+    let layouts = collect_type_layouts(program);
     let mut functions = Vec::new();
     let mut errors = Vec::new();
 
@@ -218,7 +219,7 @@ pub fn lower(
 
     let module = verified_ir::Module {
         functions: Vec::new(),
-        frontend: Some(FrontendModule { functions, declarations, borrow_contracts }),
+        frontend: Some(FrontendModule { functions, declarations, layouts, borrow_contracts }),
     };
     Ok(module)
 }
@@ -241,6 +242,128 @@ fn collect_declarations(program: &Program) -> Vec<verified_ir::FrontendDeclarati
         };
         Some(FrontendDeclaration { kind, name })
     }).collect()
+}
+
+fn collect_type_layouts(program: &Program) -> Vec<verified_ir::FrontendTypeLayout> {
+    use verified_ir::{
+        DestructorContract, FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField,
+        LayoutGenericParameter, LayoutType, LayoutVariant,
+    };
+
+    fn lower_type(ty: &TypeRef, parameters: &HashSet<String>) -> LayoutType {
+        if ty.args.is_empty() && parameters.contains(&ty.name) {
+            return LayoutType::Parameter(ty.name.clone());
+        }
+        match (ty.name.as_str(), ty.args.len()) {
+            ("Unit", 0) => LayoutType::Unit,
+            ("Bool", 0) => LayoutType::Bool,
+            ("Int" | "Int64" | "UInt" | "UInt64" | "Char", 0) => LayoutType::I64,
+            ("Float" | "Float64", 0) => LayoutType::F64,
+            ("String", 0) => LayoutType::String,
+            ("str" | "Slice", _) => LayoutType::View,
+            _ => LayoutType::Named {
+                name: ty.name.clone(),
+                args: ty.args.iter().map(|argument| lower_type(argument, parameters)).collect(),
+            },
+        }
+    }
+
+    fn generic_parameters(parameters: &[ast::GenericParam]) -> Vec<LayoutGenericParameter> {
+        parameters.iter().map(|parameter| LayoutGenericParameter {
+            name: parameter.name.clone(),
+            bounds: parameter.bounds.iter().map(|bound| bound.name.clone()).collect(),
+        }).collect()
+    }
+
+    let mut layouts = Vec::new();
+    for item in &program.items {
+        match item {
+            Item::Struct(declaration) => {
+                let parameters = generic_parameters(&declaration.generics);
+                let parameter_names = parameters.iter().map(|parameter| parameter.name.clone()).collect::<HashSet<_>>();
+                layouts.push(FrontendTypeLayout {
+                    name: declaration.name.clone(),
+                    generic_params: parameters,
+                    derives_copy: derives_copy(&declaration.attrs),
+                    kind: FrontendTypeLayoutKind::Struct {
+                        fields: declaration.fields.iter().map(|field| LayoutField {
+                            name: field.name.clone(),
+                            ty: lower_type(&field.ty, &parameter_names),
+                        }).collect(),
+                    },
+                });
+            }
+            Item::Enum(declaration) => {
+                let parameters = generic_parameters(&declaration.generics);
+                let parameter_names = parameters.iter().map(|parameter| parameter.name.clone()).collect::<HashSet<_>>();
+                layouts.push(FrontendTypeLayout {
+                    name: declaration.name.clone(),
+                    generic_params: parameters,
+                    derives_copy: derives_copy(&declaration.attrs),
+                    kind: FrontendTypeLayoutKind::Enum {
+                        variants: declaration.variants.iter().map(|variant| LayoutVariant {
+                            name: variant.name.clone(),
+                            fields: variant.fields.iter().enumerate().map(|(index, field)| LayoutField {
+                                name: field.name.clone().unwrap_or_else(|| format!("f{index}")),
+                                ty: lower_type(&field.ty, &parameter_names),
+                            }).collect(),
+                        }).collect(),
+                    },
+                });
+            }
+            Item::Extern(external) => {
+                for declaration in &external.types {
+                    let name = format!("{}.{}", external.module, declaration.name);
+                    let kind = if declaration.fields.is_empty() {
+                        let destructor = match external.abi {
+                            ast::ExternAbi::C => DestructorContract::C {
+                                symbol: format!(
+                                    "vega_{}_{}_drop",
+                                    layout_c_ident(&external.module),
+                                    layout_c_ident(&declaration.name),
+                                ),
+                            },
+                            ast::ExternAbi::Rust => DestructorContract::RustNative {
+                                type_path: format!("{}::{}", external.module.replace('.', "::"), declaration.name),
+                            },
+                        };
+                        FrontendTypeLayoutKind::Opaque { destructor }
+                    } else {
+                        FrontendTypeLayoutKind::Struct {
+                            fields: declaration.fields.iter().map(|field| LayoutField {
+                                name: field.name.clone(),
+                                ty: lower_type(&field.ty, &HashSet::new()),
+                            }).collect(),
+                        }
+                    };
+                    layouts.push(FrontendTypeLayout {
+                        name,
+                        generic_params: Vec::new(),
+                        derives_copy: false,
+                        kind,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    layouts.sort_by(|left, right| left.name.cmp(&right.name));
+    layouts
+}
+
+fn layout_c_ident(name: &str) -> String {
+    let mut output = String::new();
+    for (index, ch) in name.chars().enumerate() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            if index == 0 && ch.is_ascii_digit() {
+                output.push('_');
+            }
+            output.push(ch);
+        } else {
+            output.push('_');
+        }
+    }
+    if output.is_empty() { "_".to_string() } else { output }
 }
 
 fn collect_borrow_contracts(program: &Program) -> Vec<verified_ir::FrontendBorrowContract> {

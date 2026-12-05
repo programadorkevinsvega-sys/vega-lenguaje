@@ -1429,6 +1429,13 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
                 {
                     errors.push(format!("ownership CFG: operación de asignación de lugar inválida en bloque {}", block.id));
                 }
+                OwnershipOperation::Invoke { call }
+                    if !function.expressions.get(call.0 as usize)
+                        .is_some_and(|expression| expression.id == *call
+                            && matches!(expression.kind, FrontendExpressionKind::Call { .. })) =>
+                {
+                    errors.push(format!("ownership CFG: Invoke referencia una llamada inexistente o inválida en bloque {}", block.id));
+                }
                 OwnershipOperation::Evaluate(value) if !expression_exists(*value) => {
                     errors.push(format!("ownership CFG: Evaluate referencia ValueId inexistente en bloque {}", block.id));
                 }

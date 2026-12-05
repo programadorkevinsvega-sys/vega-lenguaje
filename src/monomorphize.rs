@@ -11,6 +11,9 @@ use crate::verified_ir::{
     FrontendCallable, FrontendExpressionKind, FrontendFunction, Type,
 };
 
+type TypeSubstitutions = BTreeMap<String, Type>;
+type ConcreteTypeArguments = Vec<Type>;
+
 pub fn specialize_functions(
     functions: Vec<FrontendFunction>,
 ) -> Result<Vec<FrontendFunction>, Vec<String>> {
@@ -82,6 +85,7 @@ pub fn specialize_functions(
                     template,
                     &name,
                     &substitutions,
+                    &template.generic_params.iter().cloned().collect(),
                 )?;
                 let index = output.len();
                 output_names.insert(name.clone());
@@ -108,7 +112,7 @@ fn infer_substitution(
     arguments: &[crate::verified_ir::ValueId],
     expected_types: &[Type],
     return_type: &Type,
-) -> Result<(BTreeMap<String, Type>, Vec<Type>), Vec<String>> {
+) -> Result<(TypeSubstitutions, ConcreteTypeArguments), Vec<String>> {
     if arguments.len() != template.params.len() || expected_types.len() != arguments.len() {
         return Err(vec![format!(
             "llamada genérica a '{}' no coincide con la aridad de su plantilla",
@@ -247,7 +251,8 @@ fn unify_type(
 fn specialize_template(
     template: &FrontendFunction,
     name: &str,
-    substitutions: &BTreeMap<String, Type>,
+    substitutions: &TypeSubstitutions,
+    generic_parameters: &BTreeSet<String>,
 ) -> Result<FrontendFunction, Vec<String>> {
     let mut function = template.clone();
     function.name = name.to_string();
@@ -266,11 +271,31 @@ fn specialize_template(
         }
     }
 
+    if contains_unresolved(&function.return_type)
+        || contains_generic_parameter(&function.return_type, generic_parameters)
+    {
+        return Err(vec![format!(
+            "la especialización '{}' dejó sin resolver su tipo de retorno: {:?}",
+            name, function.return_type
+        )]);
+    }
     for local in &function.locals {
-        if contains_unresolved(&local.ty) {
+        if contains_unresolved(&local.ty)
+            || contains_generic_parameter(&local.ty, generic_parameters)
+        {
             return Err(vec![format!(
-                "la especialización '{}' dejó sin resolver el tipo del local '{}'",
-                name, local.name
+                "la especialización '{}' dejó sin resolver el tipo del local '{}': {:?}",
+                name, local.name, local.ty
+            )]);
+        }
+    }
+    for expression in &function.expressions {
+        if contains_unresolved(&expression.ty)
+            || contains_generic_parameter(&expression.ty, generic_parameters)
+        {
+            return Err(vec![format!(
+                "la especialización '{}' dejó sin resolver ValueId {}: {:?}",
+                name, expression.id.0, expression.ty
             )]);
         }
     }
@@ -279,7 +304,7 @@ fn specialize_template(
 
 fn substitute_type(
     ty: &Type,
-    substitutions: &BTreeMap<String, Type>,
+    substitutions: &TypeSubstitutions,
 ) -> Result<Type, Vec<String>> {
     match ty {
         Type::Vega { head, args, .. } if args.is_empty() && substitutions.contains_key(head) => {
@@ -309,16 +334,26 @@ fn substitute_type(
 fn contains_unresolved(ty: &Type) -> bool {
     match ty {
         Type::Unknown(_) | Type::AnyRead => true,
-        Type::Vega { head, args, .. } => {
-            head.chars().next().is_some_and(char::is_uppercase)
-                && args.is_empty()
-                && head.len() == 1
-                || args.iter().any(contains_unresolved)
-        }
+        Type::Vega { args, .. } => args.iter().any(contains_unresolved),
         Type::Function { params, result } => {
             params.iter().any(contains_unresolved) || contains_unresolved(result)
         }
         Type::Ref { pointee, .. } => contains_unresolved(pointee),
+        _ => false,
+    }
+}
+
+fn contains_generic_parameter(ty: &Type, parameters: &BTreeSet<String>) -> bool {
+    match ty {
+        Type::Vega { head, args, .. } => {
+            (args.is_empty() && parameters.contains(head))
+                || args.iter().any(|argument| contains_generic_parameter(argument, parameters))
+        }
+        Type::Function { params, result } => {
+            params.iter().any(|parameter| contains_generic_parameter(parameter, parameters))
+                || contains_generic_parameter(result, parameters)
+        }
+        Type::Ref { pointee, .. } => contains_generic_parameter(pointee, parameters),
         _ => false,
     }
 }

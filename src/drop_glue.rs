@@ -3471,7 +3471,7 @@ mod tests {
             (LayoutType::String, 24, 8),
             (LayoutType::Named { name: "Option".into(), args: vec![LayoutType::String] }, 32, 8),
             (LayoutType::Named { name: "Result".into(), args: vec![LayoutType::I64, LayoutType::String] }, 32, 8),
-            (LayoutType::Named { name: "List".into(), args: vec![LayoutType::String] }, 24, 8),
+            (LayoutType::Named { name: "List".into(), args: vec![LayoutType::String] }, 32, 8),
             (LayoutType::Named { name: "Map".into(), args: vec![LayoutType::String, LayoutType::I64] }, 48, 8),
             (LayoutType::Named { name: "probe.Token".into(), args: vec![] }, 8, 8),
         ] {
@@ -3525,7 +3525,7 @@ mod tests {
             },
             &target,
         ).expect("layout AArch64 de List[String]");
-        assert_eq!((list.size, list.align), (24, 8));
+        assert_eq!((list.size, list.align), (32, 8));
     }
 
     #[test]

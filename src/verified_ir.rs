@@ -1435,6 +1435,19 @@ fn frontend_matches(actual: &Type, expected: &Type) -> bool {
 }
 
 fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnostic>) {
+    let mut declaration_names = BTreeSet::new();
+    for declaration in &module.declarations {
+        let key = (declaration.kind, declaration.name.clone());
+        if declaration.name.trim().is_empty() || !declaration_names.insert(key) {
+            diagnostics.push(Diagnostic {
+                function: declaration.name.clone(),
+                block: None,
+                instruction: None,
+                message: "declaración frontend con nombre vacío o duplicado".to_string(),
+            });
+        }
+    }
+
     let mut borrow_contract_names = BTreeSet::new();
     for contract in &module.borrow_contracts {
         if contract.callee.trim().is_empty() || !borrow_contract_names.insert(contract.callee.clone()) {

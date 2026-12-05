@@ -1492,7 +1492,7 @@ mod tests {
     }
 
     #[test]
-    fn own_aggregate_transfer_preserves_nested_owner_identities() {
+    fn own_aggregate_call_return_preserves_nested_owner_identities() {
         let pair_layout = FrontendTypeLayout {
             name: "Pair".into(),
             generic_params: Vec::new(),
@@ -1527,48 +1527,59 @@ mod tests {
             .expect("Pair contiene dos recursos");
         let plans = BTreeMap::from([(pair_type, pair_glue)]);
 
-        let callee = function(
-            "consume_pair",
+        let relay = function(
+            "relay_pair",
             vec![FrontendParameter {
                 local: LocalId(0),
                 mode: ParamMode::Own,
             }],
-            Type::Unit,
+            Type::Resource("Pair".into()),
             vec![local(
                 0,
                 "pair",
                 Type::Resource("Pair".into()),
                 Some(ParamMode::Own),
             )],
-            Vec::new(),
-            Vec::new(),
+            vec![FrontendExpression {
+                id: ValueId(0),
+                ty: Type::Resource("Pair".into()),
+                access: FrontendAccess::Own,
+                kind: FrontendExpressionKind::Local(LocalId(0)),
+            }],
+            vec![FrontendStatement {
+                kind: FrontendStatementKind::Return(Some(ValueId(0))),
+            }],
             Vec::new(),
         );
         let call = FrontendExpression {
             id: ValueId(1),
-            ty: Type::Unit,
-            access: FrontendAccess::Read,
+            ty: Type::Resource("Pair".into()),
+            access: FrontendAccess::Own,
             kind: FrontendExpressionKind::Call {
-                callee: FrontendCallable::Named("consume_pair".into()),
+                callee: FrontendCallable::Named("relay_pair".into()),
                 arguments: vec![ValueId(0)],
                 argument_modes: vec![ParamMode::Own],
                 expected_argument_types: vec![Type::Resource("Pair".into())],
                 receiver_mode: None,
             },
         };
-        let caller = function(
+        let entry = function(
             "entry",
             vec![FrontendParameter {
                 local: LocalId(0),
                 mode: ParamMode::Own,
             }],
             Type::Unit,
-            vec![local(
-                0,
-                "pair",
-                Type::Resource("Pair".into()),
-                Some(ParamMode::Own),
-            )],
+            vec![
+                local(
+                    0,
+                    "source",
+                    Type::Resource("Pair".into()),
+                    Some(ParamMode::Own),
+                ),
+                local(1, "destination", Type::Resource("Pair".into()), None),
+                local(2, "call_result", Type::Resource("Pair".into()), None),
+            ],
             vec![
                 FrontendExpression {
                     id: ValueId(0),
@@ -1579,12 +1590,15 @@ mod tests {
                 call,
             ],
             vec![FrontendStatement {
-                kind: FrontendStatementKind::Evaluate(ValueId(1)),
+                kind: FrontendStatementKind::Declare {
+                    local: LocalId(1),
+                    value: ValueId(1),
+                },
             }],
-            Vec::new(),
+            vec![(ValueId(1), LocalId(2))],
         );
 
-        let functions = lower_all(vec![caller, callee]);
+        let functions = lower_all(vec![entry, relay]);
         let module = FrontendModule {
             functions,
             declarations: Vec::new(),
@@ -1605,7 +1619,7 @@ mod tests {
             &paths,
             &plans,
             &mut runtime,
-        ).expect("el agregado y sus campos deben cambiar de frame conjuntamente");
+        ).expect("el agregado y sus campos deben conservar identidad en el retorno");
 
         assert_eq!(runtime.dropped, vec![211, 212]);
         assert_eq!(result.calls.len(), 1);
@@ -1614,13 +1628,21 @@ mod tests {
         assert_eq!(root_owner, DropOwnerId(0));
         assert_eq!(trace.argument_child_owners.len(), 1);
         assert_eq!(trace.argument_child_owners[0].0, 0);
-        let children = &trace.argument_child_owners[0].1;
-        assert_eq!(children.len(), 2);
-        assert_eq!(children[0].0, vec![Projection::Field("left".into())]);
-        assert_eq!(children[1].0, vec![Projection::Field("right".into())]);
+        let argument_children = &trace.argument_child_owners[0].1;
+        assert_eq!(argument_children.len(), 2);
+        assert_eq!(
+            argument_children[0].0,
+            vec![Projection::Field("left".into())],
+        );
+        assert_eq!(
+            argument_children[1].0,
+            vec![Projection::Field("right".into())],
+        );
+        assert_eq!(trace.returned_owner, Some(root_owner));
+        assert_eq!(trace.returned_child_owners, *argument_children);
         assert_eq!(
             result.destroyed_owners,
-            vec![root_owner, children[0].1, children[1].1],
+            vec![root_owner, argument_children[0].1, argument_children[1].1],
         );
         assert_eq!(result.max_call_depth, 2);
     }

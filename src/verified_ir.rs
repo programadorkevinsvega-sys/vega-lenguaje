@@ -291,6 +291,9 @@ pub struct FrontendModule {
     pub layouts: Vec<FrontendTypeLayout>,
     /// Contratos explícitos de procedencia para funciones externas sin cuerpo Vega.
     pub borrow_contracts: Vec<FrontendBorrowContract>,
+    /// Identidad concreta y fingerprints de layout/Drop para cada función genérica
+    /// especializada que forma parte de este módulo.
+    pub monomorphized_instances: Vec<crate::runtime_semantics::MonomorphizedInstance>,
 }
 
 /// Tipo almacenado en un campo de un layout. Los parámetros genéricos se
@@ -2854,6 +2857,7 @@ mod tests {
                 declarations: Vec::new(),
                 layouts: Vec::new(),
                 borrow_contracts: Vec::new(),
+                monomorphized_instances: Vec::new(),
             }),
         };
         assert!(verify_with_target(

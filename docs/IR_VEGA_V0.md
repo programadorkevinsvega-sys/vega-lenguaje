@@ -229,7 +229,7 @@ Estas pruebas comprueban el gate frontend y el verificador estructurado; no demu
 La IR v0 todavía no materializa en su CFG:
 
 - Proyecciones de campos ni movimiento parcial de structs/enums.
-- Layouts concretos para targets distintos del perfil inicial x86-64 Linux/System V.
+- Perfiles físicos completos para targets distintos de x86-64 Linux/System V y AArch64 Linux LP64; los perfiles de layout no implican soporte de codegen ni del runtime para ese target.
 - Glue de producción integrado en los generadores C y ASM y ejecución real del runtime para todos los contenedores/FFI.
 - Especialización/monomorfización completa de layouts genéricos y sus planes de Drop.
 - Operaciones de reemplazo a través de parámetros \`mut\` propietarios.
@@ -241,6 +241,8 @@ La IR v0 todavía no materializa en su CFG:
 La representación frontend conserva actualmente metadata de genéricos, async, atributos y \`from\`, pero eso no equivale a que la semántica de monomorfización, suspensión async o procedencia de vistas ya se encuentre materializada en el CFG de bajo nivel.
 
 Los layouts fuente se conservan ahora en \`FrontendModule.layouts\`. El verificador comprueba la forma del layout y materializa los tipos no genéricos del perfil x86-64 Linux/System V; los genéricos siguen como plantillas, y los opacos Rust nativos no se convierten en layouts C supuestos. \`DropGluePlan\` produce el grafo recursivo de destrucción y \`execute_drop_glue\` permite instrumentar sus llamadas. Una prueba adicional compila y ejecuta un probe C generado desde ese plan para contar destructores reales. Este probe no sustituye todavía al backend C de producción ni habilita tipos propietarios en C/ASM.
+
+El harness `multi_function_drop::execute_verified_drop_program_path` coordina llamadas Vega directas entre frames: instala argumentos `own` en el callee, devuelve automáticamente los resultados propietarios a temporales del caller y conserva `DropOwnerId` a través de llamadas encadenadas. Las rutas CFG siguen siendo seleccionadas por los tests; no se evalúan condiciones ni se ejecuta aún un programa Vega arbitrario. Las llamadas indirectas/externas sin cuerpo y los préstamos de recursos entre frames se rechazan, y panic/unwind, async y genéricos sin especializar siguen fuera de este harness.
 
 El builtin de red `Request` se registra como un struct con cuatro campos `String` propietarios y plan recursivo de Drop; `Listener` y `Conn` mantienen su descriptor de handle runtime.
 

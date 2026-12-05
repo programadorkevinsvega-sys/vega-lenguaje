@@ -1542,6 +1542,8 @@ pub enum DropPathDestination {
     Place(crate::ownership_cfg::PlacePath),
     /// El valor sale como resultado propietario de la función.
     Return,
+    /// El resultado de ? abandona la función por la rama de error.
+    Propagate,
     /// El valor pasa a un argumento `own` de una llamada.
     CallArgument {
         call: crate::verified_ir::ValueId,
@@ -1732,7 +1734,7 @@ pub fn execute_verified_drop_path(
 }
 
 
-fn drop_path_place_of(
+pub(crate) fn drop_path_place_of(
     function: &FrontendFunction,
     value: crate::verified_ir::ValueId,
 ) -> Option<crate::ownership_cfg::PlacePath> {
@@ -1796,7 +1798,7 @@ fn infer_call_transfer_destination(
     None
 }
 
-fn infer_drop_path_move_destination(
+pub(crate) fn infer_drop_path_move_destination(
     function: &FrontendFunction,
     block: &crate::ownership_cfg::OwnershipBlock,
     instruction_index: usize,
@@ -1814,6 +1816,7 @@ fn infer_drop_path_move_destination(
             OwnershipOperation::AssignPlace { target, value } => {
                 (*value, drop_path_place_of(function, *target))
             }
+            OwnershipOperation::Invoke { call } => (*call, None),
             OwnershipOperation::Evaluate(value) => (*value, None),
         };
 
@@ -1831,6 +1834,11 @@ fn infer_drop_path_move_destination(
         }
         if drop_path_place_of(function, *value).as_ref() == Some(source) {
             return Some(DropPathDestination::Return);
+        }
+    }
+    if let OwnershipTerminator::Propagate { operand } = &block.terminator {
+        if drop_path_place_of(function, *operand).as_ref() == Some(source) {
+            return Some(DropPathDestination::Propagate);
         }
     }
 
@@ -1851,7 +1859,7 @@ fn infer_drop_path_move_destination(
     None
 }
 
-fn drop_path_places_overlap(
+pub(crate) fn drop_path_places_overlap(
     left: &crate::ownership_cfg::PlacePath,
     right: &crate::ownership_cfg::PlacePath,
 ) -> bool {
@@ -1861,7 +1869,7 @@ fn drop_path_places_overlap(
     left.projections.iter().zip(&right.projections).all(|(a, b)| a == b)
 }
 
-fn put_drop_value_at_path(
+pub(crate) fn put_drop_value_at_path(
     root: &mut Option<DropValue>,
     projections: &[crate::ownership_cfg::Projection],
     value: DropValue,
@@ -1934,7 +1942,7 @@ fn put_drop_value_at_path(
     put_nested(current, projections, value)
 }
 
-fn take_drop_value_at_path(
+pub(crate) fn take_drop_value_at_path(
     root: &mut Option<DropValue>,
     projections: &[crate::ownership_cfg::Projection],
 ) -> Result<Option<DropValue>, String> {

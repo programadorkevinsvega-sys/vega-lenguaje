@@ -229,16 +229,20 @@ Estas pruebas comprueban el gate frontend y el verificador estructurado; no demu
 La IR v0 todavía no materializa en su CFG:
 
 - Proyecciones de campos ni movimiento parcial de structs/enums.
-- Layouts recursivos, variantes y destrucción recursiva.
+- Layouts concretos para targets distintos del perfil inicial x86-64 Linux/System V.
+- Glue de producción integrado en los generadores C y ASM y ejecución real del runtime para todos los contenedores/FFI.
+- Especialización/monomorfización completa de layouts genéricos y sus planes de Drop.
 - Operaciones de reemplazo a través de parámetros \`mut\` propietarios.
 - Lifetimes de préstamos como regiones/IDs de loan en el CFG, incluido el final en último uso.
-- Drop glue verificable por tipo/campo y caminos de limpieza explícitos.
+- Pruebas exhaustivas de destrucción exactamente una vez en todos los caminos del CFG.
 - Efectos, async/futures como máquina de estados, concurrencia y contratos FFI como instrucciones ABI completas.
 - División y módulo con semántica definida por Vega.
 
 La representación frontend conserva actualmente metadata de genéricos, async, atributos y \`from\`, pero eso no equivale a que la semántica de monomorfización, suspensión async o procedencia de vistas ya se encuentre materializada en el CFG de bajo nivel.
 
-Estos elementos no se pueden fingir con \`Resource(name)\` ni con un puntero genérico. Deben añadirse a la estructura y al análisis antes de habilitar su lowering a backends.
+Los layouts fuente se conservan ahora en \`FrontendModule.layouts\`. El verificador comprueba la forma del layout y materializa los tipos no genéricos del perfil x86-64 Linux/System V; los genéricos siguen como plantillas, y los opacos Rust nativos no se convierten en layouts C supuestos. \`DropGluePlan\` produce el grafo recursivo de destrucción y \`execute_drop_glue\` permite instrumentar sus llamadas. Una prueba adicional compila y ejecuta un probe C generado desde ese plan para contar destructores reales. Este probe no sustituye todavía al backend C de producción ni habilita tipos propietarios en C/ASM.
+
+Los layouts y el glue de producción deben conectarse a la IR común, especializarse con genéricos concretos y probar destrucción exactamente una vez en todos los caminos antes de ampliar los backends. Esos elementos no se pueden fingir con \`Resource(name)\` ni con un puntero genérico.
 
 Estado de integración:
 
@@ -254,7 +258,7 @@ Orden de trabajo posterior:
 1. Endurecer casos límite de ramas anidadas, patrones, bucles, retornos y joins de préstamos; ampliar las regresiones positivas y negativas.
 2. Extender las regresiones de orden de eventos/operaciones y las uniones de préstamos persistentes en ramas anidadas, bucles y terminaciones.
 3. Conectar el CFG frontend con la IR low-level SSA o consolidar ambos modelos sin perder proyecciones ni estados por campo.
-4. Definir layouts verificados, destructores recursivos, contratos externos de Drop y pruebas de liberación exactamente una vez.
+4. Integrar los layouts verificados y el Drop glue recursivo en la IR común, completar la especialización genérica y las pruebas de destrucción por camino.
 5. Ampliar el backend ASM sobre el CFG verificado para `for`, `match` y tipos con representación y limpieza demostradas.
 6. Migrar C a la misma IR, conservando su cobertura actual de tipos, colecciones, FFI y destrucción.
 7. Añadir pruebas diferenciales de ambos generadores desde la representación común.

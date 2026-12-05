@@ -417,7 +417,7 @@ mod tests {
             ownership_cfg: crate::ownership_cfg::OwnershipCfg::default(),
             ownership_checked: true,
         };
-        let call = |value_id, ty| FrontendExpression {
+        let call = |value_id: u32, ty: Type| FrontendExpression {
             id: ValueId(value_id),
             ty: ty.clone(),
             access: FrontendAccess::Read,

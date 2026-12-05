@@ -1479,6 +1479,7 @@ pub enum ContainerKind {
     Map,
 }
 
+#[derive(Debug)]
 pub enum DropValue {
     Unit,
     Bool(bool),
@@ -1535,11 +1536,13 @@ pub enum DropPathExit {
 /// Valor extraído de su lugar de origen por un Move del CFG. El arnés lo
 /// devuelve al llamador para que pueda instalarlo en el titular de destino y
 /// ejecutar su Drop posterior; nunca lo destruye en el lugar de origen.
+#[derive(Debug)]
 pub struct DropPathTransfer {
     pub source: crate::ownership_cfg::PlacePath,
     pub value: DropValue,
 }
 
+#[derive(Debug)]
 pub struct DropPathResult {
     pub exit: DropPathExit,
     pub transfers: Vec<DropPathTransfer>,
@@ -2105,7 +2108,7 @@ mod tests {
             blocks: vec![
                 OwnershipBlock {
                     id: 0,
-                    instructions: vec![OwnershipInstruction::Event(OwnershipEvent::Move { place })],
+                    instructions: vec![OwnershipInstruction::Event(OwnershipEvent::Move { place: place.clone() })],
                     terminator: OwnershipTerminator::Jump(1),
                 },
                 OwnershipBlock {

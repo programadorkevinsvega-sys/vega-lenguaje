@@ -45,7 +45,13 @@ pub fn generate_verified_with_drop_plans(
             "backend ASM: no puede bajar Drop glue propietario; planes requeridos: {roots}"
         )]);
     }
-    generate_verified(module)
+    let lowered = crate::verified_ir::lower_scalar_frontend(module).map_err(|errors| {
+        errors.into_iter().map(|error| format!(
+            "backend ASM: lowering SSA de '{}' falló: {}",
+            error.function, error.message
+        )).collect::<Vec<_>>()
+    })?;
+    generate_low_level_verified(&lowered)
 }
 
 pub fn generate_verified(module: &crate::verified_ir::Module) -> Result<String, Vec<String>> {

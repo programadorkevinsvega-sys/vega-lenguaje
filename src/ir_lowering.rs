@@ -126,6 +126,7 @@ pub fn lower(
     ownership_facts: &OwnershipFacts,
 ) -> Result<verified_ir::Module, Vec<verified_ir::Diagnostic>> {
     let copy_types = collect_copy_types(program);
+    let module_names = collect_module_names(program);
     let mut functions = Vec::new();
     let mut errors = Vec::new();
 
@@ -139,6 +140,7 @@ pub fn lower(
                     type_facts,
                     ownership_facts,
                     &copy_types,
+                    &module_names,
                 );
                 match lowerer.lower() {
                     Ok(function) => functions.push(function),
@@ -163,6 +165,7 @@ pub fn lower(
                         type_facts,
                         ownership_facts,
                         &copy_types,
+                        &module_names,
                     );
                     match lowerer.lower() {
                         Ok(function) => functions.push(function),
@@ -195,6 +198,24 @@ pub fn lower(
         frontend: Some(FrontendModule { functions }),
     };
     Ok(module)
+}
+
+fn collect_module_names(program: &Program) -> HashSet<String> {
+    let mut modules = HashSet::new();
+    for item in &program.items {
+        match item {
+            Item::Import(path) => {
+                if let Some(module) = path.first() {
+                    modules.insert(module.clone());
+                }
+            }
+            Item::Extern(external) => {
+                modules.insert(external.module.clone());
+            }
+            _ => {}
+        }
+    }
+    modules
 }
 
 fn collect_copy_types(program: &Program) -> HashSet<String> {
@@ -260,6 +281,7 @@ struct FunctionLowerer<'a> {
     type_facts: &'a TypeFacts,
     ownership_facts: &'a OwnershipFacts,
     copy_types: &'a HashSet<String>,
+    module_names: HashSet<String>,
     copy_generics: HashSet<String>,
     scopes: Vec<HashMap<String, LocalId>>,
     locals: Vec<FrontendLocal>,
@@ -280,6 +302,7 @@ impl<'a> FunctionLowerer<'a> {
         type_facts: &'a TypeFacts,
         ownership_facts: &'a OwnershipFacts,
         copy_types: &'a HashSet<String>,
+        module_names: &HashSet<String>,
     ) -> Self {
         let mut copy_generics = HashSet::new();
         for generic in &source.generics {
@@ -294,6 +317,7 @@ impl<'a> FunctionLowerer<'a> {
             type_facts,
             ownership_facts,
             copy_types,
+            module_names: module_names.clone(),
             copy_generics,
             scopes: vec![HashMap::new()],
             locals: Vec::new(),
@@ -903,6 +927,17 @@ impl<'a> FunctionLowerer<'a> {
                         ),
                         None => (FrontendCallable::Named(name.clone()), None),
                     },
+                    Expr::Field { obj: namespace, name }
+                        if matches!(&**namespace, Expr::Name(module) if self.module_names.contains(module) && self.lookup_local(module).is_none()) =>
+                    {
+                        let Expr::Name(module) = &**namespace else {
+                            unreachable!("la guarda anterior exige un nombre de módulo");
+                        };
+                        (
+                            FrontendCallable::Named(format!("{module}::{name}")),
+                            None,
+                        )
+                    }
                     Expr::Field { obj, name } => {
                         let receiver = self.lower_expression(obj, None)?;
                         let mode = match self.mode_for_access(obj) {

@@ -1,0 +1,9 @@
+import rust_math
+
+extern "Rust" rust_math:
+    type Failure
+    fn panic_probe() -> Unit
+
+fn main() -> Result[Unit, rust_math.Failure]:
+    rust_math.panic_probe()
+    return Ok(unit)

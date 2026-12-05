@@ -32,43 +32,6 @@ pub fn verify_type_layouts(
     let mut errors = Vec::new();
     let mut by_name = BTreeMap::new();
 
-    for layout in layouts {
-        if layout.derives_copy {
-            let parameter_bounds = layout.generic_params.iter()
-                .map(|parameter| (parameter.name.as_str(), parameter.bounds.iter().any(|bound| bound == "Copy")))
-                .collect::<BTreeMap<_, _>>();
-            match &layout.kind {
-                FrontendTypeLayoutKind::Struct { fields } => {
-                    for field in fields {
-                        if !layout_type_is_copy(&field.ty, &parameter_bounds, &by_name) {
-                            errors.push(format!(
-                                "layout '{}': deriva Copy pero el campo '{}' no es Copy",
-                                layout.name, field.name
-                            ));
-                        }
-                    }
-                }
-                FrontendTypeLayoutKind::Enum { variants } => {
-                    for variant in variants {
-                        for field in &variant.fields {
-                            if !layout_type_is_copy(&field.ty, &parameter_bounds, &by_name) {
-                                errors.push(format!(
-                                    "layout '{}': deriva Copy pero '{}.{}' no es Copy",
-                                    layout.name, variant.name, field.name
-                                ));
-                            }
-                        }
-                    }
-                }
-                FrontendTypeLayoutKind::Opaque { .. } => {
-                    errors.push(format!(
-                        "tipo opaco '{}' no puede derivar Copy",
-                        layout.name
-                    ));
-                }
-            }
-        }
-    }
 
     for layout in layouts {
         if layout.name.trim().is_empty() {
@@ -148,6 +111,43 @@ pub fn verify_type_layouts(
 
     }
 
+    for layout in layouts {
+        if layout.derives_copy {
+            let parameter_bounds = layout.generic_params.iter()
+                .map(|parameter| (parameter.name.as_str(), parameter.bounds.iter().any(|bound| bound == "Copy")))
+                .collect::<BTreeMap<_, _>>();
+            match &layout.kind {
+                FrontendTypeLayoutKind::Struct { fields } => {
+                    for field in fields {
+                        if !layout_type_is_copy(&field.ty, &parameter_bounds, &by_name) {
+                            errors.push(format!(
+                                "layout '{}': deriva Copy pero el campo '{}' no es Copy",
+                                layout.name, field.name
+                            ));
+                        }
+                    }
+                }
+                FrontendTypeLayoutKind::Enum { variants } => {
+                    for variant in variants {
+                        for field in &variant.fields {
+                            if !layout_type_is_copy(&field.ty, &parameter_bounds, &by_name) {
+                                errors.push(format!(
+                                    "layout '{}': deriva Copy pero '{}.{}' no es Copy",
+                                    layout.name, variant.name, field.name
+                                ));
+                            }
+                        }
+                    }
+                }
+                FrontendTypeLayoutKind::Opaque { .. } => {
+                    errors.push(format!(
+                        "tipo opaco '{}' no puede derivar Copy",
+                        layout.name
+                    ));
+                }
+            }
+        }
+    }
     for layout in layouts {
         let parameters = layout.generic_params.iter().map(|p| p.name.clone()).collect::<BTreeSet<_>>();
         let mut check = |ty: &LayoutType, where_: &str| {
@@ -659,17 +659,11 @@ pub enum DropValue {
 /// actual allocator/FFI/native destructor calls; the walker owns the recursive
 /// order and invokes each registered child glue once.
 pub trait DropRuntime {
-    fn drop_string(&mut self, value: String) {
-        drop(value);
-    }
-
-    fn drop_external(&mut self, _symbol: &str, _handle: u64) {}
-
-    fn drop_rust_native(&mut self, _type_path: &str, _handle: u64) {}
-
-    fn drop_builtin_handle(&mut self, _name: &str, _handle: u64) {}
-
-    fn release_container(&mut self, _kind: ContainerKind, _elements: usize) {}
+    fn drop_string(&mut self, value: String);
+    fn drop_external(&mut self, symbol: &str, handle: u64);
+    fn drop_rust_native(&mut self, type_path: &str, handle: u64);
+    fn drop_builtin_handle(&mut self, name: &str, handle: u64);
+    fn release_container(&mut self, kind: ContainerKind, elements: usize);
 }
 
 pub fn execute_drop_glue(
@@ -865,6 +859,14 @@ mod tests {
             assert_eq!(symbol, "vega_probe_Token_drop");
             self.external_drops.fetch_add(1, Ordering::SeqCst);
             self.order.push(handle);
+        }
+
+        fn drop_rust_native(&mut self, type_path: &str, _handle: u64) {
+            panic!("destructor Rust inesperado en fixture C: {type_path}");
+        }
+
+        fn drop_builtin_handle(&mut self, name: &str, _handle: u64) {
+            panic!("handle builtin inesperado en fixture: {name}");
         }
 
         fn release_container(&mut self, kind: ContainerKind, elements: usize) {

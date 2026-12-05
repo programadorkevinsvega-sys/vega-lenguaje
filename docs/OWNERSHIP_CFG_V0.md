@@ -30,7 +30,7 @@ Los bloques creados para ramas sin continuación no se confunden con una caída 
 
 Los eventos de la IR representan los cambios de estado que el análisis debe validar:
 
-- `Init(place)`: inicializa un binding o una proyección. Reinicializar un campo exige que el agregado siga inicializado.
+- `Init(place)`: inicializa un binding o una proyección. Los parámetros llegan inicializados en el estado de entrada y no reciben un `Init` redundante. Inicializar de nuevo un local propietario todavía vivo se rechaza hasta que exista un `Drop` o una transferencia explícita; reinicializar un campo exige que el agregado siga inicializado.
 - `Read(place)`: lee un lugar completamente disponible y respeta préstamos mutables activos.
 - `Move(place)`: transfiere el valor y marca el lugar como movido. Mover desde parámetros `read/mut`, vistas o referencias se rechaza.
 - `BorrowShared(loan, origin, holder)`: inicia un préstamo compartido.

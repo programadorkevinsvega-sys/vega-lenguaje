@@ -34,6 +34,7 @@ jobs:
         run: cargo check --all-targets
 
       - name: Ejecutar pruebas Rust
+        # Incluye layouts verificados, Drop glue recursivo y probes C compilados/ejecutados.
         run: cargo test --all-targets
 
       - name: Analizar con Clippy

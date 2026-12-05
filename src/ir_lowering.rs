@@ -501,13 +501,9 @@ impl<'a> FunctionLowerer<'a> {
             _ => {
                 let ownership = if self.copy_types.contains(name)
                     || self.copy_generics.contains(name)
+                    || ((name == "Option" || name == "Result")
+                        && args.iter().all(Type::is_copy))
                 {
-                    ValueOwnership::Copy
-                } else if (name == "Option" || name == "Result")
-                    && args.iter().all(Type::is_copy)
-                {
-                    ValueOwnership::Copy
-                } else if self.copy_generics.contains(name) {
                     ValueOwnership::Copy
                 } else {
                     ValueOwnership::Owned

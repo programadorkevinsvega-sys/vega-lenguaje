@@ -240,7 +240,7 @@ fn valid_c_symbol(symbol: &str) -> bool {
 
 fn builtin_arity(name: &str) -> Option<usize> {
     match name {
-        "Option" | "List" => Some(1),
+        "Option" | "List" | "Future" => Some(1),
         "Result" | "Map" => Some(2),
         "Unit" | "Bool" | "Int8" | "Int16" | "Int32" | "Int" | "Int64" |
         "UInt8" | "UInt16" | "UInt32" | "UInt" | "UInt64" | "Char" |
@@ -356,7 +356,7 @@ fn verify_no_inline_recursion(
             return;
         }
         match ty {
-            LayoutType::Named { name, args: _ } if name == "List" || name == "Map" => {
+            LayoutType::Named { name, args: _ } if name == "Future" || name == "List" || name == "Map" => {
                 // Estos contenedores almacenan sus elementos fuera del layout
                 // inline. La recursión de elementos se destruye en runtime.
             }
@@ -541,6 +541,12 @@ pub fn compute_type_layout(
     target: &TargetDataLayout,
 ) -> Result<ComputedTypeLayout, String> {
     target.verify()?;
+    if layout_contains_deferred_async(layouts, ty) {
+        return Err(format!(
+            "el layout de {:?} depende de Future y se difiere al lowering de la state machine async",
+            ty
+        ));
+    }
     if layout_contains_rust_native_abi(layouts, ty) {
         return Err(format!(
             "el layout de {:?} pertenece a Rust nativo y debe resolverlo rustc; no se materializa como ABI C/ASM",
@@ -548,6 +554,46 @@ pub fn compute_type_layout(
         ));
     }
     compute_type_layout_inner(layouts, ty, target, &mut Vec::new(), 0)
+}
+
+pub fn layout_contains_deferred_async(
+    layouts: &VerifiedTypeLayouts,
+    ty: &LayoutType,
+) -> bool {
+    fn visit(
+        layouts: &VerifiedTypeLayouts,
+        ty: &LayoutType,
+        seen: &mut BTreeSet<LayoutType>,
+        depth: usize,
+    ) -> bool {
+        if depth > 128 || !seen.insert(ty.clone()) { return false; }
+        match ty {
+            LayoutType::Named { name, args } if name == "Future" => true,
+            LayoutType::Named { name, args } => {
+                if args.iter().any(|arg| visit(layouts, arg, seen, depth + 1)) { return true; }
+                match name.as_str() {
+                    "List" | "Map" | "Option" | "Result" => false,
+                    _ => {
+                        let Some(layout) = layouts.get(name) else { return false; };
+                        match &layout.kind {
+                            FrontendTypeLayoutKind::Struct { fields } => fields.iter()
+                                .any(|field| visit(layouts, &field.ty, seen, depth + 1)),
+                            FrontendTypeLayoutKind::Enum { variants } => variants.iter()
+                                .flat_map(|variant| variant.fields.iter())
+                                .any(|field| visit(layouts, &field.ty, seen, depth + 1)),
+                            FrontendTypeLayoutKind::Opaque { .. } => false,
+                        }
+                    }
+                }
+            }
+            LayoutType::Unit | LayoutType::Bool
+            | LayoutType::I8 | LayoutType::I16 | LayoutType::I32 | LayoutType::I64
+            | LayoutType::U8 | LayoutType::U16 | LayoutType::U32 | LayoutType::U64
+            | LayoutType::F32 | LayoutType::F64 | LayoutType::Char
+            | LayoutType::String | LayoutType::Parameter(_) | LayoutType::View => false,
+        }
+    }
+    visit(layouts, ty, &mut BTreeSet::new(), 0)
 }
 
 pub fn layout_contains_rust_native_abi(
@@ -687,6 +733,11 @@ fn compute_type_layout_inner(
         )),
         LayoutType::Named { name, args } => {
             match name.as_str() {
+                "Future" => {
+                    return Err(
+                        "Future no tiene layout físico hasta bajar su state machine async".into()
+                    );
+                }
                 "String" => {
                     return compute_type_layout_inner(layouts, &LayoutType::String, target, stack, depth + 1);
                 }
@@ -879,6 +930,9 @@ pub enum DropGlueBody {
     Result { ok: Option<LayoutType>, error: Option<LayoutType> },
     List { element: Option<LayoutType> },
     Map { key: Option<LayoutType>, value: Option<LayoutType> },
+    /// Future is a compiler-generated async state machine. Its fields and
+    /// cancellation/drop sequence do not exist until async lowering.
+    DeferredAsyncFuture { output: LayoutType },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -939,6 +993,12 @@ pub fn build_drop_glue_for_type(
 }
 
 impl DropGluePlan {
+    pub fn is_fully_executable(&self) -> bool {
+        self.functions.values().all(|body| {
+            !matches!(body, DropGlueBody::DeferredAsyncFuture { .. })
+        })
+    }
+
     pub fn build(
         layouts: &VerifiedTypeLayouts,
         root: LayoutType,
@@ -1013,6 +1073,12 @@ impl PlanBuilder<'_> {
         depth: usize,
     ) -> bool {
         match name {
+            "Future" => {
+                self.functions.insert(key.clone(), DropGlueBody::DeferredAsyncFuture {
+                    output: args[0].clone(),
+                });
+                true
+            }
             "Error" => {
                 self.register(&LayoutType::String, depth + 1);
                 self.functions.insert(key.clone(), DropGlueBody::Error);
@@ -1424,6 +1490,9 @@ pub enum DropValue {
         variant: String,
         fields: Vec<Option<Box<DropValue>>>,
     },
+    /// Opaque future handle used only to assert that execution remains blocked
+    /// until its compiler-generated async state machine has real Drop glue.
+    Future { handle: u64 },
     Option(Option<Box<DropValue>>),
     Result(Result<Box<DropValue>, Box<DropValue>>),
     List(Vec<DropValue>),
@@ -1459,6 +1528,11 @@ fn execute_type(
         return Ok(());
     };
     match (body, value) {
+        (DropGlueBody::DeferredAsyncFuture { .. }, _) => {
+            return Err(
+                "Drop de Future diferido: falta el lowering de state machine async".into()
+            );
+        }
         (DropGlueBody::String, DropValue::String(value)) => runtime.drop_string(value),
         (DropGlueBody::Error, DropValue::Error(message)) => runtime.drop_string(message),
         (DropGlueBody::External(DestructorContract::C { symbol }), DropValue::External(handle)) => {
@@ -1548,6 +1622,7 @@ fn value_kind(value: &DropValue) -> &'static str {
         DropValue::External(_) => "External",
         DropValue::Struct(_) => "Struct",
         DropValue::Enum { .. } => "Enum",
+        DropValue::Future { .. } => "Future",
         DropValue::Option(_) => "Option",
         DropValue::Result(_) => "Result",
         DropValue::List(_) => "List",
@@ -2032,6 +2107,46 @@ int main(void) {
             &TargetDataLayout::x86_64_sysv(),
         ).unwrap();
         assert_eq!((computed.size, computed.align), (24, 8));
+    }
+
+    #[test]
+    fn future_drop_remains_explicitly_deferred_until_async_state_machine_lowering() {
+        let verified = verify_type_layouts(&[]).unwrap();
+        let future = LayoutType::Named {
+            name: "Future".into(),
+            args: vec![LayoutType::Named { name: "Result".into(), args: vec![
+                LayoutType::I64,
+                LayoutType::Named { name: "Error".into(), args: vec![] },
+            ]}],
+        };
+
+        assert!(layout_contains_deferred_async(&verified, &future));
+        assert!(compute_type_layout(
+            &verified,
+            &future,
+            &TargetDataLayout::x86_64_sysv(),
+        ).unwrap_err().contains("state machine async"));
+
+        let plan = DropGluePlan::build(&verified, future).unwrap().unwrap();
+        assert!(!plan.is_fully_executable());
+        assert!(matches!(
+            plan.functions.get(&plan.root),
+            Some(DropGlueBody::DeferredAsyncFuture { .. })
+        ));
+
+        let mut runtime = CountingRuntime {
+            external_drops: Arc::new(AtomicUsize::new(0)),
+            strings_dropped: Arc::new(AtomicUsize::new(0)),
+            released_lists: Arc::new(AtomicUsize::new(0)),
+            order: Vec::new(),
+        };
+        let error = execute_drop_glue(
+            &plan,
+            DropValue::Future { handle: 7 },
+            &mut runtime,
+        ).expect_err("no se debe simular Drop de un future sin state machine");
+        assert!(error.contains("falta el lowering de state machine async"));
+        assert!(emit_c_drop_glue_probe(&verified, &plan).is_err());
     }
 
     #[test]

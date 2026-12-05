@@ -13,6 +13,7 @@ mod rust_manifest;
 #[cfg(test)]
 mod ir;
 mod ir_lowering;
+mod monomorphize;
 pub mod ownership_cfg;
 mod lexer;
 mod parser;

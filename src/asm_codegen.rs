@@ -347,7 +347,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn call(&mut self, symbol: &str) {
-        let pad = self.stack_depth % 16 != 0;
+        let pad = !self.stack_depth.is_multiple_of(16);
         if pad {
             self.line("    subq $8, %rsp");
         }

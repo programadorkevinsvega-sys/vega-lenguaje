@@ -1574,12 +1574,23 @@ fn verify_frontend_module(module: &FrontendModule, diagnostics: &mut Vec<Diagnos
             for block in &function.ownership_cfg.blocks {
                 for event in block.events() {
                     if let crate::ownership_cfg::OwnershipEvent::Drop { ty, .. } = event {
-                        if let Err(errors) = crate::drop_glue::build_drop_glue_for_type(layouts, ty) {
-                            for error in errors {
-                                diagnostics.push(frontend_error(
-                                    function,
-                                    format!("Drop sin layout/glue verificable: {error}"),
-                                ));
+                        // Un parámetro T no tiene layout concreto en el módulo
+                        // genérico. La obligación de Drop se conserva y debe
+                        // resolverse al especializar T; nunca se emite glue
+                        // suponiendo que T sea un escalar o un puntero.
+                        let unresolved_parameter = matches!(
+                            ty,
+                            Type::Vega { head, args, .. }
+                                if args.is_empty() && function.generic_params.iter().any(|name| name == head)
+                        );
+                        if !unresolved_parameter {
+                            if let Err(errors) = crate::drop_glue::build_drop_glue_for_type(layouts, ty) {
+                                for error in errors {
+                                    diagnostics.push(frontend_error(
+                                        function,
+                                        format!("Drop sin layout/glue verificable: {error}"),
+                                    ));
+                                }
                             }
                         }
                     }

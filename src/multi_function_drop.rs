@@ -40,8 +40,11 @@ pub struct DropCallTrace {
     pub call: ValueId,
     pub callee: String,
     pub receiver_owner: Option<DropOwnerId>,
+    pub receiver_child_owners: Vec<(Vec<Projection>, DropOwnerId)>,
     pub argument_owners: Vec<(usize, DropOwnerId)>,
+    pub argument_child_owners: Vec<(usize, Vec<(Vec<Projection>, DropOwnerId)>)>,
     pub returned_owner: Option<DropOwnerId>,
+    pub returned_child_owners: Vec<(Vec<Projection>, DropOwnerId)>,
 }
 
 #[derive(Debug)]
@@ -321,6 +324,16 @@ fn pending_root_identity(value: &PendingValue) -> Result<DropOwnerId, String> {
         ))
 }
 
+fn pending_child_identities(
+    value: &PendingValue,
+) -> Vec<(Vec<Projection>, DropOwnerId)> {
+    value.owners.iter()
+        .filter(|(path, _)| !path.is_empty())
+        .map(|(path, id)| (path.clone(), *id))
+        .collect()
+}
+
+
 fn take_pending(
     source: &PlacePath,
     slots: &mut DropPathSlots,
@@ -519,7 +532,9 @@ struct PreparedCalleeFrame {
     slots: DropPathSlots,
     owners: BTreeMap<PlacePath, DropOwnerId>,
     receiver_owner: Option<DropOwnerId>,
+    receiver_child_owners: Vec<(Vec<Projection>, DropOwnerId)>,
     argument_owners: Vec<(usize, DropOwnerId)>,
+    argument_child_owners: Vec<(usize, Vec<(Vec<Projection>, DropOwnerId)>)>,
 }
 
 fn prepare_callee_frame(
@@ -534,7 +549,9 @@ fn prepare_callee_frame(
     let mut slots = empty_frame_slots(callee);
     let mut owners = BTreeMap::new();
     let mut receiver_owner = None;
+    let mut receiver_child_owners = Vec::new();
     let mut argument_owners = Vec::new();
+    let mut argument_child_owners = Vec::new();
     let offset = usize::from(receiver.is_some());
 
     for (index, parameter) in callee.params.iter().enumerate() {
@@ -557,6 +574,7 @@ fn prepare_callee_frame(
                 callee.name, declaration.name
             ))?;
             let id = pending_root_identity(&pending)?;
+            let child_ids = pending_child_identities(&pending);
             install_pending(
                 pending,
                 &PlacePath::root(parameter.local),
@@ -566,8 +584,10 @@ fn prepare_callee_frame(
             )?;
             if receiver.is_some() && index == 0 {
                 receiver_owner = Some(id);
+                receiver_child_owners = child_ids;
             } else {
                 argument_owners.push((index - offset, id));
+                argument_child_owners.push((index - offset, child_ids));
             }
         } else if transfer.is_some() {
             return Err(format!(
@@ -586,7 +606,9 @@ fn prepare_callee_frame(
         slots,
         owners,
         receiver_owner,
+        receiver_child_owners,
         argument_owners,
+        argument_child_owners,
     })
 }
 
@@ -793,7 +815,9 @@ fn execute_frame<R: DropRuntime>(
                         slots: callee_slots,
                         owners: callee_owners,
                         receiver_owner,
+                        receiver_child_owners,
                         argument_owners,
+                        argument_child_owners,
                     } = prepared;
 
                     let trace_index = context.state.calls.len();
@@ -802,8 +826,11 @@ fn execute_frame<R: DropRuntime>(
                         call: *call,
                         callee: callee.name.clone(),
                         receiver_owner,
+                        receiver_child_owners,
                         argument_owners,
+                        argument_child_owners,
                         returned_owner: None,
+                        returned_child_owners: Vec::new(),
                     });
 
                     let outcome = execute_frame(
@@ -829,6 +856,7 @@ fn execute_frame<R: DropRuntime>(
                     }
                     if let Some(returned) = outcome.returned {
                         let id = pending_root_identity(&returned)?;
+                        let child_ids = pending_child_identities(&returned);
                         let temporary = function.temporary_values.iter()
                             .find(|(value, _)| *value == *call)
                             .map(|(_, local)| *local)
@@ -848,6 +876,7 @@ fn execute_frame<R: DropRuntime>(
                             returned, &destination, &mut slots, &mut owners, context.state
                         )?;
                         context.state.calls[trace_index].returned_owner = Some(id);
+                        context.state.calls[trace_index].returned_child_owners = child_ids;
                     }
                 }
                 OwnershipInstruction::Operation(

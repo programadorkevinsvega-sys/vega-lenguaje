@@ -128,6 +128,7 @@ pub fn lower(
     let copy_types = collect_copy_types(program);
     let module_names = collect_module_names(program);
     let borrow_contracts = collect_borrow_contracts(program);
+    let declarations = collect_declarations(program);
     let mut functions = Vec::new();
     let mut errors = Vec::new();
 
@@ -217,11 +218,30 @@ pub fn lower(
 
     let module = verified_ir::Module {
         functions: Vec::new(),
-        frontend: Some(FrontendModule { functions, borrow_contracts }),
+        frontend: Some(FrontendModule { functions, declarations, borrow_contracts }),
     };
     Ok(module)
 }
 
+
+fn collect_declarations(program: &Program) -> Vec<verified_ir::FrontendDeclaration> {
+    program.items.iter().filter_map(|item| {
+        use verified_ir::{FrontendDeclaration, FrontendDeclarationKind as Kind};
+        let (kind, name) = match item {
+            Item::Fn(_) => return None,
+            Item::Import(path) => (Kind::Import, path.join(".")),
+            Item::Struct(declaration) => (Kind::Struct, declaration.name.clone()),
+            Item::Enum(declaration) => (Kind::Enum, declaration.name.clone()),
+            Item::Trait(declaration) => (Kind::Trait, declaration.name.clone()),
+            Item::Impl(declaration) => (
+                Kind::Impl,
+                declaration.for_type.as_ref().unwrap_or(&declaration.target).name.clone(),
+            ),
+            Item::Extern(declaration) => (Kind::Extern, declaration.module.clone()),
+        };
+        Some(FrontendDeclaration { kind, name })
+    }).collect()
+}
 
 fn collect_borrow_contracts(program: &Program) -> Vec<verified_ir::FrontendBorrowContract> {
     let mut contracts = Vec::new();

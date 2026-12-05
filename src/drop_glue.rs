@@ -443,8 +443,9 @@ fn substitute(
     }
 }
 
-/// Concrete target data model. v0 intentionally verifies the currently supported
-/// x86-64 Linux/System V ABI; another target must supply a separate profile.
+/// Concrete target data model used by verified physical-layout calculation.
+/// A profile describes storage layout only; it does not imply that a code
+/// generator, calling convention or production runtime supports that target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TargetDataLayout {
     pub pointer_size: u64,
@@ -461,6 +462,23 @@ pub struct TargetDataLayout {
 
 impl TargetDataLayout {
     pub fn x86_64_sysv() -> Self {
+        Self {
+            pointer_size: 8,
+            pointer_align: 8,
+            usize_size: 8,
+            usize_align: 8,
+            bool_size: 1,
+            bool_align: 1,
+            enum_tag_size: 4,
+            enum_tag_align: 4,
+            file_descriptor_size: 4,
+            file_descriptor_align: 4,
+        }
+    }
+
+    /// AArch64 Linux LP64 storage profile. This permits target-specific layout
+    /// verification only; the native ASM backend remains x86-64 System V.
+    pub fn aarch64_linux_aapcs64() -> Self {
         Self {
             pointer_size: 8,
             pointer_align: 8,

@@ -1132,6 +1132,19 @@ fn main():
         verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
     }
 
+
+    #[test]
+    fn resolves_nested_generic_result_return_from_context() {
+        let source = r#"
+fn build() -> Result[Int, Error]:
+    Ok(42)
+
+fn main():
+    print(1)
+"#;
+        verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
     #[test]
     fn lowers_implicit_returns_through_if_branches() {
         let source = r#"

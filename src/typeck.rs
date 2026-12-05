@@ -394,6 +394,23 @@ impl Tc {
         cur
     }
 
+    /// Resuelve también variables que aparecen dentro de contenedores y
+    /// funciones. Los hechos exportados al lowering deben ser snapshots finales,
+    /// no conservar variables que ya se unificaron en el contexto de retorno.
+    fn resolve_deep(&self, ty: &Type) -> Type {
+        match self.resolve(ty) {
+            Type::Con(name, args) => Type::Con(
+                name,
+                args.iter().map(|arg| self.resolve_deep(arg)).collect(),
+            ),
+            Type::Fn(params, result) => Type::Fn(
+                params.iter().map(|param| self.resolve_deep(param)).collect(),
+                Box::new(self.resolve_deep(&result)),
+            ),
+            other => other,
+        }
+    }
+
     fn occurs(&self, v: usize, t: &Type) -> bool {
         match self.resolve(t) {
             Type::Var(i) => i == v,
@@ -547,9 +564,10 @@ impl Tc {
     fn flush_facts(&mut self, label: &str) {
         let decls = std::mem::take(&mut self.decls);
         for (name, ty) in decls {
-            let kind = self.classify(&ty);
-            let head = match self.resolve(&ty) {
-                Type::Con(n, _) => n,
+            let resolved_type = self.resolve_deep(&ty);
+            let kind = self.classify(&resolved_type);
+            let head = match &resolved_type {
+                Type::Con(n, _) => n.clone(),
                 _ => "?".to_string(),
             };
             let key = (label.to_string(), name);
@@ -571,7 +589,6 @@ impl Tc {
                     self.facts.heads.insert(key.clone(), head);
                 }
             }
-            let resolved_type = self.resolve(&ty);
             match self.facts.variable_types.get(&key) {
                 Some(old) if old != &resolved_type => {
                     self.facts.variable_types.insert(key, Type::Dyn);
@@ -589,7 +606,7 @@ impl Tc {
             .facts
             .expression_types
             .iter()
-            .map(|(key, ty)| (*key, self.resolve(ty)))
+            .map(|(key, ty)| (*key, self.resolve_deep(ty)))
             .collect();
         self.facts.expression_types = resolved;
 

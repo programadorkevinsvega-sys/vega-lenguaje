@@ -141,7 +141,7 @@ Hay que distinguir el progreso del CFG frontend de la IR low-level SSA:
 
 El CFG v0 modela proyecciones de campos y payloads de variantes, movimientos parciales, uniones y análisis de liveness con punto fijo. `FrontendModule.layouts` conserva los layouts de structs, enums y tipos externos; el verificador comprueba su forma y materializa tamaños, alineaciones y offsets para x86-64 Linux/System V. `DropGluePlan` genera el grafo recursivo por tipo/variante y el verificador exige un plan para cada evento Drop. Hay pruebas instrumentadas y un probe C compilado/ejecutado que cuenta llamadas reales. Los opacos Rust nativos conservan su destructor Rust, pero no reciben un layout C inventado.
 
-Este avance todavía no conecta el glue con los generadores de producción: ASM sigue en escalares Copy y C sigue generando desde AST. Faltan especialización genérica completa, integración de liberación de contenedores/FFI en runtime y pruebas de exactamente una destrucción por camino del CFG completo.
+Este avance todavía no conecta el glue con los generadores de producción: ASM sigue en escalares Copy y C sigue generando desde AST. Faltan especialización genérica completa, integración de liberación de contenedores/FFI en runtime y pruebas de exactamente una destrucción por camino del CFG completo. `Future[T]` queda identificado como Drop diferido hasta el lowering de su state machine; no se inventa layout físico ni destructor ejecutable.
 
 La transición se hará por etapas pequeñas y verificables:
 

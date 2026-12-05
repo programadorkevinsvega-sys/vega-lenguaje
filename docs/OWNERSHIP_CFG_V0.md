@@ -2,17 +2,17 @@
 
 ## Estado
 
-El frontend genera un CFG explícito por función en `FrontendFunction.ownership_cfg`, implementado en `src/ownership_cfg.rs`. Cada bloque contiene una secuencia de eventos de ownership, una secuencia de operaciones ejecutables y un terminador de control. El lowering lo construye después de typeck y del checker AST; `verified_ir::verify` vuelve a construir el CFG esperado desde el frontend estructurado, compara ambas representaciones y ejecuta el análisis de flujo.
+El frontend genera un CFG explícito por función en `FrontendFunction.ownership_cfg`, implementado en `src/ownership_cfg.rs`. Cada bloque contiene una única secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`, seguida de un terminador de control. El lowering lo construye después de typeck y del checker AST; `verified_ir::verify` vuelve a construir el CFG esperado desde el frontend estructurado, compara ambas representaciones y ejecuta el análisis de flujo.
 
 ASM ya consume directamente este CFG frontend verificado para el subconjunto escalar Copy. C sigue generando desde el AST verificado y Rust conserva su ruta Cargo/rustc. El CFG no es todavía el modelo low-level SSA de `Module.functions`, que aún no se produce desde programas fuente, ni significa que todos los backends ya compartan una representación de codegen.
 
 ## Grafo de control
 
-Cada bloque contiene eventos de ownership, operaciones ejecutables y un terminador. Los destinos son IDs densos y se comprueban antes del análisis.
+Cada bloque contiene instrucciones semánticas ordenadas y un terminador. Los destinos son IDs densos y se comprueban antes del análisis.
 
 Las operaciones ejecutables son `Declare(local, value)`, `AssignLocal(local, value)`, `AssignPlace(target, value)` y `Evaluate(value)`. El retorno se transporta en el terminador `Return`; las ramas y bucles se representan mediante terminadores y aristas, no como llamadas ocultas al AST.
 
-Las listas de eventos y operaciones son secuencias separadas dentro del bloque; todavía no forman una única secuencia intercalada de instrucciones low-level. Por eso un backend solo puede ejecutar operaciones si su semántica no depende de ordenar una liberación o un préstamo respecto de otra operación. ASM aplica esta regla rechazando tipos y eventos propietarios, y acepta únicamente el subconjunto escalar Copy. Los destinos son IDs densos y se comprueban antes del análisis.
+`OwnershipInstruction` conserva en una sola secuencia el orden relativo de lecturas, préstamos, movimientos, finalización de préstamos, solicitudes de Drop y operaciones ejecutables. El verificador procesa los eventos en esa misma secuencia; los backends recorren las operaciones sin reordenarlas respecto de los eventos. Los métodos `events()` y `operations()` son vistas de lectura para análisis y pruebas, no almacenamiento separado. ASM continúa rechazando tipos y eventos propietarios y acepta únicamente el subconjunto escalar Copy. Esta secuencia es la IR del CFG frontend; no equivale todavía a la IR low-level SSA de `Module.functions`.
 
 | Construcción Vega | CFG |
 |---|---|
@@ -40,7 +40,7 @@ Los eventos de la IR representan los cambios de estado que el análisis debe val
 - `Drop(place, type)`: solicitud tipada de destrucción, condicional al estado inicializado del lugar.
 - `AssumeVariant(place, variant)`: registra el discriminante demostrado por la arista del patrón antes de acceder a sus payloads.
 
-Cada generación de un préstamo persistente lleva un `LoanId` propio, un origen estructural y el local titular. Las vistas mutables producen `BorrowMut`; no se degradan a préstamos compartidos. La reasignación finaliza condicionalmente el préstamo anterior y crea una nueva generación. La unión de caminos combina orígenes cuando llega el mismo préstamo con el mismo modo y titular; si quedan activos IDs distintos e incompatibles, el verificador rechaza la unión de forma conservadora.
+Cada generación de un préstamo persistente lleva un `LoanId` propio, un origen estructural y el local titular. Las vistas mutables producen `BorrowMut`; no se degradan a préstamos compartidos. La reasignación finaliza condicionalmente el préstamo anterior y crea una nueva generación. En una unión se combinan los orígenes si llega el mismo ID en ambos caminos. También se pueden fusionar IDs distintos cuando hay exactamente un préstamo por lado con el mismo titular y modo; se conservan todos los IDs como alias de finalización. Si el préstamo falta en un camino, el modo cambia o el emparejamiento es ambiguo, el verificador rechaza la unión conservadoramente.
 
 ## Temporales propietarios
 
@@ -80,7 +80,7 @@ Los estados se mantienen por proyección, no solo por variable. Mover un campo n
 
 ## Uniones y bucles
 
-El verificador usa una worklist de bloques y vuelve a procesar destinos cuando cambia el estado entrante. El dominio contiene estados de inicialización/movimiento por lugar, préstamos activos y variantes conocidas. Las uniones de estados se repiten hasta alcanzar el punto fijo; existe un límite defensivo de iteraciones para detectar errores de convergencia.
+El verificador usa una worklist de bloques y vuelve a procesar destinos cuando cambia el estado entrante. El dominio contiene estados de inicialización/movimiento por lugar, préstamos activos y variantes conocidas. Las uniones de estados se repiten hasta alcanzar el punto fijo; existe un límite defensivo de iteraciones para detectar errores de convergencia. Las uniones de préstamos persistentes conservan todos los orígenes demostrables y los IDs de cada rama; no se interpretan como equivalentes los préstamos temporales sin titular.
 
 Un recurso que llega a una salida como inicializado o posiblemente inicializado sin una solicitud de Drop/transferencia se rechaza. Los préstamos que siguen activos en `Return` o `Unreachable` también se rechazan. Las uniones no pueden ocultar un préstamo presente solo en una rama si el titular todavía necesita ese préstamo.
 

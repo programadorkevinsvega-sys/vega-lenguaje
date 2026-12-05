@@ -1215,6 +1215,13 @@ pub fn emit_c_drop_glue_probe(
     for ty in plan.functions.keys() {
         emit_type_definition(ty, layouts, &mut emitted, &mut visiting, &mut out)?;
     }
+    // External C destructors are declared from their verified contracts;
+    // the harness/linker must provide the exact symbol.
+    for body in plan.functions.values() {
+        if let DropGlueBody::External(DestructorContract::C { symbol }) = body {
+            out.push_str(&format!("extern void {}(void *);\\n", symbol));
+        }
+    }
     // A prototype pass makes nested glue independent of declaration ordering.
     for (ty, body) in &plan.functions {
         let name = match ty {
@@ -1771,6 +1778,100 @@ mod tests {
             let computed = compute_type_layout(&verified, &ty, &target).unwrap();
             assert_eq!((computed.size, computed.align), (expected_size, expected_align), "{ty:?}");
         }
+    }
+
+    #[test]
+    fn generated_c_drop_glue_executes_real_destructors_exactly_once() {
+        use std::process::Command;
+
+        if Command::new("cc").arg("--version").output().is_err() {
+            return;
+        }
+
+        let verified = verify_type_layouts(&layouts_fixture()).expect("layouts verificados");
+        let root = LayoutType::Named { name: "Envelope".into(), args: vec![] };
+        let plan = DropGluePlan::build(&verified, root).unwrap().unwrap();
+        let mut c = emit_c_drop_glue_probe(&verified, &plan).expect("emisión C del Drop glue");
+        c.push_str(r#"
+#include <stdio.h>
+
+static int external_drop_count;
+static int string_drop_count;
+static int drop_order[8];
+
+void vega_probe_Token_drop(void *raw) {
+    int *handle = (int *)raw;
+    drop_order[external_drop_count++] = *handle;
+}
+
+void vega_drop_string(vdl_String *value) {
+    if (value->ptr != NULL) {
+        string_drop_count++;
+        free(value->ptr);
+        value->ptr = NULL;
+    }
+}
+
+int main(void) {
+    int first = 11;
+    int second = 22;
+    int third = 33;
+
+    vdl_Envelope full = {0};
+    full.tag = VDL_ENVELOPE_TAG_DATA;
+    full.as.Data.f0.f_token.ptr = &first;
+    full.as.Data.f0.f_text.ptr = (char *)malloc(6);
+    if (full.as.Data.f0.f_text.ptr == NULL) return 10;
+    memcpy(full.as.Data.f0.f_text.ptr, "owned", 6);
+    full.as.Data.f1.ptr = &second;
+    vdl_drop_Envelope(&full);
+
+    /* The first field, including both of its owners, was moved out. */
+    vdl_Envelope partial = {0};
+    partial.tag = VDL_ENVELOPE_TAG_DATA;
+    partial.as.Data.f0.f_token.ptr = NULL;
+    partial.as.Data.f0.f_text.ptr = NULL;
+    partial.as.Data.f1.ptr = &third;
+    vdl_drop_Envelope(&partial);
+
+    printf("%d %d %d %d %d\n",
+        external_drop_count, string_drop_count,
+        drop_order[0], drop_order[1], drop_order[2]);
+    return 0;
+}
+"#);
+
+        let directory = std::env::temp_dir().join(format!(
+            "vega_drop_glue_c_probe_{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("probe.c");
+        let executable = directory.join("probe");
+        std::fs::write(&source, c).unwrap();
+        let compiled = Command::new("cc")
+            .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-o"])
+            .arg(&executable)
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(
+            compiled.status.success(),
+            "C Drop probe did not compile:\n{}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        let run = Command::new(&executable).output().unwrap();
+        assert!(
+            run.status.success(),
+            "C Drop probe failed:\n{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            "3 1 11 22 33\n",
+            "cada dueño debe destruirse una vez; campos movidos no se destruyen"
+        );
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]

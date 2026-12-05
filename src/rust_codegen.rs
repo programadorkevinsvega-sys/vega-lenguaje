@@ -676,6 +676,61 @@ fn main():
         assert!(generate_source(nested_view).unwrap_err().contains("no pertenece al subconjunto"));
     }
 
+
+    #[test]
+    fn rechaza_funciones_externas_rust_async() {
+        let source = r#"
+import rust_math
+extern "Rust" rust_math:
+    async fn fetch_value() -> Int
+fn main():
+    return
+"#;
+        let error = generate_source(source).unwrap_err();
+        assert!(error.contains("es async"), "{error}");
+        assert!(error.contains("solo se admiten llamadas síncronas"), "{error}");
+    }
+
+    #[test]
+    fn rechaza_metodos_externos_rust_genericos() {
+        let source = r#"
+import rust_math
+extern "Rust" rust_math:
+    type Counter
+    fn transform[T](self: read rust_math.Counter, value: T) -> T
+fn main():
+    return
+"#;
+        let error = generate_source(source).unwrap_err();
+        assert!(error.contains("es genérica"), "{error}");
+        assert!(error.contains("falta especialización explícita"), "{error}");
+    }
+
+    #[test]
+    fn rechaza_explicitamente_programas_mixtos_c_y_rust() {
+        let source = r#"
+import rust_math
+import c_math
+extern "Rust" rust_math:
+    fn add(left: Int, right: Int) -> Int
+extern "C" c_math:
+    fn subtract(left: Int, right: Int) -> Int
+fn main():
+    return
+"#;
+        let tokens = Lexer::new(source).tokenize().expect("lexer");
+        let program = Parser::new(tokens).parse_program().expect("parser");
+
+        let rust_error = generate(&program).unwrap_err();
+        assert!(rust_error.contains("bloque declara ABI C"), "{rust_error}");
+
+        let c_errors = crate::codegen::generate(&program).unwrap_err();
+        assert!(
+            c_errors.iter().any(|error| error.msg.contains("ABI Rust") && error.msg.contains("no puede emitirse como C")),
+            "{c_errors:?}"
+        );
+    }
+
     #[test]
     fn rechaza_layouts_y_genericos_no_soportados() {
         let layout = r#"

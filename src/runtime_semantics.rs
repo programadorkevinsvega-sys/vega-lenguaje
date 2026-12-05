@@ -331,6 +331,74 @@ impl TargetAbiProfile {
     }
 }
 
+/// Runtime hooks implemented by the concrete allocator/FFI/backend adapter.
+/// The plans decide *what* is destroyed; this trait performs the real effects.
+pub trait LifecycleRuntime {
+    fn drop_dynamic_element(
+        &mut self,
+        container: DynamicContainerId,
+        element: DynamicElementId,
+        role: DynamicElementRole,
+        drop_plan: &str,
+    );
+    fn release_container_storage(&mut self, container: DynamicContainerId, element_count: usize);
+    fn end_loan(&mut self, frame: u64, loan_id: u64);
+    fn drop_local(&mut self, frame: u64, local_id: u32, drop_plan: &str);
+    fn drop_async_field(&mut self, state: u32, field: u32);
+}
+
+/// Consumes a verified plan, so a caller cannot accidentally execute the same
+/// container destruction twice through this API.
+pub fn execute_container_drop(
+    plan: DynamicContainerPlan,
+    runtime: &mut impl LifecycleRuntime,
+) -> Result<(), Vec<String>> {
+    plan.verify()?;
+    for element in plan.elements.iter().rev().filter(|element| element.initialized) {
+        runtime.drop_dynamic_element(
+            plan.id,
+            element.id,
+            element.role,
+            element.drop_plan.as_deref().expect("verified initialized element has Drop glue"),
+        );
+    }
+    runtime.release_container_storage(plan.id, plan.elements.len());
+    Ok(())
+}
+
+pub fn execute_unwind(
+    plan: UnwindPlan,
+    runtime: &mut impl LifecycleRuntime,
+) -> Result<(), Vec<String>> {
+    plan.verify()?;
+    for frame in plan.frames {
+        for action in frame.cleanup {
+            match action {
+                FrameCleanup::EndLoan { loan_id } => runtime.end_loan(frame.frame_id, loan_id),
+                FrameCleanup::DropLocal { local_id, drop_plan } => {
+                    runtime.drop_local(frame.frame_id, local_id, &drop_plan);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn execute_async_cancellation(
+    plan: &AsyncStateMachinePlan,
+    state_id: u32,
+    runtime: &mut impl LifecycleRuntime,
+) -> Result<(), Vec<String>> {
+    plan.verify()?;
+    let Some(state) = plan.states.iter().find(|state| state.state_id == state_id) else {
+        return Err(vec![format!("estado async {} no existe", state_id)]);
+    };
+    for field in &state.cancellation_drop_order {
+        runtime.drop_async_field(state_id, *field);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,6 +504,89 @@ mod tests {
             }],
         };
         assert!(plan.verify().unwrap_err()[0].contains("exactamente"));
+    }
+
+    #[derive(Default)]
+    struct RecordingRuntime {
+        events: Vec<String>,
+    }
+
+    impl LifecycleRuntime for RecordingRuntime {
+        fn drop_dynamic_element(
+            &mut self,
+            container: DynamicContainerId,
+            element: DynamicElementId,
+            role: DynamicElementRole,
+            drop_plan: &str,
+        ) {
+            self.events.push(format!("element:{}:{}:{role:?}:{drop_plan}", container.0, element.0));
+        }
+
+        fn release_container_storage(&mut self, container: DynamicContainerId, element_count: usize) {
+            self.events.push(format!("release:{}:{element_count}", container.0));
+        }
+
+        fn end_loan(&mut self, frame: u64, loan_id: u64) {
+            self.events.push(format!("loan:{frame}:{loan_id}"));
+        }
+
+        fn drop_local(&mut self, frame: u64, local_id: u32, drop_plan: &str) {
+            self.events.push(format!("local:{frame}:{local_id}:{drop_plan}"));
+        }
+
+        fn drop_async_field(&mut self, state: u32, field: u32) {
+            self.events.push(format!("async:{state}:{field}"));
+        }
+    }
+
+    #[test]
+    fn container_executor_drops_each_dynamic_id_then_releases_storage() {
+        let plan = DynamicContainerPlan {
+            id: DynamicContainerId(9),
+            elements: vec![
+                element(1, DynamicElementRole::MapKey, true),
+                element(2, DynamicElementRole::MapValue, true),
+            ],
+            release_allocator_storage: true,
+        };
+        let mut runtime = RecordingRuntime::default();
+        execute_container_drop(plan, &mut runtime).unwrap();
+        assert_eq!(runtime.events, vec![
+            "element:9:2:MapValue:drop:String",
+            "element:9:1:MapKey:drop:String",
+            "release:9:2",
+        ]);
+    }
+
+    #[test]
+    fn unwind_executor_runs_every_frame_cleanup_in_declared_order() {
+        let plan = UnwindPlan {
+            frames: vec![UnwindFramePlan {
+                frame_id: 7,
+                cleanup: vec![
+                    FrameCleanup::EndLoan { loan_id: 4 },
+                    FrameCleanup::DropLocal { local_id: 3, drop_plan: "drop:String".into() },
+                ],
+            }],
+        };
+        let mut runtime = RecordingRuntime::default();
+        execute_unwind(plan, &mut runtime).unwrap();
+        assert_eq!(runtime.events, vec!["loan:7:4", "local:7:3:drop:String"]);
+    }
+
+    #[test]
+    fn async_cancellation_executor_drops_only_the_suspended_state_fields() {
+        let plan = AsyncStateMachinePlan {
+            state_field_count: 3,
+            states: vec![AsyncState {
+                state_id: 2,
+                initialized_fields: vec![0, 2],
+                cancellation_drop_order: vec![2, 0],
+            }],
+        };
+        let mut runtime = RecordingRuntime::default();
+        execute_async_cancellation(&plan, 2, &mut runtime).unwrap();
+        assert_eq!(runtime.events, vec!["async:2:2", "async:2:0"]);
     }
 
     #[test]

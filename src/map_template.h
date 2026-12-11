@@ -156,8 +156,7 @@ static inline void @N@_clear(@N@ *m) {
             m->ents[i].live = 0;
         }
     }
-    lg_runtime_free(m->ents);
-    lg_runtime_free(m->idx);
+    lg_runtime_release_map_storage(m->ents, m->idx);
     m->ents = 0;
     m->idx = 0;
     m->n = 0;

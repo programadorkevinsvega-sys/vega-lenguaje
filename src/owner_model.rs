@@ -1691,9 +1691,12 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
             continue;
         };
         let mut state = incoming.get(&block_id).cloned().unwrap_or_default();
-        for action in &block.actions {
+        for (action_index, action) in block.actions.iter().enumerate() {
             if let Err(message) = apply_action(owner_function, block_id, action, &mut state, &definitions, &tracked_locations, &tracked_loans, &owner_function.temporary_values) {
-                errors.push(format!("bloque {block_id}: {message}"));
+                errors.push(format!(
+                    "bloque {block_id}, acción {action_index} {action:?}: {message}; acciones={:?}",
+                    block.actions,
+                ));
             }
         }
         if matches!(block.terminator, OwnershipTerminator::Return(_) | OwnershipTerminator::Propagate { .. } | OwnershipTerminator::Unreachable) {

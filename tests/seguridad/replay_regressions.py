@@ -20,15 +20,21 @@ def main() -> None:
             raise SystemExit(f"Regresión sin fuente: {source}")
         command = [str(COMPILER)]
         mode = metadata["mode"]
-        if mode != "frontend":
+        if mode == "lexer-token-count":
+            command.append("--tokens")
+        elif mode != "frontend":
             command.append(mode)
         command.append(str(source))
         result = subprocess.run(
             command, cwd=ROOT, capture_output=True, text=True,
             timeout=10, check=False,
         )
-        accepted = result.returncode == 0
-        if accepted != metadata["expected_accept"]:
+        if mode == "lexer-token-count":
+            valid = (result.returncode == 0 and
+                     len(result.stdout.splitlines()) == metadata["expected_tokens"])
+        else:
+            valid = (result.returncode == 0) == metadata["expected_accept"]
+        if not valid:
             raise SystemExit(f"Regresión reabierta: {metadata_file.name}")
     print(f"Regresiones permanentes reproducidas: {len(metadata_files)}")
 

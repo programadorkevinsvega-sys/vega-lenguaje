@@ -1,0 +1,37 @@
+struct Item:
+    name: String
+    detail: String
+
+fn make(ok: Bool) -> Result[Item, Error]:
+    if ok:
+        return Ok(Item("ready", "nested"))
+    return Err(error("failed"))
+
+fn use(ok: Bool) -> Result[String, Error]:
+    item = make(ok)?
+    name = item.name
+    return Ok(name)
+
+fn early(flag: Bool) -> String:
+    value = "early"
+    if flag:
+        return value
+    return "fallback"
+
+fn main():
+    success = use(true)
+    print(success.unwrap())
+    failure = use(false)
+    print(to_string(failure.is_err()))
+    print(early(true))
+    print(early(false))
+
+    var items: List[String] = []
+    items.push("one")
+    items.push("two")
+    items.clear()
+
+    var entries: Map[String, String] = {"a": "one", "b": "two"}
+    entries.insert("c", "three")
+    removed = entries.remove("a")
+    entries.clear()

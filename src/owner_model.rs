@@ -139,7 +139,7 @@ pub struct OwnerModelError {
     pub message: String,
 }
 
-fn expr<'a>(function: &'a FrontendFunction, id: ValueId) -> Result<&'a crate::verified_ir::FrontendExpression, String> {
+fn expr(function: &FrontendFunction, id: ValueId) -> Result<&crate::verified_ir::FrontendExpression, String> {
     function.expressions.get(id.0 as usize)
         .filter(|item| item.id == id)
         .ok_or_else(|| format!("ValueId {} inexistente en modelo de propietarios", id.0))

@@ -27,6 +27,8 @@ class Oracle:
     owners: dict[str, Owner] = field(default_factory=dict)
     resources: dict[str, Resource] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)
+    collections: dict[str, list[str]] = field(default_factory=dict)
+    next_element: int = 0
 
     def create(self, name: str) -> None:
         if name in self.owners or name in self.resources:
@@ -150,6 +152,38 @@ class Oracle:
         identity = f"{path}@{generation}"
         self.resources[identity] = Resource()
         self.owners[path] = Owner(identity)
+
+    def create_collection(self, name: str) -> None:
+        self.create(name)
+        self.collections[name] = []
+
+    def push_element(self, collection: str) -> str:
+        self._owner(collection)
+        identity = f"{collection}#element-{self.next_element}"
+        self.next_element += 1
+        self.resources[identity] = Resource()
+        self.owners[identity] = Owner(identity)
+        self.collections[collection].append(identity)
+        return identity
+
+    def remove_element(self, collection: str, identity: str) -> None:
+        elements = self.collections.get(collection)
+        if elements is None or identity not in elements:
+            raise Violation("unknown-collection-element")
+        elements.remove(identity)
+        self.drop(identity)
+
+    def clear_collection(self, collection: str) -> None:
+        elements = self.collections.get(collection)
+        if elements is None:
+            raise Violation("unknown-collection")
+        for identity in list(elements):
+            self.drop(identity)
+        elements.clear()
+
+    def drop_collection(self, collection: str) -> None:
+        self.clear_collection(collection)
+        self.drop(collection)
 
     def drop_record(self, parent: str) -> None:
         self._owner(parent)
@@ -280,6 +314,18 @@ def main() -> None:
         repeated.end_shared(f"alias-{index}")
         repeated.drop(name)
     repeated.assert_no_live_resources()
+
+    dynamic = Oracle()
+    dynamic.create_collection("list")
+    list_items = [dynamic.push_element("list") for _ in range(5)]
+    dynamic.clear_collection("list")
+    dynamic.drop_collection("list")
+    dynamic.create_collection("map")
+    map_items = [dynamic.push_element("map") for _ in range(4)]
+    dynamic.remove_element("map", map_items[0])
+    dynamic.clear_collection("map")
+    dynamic.drop_collection("map")
+    dynamic.assert_no_live_resources()
 
     left_drop, right_drop = Oracle(), Oracle()
     left_drop.create("path-resource")

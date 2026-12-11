@@ -103,8 +103,10 @@ El job obligatorio de calidad debe ejecutar, en este orden:
 5. Pruebas de vistas y escapes en todos los caminos de flujo.
 6. Auditoría de destrucción con contadores y C generado bajo ASan/UBSan.
 7. Fuzzing determinista con reducción y corpus de regresiones.
-8. Compilación y ejecución de programas Vega concurrentes bajo TSan.
-9. Ejemplos Vega: cada ejemplo se clasifica y todos los positivos se compilan; los ejecutables finitos se ejecutan.
+8. Generación segura/insegura con oráculos independientes de movimientos, préstamos y destrucción; rechazo de inseguros y auditoría de todos los aceptados.
+9. Ejecución diferencial C/ASM de los programas admitidos compatibles con ambos backends, comparando resultados observables.
+10. Compilación y ejecución de programas Vega concurrentes admitidos bajo TSan; la prueba C aislada no sustituye esta etapa.
+11. Ejemplos Vega: cada ejemplo se clasifica y todos los positivos se compilan; los ejecutables finitos se ejecutan.
 
 Cualquier etapa fallida bloquea el job. No se omiten suites por plataforma sin un motivo documentado y una alternativa equivalente. No se marca un frente como completado por tener solo documentación o tests aislados.
 

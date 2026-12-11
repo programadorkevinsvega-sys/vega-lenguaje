@@ -26,6 +26,7 @@ class Owner:
 class Oracle:
     owners: dict[str, Owner] = field(default_factory=dict)
     resources: dict[str, Resource] = field(default_factory=dict)
+    aliases: dict[str, str] = field(default_factory=dict)
 
     def create(self, name: str) -> None:
         if name in self.owners or name in self.resources:
@@ -33,8 +34,24 @@ class Oracle:
         self.resources[name] = Resource()
         self.owners[name] = Owner(name)
 
+    def _resolve(self, name: str) -> str:
+        seen: set[str] = set()
+        while name in self.aliases:
+            if name in seen:
+                raise Violation("alias-cycle")
+            seen.add(name)
+            name = self.aliases[name]
+        return name
+
+    def create_alias(self, alias: str, target: str) -> None:
+        if alias in self.owners or alias in self.aliases:
+            raise Violation("alias-reused")
+        self._owner(target)
+        self.aliases[alias] = target
+
     def _owner(self, name: str) -> Owner:
-        owner = self.owners.get(name)
+        resolved = self._resolve(name)
+        owner = self.owners.get(resolved)
         if owner is None or owner.state != "live":
             raise Violation("not-live")
         return owner
@@ -72,6 +89,8 @@ class Oracle:
         item.mutable = False
 
     def move(self, source: str, target: str) -> None:
+        if source in self.aliases:
+            raise Violation("move-through-alias")
         owner = self._owner(source)
         item = self.resources[owner.identity]
         if item.shared or item.mutable:
@@ -82,6 +101,8 @@ class Oracle:
         self.owners[target] = Owner(owner.identity)
 
     def drop(self, name: str) -> None:
+        if name in self.aliases:
+            raise Violation("drop-through-alias")
         owner = self._owner(name)
         item = self.resources[owner.identity]
         if item.shared or item.mutable:
@@ -118,6 +139,17 @@ class Oracle:
     def read_field(self, parent: str, field_name: str) -> None:
         self._owner(parent)
         self.read(f"{parent}.{field_name}")
+
+    def reinitialize_field(self, parent: str, field_name: str) -> None:
+        self._owner(parent)
+        path = f"{parent}.{field_name}"
+        previous = self.owners.get(path)
+        if previous is None or previous.state != "moved":
+            raise Violation("field-not-moved")
+        generation = sum(key.startswith(path + "@") for key in self.resources)
+        identity = f"{path}@{generation}"
+        self.resources[identity] = Resource()
+        self.owners[path] = Owner(identity)
 
     def drop_record(self, parent: str) -> None:
         self._owner(parent)
@@ -195,6 +227,12 @@ def main() -> None:
 
     alias = Oracle()
     alias.create("x")
+    alias.create_alias("indirect", "x")
+    alias.create_alias("indirect_twice", "indirect")
+    alias.borrow_shared("indirect_twice")
+    must_reject(lambda: alias.move("x", "moved_while_indirectly_borrowed"))
+    alias.end_shared("indirect_twice")
+    must_reject(lambda: alias.move("indirect", "moved_through_alias"))
     alias.borrow_shared("x")
     must_reject(lambda: alias.borrow_mut("x"))
     must_reject(lambda: alias.move("x", "y"))
@@ -227,6 +265,31 @@ def main() -> None:
     projected.assert_exactly_once("packet")
     projected.assert_exactly_once("packet.header")
     projected.assert_exactly_once("owned_payload")
+    projected.reinitialize_field("packet", "payload")
+    projected.read_field("packet", "payload")
+    projected.drop_record("packet")
+    projected.assert_no_live_resources()
+
+    repeated = Oracle()
+    for index in range(12):
+        name = f"iteration-{index}"
+        repeated.create(name)
+        repeated.create_alias(f"alias-{index}", name)
+        repeated.create_alias(f"nested-alias-{index}", f"alias-{index}")
+        repeated.borrow_shared(f"nested-alias-{index}")
+        must_reject(lambda n=name: repeated.drop(n))
+        repeated.end_shared(f"alias-{index}")
+        repeated.drop(name)
+    repeated.assert_no_live_resources()
+
+    left_drop, right_drop = Oracle(), Oracle()
+    left_drop.create("path-resource")
+    right_drop.create("path-resource")
+    left_drop.drop("path-resource")
+    right_drop.drop("path-resource")
+    left_drop.assert_no_live_resources()
+    right_drop.assert_no_live_resources()
+    Oracle.branch_join(left_drop, right_drop).assert_no_live_resources()
 
     left_path = Oracle()
     right_path = Oracle()

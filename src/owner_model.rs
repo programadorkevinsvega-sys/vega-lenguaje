@@ -139,15 +139,18 @@ fn expr<'a>(function: &'a FrontendFunction, id: ValueId) -> Result<&'a crate::ve
 }
 
 fn location_for_value(function: &FrontendFunction, id: ValueId) -> Result<OwnerLocation, String> {
-    if let Some((_, local)) = function.temporary_values.iter().find(|(value, _)| *value == id) {
-        return Ok(OwnerLocation::Local(*local));
-    }
     let item = expr(function, id)?;
     match &item.kind {
         FrontendExpressionKind::Local(local) => Ok(OwnerLocation::Local(*local)),
         FrontendExpressionKind::Field { base, name } =>
             Ok(OwnerLocation::Field { base: Box::new(location_for_value(function, *base)?), name: name.clone() }),
-        _ => Ok(OwnerLocation::Temporary(id)),
+        _ => {
+            if let Some((_, local)) = function.temporary_values.iter().find(|(value, _)| *value == id) {
+                Ok(OwnerLocation::Local(*local))
+            } else {
+                Ok(OwnerLocation::Temporary(id))
+            }
+        }
     }
 }
 

@@ -1809,7 +1809,7 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
                     return Err(format!("binding SSA inconsistente para ValueId {}", binding.value.0));
                 }
             }
-            None if !matches!(binding.location, OwnerLocation::Local(_)) => {
+            None if !matches!(&binding.location, OwnerLocation::Local(_)) => {
                 return Err(format!("ValueId {} sin identidad directa no referencia un local", binding.value.0));
             }
             None if !owner_function.tracked_locations.contains(&binding.location) => {
@@ -1819,7 +1819,7 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
         }
     }
     for definition in definitions.values().filter(|definition| {
-        matches!(definition.origin, OwnerOrigin::SsaValue { .. } | OwnerOrigin::Field { .. })
+        matches!(&definition.origin, OwnerOrigin::SsaValue { .. } | OwnerOrigin::Field { .. })
     }) {
         if !owner_function.value_bindings.iter().any(|binding| binding.owner == Some(definition.id)) {
             return Err(format!("propietario SSA {:?} no está asociado a un ValueId", definition.id));

@@ -233,7 +233,7 @@ def main() -> None:
     left_path.create("branch_value")
     right_path.create("branch_value")
     left_path.move("branch_value", "branch_target")
-    joined = left_path.branch_join(right_path)
+    joined = Oracle.branch_join(left_path, right_path)
     must_reject(lambda: joined.read("branch_value"))
 
     loop = Oracle()

@@ -688,8 +688,6 @@ fn apply_action(
                         state.states.insert(child, OwnerState::Destroyed);
                     }
                 }
-            } else if let Some(owner) = state.transit.remove(&location) {
-                state.states.insert(owner, OwnerState::Destroyed);
             } else if !conditional {
                 return Err(format!("Drop de propietario inexistente en {location:?}"));
             }

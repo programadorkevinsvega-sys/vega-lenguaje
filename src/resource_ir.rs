@@ -101,6 +101,7 @@ pub enum ResourceInstruction {
     EndBorrow { loan: crate::ownership_cfg::LoanId },
     DropOwner { place: PlacePath, ty: Type, conditional: bool },
     AssignOwner { local: LocalId, value: ValueId, replaces_owner: bool },
+    BindPattern { source: PlacePath, local: LocalId },
     AssignPlace { target: ValueId, value: ValueId },
     Invoke { call: ValueId },
     Evaluate(ValueId),
@@ -376,6 +377,9 @@ fn lower_function(function: &FrontendFunction, function_index: usize, layouts: &
                             instructions.push(ResourceInstruction::AssignOwner { local: *local, value: *value, replaces_owner: true });
                         }
                     }
+                    OwnershipOperation::BindPattern { source, local } => {
+                        instructions.push(ResourceInstruction::BindPattern { source: source.clone(), local: *local });
+                    }
                     OwnershipOperation::AssignPlace { target, value } => {
                         emit_value(function, function_index, *target, &mut emitted, &mut instructions)?;
                         emit_value(function, function_index, *value, &mut emitted, &mut instructions)?;
@@ -505,6 +509,11 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                     | ResourceInstruction::AssumeVariant { place, .. } => {
                         if place.local.0 as usize >= local_count {
                             errors.push(ResourceIrError { function: function.name.clone(), message: "operación de ownership referencia un local inexistente".into() });
+                        }
+                    }
+                    ResourceInstruction::BindPattern { source, local } => {
+                        if source.local.0 as usize >= local_count || local.0 as usize >= local_count {
+                            errors.push(ResourceIrError { function: function.name.clone(), message: "binding de patrón referencia un local inexistente".into() });
                         }
                     }
                     ResourceInstruction::AssignOwner { local, .. } if local.0 as usize >= local_count => {

@@ -5047,7 +5047,7 @@ fn main():
         assert!(generated.contains("lg_runtime_retire_id(&v->ents[i].value_id);"), "{generated}");
         assert!(generated.contains("lg_drop_List_Str(&v->ents[i].val);"), "{generated}");
         assert!(generated.contains("lg_runtime_alloc("), "{generated}");
-        assert!(generated.contains("lg_runtime_free(v->ents);"), "{generated}");
+        assert!(generated.contains("lg_runtime_release_map_storage(v->ents, v->idx);"), "{generated}");
         assert!(generated.contains("lg_runtime_realloc(l->ptr"), "{generated}");
         assert!(generated.contains("lg_drop_str(&v->f_text);"), "{generated}");
         assert!(generated.contains("switch (v->tag)"), "{generated}");
@@ -5225,7 +5225,7 @@ fn main():
             .unwrap_or_else(|errors| panic!("backend C verificado: {errors:#?}"));
         assert!(generated.contains("extern void vega_store_Buffer_drop(void *)"), "{}", generated);
         assert!(generated.contains("static inline void lg_drop_store_Buffer("), "{}", generated);
-        assert!(generated.contains("vega_store_Buffer_drop(v->ptr)"), "{}", generated);
+        assert!(generated.contains("lg_runtime_drop_external(&v->ptr, vega_store_Buffer_drop)"), "{}", generated);
 
         let error = generate_verified(&program, &module, &std::collections::BTreeMap::new())
             .expect_err("el backend C no debe emitir un recurso FFI sin su plan Drop");

@@ -3,7 +3,7 @@
 
 Genera casos desde una gramática pequeña y contrasta el resultado con un
 oráculo independiente para esa subgramática. Ante divergencias o crashes,
-reduce el programa por eliminación de líneas e imprime el caso mínimo.
+reduce el programa por declaraciones, bloques y expresiones e imprime el caso mínimo.
 """
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+
+from structural_reducer import reduce_structurally
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPILER = ROOT / "target" / "debug" / "lenguaje"
@@ -60,26 +62,10 @@ def mismatch(source: str, mode: str, expected_accept: bool, work: Path, label: s
 
 
 def reduce_case(source: str, mode: str, expected_accept: bool, work: Path) -> str:
-    lines = source.splitlines(keepends=True)
-    granularity = 2
-    while len(lines) > 1:
-        chunk = max(1, (len(lines) + granularity - 1) // granularity)
-        reduced = False
-        for start in range(0, len(lines), chunk):
-            candidate = lines[:start] + lines[start + chunk :]
-            if not candidate:
-                continue
-            text = "".join(candidate)
-            if mismatch(text, mode, expected_accept, work, "reduce"):
-                lines = candidate
-                granularity = max(2, granularity - 1)
-                reduced = True
-                break
-        if not reduced:
-            if granularity >= len(lines):
-                break
-            granularity = min(len(lines), granularity * 2)
-    return "".join(lines)
+    def preserves(candidate: str) -> bool:
+        return mismatch(candidate, mode, expected_accept, work, "structural-reduce")
+
+    return reduce_structurally(source, preserves)
 
 
 def check(source: str, mode: str, expected_accept: bool, work: Path, label: str) -> None:

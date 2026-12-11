@@ -925,7 +925,11 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                                 matches!(candidate, OwnershipInstruction::Event(OwnershipEvent::Drop { place, .. })
                                     if location_for_place(place) == location)
                             });
-                            if !has_cfg_drop {
+                            let is_try_operand = matches!(
+                                &block.terminator,
+                                OwnershipTerminator::Try { operand, .. } if *operand == *value
+                            );
+                            if !has_cfg_drop && !is_try_operand {
                                 actions.push(OwnerAction::DropLocation { location, conditional: false });
                             }
                         }

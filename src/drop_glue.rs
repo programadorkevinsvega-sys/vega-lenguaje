@@ -2024,6 +2024,7 @@ pub(crate) fn infer_drop_path_move_destination(
             }
             OwnershipOperation::Invoke { call } => (*call, None),
             OwnershipOperation::Evaluate(value) => (*value, None),
+            OwnershipOperation::BindPattern { .. } => continue,
         };
 
         if let Some(destination) = infer_call_transfer_destination(function, value, source) {

@@ -709,7 +709,7 @@ fn emit_verified_drop_body(
         Body::Error => out.push_str("    lg_drop_str(&v->msg);\n"),
         Body::External(DestructorContract::C { symbol }) => {
             out.push_str(&format!(
-                "    if (v->ptr != NULL) {{ {symbol}(v->ptr); v->ptr = NULL; }}\n"
+                "    lg_runtime_drop_external(&v->ptr, {symbol});\n"
             ));
         }
         Body::External(DestructorContract::RustNative { type_path }) => {
@@ -775,7 +775,7 @@ fn emit_verified_drop_body(
         }
         Body::List { element } => {
             out.push_str("    for (int64_t i = v->len; i-- > 0;) {\n");
-            out.push_str("        lg_dynamic_id_retire(&v->ids[i]);\n");
+            out.push_str("        lg_runtime_retire_id(&v->ids[i]);\n");
             if let Some(element) = element {
                 out.push_str(&format!(
                     "        {}(&v->ptr[i]);\n",
@@ -783,20 +783,20 @@ fn emit_verified_drop_body(
                 ));
             }
             out.push_str("    }\n");
-            out.push_str("    lg_runtime_free(v->ptr);\n    lg_runtime_free(v->ids);\n");
+            out.push_str("    lg_runtime_release_list_storage(v->ptr, v->ids);\n");
             out.push_str("    v->ptr = NULL; v->ids = NULL; v->len = 0; v->cap = 0;\n");
         }
         Body::Map { key, value } => {
             out.push_str("    for (int64_t i = v->n; i-- > 0;) {\n");
             out.push_str("        if (v->ents[i].live) {\n");
-            out.push_str("            lg_dynamic_id_retire(&v->ents[i].value_id);\n");
+            out.push_str("            lg_runtime_retire_id(&v->ents[i].value_id);\n");
             if let Some(value) = value {
                 out.push_str(&format!(
                     "            {}(&v->ents[i].val);\n",
                     child_drop(value)?
                 ));
             }
-            out.push_str("            lg_dynamic_id_retire(&v->ents[i].key_id);\n");
+            out.push_str("            lg_runtime_retire_id(&v->ents[i].key_id);\n");
             if let Some(key) = key {
                 out.push_str(&format!(
                     "            {}(&v->ents[i].key);\n",
@@ -804,7 +804,7 @@ fn emit_verified_drop_body(
                 ));
             }
             out.push_str("            v->ents[i].live = 0;\n        }\n    }\n");
-            out.push_str("    lg_runtime_free(v->ents);\n    lg_runtime_free(v->idx);\n");
+            out.push_str("    lg_runtime_release_map_storage(v->ents, v->idx);\n");
             out.push_str("    v->ents = NULL; v->idx = NULL; v->n = 0; v->ecap = 0; v->icap = 0; v->len = 0;\n");
         }
         Body::DeferredAsyncFuture { .. } => {
@@ -1606,13 +1606,13 @@ impl Gen {
             "static inline {et} *{n}_at({n} l, int64_t i) {{ if (i < 0 || i >= l.len) lg_panic(\"indice fuera de rango\"); return &l.ptr[i]; }}\n"
         ));
         s.push_str(&format!(
-            "static inline {on} {n}_pop({n} *l) {{ {on} r; memset(&r, 0, sizeof r); if (l->len > 0) {{ l->len--; r.is_some = true; r.value = l->ptr[l->len]; lg_dynamic_id_retire(&l->ids[l->len]); }} return r; }}\n"
+            "static inline {on} {n}_pop({n} *l) {{ {on} r; memset(&r, 0, sizeof r); if (l->len > 0) {{ l->len--; r.is_some = true; r.value = l->ptr[l->len]; lg_runtime_retire_id(&l->ids[l->len]); }} return r; }}\n"
         ));
         s.push_str(&format!(
             "static inline {on} {n}_get({n} l, int64_t i) {{ {on} r; memset(&r, 0, sizeof r); if (i >= 0 && i < l.len) {{ r.is_some = true; r.value = {get_elem}; }} return r; }}\n"
         ));
         s.push_str(&format!(
-            "static inline void {n}_clear({n} *l) {{ for (int64_t i = l->len; i-- > 0;) {{ lg_dynamic_id_retire(&l->ids[i]); {clear_drop} }} l->len = 0; }}\n"
+            "static inline void {n}_clear({n} *l) {{ for (int64_t i = l->len; i-- > 0;) {{ lg_runtime_retire_id(&l->ids[i]); {clear_drop} }} l->len = 0; }}\n"
         ));
         if let Some(eq) = eq {
             s.push_str(&format!(
@@ -1620,7 +1620,7 @@ impl Gen {
             ));
         }
         s.push_str(&format!(
-            "static inline void lg_drop_{m}({n} *v) {{ {n}_clear(v); lg_runtime_free(v->ptr); lg_runtime_free(v->ids); v->ptr = 0; v->ids = 0; v->len = 0; v->cap = 0; }}\n"
+            "static inline void lg_drop_{m}({n} *v) {{ {n}_clear(v); lg_runtime_release_list_storage(v->ptr, v->ids); v->ptr = 0; v->ids = 0; v->len = 0; v->cap = 0; }}\n"
         ));
         s.push_str(&format!(
             "static inline {n} lg_clone_{m}({n} v) {{ {n} r = {{ 0, 0, 0, 0 }}; for (int64_t i = 0; i < v.len; i++) {{ {n}_push(&r, {clone_elem}); }} return r; }}\n\n"
@@ -4788,7 +4788,7 @@ mod tests {
         assert!(c.contains("lg_drop_List_Int(lg_List_Int *v)"), "{}", c);
         assert!(c.contains("uint64_t *ids;"), "{}", c);
         assert!(c.contains("l->ids[l->len] = lg_dynamic_id_next()"), "{}", c);
-        assert!(c.contains("lg_dynamic_id_retire(&l->ids[i])"), "{}", c);
+        assert!(c.contains("lg_runtime_retire_id(&l->ids[i])"), "{}", c);
         assert!(c.contains("if (d_xs) lg_drop_List_Int(&v_xs);"), "{}", c);
     }
 
@@ -4944,8 +4944,8 @@ mod tests {
         assert!(c.contains("lg_drop_Map_Str_Int(lg_Map_Str_Int *v)"), "{}", c);
         assert!(c.contains("uint64_t key_id; uint64_t value_id;"), "{}", c);
         assert!(c.contains("m->ents[i].key_id = lg_dynamic_id_next()") || c.contains("m->ents[i].key_id = lg_dynamic_id_next()"), "{}", c);
-        assert!(c.contains("lg_dynamic_id_retire(&m->ents[i].key_id)"), "{}", c);
-        assert!(c.contains("lg_dynamic_id_retire(&m->ents[i].value_id)"), "{}", c);
+        assert!(c.contains("lg_runtime_retire_id(&m->ents[i].key_id)"), "{}", c);
+        assert!(c.contains("lg_runtime_retire_id(&m->ents[i].value_id)"), "{}", c);
         assert!(c.contains("if (d_m) lg_drop_Map_Str_Int(&v_m);"), "{}", c);
     }
 
@@ -5042,9 +5042,9 @@ fn main():
 
         let mut generated = generate_verified(&program, &module, &plans)
             .unwrap_or_else(|errors| panic!("backend C verificado: {errors:#?}"));
-        assert!(generated.contains("lg_dynamic_id_retire(&v->ids[i]);"), "{generated}");
+        assert!(generated.contains("lg_runtime_retire_id(&v->ids[i]);"), "{generated}");
         assert!(generated.contains("lg_drop_List_Str(&v->ptr[i]);"), "{generated}");
-        assert!(generated.contains("lg_dynamic_id_retire(&v->ents[i].value_id);"), "{generated}");
+        assert!(generated.contains("lg_runtime_retire_id(&v->ents[i].value_id);"), "{generated}");
         assert!(generated.contains("lg_drop_List_Str(&v->ents[i].val);"), "{generated}");
         assert!(generated.contains("lg_runtime_alloc("), "{generated}");
         assert!(generated.contains("lg_runtime_free(v->ents);"), "{generated}");

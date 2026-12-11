@@ -12,7 +12,7 @@ use crate::ownership_cfg::{
     PlacePath, Projection,
 };
 use crate::verified_ir::{
-    FrontendCallable, FrontendExpressionKind, FrontendFunction, LocalId, ParamMode, Type, ValueId,
+    FrontendCallable, FrontendExpressionKind, FrontendFunction, FrontendModule, LocalId, ParamMode, Type, ValueId,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

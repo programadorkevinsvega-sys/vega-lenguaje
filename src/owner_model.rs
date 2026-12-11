@@ -2152,6 +2152,22 @@ mod tests {
         assert!(verify_function_model(&projection_model(0)).is_ok());
         let error = verify_function_model(&projection_model(1)).unwrap_err();
         assert!(error.contains("Projection") && error.contains("determinista"), "{error}");
+
+        let mut ambiguous = projection_model(0);
+        let parent_location = OwnerLocation::Local(LocalId(0));
+        let second = owner(0, 1);
+        ambiguous.value_bindings[0].owner = None;
+        ambiguous.value_bindings.push(OwnerValueBinding {
+            value: ValueId(1), ty: Type::String,
+            location: parent_location.clone(), owner: Some(second),
+        });
+        ambiguous.definitions.insert(1, OwnerDefinition {
+            id: second, ty: Type::String,
+            origin: OwnerOrigin::SsaValue { value: ValueId(1) },
+            location: parent_location,
+        });
+        let error = verify_function_model(&ambiguous).unwrap_err();
+        assert!(error.contains("padre ambiguo"), "{error}");
     }
 
     #[test]

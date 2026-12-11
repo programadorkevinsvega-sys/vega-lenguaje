@@ -204,7 +204,10 @@ fn value_definition(function: &FrontendFunction, function_index: u32, id: ValueI
     Ok(OwnerDefinition {
         id: owner_id(function_index, id.0, OwnerIdentityKind::SsaValue),
         ty: item.ty.clone(),
-        origin: OwnerOrigin::SsaValue { value: id },
+        origin: match &item.kind {
+            FrontendExpressionKind::Field { base, name } => OwnerOrigin::Field { parent: *base, name: name.clone() },
+            _ => OwnerOrigin::SsaValue { value: id },
+        },
         location: location_for_value(function, id)?,
     })
 }
@@ -1239,8 +1242,17 @@ pub fn verify_module(models: &[OwnerFunction]) -> Result<(), Vec<OwnerModelError
         }
         for block in &function.blocks {
             for action in &block.actions {
-                if let OwnerAction::TransferCall { callee, parameter_index, argument_type, .. } = action {
+                if let OwnerAction::TransferCall { callee, parameter_index, argument_type, call, .. } = action {
                     if let Some(target) = by_name.get(callee.as_str()) {
+                        if let Some(result_definition) = function.definitions.iter().find(|definition|
+                            definition.origin == (OwnerOrigin::SsaValue { value: *call })) {
+                            if target.return_type.is_resource() && target.return_type != result_definition.ty {
+                                errors.push(OwnerModelError {
+                                    function: function.name.clone(), block: Some(block.id),
+                                    message: format!("retorno de {callee} incompatible: {:?} != {:?}", target.return_type, result_definition.ty),
+                                });
+                            }
+                        }
                         match parameter_index {
                             Some(index) => {
                                 match target.parameters.get(*index as usize) {

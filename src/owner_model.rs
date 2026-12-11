@@ -1812,6 +1812,9 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
             None if !matches!(binding.location, OwnerLocation::Local(_)) => {
                 return Err(format!("ValueId {} sin identidad directa no referencia un local", binding.value.0));
             }
+            None if !owner_function.tracked_locations.contains(&binding.location) => {
+                return Err(format!("ValueId {} referencia ubicación propietaria no registrada", binding.value.0));
+            }
             None => {}
         }
     }

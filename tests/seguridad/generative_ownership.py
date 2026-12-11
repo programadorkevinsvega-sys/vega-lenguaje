@@ -45,6 +45,20 @@ def compile_case(source: str, should_accept: bool, label: str, work: Path) -> No
         raise SystemExit(1)
 
 
+def compile_frontend_case(source: str, should_accept: bool, label: str, work: Path) -> None:
+    src = work / f"{label}.lang"
+    src.write_text(source, encoding="utf-8")
+    result = subprocess.run(
+        [str(COMPILER), str(src)], cwd=ROOT, capture_output=True,
+        text=True, timeout=10, check=False,
+    )
+    if (result.returncode == 0) != should_accept:
+        expectation = "aceptado" if should_accept else "rechazado"
+        raise SystemExit(
+            f"{label}: debía ser {expectation} en frontend\\n{source}\\n{result.stderr}"
+        )
+
+
 def function(params: list[str]) -> str:
     return "struct Buffer:\n    value: Int\n\nfn target(" + ", ".join(params) + "):\n    return\n\n"
 
@@ -114,7 +128,8 @@ def main() -> None:
                     + "    g = target\n"
                     + f"    g({', '.join(args)})\n"
                 )
-                compile_case(indirect, oracle_mutable_alias(), f"alias-mut-indirect-{arity}-{left}-{right}", work)
+                compile_frontend_case(indirect, oracle_mutable_alias(),
+                                      f"alias-mut-indirect-{arity}-{left}-{right}", work)
                 generated += 1
 
         # La llamada indirecta con raíces independientes debe ser válida;
@@ -128,8 +143,8 @@ def main() -> None:
             + "    g = target\n"
             + "    g(v0, v1)\n"
         )
-        compile_case(indirect_safe, oracle_distinct_mutable(2),
-                     "alias-mut-indirect-distinct", work)
+        compile_frontend_case(indirect_safe, oracle_distinct_mutable(2),
+                              "alias-mut-indirect-distinct", work)
         generated += 1
 
         # Los préstamos de lectura simultáneos no crean alias mutable.

@@ -151,4 +151,15 @@ mod tests {
         };
         assert!(projection_registry.allocate(0, OwnerIdentityKind::Projection).is_err());
     }
+
+    #[test]
+    fn projection_rejects_missing_or_non_owner_parent() {
+        let mut registry = OwnerIdentityRegistry::default();
+        let missing = OwnerId { function: 0, index: 9, kind: OwnerIdentityKind::SsaValue };
+        assert!(registry.projection(missing, "Some", 0, &Type::String).is_err());
+
+        let scalar_parent = OwnerId { function: 0, index: 10, kind: OwnerIdentityKind::SsaValue };
+        registry.types.insert(scalar_parent, Type::I64);
+        assert!(registry.projection(scalar_parent, "Some", 0, &Type::String).is_err());
+    }
 }

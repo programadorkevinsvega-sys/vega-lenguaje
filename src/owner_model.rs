@@ -81,6 +81,7 @@ pub enum OwnerAction {
     AssumeVariant { place: PlacePath, variant: String, payloads: Vec<(u32, Type)> },
     EndBorrow { loan: LoanId, conditional: bool },
     Drop { place: PlacePath, conditional: bool },
+    DropLocation { location: OwnerLocation, conditional: bool },
     Bind { source: OwnerLocation, destination: OwnerLocation },
     Replace { source: OwnerLocation, destination: OwnerLocation },
     TransferCall {
@@ -620,8 +621,16 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                             actions.push(OwnerAction::Materialize {
                                 owner: definition.id, value: *value, location: definition.location.clone(),
                             });
+                            append_aggregate_payload_actions(function, *value, &mut actions)?;
+                            let location = location_for_value(function, *value)?;
+                            let has_cfg_drop = block.instructions.iter().any(|candidate| {
+                                matches!(candidate, OwnershipInstruction::Event(OwnershipEvent::Drop { place, .. })
+                                    if location_for_place(place) == location)
+                            });
+                            if !has_cfg_drop {
+                                actions.push(OwnerAction::DropLocation { location, conditional: false });
+                            }
                         }
-                        append_aggregate_payload_actions(function, *value, &mut actions)?;
                     }
                 },
             }
@@ -871,13 +880,50 @@ fn take_owner_with_definitions(
     definitions: &BTreeMap<OwnerId, OwnerDefinition>,
 ) -> Result<OwnerId, String> {
     if !state.locations.contains_key(location) && !state.transit.contains_key(location) {
-        if let Some(definition) = definitions.values().find(|definition|
-            definition.location == *location && !state.states.contains_key(&definition.id)) {
-            state.locations.insert(location.clone(), definition.id);
-            state.states.insert(definition.id, OwnerState::Valid);
+        for definition in definitions.values().filter(|definition| definition.location == *location) {
+            if let Some(actual) = state.locations.iter().find_map(|(actual, owner)| (*owner == definition.id).then_some(actual.clone())) {
+                let owner = state.locations.remove(&actual).expect("active owner location");
+                state.states.insert(owner, OwnerState::InTransit);
+                return Ok(owner);
+            }
+            if let Some(actual) = state.transit.iter().find_map(|(actual, owner)| (*owner == definition.id).then_some(actual.clone())) {
+                let owner = state.transit.remove(&actual).expect("in-transit owner location");
+                return Ok(owner);
+            }
+            if !state.states.contains_key(&definition.id) {
+                state.locations.insert(location.clone(), definition.id);
+                state.states.insert(definition.id, OwnerState::Valid);
+                break;
+            }
         }
     }
     take_owner(state, location)
+}
+
+fn drop_location(
+    state: &mut FlowState,
+    location: &OwnerLocation,
+    conditional: bool,
+) -> Result<(), String> {
+    if let Some(owner) = state.locations.remove(location) {
+        if state.loans.values().any(|(borrowed, _)| *borrowed == owner) {
+            return Err(format!("Drop de {location:?} con préstamos activos"));
+        }
+        state.states.insert(owner, OwnerState::Destroyed);
+        transfer_descendants(state, location, OwnerState::Destroyed);
+    } else if let Some(owner) = state.transit.remove(location) {
+        state.states.insert(owner, OwnerState::Destroyed);
+        transfer_descendants(state, location, OwnerState::Destroyed);
+    } else {
+        let has_children = state.locations.keys().chain(state.transit.keys())
+            .any(|candidate| is_descendant(candidate, location));
+        if has_children {
+            transfer_descendants(state, location, OwnerState::Destroyed);
+        } else if !conditional {
+            return Err(format!("Drop de propietario inexistente en {location:?}"));
+        }
+    }
+    Ok(())
 }
 
 fn apply_action(
@@ -899,8 +945,7 @@ fn apply_action(
         OwnerAction::Materialize { owner, location, .. } => {
             match state.states.get(owner) {
                 Some(OwnerState::Valid | OwnerState::InTransit) => {}
-                Some(OwnerState::MaybeValid)
-                    if state.locations.get(location).is_some_and(|existing| existing.kind == OwnerIdentityKind::Phi) => {}
+                Some(OwnerState::MaybeValid) if state.locations.contains_key(location) => {}
                 Some(other) => return Err(format!("identidad {owner:?} materializada en estado {other:?}")),
                 None => {
                     if state.locations.contains_key(location) {
@@ -957,7 +1002,7 @@ fn apply_action(
                 if state.locations.contains_key(&location) { continue; }
                 let owner = projection_owner_id(parent, variant, *index);
                 if state.states.contains_key(&owner) {
-                    return Err(format!("identidad de payload de variante duplicada {owner:?}"));
+                    continue;
                 }
                 state.locations.insert(location, owner);
                 state.states.insert(owner, OwnerState::Valid);
@@ -992,47 +1037,10 @@ fn apply_action(
         OwnerAction::Drop { place, conditional } => {
             let location = location_for_place(place);
             if !tracked_locations.contains(&location) { return Ok(()); }
-            if let Some(owner) = state.locations.remove(&location) {
-                if state.loans.values().any(|(borrowed, _)| *borrowed == owner) {
-                    return Err(format!("destrucción de {owner:?} con préstamos activos"));
-                }
-                state.states.insert(owner, OwnerState::Destroyed);
-                let descendants: Vec<_> = state.locations.keys()
-                    .filter(|candidate| is_descendant(candidate, &location)).cloned().collect();
-                for child_location in descendants {
-                    if let Some(child) = state.locations.remove(&child_location) {
-                        state.states.insert(child, OwnerState::Destroyed);
-                    }
-                }
-            } else if let Some(owner) = state.transit.remove(&location) {
-                state.states.insert(owner, OwnerState::Destroyed);
-                transfer_descendants(state, &location, OwnerState::Destroyed);
-            } else if !conditional {
-                return Err(format!("Drop de propietario inexistente en {location:?}"));
-            }
+            drop_location(state, &location, *conditional)?;
         }
-        OwnerAction::Bind { source, destination } => {
-            let owner = take_owner_with_definitions(state, source, definitions).map_err(|error| format!("Bind {source:?} -> {destination:?}: {error}"))?;
-            if state.locations.contains_key(destination) {
-                return Err(format!("asignación sin retirar propietario anterior de {destination:?}"));
-            }
-            rebase_descendants(state, source, destination)?;
-            state.locations.insert(destination.clone(), owner);
-            state.states.insert(owner, OwnerState::Valid);
-        }
-        OwnerAction::Replace { source, destination } => {
-            let owner = take_owner_with_definitions(state, source, definitions).map_err(|error| format!("Replace {source:?} -> {destination:?}: {error}"))?;
-            if state.locations.contains_key(destination) {
-                return Err(format!("reemplazo sin destruir explícitamente el propietario anterior de {destination:?}"));
-            }
-            rebase_descendants(state, source, destination)?;
-            state.locations.insert(destination.clone(), owner);
-            state.states.insert(owner, OwnerState::Valid);
-        }
-        OwnerAction::TransferCall { source, .. } => {
-            let owner = take_owner_with_definitions(state, source, definitions).map_err(|error| format!("TransferCall {source:?}: {error}"))?;
-            transfer_descendants(state, source, OwnerState::Transferred);
-            state.states.insert(owner, OwnerState::Transferred);
+        OwnerAction::DropLocation { location, conditional } => {
+            drop_location(state, location, *conditional)?;
         }
         OwnerAction::Return { source, .. } => {
             let owner = take_owner_with_definitions(state, source, definitions)

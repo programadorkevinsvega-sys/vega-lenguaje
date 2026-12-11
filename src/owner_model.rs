@@ -1322,7 +1322,17 @@ fn apply_action(
             if !tracked_locations.contains(&location) { return Ok(()); }
             let owner = take_owner_with_definitions(
                 state, &location, definitions, temporary_values, function.function_index,
-            ).map_err(|error| format!("movimiento sin propietario en {location:?}: {error}"))?;
+            ).map_err(|error| {
+                let candidates: Vec<_> = definitions.values()
+                    .filter(|definition| definition.location == location)
+                    .map(|definition| (
+                        definition.id,
+                        definition.origin.clone(),
+                        state.states.get(&definition.id).copied(),
+                    ))
+                    .collect();
+                format!("movimiento sin propietario en {location:?}: {error}; candidatos={candidates:?}")
+            })?;
             if state.loans.values().any(|(borrowed, _)| *borrowed == owner) {
                 return Err(format!("movimiento de {owner:?} con préstamos activos"));
             }

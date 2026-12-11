@@ -238,14 +238,7 @@ pub fn generate_verified(
         }
     }
 
-    let generated = generate(program)?;
-    for (root, plan) in plans {
-        if plan.root != *root {
-            return Err(vec![CodegenError {
-                func: "<Drop>".into(),
-                msg: format!("la clave {:?} no coincide con la raíz {:?}", root, plan.root),
-            }]);
-        }
+    for root in plans.keys() {
         if crate::drop_glue::layout_contains_rust_native_abi(&verified_layouts, root) {
             return Err(vec![CodegenError {
                 func: "<FFI Rust>".into(),
@@ -255,23 +248,9 @@ pub fn generate_verified(
                 ),
             }]);
         }
-        let Some(symbol) = c_drop_symbol_for_layout(root) else {
-            return Err(vec![CodegenError {
-                func: "<Drop>".into(),
-                msg: format!("no existe nombre C verificable para el plan {:?}", root),
-            }]);
-        };
-        if !generated.contains(&format!("static inline void {symbol}(")) {
-            return Err(vec![CodegenError {
-                func: "<Drop>".into(),
-                msg: format!(
-                    "el backend C no emitió el destructor '{}' requerido por el plan {:?}",
-                    symbol, root
-                ),
-            }]);
-        }
     }
-    Ok(generated)
+    let generated = generate(program)?;
+    apply_verified_drop_plans(generated, plans)
 }
 
 /// C emitter for the common low-level scalar SSA module. This path is
@@ -646,6 +625,245 @@ fn c_drop_symbol_for_layout(ty: &crate::verified_ir::LayoutType) -> Option<Strin
         }
         _ => Some(format!("lg_drop_{}", mangle(ty)?)),
     }
+}
+
+/// Builds the final C destructor bodies from verified DropGluePlan nodes.
+/// The AST emitter still owns type declarations and ordinary operations, but it
+/// no longer decides how an owned value is destroyed.
+fn emit_verified_drop_body(
+    ty: &crate::verified_ir::LayoutType,
+    body: &crate::drop_glue::DropGlueBody,
+) -> Result<String, String> {
+    use crate::drop_glue::DropGlueBody as Body;
+    use crate::verified_ir::{DestructorContract, LayoutType};
+
+    let child_drop = |child: &LayoutType| {
+        c_drop_symbol_for_layout(child)
+            .map(|symbol| format!("{symbol}"))
+            .ok_or_else(|| format!("no hay símbolo C para el Drop hijo {child:?}"))
+    };
+    let mut out = String::new();
+    match body {
+        Body::String => out.push_str("    lg_drop_str(v);\n"),
+        Body::Error => out.push_str("    lg_drop_str(&v->msg);\n"),
+        Body::External(DestructorContract::C { symbol }) => {
+            out.push_str(&format!(
+                "    if (v->ptr != NULL) {{ {symbol}(v->ptr); v->ptr = NULL; }}\n"
+            ));
+        }
+        Body::External(DestructorContract::RustNative { type_path }) => {
+            return Err(format!(
+                "el backend C no puede ejecutar Drop Rust nativo para '{type_path}'"
+            ));
+        }
+        Body::BuiltinHandle { name } => {
+            if name != "Listener" && name != "Conn" {
+                return Err(format!("handle builtin sin adaptador C: '{name}'"));
+            }
+            out.push_str(&format!("    lg_drop_{name}(v);\n"));
+        }
+        Body::Struct { fields } => {
+            for field in fields {
+                let drop = child_drop(&field.ty)?;
+                out.push_str(&format!(
+                    "    {drop}(&v->f_{});\n",
+                    c_ident(&field.name)
+                ));
+            }
+        }
+        Body::Enum { variants } => {
+            let tag_base = c_drop_symbol_for_layout(ty)
+                .and_then(|symbol| symbol.strip_prefix("lg_drop_").map(str::to_owned))
+                .ok_or_else(|| format!("no se puede derivar el tag C de {ty:?}"))?;
+            out.push_str("    switch (v->tag) {\n");
+            for variant in variants {
+                out.push_str(&format!(
+                    "    case lg_{tag_base}_T_{}:\n",
+                    c_ident(&variant.name)
+                ));
+                for (index, field_ty) in &variant.fields {
+                    let drop = child_drop(field_ty)?;
+                    out.push_str(&format!(
+                        "        {drop}(&v->as.{}.f{});\n",
+                        c_ident(&variant.name),
+                        index
+                    ));
+                }
+                out.push_str("        break;\n");
+            }
+            out.push_str("    default: break;\n    }\n    v->tag = -1;\n");
+        }
+        Body::Option { payload } => {
+            if let Some(payload) = payload {
+                let drop = child_drop(payload)?;
+                out.push_str(&format!(
+                    "    if (v->is_some) {{ {drop}(&v->value); v->is_some = false; }}\n"
+                ));
+            }
+        }
+        Body::Result { ok, error } => {
+            out.push_str("    if (v->ok) {\n");
+            if let Some(ok) = ok {
+                out.push_str(&format!("        {}(&v->as.ok_v);\n", child_drop(ok)?));
+            }
+            out.push_str("    } else {\n");
+            if let Some(error) = error {
+                out.push_str(&format!("        {}(&v->as.err_v);\n", child_drop(error)?));
+            }
+            out.push_str("    }\n    v->ok = false;\n");
+        }
+        Body::List { element } => {
+            out.push_str("    for (int64_t i = v->len; i-- > 0;) {\n");
+            out.push_str("        lg_dynamic_id_retire(&v->ids[i]);\n");
+            if let Some(element) = element {
+                out.push_str(&format!(
+                    "        {}(&v->ptr[i]);\n",
+                    child_drop(element)?
+                ));
+            }
+            out.push_str("    }\n");
+            out.push_str("    lg_free(v->ptr);\n    lg_free(v->ids);\n");
+            out.push_str("    v->ptr = NULL; v->ids = NULL; v->len = 0; v->cap = 0;\n");
+        }
+        Body::Map { key, value } => {
+            out.push_str("    for (int64_t i = v->n; i-- > 0;) {\n");
+            out.push_str("        if (v->ents[i].live) {\n");
+            out.push_str("            lg_dynamic_id_retire(&v->ents[i].value_id);\n");
+            if let Some(value) = value {
+                out.push_str(&format!(
+                    "            {}(&v->ents[i].val);\n",
+                    child_drop(value)?
+                ));
+            }
+            out.push_str("            lg_dynamic_id_retire(&v->ents[i].key_id);\n");
+            if let Some(key) = key {
+                out.push_str(&format!(
+                    "            {}(&v->ents[i].key);\n",
+                    child_drop(key)?
+                ));
+            }
+            out.push_str("            v->ents[i].live = 0;\n        }\n    }\n");
+            out.push_str("    lg_free(v->ents);\n    lg_free(v->idx);\n");
+            out.push_str("    v->ents = NULL; v->idx = NULL; v->n = 0; v->ecap = 0; v->icap = 0; v->len = 0;\n");
+        }
+        Body::DeferredAsyncFuture { .. } => {
+            return Err("Drop de Future diferido hasta el lowering async".into());
+        }
+    }
+    Ok(out)
+}
+
+/// Replaces one generated C function body while respecting strings and comments.
+fn replace_c_function_body(
+    source: &mut String,
+    symbol: &str,
+    body: &str,
+) -> Result<bool, String> {
+    let prefix = format!("static inline void {symbol}(");
+    let Some(start) = source.find(&prefix) else {
+        return Ok(false);
+    };
+    let open = source[start..]
+        .find('{')
+        .map(|offset| start + offset)
+        .ok_or_else(|| format!("firma C sin cuerpo para '{symbol}'"))?;
+    let bytes = source.as_bytes();
+    let mut depth = 0usize;
+    let mut index = open;
+    let mut state = 0u8; // normal, string, char, line comment, block comment
+    let mut escaped = false;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        let next = bytes.get(index + 1).copied();
+        match state {
+            0 => match (byte, next) {
+                (b'"', _) => state = 1,
+                (b'\'', _) => state = 2,
+                (b'/', Some(b'/')) => { state = 3; index += 1; }
+                (b'/', Some(b'*')) => { state = 4; index += 1; }
+                (b'{', _) => depth += 1,
+                (b'}', _) => {
+                    depth = depth.checked_sub(1)
+                        .ok_or_else(|| format!("llaves C desbalanceadas en '{symbol}'"))?;
+                    if depth == 0 {
+                        source.replace_range(open..=index, &format!("{{\n{body}}}"));
+                        return Ok(true);
+                    }
+                }
+                _ => {}
+            },
+            1 | 2 => {
+                if escaped { escaped = false; }
+                else if byte == b'\\' { escaped = true; }
+                else if (state == 1 && byte == b'"') || (state == 2 && byte == b'\'') {
+                    state = 0;
+                }
+            }
+            3 => if byte == b'\n' { state = 0; },
+            4 => if byte == b'*' && next == Some(b'/') { state = 0; index += 1; },
+            _ => unreachable!(),
+        }
+        index += 1;
+    }
+    Err(format!("cuerpo C sin cerrar para '{symbol}'"))
+}
+
+/// Makes every emitted destructor consume its verified recursive plan.
+fn apply_verified_drop_plans(
+    mut generated: String,
+    plans: &std::collections::BTreeMap<
+        crate::verified_ir::LayoutType,
+        crate::drop_glue::DropGluePlan,
+    >,
+) -> Result<String, Vec<CodegenError>> {
+    use crate::verified_ir::LayoutType;
+    for (root, plan) in plans {
+        if plan.root != *root {
+            return Err(vec![CodegenError {
+                func: "<Drop>".into(),
+                msg: format!("la clave {:?} no coincide con la raíz {:?}", root, plan.root),
+            }]);
+        }
+        if !plan.is_fully_executable() {
+            return Err(vec![CodegenError {
+                func: "<Drop>".into(),
+                msg: format!("el plan {:?} contiene destrucción diferida", root),
+            }]);
+        }
+        for (ty, body) in &plan.functions {
+            let symbol = c_drop_symbol_for_layout(ty).ok_or_else(|| vec![CodegenError {
+                func: "<Drop>".into(),
+                msg: format!("no existe símbolo C para el nodo de Drop {:?}", ty),
+            }])?;
+            // String, Error and standard handles are implemented by runtime.h.
+            let runtime_owned = matches!(ty,
+                LayoutType::String
+                | LayoutType::Named { name, args }
+                    if args.is_empty() && (name == "String" || name == "Error"
+                        || name == "Listener" || name == "Conn")
+            );
+            if runtime_owned && !generated.contains(&format!("static inline void {symbol}(")) {
+                continue;
+            }
+            let body = emit_verified_drop_body(ty, body).map_err(|message| vec![CodegenError {
+                func: "<Drop>".into(),
+                msg: message,
+            }])?;
+            match replace_c_function_body(&mut generated, &symbol, &body) {
+                Ok(true) => {}
+                Ok(false) if runtime_owned => {}
+                Ok(false) => return Err(vec![CodegenError {
+                    func: "<Drop>".into(),
+                    msg: format!("el backend C no emitió '{symbol}' para el plan {:?}", root),
+                }]),
+                Err(message) => return Err(vec![CodegenError {
+                    func: "<Drop>".into(),
+                    msg: message,
+                }]),
+            }
+        }
+    }
+    Ok(generated)
 }
 
 /// Emite una cabecera C autocontenida para los adaptadores nativos del ABI FFI.

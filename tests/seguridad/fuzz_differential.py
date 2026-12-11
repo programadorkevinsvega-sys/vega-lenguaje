@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 from structural_reducer import reduce_structurally
+from regression_store import save_regression
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPILER = ROOT / "target" / "debug" / "lenguaje"
@@ -75,7 +76,9 @@ def check(source: str, mode: str, expected_accept: bool, work: Path, label: str)
         )
         if parse_crashed or parse_status != 0:
             minimal = reduce_case(source, "--ast", True, work)
+            saved = save_regression(label + "-parser", minimal, "--ast", True)
             print(f"FALLO en precondición sintáctica: {label}")
+            print(f"Regresión guardada: {saved}")
             print(minimal)
             print(parse_out)
             print(parse_err)
@@ -83,7 +86,9 @@ def check(source: str, mode: str, expected_accept: bool, work: Path, label: str)
     status, out, err, crashed = invoke(source, mode, work, label)
     if crashed or ((status == 0) != expected_accept):
         minimal = reduce_case(source, mode, expected_accept, work)
+        saved = save_regression(label, minimal, mode, expected_accept)
         print(f"FALLO diferencial: {label}; mode={mode or 'frontend'}; status={status}; crashed={crashed}")
+        print(f"Regresión guardada: {saved}")
         print("Caso mínimo:")
         print(minimal)
         print("stdout:")

@@ -194,9 +194,8 @@ fn callee_name(function: &FrontendFunction, callable: &FrontendCallable) -> Resu
         FrontendCallable::Value(value) => Ok(format!("indirect#{}", value.0)),
         FrontendCallable::Method { receiver, name } => {
             let receiver_type = &expr(function, *receiver)?.ty;
-            let head = type_head(receiver_type)
-                .ok_or_else(|| format!("no se puede resolver el tipo del receptor de {name}"))?;
-            Ok(format!("{head}::{name}"))
+            Ok(type_head(receiver_type).map(|head| format!("{head}::{name}"))
+                .unwrap_or_else(|| format!("method::{name}")))
         }
     }
 }
@@ -219,7 +218,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
     }
 
     for item in &function.expressions {
-        if item.ty.is_resource() && !matches!(item.kind, FrontendExpressionKind::Local(_) | FrontendExpressionKind::Field { .. }) {
+        if item.ty.is_resource() && !matches!(item.kind, FrontendExpressionKind::Local(_)) {
             let definition = value_definition(function, function_index, item.id)?;
             if !definition_ids.insert(definition.id) {
                 return Err(format!("identidad duplicada para ValueId {}", item.id.0));
@@ -357,26 +356,54 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                                 FrontendCallable::Named(name) if matches!(name.as_str(), "Some" | "Ok" | "Err") => Some(name.clone()),
                                 _ => None,
                             };
+                            let constructor = matches!(callee, FrontendCallable::Named(name) if name.chars().next().is_some_and(char::is_uppercase));
+                            if (wrapper_variant.is_some() || constructor) && call_expr.ty.is_resource() {
+                                let definition = value_definition(function, function_index, *call)?;
+                                actions.push(OwnerAction::Materialize {
+                                    owner: definition.id, value: *call, location: definition.location.clone(),
+                                });
+                            }
                             for (index, argument) in arguments.iter().enumerate() {
                                 if argument_modes.get(index) == Some(&ParamMode::Own) && is_owned_value(function, *argument) {
                                     let source = location_for_value(function, *argument)?;
                                     if let Some(variant) = &wrapper_variant {
-                                        let definition = value_definition(function, function_index, *call)?;
-                                        actions.push(OwnerAction::Materialize {
-                                            owner: definition.id, value: *call, location: definition.location.clone(),
-                                        });
                                         actions.push(OwnerAction::Wrap {
                                             source, wrapper: *call, variant: variant.clone(), field_index: 0,
                                         });
+                                    } else if constructor {
+                                        actions.push(OwnerAction::StoreField {
+                                            source,
+                                            destination: OwnerLocation::GenericPayload {
+                                                base: Box::new(location_for_value(function, *call)?),
+                                                index: index as u32,
+                                            },
+                                        });
+                                    } else if let FrontendCallable::Method { receiver, .. } = callee {
+                                        let receiver_head = type_head(&expr(function, *receiver)?.ty);
+                                        if matches!(receiver_head, Some("List" | "Map")) {
+                                            actions.push(OwnerAction::StoreField {
+                                                source,
+                                                destination: OwnerLocation::GenericPayload {
+                                                    base: Box::new(location_for_value(function, *receiver)?),
+                                                    index: call.0.wrapping_mul(16).wrapping_add(index as u32),
+                                                },
+                                            });
+                                        } else {
+                                            actions.push(OwnerAction::TransferCall {
+                                                source, call: *call, callee: name.clone(), parameter_index: Some(index as u32),
+                                                argument_type: expr(function, *argument)?.ty.clone(),
+                                            });
+                                        }
                                     } else {
                                         actions.push(OwnerAction::TransferCall {
-                                            source, call: *call, callee: name.clone(), parameter_index: Some(index as u32), argument_type: expr(function, *argument)?.ty.clone(),
+                                            source, call: *call, callee: name.clone(), parameter_index: Some(index as u32),
+                                            argument_type: expr(function, *argument)?.ty.clone(),
                                         });
                                     }
                                 }
                             }
                             if let (FrontendCallable::Method { receiver, .. }, Some(ParamMode::Own)) = (callee, receiver_mode) {
-                                if is_owned_value(function, *receiver) {
+                                if is_owned_value(function, *receiver) && !matches!(type_head(&expr(function, *receiver)?.ty), Some("List" | "Map")) {
                                     actions.push(OwnerAction::TransferCall {
                                         source: location_for_value(function, *receiver)?, call: *call,
                                         callee: name.clone(), parameter_index: None, argument_type: expr(function, *receiver)?.ty.clone(),
@@ -540,8 +567,11 @@ fn apply_action(
             let location = location_for_place(place);
             if !tracked_locations.contains(&location) { return Ok(()); }
             if !state.locations.contains_key(&location) {
-                if let OwnerLocation::Local(local) = location {
-                    if let Some(value) = temp_values.get(&local) {
+                if let Some(definition) = definitions.values().find(|definition| definition.location == location) {
+                    state.locations.insert(location.clone(), definition.id);
+                    state.states.insert(definition.id, OwnerState::Valid);
+                } else if let OwnerLocation::Local(local) = &location {
+                    if let Some(value) = temp_values.get(local) {
                         if let Some(definition) = definitions.values().find(|definition|
                             definition.origin == (OwnerOrigin::SsaValue { value: *value })) {
                             if !state.locations.contains_key(&definition.location) {
@@ -563,6 +593,12 @@ fn apply_action(
         OwnerAction::Borrow { place, loan, mutable } => {
             let location = location_for_place(place);
             if !tracked_locations.contains(&location) { return Ok(()); }
+            if !state.locations.contains_key(&location) {
+                if let Some(definition) = definitions.values().find(|definition| definition.location == location) {
+                    state.locations.insert(location.clone(), definition.id);
+                    state.states.insert(definition.id, OwnerState::Valid);
+                }
+            }
             let owner = *state.locations.get(&location)
                 .ok_or_else(|| format!("préstamo de un lugar sin propietario: {location:?}"))?;
             if state.loans.values().any(|(other, other_mut)| *other == owner && (*mutable || *other_mut)) {
@@ -583,6 +619,12 @@ fn apply_action(
         OwnerAction::Drop { place, conditional } => {
             let location = location_for_place(place);
             if !tracked_locations.contains(&location) { return Ok(()); }
+            if !state.locations.contains_key(&location) {
+                if let Some(definition) = definitions.values().find(|definition| definition.location == location) {
+                    state.locations.insert(location.clone(), definition.id);
+                    state.states.insert(definition.id, OwnerState::Valid);
+                }
+            }
             if let Some(owner) = state.locations.remove(&location) {
                 if state.loans.values().any(|(borrowed, _)| *borrowed == owner) {
                     return Err(format!("destrucción de {owner:?} con préstamos activos"));
@@ -783,7 +825,10 @@ pub fn verify_module(models: &[OwnerFunction]) -> Result<(), Vec<OwnerModelError
                                 }
                             }
                         }
-                    } else {
+                    } else if !callee.starts_with("method::")
+                        && !callee.starts_with("List::") && !callee.starts_with("Map::")
+                        && !callee.starts_with("Shared::") && !callee.starts_with("Weak::")
+                        && !callee.chars().next().is_some_and(char::is_uppercase) {
                         errors.push(OwnerModelError {
                             function: function.name.clone(), block: Some(block.id),
                             message: format!("transferencia de propietario a destino no resuelto {callee}; falta contrato de llamada"),

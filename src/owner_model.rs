@@ -1079,17 +1079,24 @@ struct FlowState {
 }
 
 fn take_owner(state: &mut FlowState, location: &OwnerLocation) -> Result<OwnerId, String> {
-    if let Some(owner) = state.transit.remove(location) {
-        return Ok(owner);
-    }
-    let owner = state.locations.remove(location)
+    let in_transit = state.transit.contains_key(location);
+    let owner = state.transit.get(location).or_else(|| state.locations.get(location))
+        .copied()
         .ok_or_else(|| format!("no existe propietario válido en {location:?}"))?;
-    if !matches!(state.states.get(&owner), Some(OwnerState::Valid | OwnerState::BorrowedShared)) {
-        return Err(format!("el propietario {owner:?} no está disponible para transferencia"));
-    }
     if state.loans.values().any(|(borrowed, _)| *borrowed == owner) {
         return Err(format!("no se puede transferir {owner:?} mientras tiene préstamos activos"));
     }
+    if in_transit {
+        if state.states.get(&owner) != Some(&OwnerState::InTransit) {
+            return Err(format!("el propietario en tránsito {owner:?} tiene un estado inválido"));
+        }
+        state.transit.remove(location);
+        return Ok(owner);
+    }
+    if !matches!(state.states.get(&owner), Some(OwnerState::Valid | OwnerState::BorrowedShared)) {
+        return Err(format!("el propietario {owner:?} no está disponible para transferencia"));
+    }
+    state.locations.remove(location);
     state.states.insert(owner, OwnerState::InTransit);
     Ok(owner)
 }
@@ -1885,6 +1892,32 @@ mod tests {
 
     fn owner(function: u32, index: u32) -> OwnerId {
         OwnerId { function, index, kind: OwnerIdentityKind::SsaValue }
+    }
+
+    #[test]
+    fn taking_an_in_transit_owner_rejects_active_loans() {
+        let location = OwnerLocation::Local(LocalId(3));
+        let id = owner(0, 12);
+        let mut state = FlowState::default();
+        state.transit.insert(location.clone(), id);
+        state.states.insert(id, OwnerState::InTransit);
+        state.loans.insert(LoanId(4), (id, false));
+
+        assert!(take_owner(&mut state, &location).unwrap_err().contains("préstamos activos"));
+        assert_eq!(state.transit.get(&location), Some(&id));
+        assert_eq!(state.states.get(&id), Some(&OwnerState::InTransit));
+    }
+
+    #[test]
+    fn taking_an_in_transit_owner_rejects_inconsistent_state() {
+        let location = OwnerLocation::Local(LocalId(3));
+        let id = owner(0, 13);
+        let mut state = FlowState::default();
+        state.transit.insert(location.clone(), id);
+        state.states.insert(id, OwnerState::Valid);
+
+        assert!(take_owner(&mut state, &location).unwrap_err().contains("estado inválido"));
+        assert_eq!(state.transit.get(&location), Some(&id));
     }
 
     #[test]

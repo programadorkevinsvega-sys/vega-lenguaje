@@ -1638,6 +1638,29 @@ pub enum ContainerKind {
     Map,
 }
 
+/// Identidad estable de una asignación administrada por el runtime común.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AllocationId(pub u64);
+
+/// Descriptor físico de un buffer propiedad de Vega. El backend valida que el
+/// ID siga vivo y que bytes/alignment coincidan con el registro del allocator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RuntimeAllocation {
+    pub id: AllocationId,
+    pub bytes: usize,
+    pub align: usize,
+}
+
+/// ID estable de un elemento dinámico de List/Map. Se retira exactamente una vez.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DynamicElementId(pub u64);
+
+#[derive(Debug)]
+pub struct DynamicDropElement {
+    pub id: DynamicElementId,
+    pub value: DropValue,
+}
+
 #[derive(Debug)]
 pub enum DropValue {
     Unit,
@@ -1645,6 +1668,8 @@ pub enum DropValue {
     I64(i64),
     F64(f64),
     String(String),
+    /// String respaldado por una asignación real del allocator común.
+    StringBuffer { allocation: RuntimeAllocation, len: usize },
     Error(String),
     External(u64),
     Struct(BTreeMap<String, Option<Box<DropValue>>>),
@@ -1657,19 +1682,35 @@ pub enum DropValue {
     Future { handle: u64 },
     Option(Option<Box<DropValue>>),
     Result(Result<Box<DropValue>, Box<DropValue>>),
+    /// Forma legacy instrumentada, útil para pruebas de orden de destrucción.
     List(Vec<DropValue>),
     Map(Vec<(DropValue, DropValue)>),
+    /// Forma física: storage real y un ID estable por cada elemento propietario.
+    ListBuffer { storage: RuntimeAllocation, elements: Vec<DynamicDropElement> },
+    /// Map tiene dos asignaciones independientes: entradas e índice hash.
+    MapBuffer {
+        entries_storage: RuntimeAllocation,
+        index_storage: RuntimeAllocation,
+        entries: Vec<(DynamicDropElement, DynamicDropElement)>,
+    },
 }
 
-/// Runtime adapter used by the executable Drop glue. A backend supplies the
-/// actual allocator/FFI/native destructor calls; the walker owns the recursive
-/// order and invokes each registered child glue once.
+/// Runtime único de recursos. Los métodos físicos fallan cerrados por defecto:
+/// un runtime instrumentado no puede fingir que liberó memoria real.
 pub trait DropRuntime {
     fn drop_string(&mut self, value: String);
     fn drop_external(&mut self, symbol: &str, handle: u64);
     fn drop_rust_native(&mut self, type_path: &str, handle: u64);
     fn drop_builtin_handle(&mut self, name: &str, handle: u64);
     fn release_container(&mut self, kind: ContainerKind, elements: usize);
+
+    fn release_allocation(&mut self, allocation: RuntimeAllocation) -> Result<(), String> {
+        Err(format!("runtime sin soporte para liberar AllocationId({})", allocation.id.0))
+    }
+
+    fn retire_dynamic_id(&mut self, id: DynamicElementId) -> Result<(), String> {
+        Err(format!("runtime sin soporte para retirar DynamicElementId({})", id.0))
+    }
 }
 
 pub fn execute_drop_glue(
@@ -2190,7 +2231,7 @@ fn execute_type(
                 "Drop de Future diferido: falta el lowering de state machine async".into()
             );
         }
-        (DropGlueBody::String, DropValue::String(value)) => runtime.drop_string(value),
+        (DropGlueBody::String, DropValue::String(value)) => runtime.drop_string(value),\n        (DropGlueBody::String, DropValue::StringBuffer { allocation, len: _ }) => runtime.release_allocation(allocation)?,
         (DropGlueBody::Error, DropValue::Error(message)) => runtime.drop_string(message),
         (DropGlueBody::External(DestructorContract::C { symbol }), DropValue::External(handle)) => {
             runtime.drop_external(symbol, handle);
@@ -2249,12 +2290,41 @@ fn execute_type(
             }
             runtime.release_container(ContainerKind::List, len);
         }
+        (DropGlueBody::List { element }, DropValue::ListBuffer { storage, elements }) => {
+            let len = elements.len();
+            for element_value in elements {
+                if let Some(element_ty) = element {
+                    execute_type(element_ty, element_value.value, functions, runtime)?;
+                }
+                runtime.retire_dynamic_id(element_value.id)?;
+            }
+            runtime.release_allocation(storage)?;
+            runtime.release_container(ContainerKind::List, len);
+        }
         (DropGlueBody::Map { key, value }, DropValue::Map(entries)) => {
             let len = entries.len();
             for (entry_key, entry_value) in entries {
                 if let Some(key_ty) = key { execute_type(key_ty, entry_key, functions, runtime)?; }
                 if let Some(value_ty) = value { execute_type(value_ty, entry_value, functions, runtime)?; }
             }
+            runtime.release_container(ContainerKind::Map, len);
+        }
+        (DropGlueBody::Map { key, value }, DropValue::MapBuffer {
+            entries_storage, index_storage, entries,
+        }) => {
+            let len = entries.len();
+            for (key_value, mapped_value) in entries {
+                if let Some(key_ty) = key {
+                    execute_type(key_ty, key_value.value, functions, runtime)?;
+                }
+                runtime.retire_dynamic_id(key_value.id)?;
+                if let Some(value_ty) = value {
+                    execute_type(value_ty, mapped_value.value, functions, runtime)?;
+                }
+                runtime.retire_dynamic_id(mapped_value.id)?;
+            }
+            runtime.release_allocation(entries_storage)?;
+            runtime.release_allocation(index_storage)?;
             runtime.release_container(ContainerKind::Map, len);
         }
         (_, value) => {
@@ -2274,7 +2344,7 @@ fn value_kind(value: &DropValue) -> &'static str {
         DropValue::Bool(_) => "Bool",
         DropValue::I64(_) => "Int",
         DropValue::F64(_) => "Float",
-        DropValue::String(_) => "String",
+        DropValue::String(_) | DropValue::StringBuffer { .. } => "String",
         DropValue::Error(_) => "Error",
         DropValue::External(_) => "External",
         DropValue::Struct(_) => "Struct",

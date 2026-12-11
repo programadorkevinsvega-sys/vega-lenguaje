@@ -64,7 +64,7 @@ La rama integrada por el PR #8 ya contiene `src/owner_model.rs`, con `OwnerId`, 
 La auditoría de esa implementación identificó estas deudas que este PR debe cerrar:
 
 1. **Integración en verificación — IMPLEMENTADA:** `verified_ir::verify` valida Resource SSA y OwnerModel. La nueva ruta `verify_with_resources` exige que el objeto Resource SSA recibido sea idéntico al lowering canónico del frontend; producción conserva esa instancia y la entrega a C y ASM, sin reconstruir OwnerId de forma independiente.
-2. **Phi/Projection — EN CERTIFICACIÓN:** Phi conserva claves estructurales tipadas. Projection ahora rechaza padres inexistentes o no propietarios; `verify_function_model` comprueba el orden determinista de índices y que cada payload resuelva un padre propietario mediante su binding.
+2. **Phi/Projection — EN CERTIFICACIÓN:** Phi conserva claves estructurales tipadas. Projection ahora rechaza padres inexistentes o no propietarios; `verify_function_model` comprueba el orden determinista de índices y que cada payload resuelva un padre propietario mediante un binding inequívoco; los alias con varias identidades posibles se rechazan.
 3. **Transferencia interprocedimental:** comprobar llamador → parámetro `own` del callee y retorno callee → resultado del caller, incluyendo identidad, tipo, estado y transferencia única.
 4. **Reemplazos:** modelar explícitamente la destrucción del propietario anterior antes de instalar el nuevo; validar alias/propietario idéntico, fallos y caminos de control.
 5. **Agregados:** completar movimientos/re inicialización de campos, structs, enums y payloads anidados de `Option`/`Result`/genéricos.
@@ -100,7 +100,7 @@ Las pruebas anteriores cubren identidades estáticas/dinámicas, bindings, colis
 - [x] Identidades `Parameter`, `SsaValue` y `LocalStorage` independientes de `LocalId` y `ValueId`.
 - [x] Binding explícito de valores SSA a `OwnerId` o a una ubicación propietaria validada.
 - [x] Phi estructural, tipado y sin colisiones por hash.
-- [ ] Projection: padre existente/tipado, binding del payload y secuencia determinista, pendiente de CI.
+- [ ] Projection: padre existente/tipado, binding inequívoco, secuencia determinista y rechazo de alias ambiguos; pendiente de CI.
 - [x] Rechazo de IDs duplicados, categorías incorrectas, índices no deterministas y mezcla de namespaces de función.
 - [x] Rechazo de tipos incompatibles y agotamiento/desbordamiento de índices.
 - [x] Integración obligatoria en Resource SSA/verified IR; misma instancia y OwnerId entregados a C/ASM.

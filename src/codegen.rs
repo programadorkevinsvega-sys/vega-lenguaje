@@ -4902,6 +4902,14 @@ mod tests {
     var second: List[String] = []
     second.push("keep" + "me")
 
+    var nested: List[List[String]] = []
+    var inner: List[String] = []
+    inner.push("nested" + "value")
+    nested.push(inner)
+
+    var empty: List[String] = []
+    var empty_map: Map[String, String] = {}
+
     var values: Map[String, String] = {}
     values["key" + "1"] = "value" + "1"
     values["key" + "1"] = "value" + "2"
@@ -4909,6 +4917,12 @@ mod tests {
     values["key" + "3"] = "value" + "4"
     values["key" + "4"] = "value" + "5"
     values["key" + "5"] = "value" + "6"
+    removed = values.remove("key" + "2")
+
+    var nested_values: Map[String, List[String]] = {}
+    var mapped: List[String] = []
+    mapped.push("map" + "value")
+    nested_values["nested"] = mapped
 "#;
         let program = parse(source);
         let (type_errors, type_facts) = crate::typeck::analyze(&program);
@@ -4936,8 +4950,31 @@ mod tests {
             ],
         }));
 
+        assert!(plans.contains_key(&crate::verified_ir::LayoutType::Named {
+            name: "List".into(),
+            args: vec![crate::verified_ir::LayoutType::Named {
+                name: "List".into(),
+                args: vec![crate::verified_ir::LayoutType::String],
+            }],
+        }));
+        assert!(plans.contains_key(&crate::verified_ir::LayoutType::Named {
+            name: "Map".into(),
+            args: vec![
+                crate::verified_ir::LayoutType::String,
+                crate::verified_ir::LayoutType::Named {
+                    name: "List".into(),
+                    args: vec![crate::verified_ir::LayoutType::String],
+                },
+            ],
+        }));
+
         let mut generated = generate_verified(&program, &module, &plans)
             .unwrap_or_else(|errors| panic!("backend C verificado: {errors:#?}"));
+        assert!(generated.contains("lg_dynamic_id_retire(&v->ids[i]);"), "{generated}");
+        assert!(generated.contains("lg_drop_List_Str(&v->ptr[i]);"), "{generated}");
+        assert!(generated.contains("lg_dynamic_id_retire(&v->ents[i].value_id);"), "{generated}");
+        assert!(generated.contains("lg_drop_List_Str(&v->ents[i].val);"), "{generated}");
+        assert!(generated.contains("lg_free(v->ents);"), "{generated}");
         generated.insert_str(0, "#define LG_TEST_MEMORY_ACCOUNTING\n");
         generated.push_str(
             r#"

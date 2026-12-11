@@ -218,6 +218,17 @@ fn owner_id(function_index: u32, index: u32, kind: OwnerIdentityKind) -> OwnerId
     OwnerId { function: function_index, index, kind }
 }
 
+fn checked_index(index: usize, context: &str) -> Result<u32, String> {
+    u32::try_from(index).map_err(|_| format!("{context}: índice excede el espacio u32"))
+}
+
+fn checked_payload_index(index: usize, multiplier: u32, offset: u32, context: &str) -> Result<u32, String> {
+    checked_index(index, context)?
+        .checked_mul(multiplier)
+        .and_then(|value| value.checked_add(offset))
+        .ok_or_else(|| format!("{context}: colisión potencial por desbordamiento de índice"))
+}
+
 fn ssa_owner_index(function: &FrontendFunction, id: ValueId) -> Result<u32, String> {
     expr(function, id)?;
     let mut next = 0u32;
@@ -274,7 +285,7 @@ fn append_aggregate_payload_actions(
                     actions.push(OwnerAction::StoreField {
                         source: location_for_value(function, *item)?,
                         destination: OwnerLocation::GenericPayload {
-                            base: Box::new(base.clone()), index: index as u32,
+                            base: Box::new(base.clone()), index: checked_index(index, "elemento de lista")?,
                         },
                     });
                 }
@@ -292,7 +303,7 @@ fn append_aggregate_payload_actions(
                     actions.push(OwnerAction::StoreField {
                         source: location_for_value(function, *key)?,
                         destination: OwnerLocation::GenericPayload {
-                            base: Box::new(base.clone()), index: (index as u32).saturating_mul(2),
+                            base: Box::new(base.clone()), index: checked_payload_index(index, 2, 0, "clave de mapa")?,
                         },
                     });
                 }
@@ -306,7 +317,7 @@ fn append_aggregate_payload_actions(
                     actions.push(OwnerAction::StoreField {
                         source: location_for_value(function, *item)?,
                         destination: OwnerLocation::GenericPayload {
-                            base: Box::new(base.clone()), index: (index as u32).saturating_mul(2).saturating_add(1),
+                            base: Box::new(base.clone()), index: checked_payload_index(index, 2, 1, "valor de mapa")?,
                         },
                     });
                 }
@@ -371,31 +382,34 @@ fn variant_payload_types(
     layouts: &[FrontendTypeLayout],
     place: &PlacePath,
     variant: &str,
-) -> Vec<(u32, Type)> {
-    let Some(local) = function.locals.get(place.local.0 as usize) else { return Vec::new(); };
+) -> Result<Vec<(u32, Type)>, String> {
+    let Some(local) = function.locals.get(place.local.0 as usize) else { return Ok(Vec::new()); };
     match &local.ty {
         Type::Vega { head, args, .. } if head == "Option" && variant == "Some" => {
-            return args.first().filter(|ty| ty.is_resource()).cloned().map(|ty| vec![(0, ty)]).unwrap_or_default();
+            return Ok(args.first().filter(|ty| ty.is_resource()).cloned().map(|ty| vec![(0, ty)]).unwrap_or_default());
         }
         Type::Vega { head, args, .. } if head == "Result" => {
             let index = match variant { "Ok" => Some(0), "Err" => Some(1), _ => None };
-            return index.and_then(|index| args.get(index).filter(|ty| ty.is_resource()).cloned().map(|ty| vec![(0, ty)]))
-                .unwrap_or_default();
+            return Ok(index.and_then(|index| args.get(index).filter(|ty| ty.is_resource()).cloned().map(|ty| vec![(0, ty)]))
+                .unwrap_or_default());
         }
         _ => {}
     }
     let (head, generic_args) = match &local.ty {
         Type::Vega { head, args, .. } => (head.as_str(), args.as_slice()),
         Type::Resource(head) => (head.as_str(), &[][..]),
-        _ => return Vec::new(),
+        _ => return Ok(Vec::new()),
     };
-    let Some(layout) = layouts.iter().find(|layout| layout.name == head) else { return Vec::new(); };
-    let FrontendTypeLayoutKind::Enum { variants } = &layout.kind else { return Vec::new(); };
-    let Some(selected) = variants.iter().find(|item| item.name == variant) else { return Vec::new(); };
-    selected.fields.iter().enumerate().filter_map(|(index, field)| {
+    let Some(layout) = layouts.iter().find(|layout| layout.name == head) else { return Ok(Vec::new()); };
+    let FrontendTypeLayoutKind::Enum { variants } = &layout.kind else { return Ok(Vec::new()); };
+    let Some(selected) = variants.iter().find(|item| item.name == variant) else { return Ok(Vec::new()); };
+    selected.fields.iter().enumerate().map(|(index, field)| {
+        let index = checked_index(index, "payload de enum")?;
         let ty = resolve_layout_type(&field.ty, &layout.generic_params, generic_args, layouts);
-        ty.is_resource().then_some((index as u32, ty))
-    }).collect()
+        Ok((index, ty))
+    }).collect::<Result<Vec<_>, String>>().map(|fields| {
+        fields.into_iter().filter(|(_, ty)| ty.is_resource()).collect()
+    })
 }
 
 
@@ -623,7 +637,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
     for block in &function.ownership_cfg.blocks {
         for instruction in &block.instructions {
             if let OwnershipInstruction::Event(OwnershipEvent::AssumeVariant { place, variant }) = instruction {
-                for (index, _) in variant_payload_types(function, layouts, place, variant) {
+                for (index, _) in variant_payload_types(function, layouts, place, variant)? {
                     tracked_locations.insert(OwnerLocation::VariantField {
                         base: Box::new(location_for_place(place)), variant: variant.clone(), index,
                     });
@@ -755,7 +769,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                     OwnershipEvent::EndBorrow { .. } | OwnershipEvent::EndBorrowIfActive { .. } |
                     OwnershipEvent::Drop { .. } | OwnershipEvent::Move { .. } => {}
                     OwnershipEvent::AssumeVariant { place, variant } => {
-                        let payloads = variant_payload_types(function, layouts, place, variant);
+                        let payloads = variant_payload_types(function, layouts, place, variant)?;
                         if !payloads.is_empty() && tracked_locations.contains(&location_for_place(place)) {
                             actions.push(OwnerAction::AssumeVariant {
                                 place: place.clone(), variant: variant.clone(), payloads,
@@ -813,7 +827,10 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                         match &expr(function, *target)?.kind {
                             FrontendExpressionKind::Index { base, index } => {
                                 let container = location_for_value(function, *base)?;
-                                let operation_id = target.0.wrapping_mul(2);
+                                let operation_id = target.0.checked_mul(2)
+                                    .ok_or_else(|| "índice de operación de colección desbordado".to_string())?;
+                                let value_operation_id = operation_id.checked_add(1)
+                                    .ok_or_else(|| "índice de payload de colección desbordado".to_string())?;
                                 if is_owned_value(function, *index) {
                                     if is_materialized_expression(function, *index) {
                                         let definition = value_definition(function, function_index, *index)?;
@@ -838,7 +855,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                                     actions.push(OwnerAction::StoreField {
                                         source: location_for_value(function, *value)?,
                                         destination: OwnerLocation::GenericPayload {
-                                            base: Box::new(container), index: operation_id.wrapping_add(1),
+                                            base: Box::new(container), index: value_operation_id,
                                         },
                                     });
                                 }
@@ -890,7 +907,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                                     let source = location_for_consumed_value(function, *argument)?;
                                     if let Some(variant) = &wrapper_variant {
                                         actions.push(OwnerAction::Wrap {
-                                            source: location_for_consumed_value(function, *argument)?, wrapper: *call, variant: variant.clone(), field_index: index as u32,
+                                            source: location_for_consumed_value(function, *argument)?, wrapper: *call, variant: variant.clone(), field_index: checked_index(index, "campo de variante")?,
                                         });
                                     } else if constructor {
                                         let field_name = layouts.iter().find(|layout| layout.name == type_head(&call_expr.ty).unwrap_or(""))
@@ -913,18 +930,26 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                                                 source,
                                                 destination: OwnerLocation::GenericPayload {
                                                     base: Box::new(location_for_value(function, *receiver)?),
-                                                    index: call.0.wrapping_mul(16).wrapping_add(index as u32),
+                                                    index: {
+                                                        if index >= 16 {
+                                                            return Err("llamada de colección excede 16 payloads por operación".into());
+                                                        }
+                                                        let argument_index = checked_index(index, "argumento de colección")?;
+                                                        call.0.checked_mul(16)
+                                                            .and_then(|base| base.checked_add(argument_index))
+                                                            .ok_or_else(|| "índice de payload de llamada desbordado".to_string())?
+                                                    },
                                                 },
                                             });
                                         } else {
                                             actions.push(OwnerAction::TransferCall {
-                                                source, call: *call, callee: name.clone(), parameter_index: Some(index as u32),
+                                                source, call: *call, callee: name.clone(), parameter_index: Some(checked_index(index, "parámetro de llamada")?),
                                                 argument_type: expected_argument_types.get(index).cloned().unwrap_or(expr(function, *argument)?.ty.clone()),
                                             });
                                         }
                                     } else {
                                         actions.push(OwnerAction::TransferCall {
-                                            source, call: *call, callee: name.clone(), parameter_index: Some(index as u32),
+                                            source, call: *call, callee: name.clone(), parameter_index: Some(checked_index(index, "parámetro de llamada")?),
                                             argument_type: expected_argument_types.get(index).cloned().unwrap_or(expr(function, *argument)?.ty.clone()),
                                         });
                                     }

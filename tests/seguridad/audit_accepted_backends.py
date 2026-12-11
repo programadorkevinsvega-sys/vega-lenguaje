@@ -194,23 +194,23 @@ def main() -> None:
             name, detail = f"item-{index}", f"detail-{index}"
             source = work / f"generated-struct-collections-{index}.lang"
             source.write_text(
-                "struct Item:\\n    name: String\\n    detail: String\\n\\n"
-                "fn inspect(item: Item):\\n    print(item.name)\\n\\n"
-                "fn main():\\n"
-                f'    item = Item("{name}", "{detail}")\\n'
-                "    inspect(item)\\n    print(item.detail)\\n"
-                "    var items: List[String] = []\\n"
-                f'    items.push("{name}")\\n'
-                f'    items.push("{detail}")\\n'
-                "    items.clear()\\n"
-                f'    var entries: Map[String, String] = {{"k": "{name}"}}\\n'
-                f'    entries.insert("next", "{detail}")\\n'
-                '    removed = entries.remove("k")\\n'
-                "    entries.clear()\\n",
+                "struct Item:\n    name: String\n    detail: String\n\n"
+                "fn inspect(item: Item):\n    print(item.name)\n\n"
+                "fn main():\n"
+                f'    item = Item("{name}", "{detail}")\n'
+                "    inspect(item)\n    print(item.detail)\n"
+                "    var items: List[String] = []\n"
+                f'    items.push("{name}")\n'
+                f'    items.push("{detail}")\n'
+                "    items.clear()\n"
+                f'    var entries: Map[String, String] = {{"k": "{name}"}}\n'
+                f'    entries.insert("next", "{detail}")\n'
+                '    removed = entries.remove("k")\n'
+                "    entries.clear()\n",
                 encoding="utf-8",
             )
             source.with_suffix(".expected").write_text(
-                f"{name}\\n{detail}\\n", encoding="utf-8"
+                f"{name}\n{detail}\n", encoding="utf-8"
             )
             fixtures.append(source)
         c_checked = 0

@@ -1850,7 +1850,7 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
                 errors.push(format!("bloque {block_id}: {message}"));
             }
         }
-        if let Err(message) = identities.verify_known_types(&state) {
+        if let Err(message) = identities.verify_known_types(&state, owner_function.function_index) {
             errors.push(format!("bloque {block_id}: {message}"));
         }
         if matches!(block.terminator, OwnershipTerminator::Return(_) | OwnershipTerminator::Propagate { .. } | OwnershipTerminator::Unreachable) {
@@ -1906,7 +1906,7 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
         }
     }
     for state in incoming.values() {
-        if let Err(message) = identities.verify_known_types(state) { errors.push(message); }
+        if let Err(message) = identities.verify_known_types(state, owner_function.function_index) { errors.push(message); }
     }
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }

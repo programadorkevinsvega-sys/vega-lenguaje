@@ -3,16 +3,18 @@
 
 Genera casos desde una gramática pequeña y contrasta el resultado con un
 oráculo independiente para esa subgramática. Ante divergencias o crashes,
-reduce el programa por eliminación de líneas e imprime el caso mínimo.
+reduce el programa por declaraciones, bloques y expresiones e imprime el caso mínimo.
 """
 from __future__ import annotations
 
-import json
 import random
 import re
 import subprocess
 import tempfile
 from pathlib import Path
+
+from structural_reducer import reduce_structurally
+from regression_store import save_regression
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPILER = ROOT / "target" / "debug" / "lenguaje"
@@ -61,42 +63,10 @@ def mismatch(source: str, mode: str, expected_accept: bool, work: Path, label: s
 
 
 def reduce_case(source: str, mode: str, expected_accept: bool, work: Path) -> str:
-    lines = source.splitlines(keepends=True)
-    granularity = 2
-    while len(lines) > 1:
-        chunk = max(1, (len(lines) + granularity - 1) // granularity)
-        reduced = False
-        for start in range(0, len(lines), chunk):
-            candidate = lines[:start] + lines[start + chunk :]
-            if not candidate:
-                continue
-            text = "".join(candidate)
-            if mismatch(text, mode, expected_accept, work, "reduce"):
-                lines = candidate
-                granularity = max(2, granularity - 1)
-                reduced = True
-                break
-        if not reduced:
-            if granularity >= len(lines):
-                break
-            granularity = min(len(lines), granularity * 2)
-    return "".join(lines)
+    def preserves(candidate: str) -> bool:
+        return mismatch(candidate, mode, expected_accept, work, "structural-reduce")
 
-
-def save_regression(label: str, mode: str, source: str, stdout: str, stderr: str, expected_accept: bool, expected_tokens: int | None = None) -> None:
-    directory = ROOT / "tests" / "seguridad" / "regresiones"
-    directory.mkdir(parents=True, exist_ok=True)
-    safe_label = re.sub(r"[^a-zA-Z0-9_-]+", "-", label)[:80]
-    (directory / f"{safe_label}.lang").write_text(source, encoding="utf-8")
-    metadata = {
-        "label": label, "mode": mode or "frontend", "seed": SEED,
-        "stdout": stdout, "stderr": stderr, "expected_accept": expected_accept,
-        "expected_tokens": expected_tokens,
-    }
-    (directory / f"{safe_label}.json").write_text(
-        json.dumps(metadata, ensure_ascii=False, indent=2) + chr(10),
-        encoding="utf-8",
-    )
+    return reduce_structurally(source, preserves)
 
 
 def check(source: str, mode: str, expected_accept: bool, work: Path, label: str) -> None:
@@ -106,8 +76,9 @@ def check(source: str, mode: str, expected_accept: bool, work: Path, label: str)
         )
         if parse_crashed or parse_status != 0:
             minimal = reduce_case(source, "--ast", True, work)
-            save_regression(label + "-parser", "--ast", minimal, parse_out, parse_err, True)
+            saved = save_regression(label + "-parser", minimal, "--ast", True)
             print(f"FALLO en precondición sintáctica: {label}")
+            print(f"Regresión guardada: {saved}")
             print(minimal)
             print(parse_out)
             print(parse_err)
@@ -115,8 +86,9 @@ def check(source: str, mode: str, expected_accept: bool, work: Path, label: str)
     status, out, err, crashed = invoke(source, mode, work, label)
     if crashed or ((status == 0) != expected_accept):
         minimal = reduce_case(source, mode, expected_accept, work)
+        saved = save_regression(label, minimal, mode, expected_accept)
         print(f"FALLO diferencial: {label}; mode={mode or 'frontend'}; status={status}; crashed={crashed}")
-        save_regression(label, mode, minimal, out, err, expected_accept)
+        print(f"Regresión guardada: {saved}")
         print("Caso mínimo:")
         print(minimal)
         print("stdout:")
@@ -167,7 +139,10 @@ def fuzz_lexer(work: Path) -> int:
         expected_tokens = len(reference_lex(source)) + 2  # Newline final y Eof.
         if crashed or status != 0 or token_lines != expected_tokens:
             minimal = reduce_lexer(source, work)
-            save_regression(f"lexer-valid-{index}", "lexer-token-count", minimal, out, err, True, len(reference_lex(minimal)) + 2)
+            saved = save_regression(f"lexer-valid-{index}", minimal,
+                                    "lexer-token-count", True,
+                                    expected_tokens=len(reference_lex(minimal)) + 2)
+            print(f"Regresión guardada: {saved}")
             print(f"FALLO diferencial lexer: lexer-valid-{index}")
             print(minimal)
             print(out)

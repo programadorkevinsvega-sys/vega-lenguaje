@@ -26,6 +26,10 @@ compile_sanitized() {
   printf '%s\n' "$binary"
 }
 
+echo "::group::Pruebas unitarias del reducer estructural y oráculos"
+python3 -m unittest discover -s tests/seguridad -p 'test_*.py' -v
+echo "::endgroup::"
+
 echo "::group::Oráculo independiente de movimientos, préstamos y Drop"
 python3 tests/seguridad/oracle_resources.py
 echo "::endgroup::"
@@ -57,6 +61,14 @@ echo "::endgroup::"
 
 echo "::group::Fuzz diferencial de lexer, parser, typeck y checker"
 python3 tests/seguridad/fuzz_differential.py
+echo "::endgroup::"
+
+echo "::group::Reproducción de regresiones estructurales"
+python3 tests/seguridad/regression_replay.py
+echo "::endgroup::"
+
+echo "::group::Generación compleja de structs, colecciones y préstamos"
+python3 tests/seguridad/generative_complex_ownership.py
 echo "::endgroup::"
 
 echo "::group::Pruebas generativas deterministas de ownership"

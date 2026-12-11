@@ -684,13 +684,15 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                 OwnershipInstruction::Operation(operation) => match operation {
                     OwnershipOperation::Declare { local, value } => {
                         if is_owned_value(function, *value) {
-                            if is_materialized_expression(function, *value) {
-                                let definition = value_definition(function, function_index, *value)?;
-                                actions.push(OwnerAction::Materialize {
-                                    owner: definition.id, value: *value, location: definition.location.clone(),
-                                });
+                            if payloads_emitted.insert(*value) {
+                                if is_materialized_expression(function, *value) {
+                                    let definition = value_definition(function, function_index, *value)?;
+                                    actions.push(OwnerAction::Materialize {
+                                        owner: definition.id, value: *value, location: definition.location.clone(),
+                                    });
+                                }
+                                append_aggregate_payload_actions(function, function_index, *value, &mut actions)?;
                             }
-                            append_aggregate_payload_actions(function, function_index, *value, &mut actions)?;
                             actions.push(OwnerAction::Bind {
                                 source: location_for_value(function, *value)?,
                                 destination: OwnerLocation::Local(*local),
@@ -699,13 +701,15 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                     }
                     OwnershipOperation::AssignLocal { local, value } => {
                         if is_owned_value(function, *value) {
-                            if is_materialized_expression(function, *value) {
-                                let definition = value_definition(function, function_index, *value)?;
-                                actions.push(OwnerAction::Materialize {
-                                    owner: definition.id, value: *value, location: definition.location.clone(),
-                                });
+                            if payloads_emitted.insert(*value) {
+                                if is_materialized_expression(function, *value) {
+                                    let definition = value_definition(function, function_index, *value)?;
+                                    actions.push(OwnerAction::Materialize {
+                                        owner: definition.id, value: *value, location: definition.location.clone(),
+                                    });
+                                }
+                                append_aggregate_payload_actions(function, function_index, *value, &mut actions)?;
                             }
-                            append_aggregate_payload_actions(function, function_index, *value, &mut actions)?;
                             actions.push(OwnerAction::Replace {
                                 source: location_for_value(function, *value)?,
                                 destination: OwnerLocation::Local(*local),
@@ -857,11 +861,13 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                     }
                     OwnershipOperation::Evaluate(value) => {
                         if is_owned_value(function, *value) && is_materialized_expression(function, *value) {
-                            let definition = value_definition(function, function_index, *value)?;
-                            actions.push(OwnerAction::Materialize {
-                                owner: definition.id, value: *value, location: definition.location.clone(),
-                            });
-                            append_aggregate_payload_actions(function, function_index, *value, &mut actions)?;
+                            if payloads_emitted.insert(*value) {
+                                let definition = value_definition(function, function_index, *value)?;
+                                actions.push(OwnerAction::Materialize {
+                                    owner: definition.id, value: *value, location: definition.location.clone(),
+                                });
+                                append_aggregate_payload_actions(function, function_index, *value, &mut actions)?;
+                            }
                             let location = location_for_value(function, *value)?;
                             let has_cfg_drop = block.instructions.iter().any(|candidate| {
                                 matches!(candidate, OwnershipInstruction::Event(OwnershipEvent::Drop { place, .. })

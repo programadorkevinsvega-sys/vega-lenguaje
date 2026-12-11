@@ -185,7 +185,7 @@ Esta regla es obligatoria para todo el trabajo de este PR y prevalece sobre cual
 
 ### Orden obligatorio de ejecución
 
-1. **Punto 1 — Identidad única de propietarios:** `COMPLETA` en `70831de`, con todos los requisitos anteriores implementados, integrados, verificados y certificados.
+1. **Punto 1 — Identidad única de propietarios:** `EN CIERRE DE AUDITORÍA`; solo se cerrará tras CI verde y auditoría final de la conservación de OwnerId, Projection y rechazo por ambos backends.
 2. Punto 2 — Adquisición y transferencia. Siguiente punto disponible, pero no iniciado en este trabajo.
 
 El mismo criterio de bloqueo secuencial se aplica a todos los puntos restantes de la sección 2: se ejecutan en orden y ninguno puede quedar parcialmente implementado o conectado.

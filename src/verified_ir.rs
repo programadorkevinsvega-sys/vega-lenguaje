@@ -3100,6 +3100,9 @@ impl<'a> ScalarSsaLowerer<'a> {
             Op::Invoke { .. } => {
                 // The concrete Call is materialized at its value-use operation.
             }
+            Op::BindPattern { .. } => {
+                // Resource/owner lowering carries this transfer; scalar SSA has no payload slot.
+            }
             Op::AssignPlace { .. } => {
                 self.error(Some(BlockId(block)), Some(index), "AssignPlace requires projected-place lowering");
             }

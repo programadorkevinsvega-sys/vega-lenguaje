@@ -28,7 +28,7 @@ class StructuralReducerTests(unittest.TestCase):
         self.assertTrue(predicate(reduced))
 
     def test_reduces_comma_separated_arguments(self) -> None:
-        source = "fn trigger():\\n    call(1, 2, 3)\\n"
+        source = "fn trigger():\n    call(1, 2, 3)\n"
         reduced = reduce_structurally(
             source, lambda text: "fn trigger" in text and "call(" in text and "3" in text
         )

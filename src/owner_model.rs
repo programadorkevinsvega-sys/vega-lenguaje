@@ -650,8 +650,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                             let OwnerOrigin::SsaValue { value } = &definition.origin else { return None; };
                             let value = *value;
                             if definition.location != location || payloads_emitted.contains(&value) { return None; }
-                            matches!(expr(function, value).ok()?.kind, FrontendExpressionKind::List(_) | FrontendExpressionKind::Map(_))
-                                .then_some(value)
+                            is_materialized_expression(function, value).then_some(value)
                         }) {
                             payloads_emitted.insert(value);
                             let definition = value_definition(function, function_index, value)?;

@@ -354,11 +354,11 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
     let mut definitions = Vec::new();
     let mut definition_ids = BTreeSet::new();
 
-    for parameter in &function.params {
+    for (parameter_index, parameter) in function.params.iter().enumerate() {
         let local = function.locals.get(parameter.local.0 as usize)
             .ok_or_else(|| format!("parámetro con LocalId {} inexistente", parameter.local.0))?;
         if parameter.mode == ParamMode::Own && local.ty.is_resource() {
-            let id = owner_id(function_index, parameter.local.0, OwnerIdentityKind::Parameter);
+            let id = owner_id(function_index, parameter_index as u32, OwnerIdentityKind::Parameter);
             if !definition_ids.insert(id) { return Err("identidad de parámetro duplicada".into()); }
             definitions.push(OwnerDefinition {
                 id, ty: local.ty.clone(), origin: OwnerOrigin::OwnParameter { local: parameter.local },
@@ -784,11 +784,10 @@ fn join_states(
             }
             (Some(owner), None) | (None, Some(owner)) => {
                 let phi = phi_owner_id(function, block, &location);
-                if phi == owner { return Err(format!("colisión de identidad phi en {location:?}")); }
                 joined.locations.insert(location, phi);
                 joined.states.insert(phi, OwnerState::MaybeValid);
                 remap.insert(owner, phi);
-                joined.states.insert(owner, OwnerState::Moved);
+                if owner != phi { joined.states.insert(owner, OwnerState::Moved); }
             }
             (None, None) => {}
         }

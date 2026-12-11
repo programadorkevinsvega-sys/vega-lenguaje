@@ -506,6 +506,62 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
             }
         }
     }
+    // Estos lugares ya no son dueños independientes: sus valores se
+    // transfieren a un agregado, a un parámetro own o al operador ? en una
+    // operación posterior del mismo CFG. Sus Drop temporales no deben
+    // adelantarse a la transferencia.
+    let mut deferred_transfer_locations = BTreeSet::new();
+    for expression in &function.expressions {
+        match &expression.kind {
+            FrontendExpressionKind::List(items) => {
+                for item in items {
+                    if is_owned_value(function, *item) {
+                        deferred_transfer_locations.insert(location_for_value(function, *item)?);
+                    }
+                }
+            }
+            FrontendExpressionKind::Map(entries) => {
+                for (key, value) in entries {
+                    for item in [key, value] {
+                        if is_owned_value(function, *item) {
+                            deferred_transfer_locations.insert(location_for_value(function, *item)?);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for block in &function.ownership_cfg.blocks {
+        match &block.terminator {
+            OwnershipTerminator::Try { operand, .. }
+            | OwnershipTerminator::Propagate { operand } => {
+                deferred_transfer_locations.insert(location_for_value(function, *operand)?);
+            }
+            _ => {}
+        }
+        for instruction in &block.instructions {
+            let OwnershipInstruction::Operation(OwnershipOperation::Invoke { call }) = instruction else { continue; };
+            let call_expr = expr(function, *call)?;
+            if let FrontendExpressionKind::Call {
+                callee, arguments, argument_modes, receiver_mode, ..
+            } = &call_expr.kind {
+                for (index, argument) in arguments.iter().enumerate() {
+                    if argument_modes.get(index) == Some(&ParamMode::Own)
+                        && is_owned_value(function, *argument)
+                    {
+                        deferred_transfer_locations.insert(location_for_consumed_value(function, *argument)?);
+                    }
+                }
+                if let (FrontendCallable::Method { receiver, .. }, Some(ParamMode::Own)) = (callee, receiver_mode) {
+                    if is_owned_value(function, *receiver) {
+                        deferred_transfer_locations.insert(location_for_consumed_value(function, *receiver)?);
+                    }
+                }
+            }
+        }
+    }
+
     let mut payloads_emitted = BTreeSet::new();
 
     let mut blocks = Vec::with_capacity(function.ownership_cfg.blocks.len());
@@ -556,17 +612,48 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                             _ => {}
                         }
                     }
-                    OwnershipEvent::BorrowShared { loan, origin, .. } if tracked_loans.contains(loan) =>
-                        actions.push(OwnerAction::Borrow { place: origin.clone(), loan: *loan, mutable: false }),
-                    OwnershipEvent::BorrowMut { loan, origin, .. } if tracked_loans.contains(loan) =>
-                        actions.push(OwnerAction::Borrow { place: origin.clone(), loan: *loan, mutable: true }),
+                    OwnershipEvent::BorrowShared { loan, origin, .. } if tracked_loans.contains(loan) => {
+                        let location = location_for_place(origin);
+                        if let Some(value) = definitions.iter().find_map(|definition| {
+                            let OwnerOrigin::SsaValue { value } = definition.origin else { return None; };
+                            (definition.location == location
+                                && matches!(expr(function, value).ok()?.kind, FrontendExpressionKind::List(_) | FrontendExpressionKind::Map(_)))
+                                .then_some(value)
+                        }) {
+                            if payloads_emitted.insert(value) {
+                                let definition = value_definition(function, function_index, value)?;
+                                actions.push(OwnerAction::Materialize {
+                                    owner: definition.id, value, location: definition.location.clone(),
+                                });
+                                append_aggregate_payload_actions(function, function_index, value, &mut actions)?;
+                            }
+                        }
+                        actions.push(OwnerAction::Borrow { place: origin.clone(), loan: *loan, mutable: false });
+                    }
+                    OwnershipEvent::BorrowMut { loan, origin, .. } if tracked_loans.contains(loan) => {
+                        let location = location_for_place(origin);
+                        if let Some(value) = definitions.iter().find_map(|definition| {
+                            let OwnerOrigin::SsaValue { value } = definition.origin else { return None; };
+                            (definition.location == location
+                                && matches!(expr(function, value).ok()?.kind, FrontendExpressionKind::List(_) | FrontendExpressionKind::Map(_)))
+                                .then_some(value)
+                        }) {
+                            if payloads_emitted.insert(value) {
+                                let definition = value_definition(function, function_index, value)?;
+                                actions.push(OwnerAction::Materialize {
+                                    owner: definition.id, value, location: definition.location.clone(),
+                                });
+                                append_aggregate_payload_actions(function, function_index, value, &mut actions)?;
+                            }
+                        }
+                        actions.push(OwnerAction::Borrow { place: origin.clone(), loan: *loan, mutable: true });
+                    }
                     OwnershipEvent::EndBorrow { loan } if tracked_loans.contains(loan) =>
                         actions.push(OwnerAction::EndBorrow { loan: *loan, conditional: false }),
                     OwnershipEvent::EndBorrowIfActive { loan } if tracked_loans.contains(loan) =>
                         actions.push(OwnerAction::EndBorrow { loan: *loan, conditional: true }),
                     OwnershipEvent::Drop { place, .. } if tracked_locations.contains(&location_for_place(place))
-                        && !matches!(&block.terminator, OwnershipTerminator::Try { operand, .. }
-                            if location_for_value(function, *operand).ok().as_ref() == Some(&location_for_place(place))) =>
+                        && !deferred_transfer_locations.contains(&location_for_place(place)) =>
                         actions.push(OwnerAction::Drop { place: place.clone(), conditional: true }),
                     OwnershipEvent::BorrowShared { .. } | OwnershipEvent::BorrowMut { .. } |
                     OwnershipEvent::EndBorrow { .. } | OwnershipEvent::EndBorrowIfActive { .. } |

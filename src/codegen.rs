@@ -5167,7 +5167,7 @@ __attribute__((destructor)) static void verify_dynamic_element_ids(void) {
 
     #[test]
     fn ast_free_c_backend_emits_from_verified_scalar_ir_only() {
-        let program = parse("fn main():\\n    print(42)\\n");
+        let program = parse("fn main():\n    print(42)\n");
         let (type_errors, type_facts) = crate::typeck::analyze(&program);
         assert!(type_errors.is_empty(), "{type_errors:#?}");
         let (ownership_errors, ownership_facts) =
@@ -5181,7 +5181,7 @@ __attribute__((destructor)) static void verify_dynamic_element_ids(void) {
             &std::collections::BTreeMap::new(),
         ).unwrap_or_else(|errors| panic!("backend C AST-free: {errors:#?}"));
         assert!(generated.contains("int main(void)"), "{generated}");
-        assert!(generated.contains("printf(\\\"%lld\\\\n\\\""), "{generated}");
+        assert!(generated.contains("printf(\"%lld\\n\""), "{generated}");
         assert!(!generated.contains("lg_drop_"), "{generated}");
     }
 

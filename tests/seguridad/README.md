@@ -203,15 +203,17 @@ operación inválida en cualquier camino hace fallar el oráculo, aunque otro
 camino sea válido.
 
 La matriz conectada al generador incluye: movimiento condicional y uso posterior,
-lecturas repetidas en varias iteraciones, movimiento seguido de uso después del
-bucle, retorno temprano con préstamos activos, préstamo que impide destruir,
-fin de préstamo seguido de destrucción, alias mutable y doble destrucción.
+lecturas repetidas en varias iteraciones, ramas dentro de bucles, bucles anidados
+(con 13 combinaciones de iteración), movimiento seguido de uso después del bucle,
+retorno temprano con préstamos activos, préstamo que impide destruir, fin de
+préstamo seguido de destrucción, alias mutable y doble destrucción.
 Los modelos de cada familia de fixtures se contrastan con la decisión del
 compilador; no se usa el diagnóstico de Vega para decidir si el modelo es seguro.
 
-Este oráculo es una especificación ejecutable acotada, no extrae todavía el CFG
-interno ni prueba exhaustivamente bucles con bifurcaciones anidadas. Para evitar
-afirmaciones falsas, los bucles anidados con ramas no están admitidos por el
-intérprete del modelo y deben expresarse como caminos CFG explícitos antes de
-añadirse al generador. La contabilidad ASan/UBSan existente sigue siendo un
-oráculo de runtime complementario, no un sustituto del seguimiento por camino.
+Este oráculo es una especificación ejecutable acotada: enumera ramas anidadas y
+bucles anidados dentro del límite indicado, pero no extrae todavía el CFG interno
+ni demuestra exhaustividad para ciclos sin cota. La contabilidad ASan/UBSan
+existente sigue siendo un oráculo de runtime complementario, no un sustituto del
+seguimiento por camino. El generador empareja 22 negativos y 15 positivos con
+modelos independientes; también ejecuta el fixture de destrucción con retornos,
+iteraciones y recursos anidados.

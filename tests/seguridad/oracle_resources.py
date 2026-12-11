@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Oráculo de referencia independiente para ownership, préstamos y Drop.
-
-Este modelo deliberadamente pequeño no importa código del compilador ni del
-runtime. Sus reglas sirven como referencia para secuencias generadas y deben
-ampliarse antes de certificar propiedades que aún no modela.
-"""
+"""Oráculo independiente para identidad, ownership, préstamos y destrucción."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -16,30 +11,40 @@ class Violation(Exception):
 
 @dataclass
 class Resource:
-    state: str = "live"
     shared: int = 0
     mutable: bool = False
     drops: int = 0
 
 
 @dataclass
+class Owner:
+    identity: str
+    state: str = "live"
+
+
+@dataclass
 class Oracle:
+    owners: dict[str, Owner] = field(default_factory=dict)
     resources: dict[str, Resource] = field(default_factory=dict)
 
     def create(self, name: str) -> None:
-        if name in self.resources:
+        if name in self.owners or name in self.resources:
             raise Violation("identity-reused")
         self.resources[name] = Resource()
+        self.owners[name] = Owner(name)
+
+    def _owner(self, name: str) -> Owner:
+        owner = self.owners.get(name)
+        if owner is None or owner.state != "live":
+            raise Violation("not-live")
+        return owner
 
     def _live(self, name: str) -> Resource:
-        item = self.resources[name]
-        if item.state != "live":
-            raise Violation("not-live")
-        return item
+        owner = self._owner(name)
+        return self.resources[owner.identity]
 
     def read(self, name: str) -> None:
-        item = self._live(name)
-        if item.mutable:
+        if self._live(name).mutable:
             raise Violation("read-during-mut-loan")
 
     def borrow_shared(self, name: str) -> None:
@@ -67,23 +72,28 @@ class Oracle:
         item.mutable = False
 
     def move(self, source: str, target: str) -> None:
-        item = self._live(source)
+        owner = self._owner(source)
+        item = self.resources[owner.identity]
         if item.shared or item.mutable:
             raise Violation("move-while-borrowed")
-        if target in self.resources:
+        if target in self.owners:
             raise Violation("target-already-initialized")
-        item.state = "moved"
-        self.resources[target] = Resource()
+        owner.state = "moved"
+        self.owners[target] = Owner(owner.identity)
 
     def drop(self, name: str) -> None:
-        item = self._live(name)
+        owner = self._owner(name)
+        item = self.resources[owner.identity]
         if item.shared or item.mutable:
             raise Violation("drop-while-borrowed")
-        item.state = "dropped"
+        if item.drops:
+            raise Violation("double-drop")
+        owner.state = "dropped"
         item.drops += 1
 
     def assert_exactly_once(self, name: str) -> None:
-        if self.resources[name].drops != 1:
+        owner = self.owners[name]
+        if self.resources[owner.identity].drops != 1:
             raise Violation("drop-count-not-one")
 
 
@@ -96,7 +106,6 @@ def must_reject(action) -> None:
 
 
 def main() -> None:
-    # Secuencia válida: dos lecturas, fin de préstamos, movimiento y un Drop.
     model = Oracle()
     model.create("a")
     model.borrow_shared("a")
@@ -106,10 +115,12 @@ def main() -> None:
     model.read("a")
     model.move("a", "b")
     must_reject(lambda: model.read("a"))
+    must_reject(lambda: model.drop("a"))
     model.drop("b")
+    model.assert_exactly_once("a")
     model.assert_exactly_once("b")
+    must_reject(lambda: model.drop("b"))
 
-    # Conflictos de aliasing, movimiento y destrucción.
     alias = Oracle()
     alias.create("x")
     alias.borrow_shared("x")
@@ -124,7 +135,6 @@ def main() -> None:
     alias.assert_exactly_once("x")
     must_reject(lambda: alias.drop("x"))
 
-    # Identidades independientes no comparten préstamos ni contadores.
     pair = Oracle()
     pair.create("left")
     pair.create("right")
@@ -135,7 +145,7 @@ def main() -> None:
     pair.drop("right")
     pair.assert_exactly_once("left")
     pair.assert_exactly_once("right")
-    print("Oráculo independiente: movimientos, préstamos y Drop; casos válidos e inválidos superados.")
+    print("Oráculo independiente: identidad, moves, préstamos y Drop superados.")
 
 
 if __name__ == "__main__":

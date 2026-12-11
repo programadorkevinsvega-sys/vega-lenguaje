@@ -1,0 +1,7 @@
+{
+  "label": "fixture-colecciones_limites-asm",
+  "mode": "backend-audit",
+  "seed": 50266,
+  "reason": "backend ASM: no puede bajar Drop glue propietario; planes requeridos: String, Named { name: \"List\", args: [I64] }, Named { name: \"Map\", args: [String, I64] }\n",
+  "expected_accept": true
+}

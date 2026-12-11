@@ -20,7 +20,7 @@ Toda asignación de un valor propietario debe dejar explícito:
 
 Si cualquiera de estos puntos no puede demostrarse, el programa debe rechazarse antes de codegen. No se permite resolver ambigüedades suponiendo que el recurso sigue vivo, copiando identidades ni omitiendo destrucciones.
 
-**Punto 1:** `COMPLETA` y certificado en el commit `70831de`. **Punto 2:** habilitado por dependencia, pero todavía no iniciado; no se avanzó dentro de este trabajo.
+**Punto 1:** `EN CIERRE DE AUDITORÍA`; no se declara completo hasta verificar que los mismos OwnerId sobreviven hasta los consumidores, que Projection valida su padre y secuencia, y que las pruebas negativas bloquean ambos backends. **Punto 2:** no iniciado.
 
 ## 2. Checklist de implementación y certificación
 
@@ -63,8 +63,8 @@ La rama integrada por el PR #8 ya contiene `src/owner_model.rs`, con `OwnerId`, 
 
 La auditoría de esa implementación identificó estas deudas que este PR debe cerrar:
 
-1. **Integración obligatoria — RESUELTA PARA EL PUNTO 1:** `owner_model::lower_function_for_resource` y `owner_model::verify_module` se ejecutan desde `resource_ir::lower_and_verify`, llamado por `verified_ir::verify`. La presencia del módulo ya no depende de una llamada manual o de tests aislados.
-2. **Identidad Phi — RESUELTA:** Phi y proyecciones usan un registro tipado, claves estructurales y asignación monotónica sin hashes; se rechazan duplicados, tipos incompatibles, espacios de función cruzados y agotamiento de índices.
+1. **Integración en verificación — IMPLEMENTADA:** `verified_ir::verify` valida Resource SSA y OwnerModel. La nueva ruta `verify_with_resources` exige que el objeto Resource SSA recibido sea idéntico al lowering canónico del frontend; producción conserva esa instancia y la entrega a C y ASM, sin reconstruir OwnerId de forma independiente.
+2. **Phi/Projection — EN CERTIFICACIÓN:** Phi conserva claves estructurales tipadas. Projection ahora rechaza padres inexistentes o no propietarios; `verify_function_model` comprueba el orden determinista de índices y que cada payload resuelva un padre propietario mediante su binding.
 3. **Transferencia interprocedimental:** comprobar llamador → parámetro `own` del callee y retorno callee → resultado del caller, incluyendo identidad, tipo, estado y transferencia única.
 4. **Reemplazos:** modelar explícitamente la destrucción del propietario anterior antes de instalar el nuevo; validar alias/propietario idéntico, fallos y caminos de control.
 5. **Agregados:** completar movimientos/re inicialización de campos, structs, enums y payloads anidados de `Option`/`Result`/genéricos.
@@ -79,7 +79,7 @@ Estos hallazgos son una lista de trabajo, no una afirmación de que cada comport
 - [x] Ejecutar el lowering del modelo de propietarios para todas las funciones admitidas.
 - [x] Ejecutar el verificador de propietarios en el pipeline obligatorio, no solo desde tests o herramientas auxiliares.
 - [x] Hacer que cualquier error de lowering/verificación impida generar C y ASM.
-- [ ] Preservar IDs y contratos de propietarios en las conversiones entre IR; no reconstruir ownership por separado en cada backend.
+- [x] Preservar el mismo objeto Resource SSA/OwnerId desde el pipeline de producción hasta los dos backends; C emite un manifiesto de identidades verificado y ASM consume el modelo como gate, rechazando propietarios sin lowering nativo.
 - [ ] Verificar que las llamadas internas y externas tengan contratos explícitos; rechazar contratos desconocidos.
 - [ ] Mantener una sola autoridad semántica para C y ASM: el frontend/IR verificada.
 
@@ -87,23 +87,25 @@ Estos hallazgos son una lista de trabajo, no una afirmación de que cada comport
 
 El camino de producción comprobado es:
 
-`main` → `ir_lowering::lower` → `verified_ir::verify` → `verify_frontend_module` → `resource_ir::lower_and_verify` → `owner_model::lower_function_for_resource` → `owner_model::verify_module`.
+`main` → `ir_lowering::lower` → `resource_ir::lower_and_verify` → `verified_ir::verify_with_resources` → C/ASM reciben la misma instancia `ResourceSsaModule` con sus `OwnerFunction` y `OwnerId`. `verify_with_resources` compara el objeto recibido con el lowering canónico y rechaza cualquier alteración o sustitución.
 
-La verificación Resource SSA forma parte de `verified_ir::verify`, que se ejecuta antes de las rutas de emisión C y ASM. Un error en el modelo de propietarios se propaga como diagnóstico de IR no verificada y bloquea la generación.
+La verificación Resource SSA forma parte del gate anterior a codegen. C verifica la misma instancia y conserva sus identidades en `vega_owner_identity_manifest`; ASM verifica esa misma instancia y rechaza cualquier OwnerId que todavía no tenga lowering nativo. Ningún backend reconstruye ni inventa identidades.
 
-El punto 1 está cerrado: `OwnerId` tiene espacios separados por función y clase; los índices SSA son independientes de `ValueId`; `OwnerValueBinding` vincula cada expresión propietaria a una identidad directa o a la ubicación cuya identidad resuelve el CFG; Phi y proyecciones usan claves estructurales y un registro tipado sin hashes. Los índices de ubicaciones de listas, mapas, llamadas y variantes se convierten de forma comprobada y fallan ante desbordamientos; los accesos dinámicos tienen variantes de ubicación propias. `AllocationId` y los IDs dinámicos de elementos permanecen en sus dominios de Resource SSA, separados de `OwnerId`.
+La implementación base de identidad conserva espacios separados por función y clase; índices SSA independientes de `ValueId`; `OwnerValueBinding` directo o por ubicación; Phi estructural; e IDs de asignación/elementos separados. El cierre sigue condicionado a que CI certifique la nueva conservación de Resource SSA, la validación Projection y los rechazos de extremo a extremo.
 
-El cierre del punto 1 está respaldado por pruebas de identidades estáticas y dinámicas, bindings SSA directos y por ubicación, colisiones, duplicados, namespaces de función, tipos incompatibles y desbordamientos. Los workflows push y pull_request del commit `70831de` finalizaron correctamente (runs `48846836596` y `48846829980`). El resto de la Fase 1.1 permanece abierto y no se ha iniciado el punto 2.
+Las pruebas anteriores cubren identidades estáticas/dinámicas, bindings, colisiones, namespaces y desbordamientos. Se añadió una regresión negativa que altera un OwnerId ya bajado y exige rechazo por `verified_ir`, C y ASM. La certificación final queda pendiente de CI verde sobre el commit que contiene estos cambios. El punto 2 permanece sin iniciar.
 
 ## Evidencia de certificación del punto 1
 
 - [x] Identidades `Parameter`, `SsaValue` y `LocalStorage` independientes de `LocalId` y `ValueId`.
 - [x] Binding explícito de valores SSA a `OwnerId` o a una ubicación propietaria validada.
-- [x] Phi y proyecciones deterministas, tipados y sin colisiones por hash.
+- [x] Phi estructural, tipado y sin colisiones por hash.
+- [ ] Projection: padre existente/tipado, binding del payload y secuencia determinista, pendiente de CI.
 - [x] Rechazo de IDs duplicados, categorías incorrectas, índices no deterministas y mezcla de namespaces de función.
 - [x] Rechazo de tipos incompatibles y agotamiento/desbordamiento de índices.
-- [x] Integración obligatoria en Resource SSA/verified IR y bloqueo de C/ASM ante error.
-- [x] Gate `quality` verde en ambos eventos sobre el commit `70831de`.
+- [x] Integración obligatoria en Resource SSA/verified IR; misma instancia y OwnerId entregados a C/ASM.
+- [ ] Prueba negativa integrada de identidad alterada bloqueada por ambos backends, pendiente de CI.
+- [ ] Gate `quality` verde en push y pull_request sobre el commit final de esta auditoría.
 
 ## 5. Pruebas obligatorias
 

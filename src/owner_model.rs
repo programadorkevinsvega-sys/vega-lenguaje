@@ -93,6 +93,7 @@ pub enum OwnerAction {
     },
     Return { source: OwnerLocation, value: ValueId },
     Propagate { source: OwnerLocation, operand: ValueId },
+    UnwrapTry { source: OwnerLocation, result: OwnerLocation, payload_type: Type },
     StoreField { source: OwnerLocation, destination: OwnerLocation },
     Wrap {
         source: OwnerLocation,
@@ -178,7 +179,8 @@ fn location_for_consumed_value(function: &FrontendFunction, id: ValueId) -> Resu
 }
 
 fn is_materialized_expression(function: &FrontendFunction, id: ValueId) -> bool {
-    expr(function, id).is_ok_and(|item| !matches!(item.kind, FrontendExpressionKind::Local(_) | FrontendExpressionKind::Field { .. }))
+    expr(function, id).is_ok_and(|item| !matches!(item.kind,
+        FrontendExpressionKind::Local(_) | FrontendExpressionKind::Field { .. } | FrontendExpressionKind::Try(_)))
 }
 
 fn is_owned_value(function: &FrontendFunction, id: ValueId) -> bool {
@@ -699,6 +701,28 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
     }
 
     let _ = definition_by_location;
+    for cfg_block in &function.ownership_cfg.blocks {
+        if let OwnershipTerminator::Try { operand, success, .. } = &cfg_block.terminator {
+            if is_owned_value(function, *operand) {
+                let try_value = function.expressions.iter().find(|item|
+                    matches!(item.kind, FrontendExpressionKind::Try(value) if value == *operand))
+                    .ok_or_else(|| format!("Try sobre ValueId {} sin expresión asociada", operand.0))?;
+                let payload_type = match &expr(function, *operand)?.ty {
+                    Type::Vega { head, args, .. } if head == "Result" => args.first().cloned()
+                        .unwrap_or_else(|| Type::Unknown("Result sin payload Ok".into())),
+                    _ => Type::Unknown("payload Ok de Try no resuelto".into()),
+                };
+                let success_block = blocks.iter_mut().find(|block| block.id == *success)
+                    .ok_or_else(|| format!("bloque success {success} de Try inexistente"))?;
+                success_block.actions.insert(0, OwnerAction::UnwrapTry {
+                    source: location_for_value(function, *operand)?,
+                    result: location_for_value(function, try_value.id)?,
+                    payload_type,
+                });
+            }
+        }
+    }
+
     Ok(OwnerFunction {
         name: function.name.clone(), function_index, return_type: function.return_type.clone(),
         parameters: function.params.iter().filter_map(|parameter| function.locals.get(parameter.local.0 as usize).map(|local| (parameter.local, parameter.mode, local.ty.clone()))).collect(),
@@ -1117,7 +1141,7 @@ fn apply_action(
             state.states.insert(owner, OwnerState::Valid);
         }
         OwnerAction::Replace { source, destination } => {
-            let owner = take_owner_with_definitions(state, source, definitions)
+            let owner = take_owner_with_definitions(state, source, definitions, temporary_values, function.function_index)
                 .map_err(|error| format!("Replace {source:?} -> {destination:?}: {error}"))?;
             if state.locations.contains_key(destination) {
                 return Err(format!("Replace no destruyó el propietario anterior de {destination:?}"));
@@ -1151,6 +1175,30 @@ fn apply_action(
                     transfer_descendants(state, source, OwnerState::Returned);
                 }
             }
+        }
+        OwnerAction::UnwrapTry { source, result, payload_type } => {
+            let parent = take_owner_with_definitions(
+                state, source, definitions, temporary_values, function.function_index,
+            ).map_err(|error| format!("UnwrapTry {source:?}: {error}"))?;
+            let payload_location = OwnerLocation::VariantField {
+                base: Box::new(source.clone()), variant: "Ok".into(), index: 0,
+            };
+            let payload_owner = state.locations.remove(&payload_location)
+                .or_else(|| state.transit.remove(&payload_location));
+            if payload_type.is_resource() {
+                let payload_owner = payload_owner.unwrap_or_else(|| projection_owner_id(parent, "Ok", 0));
+                if state.locations.contains_key(result) {
+                    return Err(format!("UnwrapTry sobrescribe propietario en {result:?}"));
+                }
+                rebase_descendants(state, &payload_location, result)?;
+                state.locations.insert(result.clone(), payload_owner);
+                state.states.insert(payload_owner, OwnerState::Valid);
+            } else if let Some(payload_owner) = payload_owner {
+                state.states.insert(payload_owner, OwnerState::Destroyed);
+                transfer_descendants(state, &payload_location, OwnerState::Destroyed);
+            }
+            state.states.insert(parent, OwnerState::Destroyed);
+            transfer_descendants(state, source, OwnerState::Destroyed);
         }
         OwnerAction::StoreField { source, destination } => {
             let owner = take_owner_with_definitions(state, source, definitions).map_err(|error| format!("StoreField {source:?} -> {destination:?}: {error}"))?;
@@ -1453,7 +1501,7 @@ mod tests {
         let mut state = FlowState::default();
         state.states.insert(old, OwnerState::Destroyed);
 
-        let selected = take_owner_with_definitions(&mut state, &location, &definitions)
+        let selected = take_owner_with_definitions(&mut state, &location, &definitions, &[], 0)
             .expect("next SSA owner in reused slot");
         assert_eq!(selected, fresh);
         assert_eq!(state.states.get(&fresh), Some(&OwnerState::InTransit));

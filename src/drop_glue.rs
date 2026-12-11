@@ -2518,6 +2518,78 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct PhysicalRuntime {
+        events: Vec<String>,
+    }
+
+    impl DropRuntime for PhysicalRuntime {
+        fn drop_string(&mut self, _value: String) {
+            panic!("String instrumentado no esperado en prueba física");
+        }
+        fn drop_external(&mut self, _symbol: &str, _handle: u64) {
+            panic!("destructor externo no esperado en prueba física");
+        }
+        fn drop_rust_native(&mut self, _type_path: &str, _handle: u64) {
+            panic!("destructor Rust no esperado en prueba física");
+        }
+        fn drop_builtin_handle(&mut self, _name: &str, _handle: u64) {
+            panic!("handle builtin no esperado en prueba física");
+        }
+        fn release_container(&mut self, kind: ContainerKind, elements: usize) {
+            self.events.push(format!("container:{kind:?}:{elements}"));
+        }
+        fn release_allocation(&mut self, allocation: RuntimeAllocation) -> Result<(), String> {
+            self.events.push(format!("free:{}", allocation.id.0));
+            Ok(())
+        }
+        fn retire_dynamic_id(&mut self, id: DynamicElementId) -> Result<(), String> {
+            self.events.push(format!("retire:{}", id.0));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn execute_drop_glue_releases_real_list_storage_and_each_dynamic_id() {
+        let verified = verify_type_layouts(&layouts_fixture()).expect("layouts verificados");
+        let root = LayoutType::Named {
+            name: "List".into(),
+            args: vec![LayoutType::String],
+        };
+        let plan = DropGluePlan::build(&verified, root).unwrap().unwrap();
+        let allocation = |id| RuntimeAllocation {
+            id: AllocationId(id),
+            bytes: 64,
+            align: 8,
+        };
+        let value = DropValue::ListBuffer {
+            storage: allocation(100),
+            elements: vec![
+                DynamicDropElement {
+                    id: DynamicElementId(1),
+                    value: DropValue::StringBuffer { allocation: allocation(101), len: 5 },
+                },
+                DynamicDropElement {
+                    id: DynamicElementId(2),
+                    value: DropValue::StringBuffer { allocation: allocation(102), len: 7 },
+                },
+            ],
+        };
+        let mut runtime = PhysicalRuntime::default();
+        execute_drop_glue(&plan, value, &mut runtime).expect("Drop físico");
+        assert_eq!(
+            runtime.events,
+            vec![
+                "free:101",
+                "retire:1",
+                "free:102",
+                "retire:2",
+                "free:100",
+                "container:List:2",
+            ]
+        );
+    }
+
     #[test]
     fn verified_cfg_join_drops_a_nested_owner_exactly_once_on_both_branch_paths() {
         use crate::ownership_cfg::{

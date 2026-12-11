@@ -1041,6 +1041,32 @@ fn apply_action(
         OwnerAction::DropLocation { location, conditional } => {
             drop_location(state, location, *conditional)?;
         }
+        OwnerAction::Bind { source, destination } => {
+            let owner = take_owner_with_definitions(state, source, definitions)
+                .map_err(|error| format!("Bind {source:?} -> {destination:?}: {error}"))?;
+            if state.locations.contains_key(destination) {
+                return Err(format!("Bind sobrescribe propietario vivo en {destination:?}"));
+            }
+            rebase_descendants(state, source, destination)?;
+            state.locations.insert(destination.clone(), owner);
+            state.states.insert(owner, OwnerState::Valid);
+        }
+        OwnerAction::Replace { source, destination } => {
+            let owner = take_owner_with_definitions(state, source, definitions)
+                .map_err(|error| format!("Replace {source:?} -> {destination:?}: {error}"))?;
+            if state.locations.contains_key(destination) {
+                return Err(format!("Replace no destruyó el propietario anterior de {destination:?}"));
+            }
+            rebase_descendants(state, source, destination)?;
+            state.locations.insert(destination.clone(), owner);
+            state.states.insert(owner, OwnerState::Valid);
+        }
+        OwnerAction::TransferCall { source, .. } => {
+            let owner = take_owner_with_definitions(state, source, definitions)
+                .map_err(|error| format!("TransferCall {source:?}: {error}"))?;
+            transfer_descendants(state, source, OwnerState::Transferred);
+            state.states.insert(owner, OwnerState::Transferred);
+        }
         OwnerAction::Return { source, .. } => {
             let owner = take_owner_with_definitions(state, source, definitions)
                 .map_err(|error| format!("Return {source:?}: {error}"))?;

@@ -67,6 +67,15 @@ pub struct OwnerDefinition {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnerValueBinding {
+    pub value: ValueId,
+    pub ty: Type,
+    pub location: OwnerLocation,
+    /// None means the SSA expression aliases the owner currently stored at this location.
+    pub owner: Option<OwnerId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OwnerOrigin {
     OwnParameter { local: LocalId },
     SsaValue { value: ValueId },
@@ -123,6 +132,7 @@ pub struct OwnerFunction {
     pub return_type: Type,
     pub parameters: Vec<(LocalId, ParamMode, Type)>,
     pub temporary_values: Vec<(ValueId, LocalId)>,
+    pub value_bindings: Vec<OwnerValueBinding>,
     pub definitions: Vec<OwnerDefinition>,
     pub tracked_locations: Vec<OwnerLocation>,
     pub tracked_loans: Vec<LoanId>,
@@ -1070,10 +1080,26 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         }
     }
 
+    let value_bindings = function.expressions.iter()
+        .filter(|item| is_owned_value(function, item.id))
+        .map(|item| {
+            let location = location_for_value(function, item.id)?;
+            let owner = definitions.iter().find_map(|definition| {
+                let value = match &definition.origin {
+                    OwnerOrigin::SsaValue { value } | OwnerOrigin::Field { value, .. } => Some(*value),
+                    _ => None,
+                };
+                (value == Some(item.id)).then_some(definition.id)
+            });
+            Ok(OwnerValueBinding { value: item.id, ty: item.ty.clone(), location, owner })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+
     Ok(OwnerFunction {
         name: function.name.clone(), function_index, return_type: function.return_type.clone(),
         parameters: function.params.iter().filter_map(|parameter| function.locals.get(parameter.local.0 as usize).map(|local| (parameter.local, parameter.mode, local.ty.clone()))).collect(),
         temporary_values: function.temporary_values.clone(),
+        value_bindings,
         definitions, tracked_locations: tracked_locations.into_iter().collect(),
         tracked_loans: tracked_loans.into_iter().collect(),
         external_calls: external_calls.to_vec(),
@@ -1763,6 +1789,39 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
         }
     }
     let mut identities = OwnerIdentityRegistry::from_definitions(&owner_function.definitions)?;
+    let mut bound_values = BTreeSet::new();
+    for binding in &owner_function.value_bindings {
+        if !binding.ty.is_resource() || !bound_values.insert(binding.value) {
+            return Err(format!("binding SSA propietario duplicado o no propietario para ValueId {}", binding.value.0));
+        }
+        match binding.owner {
+            Some(owner) => {
+                let definition = definitions.get(&owner)
+                    .ok_or_else(|| format!("ValueId {} refiere propietario no declarado {owner:?}", binding.value.0))?;
+                let origin_value = match &definition.origin {
+                    OwnerOrigin::SsaValue { value } | OwnerOrigin::Field { value, .. } => Some(*value),
+                    _ => None,
+                };
+                if origin_value != Some(binding.value)
+                    || definition.ty != binding.ty
+                    || definition.location != binding.location
+                {
+                    return Err(format!("binding SSA inconsistente para ValueId {}", binding.value.0));
+                }
+            }
+            None if !matches!(binding.location, OwnerLocation::Local(_)) => {
+                return Err(format!("ValueId {} sin identidad directa no referencia un local", binding.value.0));
+            }
+            None => {}
+        }
+    }
+    for definition in definitions.values().filter(|definition| {
+        matches!(definition.origin, OwnerOrigin::SsaValue { .. } | OwnerOrigin::Field { .. })
+    }) {
+        if !owner_function.value_bindings.iter().any(|binding| binding.owner == Some(definition.id)) {
+            return Err(format!("propietario SSA {:?} no está asociado a un ValueId", definition.id));
+        }
+    }
     let tracked_locations: BTreeSet<_> = owner_function.tracked_locations.iter().cloned().collect();
     let tracked_loans: BTreeSet<_> = owner_function.tracked_loans.iter().copied().collect();
     let mut incoming: BTreeMap<u32, FlowState> = BTreeMap::new();

@@ -2008,6 +2008,12 @@ pub(crate) fn infer_drop_path_move_destination(
 
     for instruction in block.instructions.iter().skip(instruction_index + 1) {
         let OwnershipInstruction::Operation(operation) = instruction else { continue };
+        if let OwnershipOperation::BindPattern { source: bound_source, local } = operation {
+            if bound_source == source {
+                return Some(DropPathDestination::Place(PlacePath::root(*local)));
+            }
+            continue;
+        }
         let (value, direct_destination) = match operation {
             OwnershipOperation::Declare { local, value }
             | OwnershipOperation::AssignLocal { local, value } => {

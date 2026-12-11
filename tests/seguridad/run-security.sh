@@ -47,6 +47,10 @@ fi
 echo "C/ASM equivalentes para el subconjunto escalar compartido."
 echo "::endgroup::"
 
+echo "::group::Promoción controlada y reproducción de regresiones"
+python3 tests/seguridad/test_regression_pipeline.py
+echo "::endgroup::"
+
 echo "::group::Reejecución del corpus de regresiones"
 python3 tests/seguridad/replay_regressions.py
 echo "::endgroup::"

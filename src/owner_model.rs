@@ -89,6 +89,7 @@ pub enum OwnerAction {
         argument_type: Type,
     },
     Return { source: OwnerLocation, value: ValueId },
+    Propagate { source: OwnerLocation, operand: ValueId },
     StoreField { source: OwnerLocation, destination: OwnerLocation },
     Wrap {
         source: OwnerLocation,
@@ -430,10 +431,14 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
             }
         }
 
-        if let OwnershipTerminator::Return(Some(value)) = &block.terminator {
-            if is_owned_value(function, *value) {
+        match &block.terminator {
+            OwnershipTerminator::Return(Some(value)) if is_owned_value(function, *value) => {
                 actions.push(OwnerAction::Return { source: location_for_value(function, *value)?, value: *value });
             }
+            OwnershipTerminator::Propagate { operand } if is_owned_value(function, *operand) => {
+                actions.push(OwnerAction::Propagate { source: location_for_value(function, *operand)?, operand: *operand });
+            }
+            _ => {}
         }
         blocks.push(OwnerBlock { id: block.id, actions, terminator: block.terminator.clone() });
     }
@@ -525,6 +530,17 @@ fn join_states(left: &FlowState, right: &FlowState) -> Result<FlowState, String>
     Ok(joined)
 }
 
+fn is_descendant(candidate: &OwnerLocation, parent: &OwnerLocation) -> bool {
+    match candidate {
+        OwnerLocation::Field { base, .. }
+        | OwnerLocation::VariantField { base, .. }
+        | OwnerLocation::GenericPayload { base, .. } => {
+            base.as_ref() == parent || is_descendant(base, parent)
+        }
+        OwnerLocation::Local(_) | OwnerLocation::Temporary(_) => false,
+    }
+}
+
 fn apply_action(
     function: &OwnerFunction,
     block: u32,
@@ -545,6 +561,7 @@ fn apply_action(
         OwnerAction::Materialize { owner, location, .. } => {
             match state.states.get(owner) {
                 Some(OwnerState::Valid | OwnerState::InTransit) => {}
+                Some(OwnerState::MaybeValid) if state.locations.get(location) == Some(owner) => {}
                 Some(other) => return Err(format!("identidad {owner:?} materializada en estado {other:?}")),
                 None => {
                     if state.locations.contains_key(location) {
@@ -633,6 +650,15 @@ fn apply_action(
                     return Err(format!("destrucción de {owner:?} con préstamos activos"));
                 }
                 state.states.insert(owner, OwnerState::Destroyed);
+                let descendants: Vec<_> = state.locations.keys()
+                    .filter(|candidate| is_descendant(candidate, &location)).cloned().collect();
+                for child_location in descendants {
+                    if let Some(child) = state.locations.remove(&child_location) {
+                        state.states.insert(child, OwnerState::Destroyed);
+                    }
+                }
+            } else if let Some(owner) = state.transit.remove(&location) {
+                state.states.insert(owner, OwnerState::Destroyed);
             } else if !conditional {
                 return Err(format!("Drop de propietario inexistente en {location:?}"));
             }
@@ -657,9 +683,16 @@ fn apply_action(
             let owner = take_owner(state, source)?;
             state.states.insert(owner, OwnerState::Transferred);
         }
-        OwnerAction::Return { source, .. } => {
+        OwnerAction::Return { source, .. } | OwnerAction::Propagate { source, .. } => {
             let owner = take_owner(state, source)?;
             state.states.insert(owner, OwnerState::Returned);
+            let descendants: Vec<_> = state.locations.keys()
+                .filter(|candidate| is_descendant(candidate, source)).cloned().collect();
+            for location in descendants {
+                if let Some(child) = state.locations.remove(&location) {
+                    state.states.insert(child, OwnerState::Returned);
+                }
+            }
         }
         OwnerAction::StoreField { source, destination } => {
             let owner = take_owner(state, source)?;
@@ -750,7 +783,7 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
             if !state.loans.is_empty() {
                 errors.push(format!("bloque {block_id}: la función termina con préstamos activos"));
             }
-            if state.locations.values().any(|owner| matches!(state.states.get(owner), Some(OwnerState::Valid | OwnerState::BorrowedShared | OwnerState::BorrowedMutable | OwnerState::MaybeValid))) {
+            if state.locations.values().any(|owner| matches!(state.states.get(owner), Some(OwnerState::Valid | OwnerState::BorrowedShared | OwnerState::BorrowedMutable | OwnerState::PartiallyMoved | OwnerState::MaybeValid))) {
                 errors.push(format!("bloque {block_id}: la función termina con propietarios vivos sin Drop, transferencia o retorno"));
             }
         }
@@ -782,7 +815,7 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
                 _ => None,
             };
             if referenced.is_some_and(|id| !definitions.contains_key(&id)) {
-                errors.push(format!("bloque {}: acción refiere identidad de propietario no declarada", block.id));
+                errors.push(format!("bloque {}: acción refiere identidad de propietario no declarada: {:?}", block.id, referenced));
             }
             if let OwnerAction::Return { value, .. } = action {
                 if !owner_function.return_type.is_resource() {

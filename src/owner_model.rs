@@ -113,6 +113,8 @@ pub struct OwnerFunction {
     pub parameters: Vec<(LocalId, ParamMode, Type)>,
     pub definitions: Vec<OwnerDefinition>,
     pub temporary_values: Vec<(ValueId, LocalId)>,
+    pub tracked_locations: Vec<OwnerLocation>,
+    pub tracked_loans: Vec<LoanId>,
     pub blocks: Vec<OwnerBlock>,
     pub entry: u32,
 }
@@ -228,6 +230,34 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
 
     let definition_by_location: BTreeMap<_, _> = definitions.iter()
         .map(|definition| (definition.location.clone(), definition.clone())).collect();
+    let mut tracked_locations: BTreeSet<OwnerLocation> = definitions.iter().map(|definition| definition.location.clone()).collect();
+    for parameter in &function.params {
+        if parameter.mode == ParamMode::Own && function.locals.get(parameter.local.0 as usize).is_some_and(|local| local.ty.is_resource()) {
+            tracked_locations.insert(OwnerLocation::Local(parameter.local));
+        }
+    }
+    for block in &function.ownership_cfg.blocks {
+        for instruction in &block.instructions {
+            if let OwnershipInstruction::Operation(operation) = instruction {
+                match operation {
+                    OwnershipOperation::Declare { local, value } | OwnershipOperation::AssignLocal { local, value }
+                        if is_owned_value(function, *value) => { tracked_locations.insert(OwnerLocation::Local(*local)); }
+                    OwnershipOperation::AssignPlace { target, value } if is_owned_value(function, *value) => {
+                        tracked_locations.insert(location_for_value(function, *target)?);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let mut tracked_loans = BTreeSet::new();
+    for block in &function.ownership_cfg.blocks {
+        for instruction in &block.instructions {
+            if let OwnershipInstruction::Event(OwnershipEvent::BorrowShared { loan, origin, .. } | OwnershipEvent::BorrowMut { loan, origin, .. }) = instruction {
+                if tracked_locations.contains(&location_for_place(origin)) { tracked_loans.insert(*loan); }
+            }
+        }
+    }
     let temporary_by_local: BTreeMap<_, _> = function.temporary_values.iter()
         .map(|(value, local)| (*local, *value)).collect();
 
@@ -248,8 +278,9 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
         for instruction in &block.instructions {
             match instruction {
                 OwnershipInstruction::Event(event) => match event {
-                    OwnershipEvent::Read { place } => actions.push(OwnerAction::Read { place: place.clone() }),
-                    OwnershipEvent::Move { place } => {
+                    OwnershipEvent::Read { place } if tracked_locations.contains(&location_for_place(place)) => actions.push(OwnerAction::Read { place: place.clone() }),
+                    OwnershipEvent::Read { .. } => {}
+                    OwnershipEvent::Move { place } if tracked_locations.contains(&location_for_place(place)) => {
                         let location = location_for_place(place);
                         if let OwnerLocation::Local(local) = &location {
                             if let Some(value) = temporary_by_local.get(local) {
@@ -263,16 +294,19 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                         }
                         actions.push(OwnerAction::Move { place: place.clone() });
                     }
-                    OwnershipEvent::BorrowShared { loan, origin, .. } =>
+                    OwnershipEvent::BorrowShared { loan, origin, .. } if tracked_loans.contains(loan) =>
                         actions.push(OwnerAction::Borrow { place: origin.clone(), loan: *loan, mutable: false }),
-                    OwnershipEvent::BorrowMut { loan, origin, .. } =>
+                    OwnershipEvent::BorrowMut { loan, origin, .. } if tracked_loans.contains(loan) =>
                         actions.push(OwnerAction::Borrow { place: origin.clone(), loan: *loan, mutable: true }),
-                    OwnershipEvent::EndBorrow { loan } =>
+                    OwnershipEvent::EndBorrow { loan } if tracked_loans.contains(loan) =>
                         actions.push(OwnerAction::EndBorrow { loan: *loan, conditional: false }),
-                    OwnershipEvent::EndBorrowIfActive { loan } =>
+                    OwnershipEvent::EndBorrowIfActive { loan } if tracked_loans.contains(loan) =>
                         actions.push(OwnerAction::EndBorrow { loan: *loan, conditional: true }),
-                    OwnershipEvent::Drop { place, .. } =>
+                    OwnershipEvent::Drop { place, .. } if tracked_locations.contains(&location_for_place(place)) =>
                         actions.push(OwnerAction::Drop { place: place.clone(), conditional: true }),
+                    OwnershipEvent::BorrowShared { .. } | OwnershipEvent::BorrowMut { .. } |
+                    OwnershipEvent::EndBorrow { .. } | OwnershipEvent::EndBorrowIfActive { .. } |
+                    OwnershipEvent::Drop { .. } | OwnershipEvent::Move { .. } => {}
                     OwnershipEvent::Init { .. } | OwnershipEvent::AssumeVariant { .. } => {}
                 },
                 OwnershipInstruction::Operation(operation) => match operation {
@@ -381,7 +415,8 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
     Ok(OwnerFunction {
         name: function.name.clone(), function_index, return_type: function.return_type.clone(),
         parameters: function.params.iter().filter_map(|parameter| function.locals.get(parameter.local.0 as usize).map(|local| (parameter.local, parameter.mode, local.ty.clone()))).collect(),
-        definitions, temporary_values: function.temporary_values.clone(), blocks, entry: function.ownership_cfg.entry,
+        definitions, temporary_values: function.temporary_values.clone(), tracked_locations: tracked_locations.into_iter().collect(),
+        tracked_loans: tracked_loans.into_iter().collect(), blocks, entry: function.ownership_cfg.entry,
     })
 }
 
@@ -470,6 +505,8 @@ fn apply_action(
     state: &mut FlowState,
     definitions: &BTreeMap<OwnerId, OwnerDefinition>,
     temp_values: &BTreeMap<LocalId, ValueId>,
+    tracked_locations: &BTreeSet<OwnerLocation>,
+    tracked_loans: &BTreeSet<LoanId>,
 ) -> Result<(), String> {
     match action {
         OwnerAction::AcquireParameter { owner, local } => {
@@ -493,6 +530,7 @@ fn apply_action(
         }
         OwnerAction::Read { place } => {
             let location = location_for_place(place);
+            if !tracked_locations.contains(&location) { return Ok(()); }
             let owner = state.locations.get(&location).ok_or_else(|| format!("lectura de un lugar sin propietario: {location:?}"))?;
             if !matches!(state.states.get(owner), Some(OwnerState::Valid | OwnerState::BorrowedShared | OwnerState::BorrowedMutable)) {
                 return Err(format!("lectura de propietario {owner:?} en estado no válido"));
@@ -500,6 +538,7 @@ fn apply_action(
         }
         OwnerAction::Move { place } => {
             let location = location_for_place(place);
+            if !tracked_locations.contains(&location) { return Ok(()); }
             if !state.locations.contains_key(&location) {
                 if let OwnerLocation::Local(local) = location {
                     if let Some(value) = temp_values.get(&local) {
@@ -523,6 +562,7 @@ fn apply_action(
         }
         OwnerAction::Borrow { place, loan, mutable } => {
             let location = location_for_place(place);
+            if !tracked_locations.contains(&location) { return Ok(()); }
             let owner = *state.locations.get(&location)
                 .ok_or_else(|| format!("préstamo de un lugar sin propietario: {location:?}"))?;
             if state.loans.values().any(|(other, other_mut)| *other == owner && (*mutable || *other_mut)) {
@@ -532,6 +572,7 @@ fn apply_action(
             state.states.insert(owner, if *mutable { OwnerState::BorrowedMutable } else { OwnerState::BorrowedShared });
         }
         OwnerAction::EndBorrow { loan, conditional } => {
+            if !tracked_loans.contains(loan) { return Ok(()); }
             if let Some((owner, _)) = state.loans.remove(loan) {
                 let still_borrowed = state.loans.values().any(|(other, _)| *other == owner);
                 if !still_borrowed { state.states.insert(owner, OwnerState::Valid); }
@@ -541,6 +582,7 @@ fn apply_action(
         }
         OwnerAction::Drop { place, conditional } => {
             let location = location_for_place(place);
+            if !tracked_locations.contains(&location) { return Ok(()); }
             if let Some(owner) = state.locations.remove(&location) {
                 if state.loans.values().any(|(borrowed, _)| *borrowed == owner) {
                     return Err(format!("destrucción de {owner:?} con préstamos activos"));
@@ -631,6 +673,8 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
     }
     let temp_values: BTreeMap<_, _> = owner_function.temporary_values.iter()
         .map(|(value, local)| (*local, *value)).collect();
+    let tracked_locations: BTreeSet<_> = owner_function.tracked_locations.iter().cloned().collect();
+    let tracked_loans: BTreeSet<_> = owner_function.tracked_loans.iter().copied().collect();
     let mut incoming: BTreeMap<u32, FlowState> = BTreeMap::new();
     incoming.insert(owner_function.entry, FlowState::default());
     let mut queue = VecDeque::from([owner_function.entry]);
@@ -650,7 +694,7 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
         };
         let mut state = incoming.get(&block_id).cloned().unwrap_or_default();
         for action in &block.actions {
-            if let Err(message) = apply_action(owner_function, block_id, action, &mut state, &definitions, &temp_values) {
+            if let Err(message) = apply_action(owner_function, block_id, action, &mut state, &definitions, &temp_values, &tracked_locations, &tracked_loans) {
                 errors.push(format!("bloque {block_id}: {message}"));
             }
         }

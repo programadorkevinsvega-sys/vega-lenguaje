@@ -2,7 +2,7 @@
 
 **Estado oficial:** `EN IMPLEMENTACIÓN`  
 **Rama de trabajo:** `feature/phase-1-1-owner-model-completion`  
-**Base:** `main` después de integrar el PR #8.  
+**Base:** `main` actualizado después de integrar el PR #9.  
 **Alcance:** exclusivamente Fase 1.1 del roadmap maestro Resource SSA.
 
 Esta fase no se considera completa por tener tipos, estructuras o pruebas unitarias aisladas. Debe existir un modelo coherente de identidad, adquisición, transferencia, reemplazo y estado de cada propietario, conectado al pipeline real del compilador y verificado antes de generar código.
@@ -82,6 +82,18 @@ Estos hallazgos son una lista de trabajo, no una afirmación de que cada comport
 - [ ] Preservar IDs y contratos de propietarios en las conversiones entre IR; no reconstruir ownership por separado en cada backend.
 - [ ] Verificar que las llamadas internas y externas tengan contratos explícitos; rechazar contratos desconocidos.
 - [ ] Mantener una sola autoridad semántica para C y ASM: el frontend/IR verificada.
+
+### Ruta de integración auditada para el punto 1
+
+El camino de producción comprobado es:
+
+`main` → `ir_lowering::lower` → `verified_ir::verify` → `verify_frontend_module` → `resource_ir::lower_and_verify` → `owner_model::lower_function_for_resource` → `owner_model::verify_module`.
+
+La verificación Resource SSA forma parte de `verified_ir::verify`, que se ejecuta antes de las rutas de emisión C y ASM. Un error en el modelo de propietarios se propaga como diagnóstico de IR no verificada y bloquea la generación.
+
+El punto 1 está en implementación: `OwnerId` tiene un espacio lógico separado por función y clase; los índices SSA se asignan independientemente de `ValueId`; `OwnerValueBinding` asocia cada expresión propietaria con un `OwnerId` directo o con la ubicación cuya identidad resuelve el CFG; Phi y proyecciones usan un registro tipado con asignación monotónica y fallo ante agotamiento. `AllocationId` y los IDs dinámicos de elementos permanecen en sus dominios de Resource SSA, separados de `OwnerId`.
+
+Esta descripción registra la integración existente, no certifica el cierre. Los checkboxes del punto 1 permanecen abiertos hasta que todas sus pruebas y el gate `quality` pasen sobre el commit final.
 
 ## 5. Pruebas obligatorias
 

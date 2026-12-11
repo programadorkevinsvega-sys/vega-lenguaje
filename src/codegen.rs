@@ -265,9 +265,7 @@ pub fn generate_verified(
         && frontend.declarations.is_empty()
         && frontend.borrow_contracts.is_empty()
     {
-        if let Ok(low_level) = crate::verified_ir::lower_scalar_frontend(module) {
-            return generate_low_level_verified(&low_level);
-        }
+        return generate_verified_ir(module, plans);
     }
 
     for function in &frontend.functions {

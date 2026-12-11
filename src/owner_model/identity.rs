@@ -127,11 +127,16 @@ mod tests {
 
     #[test]
     fn exhausted_dynamic_identity_space_fails_closed() {
-        let mut registry = OwnerIdentityRegistry::default();
-        registry.next_phi = u32::MAX;
-        assert!(registry.allocate(0, OwnerIdentityKind::Phi).is_err());
+        let mut phi_registry = OwnerIdentityRegistry {
+            next_phi: u32::MAX,
+            ..OwnerIdentityRegistry::default()
+        };
+        assert!(phi_registry.allocate(0, OwnerIdentityKind::Phi).is_err());
 
-        registry.next_projection = u32::MAX;
-        assert!(registry.allocate(0, OwnerIdentityKind::Projection).is_err());
+        let mut projection_registry = OwnerIdentityRegistry {
+            next_projection: u32::MAX,
+            ..OwnerIdentityRegistry::default()
+        };
+        assert!(projection_registry.allocate(0, OwnerIdentityKind::Projection).is_err());
     }
 }

@@ -7,6 +7,7 @@ reduce el programa por eliminación de líneas e imprime el caso mínimo.
 """
 from __future__ import annotations
 
+import json
 import random
 import re
 import subprocess
@@ -82,6 +83,21 @@ def reduce_case(source: str, mode: str, expected_accept: bool, work: Path) -> st
     return "".join(lines)
 
 
+def save_regression(label: str, mode: str, source: str, stdout: str, stderr: str) -> None:
+    directory = ROOT / "tests" / "seguridad" / "regresiones"
+    directory.mkdir(parents=True, exist_ok=True)
+    safe_label = re.sub(r"[^a-zA-Z0-9_-]+", "-", label)[:80]
+    (directory / f"{safe_label}.lang").write_text(source, encoding="utf-8")
+    metadata = {
+        "label": label, "mode": mode or "frontend", "seed": SEED,
+        "stdout": stdout, "stderr": stderr, "status": "reproducible-failure",
+    }
+    (directory / f"{safe_label}.json").write_text(
+        json.dumps(metadata, ensure_ascii=False, indent=2) + chr(10),
+        encoding="utf-8",
+    )
+
+
 def check(source: str, mode: str, expected_accept: bool, work: Path, label: str) -> None:
     if not mode:
         parse_status, parse_out, parse_err, parse_crashed = invoke(
@@ -89,6 +105,7 @@ def check(source: str, mode: str, expected_accept: bool, work: Path, label: str)
         )
         if parse_crashed or parse_status != 0:
             minimal = reduce_case(source, "--ast", True, work)
+            save_regression(label + "-parser", "--ast", minimal, parse_out, parse_err)
             print(f"FALLO en precondición sintáctica: {label}")
             print(minimal)
             print(parse_out)
@@ -98,6 +115,7 @@ def check(source: str, mode: str, expected_accept: bool, work: Path, label: str)
     if crashed or ((status == 0) != expected_accept):
         minimal = reduce_case(source, mode, expected_accept, work)
         print(f"FALLO diferencial: {label}; mode={mode or 'frontend'}; status={status}; crashed={crashed}")
+        save_regression(label, mode, minimal, out, err)
         print("Caso mínimo:")
         print(minimal)
         print("stdout:")
@@ -148,6 +166,7 @@ def fuzz_lexer(work: Path) -> int:
         expected_tokens = len(reference_lex(source)) + 2  # Newline final y Eof.
         if crashed or status != 0 or token_lines != expected_tokens:
             minimal = reduce_lexer(source, work)
+            save_regression(f"lexer-valid-{index}", "--tokens", minimal, out, err)
             print(f"FALLO diferencial lexer: lexer-valid-{index}")
             print(minimal)
             print(out)

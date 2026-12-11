@@ -1986,7 +1986,14 @@ pub fn verify_module(models: &[OwnerFunction]) -> Result<(), Vec<OwnerModelError
     let mut errors = Vec::new();
     let by_name: BTreeMap<_, _> = models.iter().map(|function| (function.name.as_str(), function)).collect();
     let mut function_indices = BTreeSet::new();
+    let mut function_names = BTreeSet::new();
     for function in models {
+        if !function_names.insert(function.name.as_str()) {
+            errors.push(OwnerModelError {
+                function: function.name.clone(), block: None,
+                message: "nombre de función duplicado en el modelo de propietarios".into(),
+            });
+        }
         if !function_indices.insert(function.function_index) {
             errors.push(OwnerModelError {
                 function: function.name.clone(), block: None,

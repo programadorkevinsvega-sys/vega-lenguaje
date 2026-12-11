@@ -10,7 +10,7 @@ use crate::ownership_cfg::{
     OwnershipEvent, OwnershipInstruction, OwnershipOperation, PlacePath,
 };
 use crate::verified_ir::{
-    FrontendCallable, FrontendExpressionKind, FrontendFunction, FrontendModule,
+    FrontendCallable, FrontendExpressionKind, FrontendFunction, FrontendModule, FrontendTypeLayout,
     LocalId, ParamMode, Type, ValueId,
 };
 

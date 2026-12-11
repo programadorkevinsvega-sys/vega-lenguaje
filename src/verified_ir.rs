@@ -687,6 +687,38 @@ pub fn verify(module: &Module) -> Result<(), Vec<Diagnostic>> {
     verify_with_target(module, &crate::drop_glue::TargetDataLayout::x86_64_sysv())
 }
 
+/// Verifies and preserves the exact Resource SSA instance consumed by backends.
+/// A backend cannot substitute, mutate, or independently reconstruct owner IDs.
+pub fn verify_with_resources(
+    module: &Module,
+    resources: &crate::resource_ir::ResourceSsaModule,
+) -> Result<(), Vec<Diagnostic>> {
+    verify(module)?;
+    let frontend = module.frontend.as_ref().ok_or_else(|| vec![Diagnostic {
+        function: "<módulo>".into(),
+        block: None,
+        instruction: None,
+        message: "Resource SSA requiere el módulo frontend verificado".into(),
+    }])?;
+    let expected = crate::resource_ir::lower_and_verify(frontend).map_err(|errors| {
+        errors.into_iter().map(|error| Diagnostic {
+            function: error.function,
+            block: None,
+            instruction: None,
+            message: format!("Resource SSA inválida: {}", error.message),
+        }).collect::<Vec<_>>()
+    })?;
+    if &expected != resources {
+        return Err(vec![Diagnostic {
+            function: "<módulo>".into(),
+            block: None,
+            instruction: None,
+            message: "Resource SSA/OwnerId no corresponde exactamente al frontend verificado".into(),
+        }]);
+    }
+    Ok(())
+}
+
 /// Verify the module against an explicitly selected physical layout profile.
 ///
 /// The default `verify` entry point remains x86-64 Linux/System V during the

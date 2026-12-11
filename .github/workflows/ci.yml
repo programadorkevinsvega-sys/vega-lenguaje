@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   quality:
@@ -350,11 +350,34 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
-      - name: Versionar automáticamente regresiones de fuzzing
-        if: failure() && github.event_name == 'push' && hashFiles('tests/seguridad/regresiones/*') != ''
+  preserve-regressions:
+    name: Versionar regresiones reducidas
+    needs: quality
+    if: needs.quality.result == 'failure' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Descargar rama
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - name: Descargar casos reducidos
+        uses: actions/download-artifact@v4
+        with:
+          name: vega-security-regressions
+          path: /tmp/vega-security-regressions
+          if-no-files-found: warn
+      - name: Guardar regresiones en la rama
         shell: bash
         run: |
           set -euo pipefail
+          if [[ ! -d /tmp/vega-security-regressions ]] || ! find /tmp/vega-security-regressions -type f -print -quit | grep -q .; then
+            echo "No hubo casos de fuzzing que conservar."
+            exit 0
+          fi
+          mkdir -p tests/seguridad/regresiones
+          cp /tmp/vega-security-regressions/* tests/seguridad/regresiones/
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add tests/seguridad/regresiones/

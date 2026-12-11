@@ -961,6 +961,9 @@ fn execute_frame<R: DropRuntime>(
                     execute_typed_drop(context, ty, value)?;
                 }
                 OwnershipInstruction::Event(_) => {}
+                // El Move + Init anteriores preparan el slot; BindPattern
+                // documenta la transferencia que el executor ya registró.
+                OwnershipInstruction::Operation(OwnershipOperation::BindPattern { .. }) => {}
                 OwnershipInstruction::Operation(OwnershipOperation::Invoke { call }) => {
                     let expression = function.expressions.get(call.0 as usize)
                         .filter(|expression| expression.id == *call)

@@ -161,3 +161,27 @@ job falla. Un caso descubierto debe revisarse y promoverse en pareja
 `.lang`/`.json` al directorio versionado, corregir el defecto y comprobar
 que el replay pasa. No se auto-aceptan fixtures no revisados ni se cambia el
 oráculo para hacer pasar CI.
+
+
+## Generación composicional y oráculos de destrucción
+
+El generador generative_complex_ownership.py conserva los fixtures existentes y
+añade una gramática composicional determinista:
+- árboles de structs con profundidad 1–3, movimientos de hojas y acceso posterior
+  al mismo campo movido o a un hermano disjunto;
+- List[String] como recurso real dentro de structs anidados, con movimiento del
+  campo propietario y uso posterior válido/inválido;
+- préstamos mutables sobre campos anidados, rechazando dos argumentos que
+  designan el mismo campo y aceptando campos hermanos disjuntos.
+
+Cada caso pasa por el compilador real. Los positivos deben compilar y los
+negativos deben ser rechazados; la semilla se fija para reproducibilidad. Esta
+gramática es deliberadamente pequeña y no pretende cubrir todavía todos los
+constructores del lenguaje ni sustituir un generador basado en AST tipado.
+
+El fixture destruccion_caminos.lang, ejecutado bajo ASan/UBSan y contabilidad
+de asignaciones/liberaciones, ejercita ambos resultados de Result, retornos
+tempranos y normales, structs con recursos anidados, List[Envelope] con dos
+iteraciones, clear de listas/mapas y liberación al salir de ámbito. El oráculo
+exige MEMORY_LIVE=0, además de salida exacta. Esto verifica las rutas ejercitadas
+en el fixture; no equivale a una prueba exhaustiva de todos los CFG posibles.

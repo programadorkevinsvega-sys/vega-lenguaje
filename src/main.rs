@@ -19,6 +19,7 @@ mod lexer;
 mod parser;
 mod typeck;
 pub mod verified_ir;
+pub mod resource_ir;
 pub mod runtime_semantics;
 
 use std::{env, fs, path::{Path, PathBuf}, process};

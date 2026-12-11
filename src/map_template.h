@@ -60,7 +60,7 @@ static inline void @N@_set(@N@ *m, @K@ key, @V@ val) {
     int64_t e = @N@_find(*m, key, h);
     if (e >= 0) {
         @N@_dropk(&key);
-        lg_dynamic_id_retire(&m->ents[e].value_id);
+        lg_runtime_retire_id(&m->ents[e].value_id);
         @N@_dropv(&m->ents[e].val);
         m->ents[e].val = val;
         m->ents[e].value_id = lg_dynamic_id_next();
@@ -121,8 +121,8 @@ static inline @OPT@ @N@_remove(@N@ *m, @K@ key) {
         m->idx[s] = -2;
         r.is_some = true;
         r.value = m->ents[e].val;
-        lg_dynamic_id_retire(&m->ents[e].value_id);
-        lg_dynamic_id_retire(&m->ents[e].key_id);
+        lg_runtime_retire_id(&m->ents[e].value_id);
+        lg_runtime_retire_id(&m->ents[e].key_id);
         @N@_dropk(&m->ents[e].key);
         m->ents[e].live = 0;
         m->len--;
@@ -149,9 +149,9 @@ static inline @LV@ @N@_values(@N@ m) {
 static inline void @N@_clear(@N@ *m) {
     for (int64_t i = m->n; i-- > 0;) {
         if (m->ents[i].live) {
-            lg_dynamic_id_retire(&m->ents[i].value_id);
+            lg_runtime_retire_id(&m->ents[i].value_id);
             @N@_dropv(&m->ents[i].val);
-            lg_dynamic_id_retire(&m->ents[i].key_id);
+            lg_runtime_retire_id(&m->ents[i].key_id);
             @N@_dropk(&m->ents[i].key);
             m->ents[i].live = 0;
         }

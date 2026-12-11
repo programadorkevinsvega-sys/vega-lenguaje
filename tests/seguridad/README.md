@@ -16,6 +16,8 @@ de compilar el compilador. El runner:
 4. ejecuta pruebas generativas deterministas de ownership;
 5. instrumenta el runtime C y comprueba que TSan detecta una carrera intencional;
 6. compila/ejecuta los ejemplos Vega clasificados explícitamente.
+7. audita 32 programas escalares generados y compara C/ASM contra un oráculo Python;
+8. reduce divergencias de fuzzing, guarda fuentes/metadatos y reejecuta el corpus versionado.
 
 ## Matriz de reglas y evidencia
 
@@ -35,6 +37,7 @@ de compilar el compilador. El runner:
 | C generado / runtime | caminos ejecutados instrumentados | panic controlado, ASan/UBSan | runner |
 | FFI C ABI v2 | vistas `lg_str_view`, handles opacos, `read/mut/own`, destructores y manifiesto derivado del AST | préstamos de registros con recursos, `mut String`, manifiestos/firma incompatibles | adaptador C ASan/UBSan + CI |
 | Concurrencia | detector TSan en escenario C sincronizado | carrera C intencional detectada | solo valida herramienta TSan |
+| Equivalencia C/ASM | 32 programas escalares generados | divergencia contra oráculo Python o entre backends | solo subconjunto compartido |
 
 ## Fuzzing diferencial del frontend
 

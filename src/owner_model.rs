@@ -615,7 +615,8 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                     OwnershipEvent::BorrowShared { loan, origin, .. } if tracked_loans.contains(loan) => {
                         let location = location_for_place(origin);
                         if let Some(value) = definitions.iter().find_map(|definition| {
-                            let OwnerOrigin::SsaValue { value } = definition.origin else { return None; };
+                            let OwnerOrigin::SsaValue { value } = &definition.origin else { return None; };
+                            let value = *value;
                             (definition.location == location
                                 && matches!(expr(function, value).ok()?.kind, FrontendExpressionKind::List(_) | FrontendExpressionKind::Map(_)))
                                 .then_some(value)
@@ -633,7 +634,8 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                     OwnershipEvent::BorrowMut { loan, origin, .. } if tracked_loans.contains(loan) => {
                         let location = location_for_place(origin);
                         if let Some(value) = definitions.iter().find_map(|definition| {
-                            let OwnerOrigin::SsaValue { value } = definition.origin else { return None; };
+                            let OwnerOrigin::SsaValue { value } = &definition.origin else { return None; };
+                            let value = *value;
                             (definition.location == location
                                 && matches!(expr(function, value).ok()?.kind, FrontendExpressionKind::List(_) | FrontendExpressionKind::Map(_)))
                                 .then_some(value)

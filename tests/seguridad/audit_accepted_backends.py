@@ -152,6 +152,12 @@ def run_sanitized(source: Path, label: str, work: Path) -> None:
         timeout=20, check=False,
     )
     if executed.returncode:
+        combined_failure = executed.stderr + executed.stdout
+        failure_signature = next(
+            (line.strip() for line in combined_failure.splitlines()
+             if "AddressSanitizer" in line or "runtime error:" in line),
+            None,
+        )
         def sanitizer_still_fails(candidate: str) -> bool:
             candidate_source = work / f"{label}.reduced.lang"
             candidate_source.write_text(candidate, encoding="utf-8")
@@ -160,7 +166,7 @@ def run_sanitized(source: Path, label: str, work: Path) -> None:
                 cwd=ROOT, capture_output=True, text=True, timeout=15, check=False,
             )
             if candidate_c.returncode:
-                return True
+                return False
             candidate_file = work / f"{label}.reduced.c"
             candidate_binary = work / f"{label}.reduced"
             candidate_file.write_text(candidate_c.stdout, encoding="utf-8")
@@ -171,12 +177,16 @@ def run_sanitized(source: Path, label: str, work: Path) -> None:
                 text=True, timeout=30, check=False,
             )
             if build.returncode:
-                return True
+                return False
             result = subprocess.run(
                 [str(candidate_binary)], cwd=ROOT, capture_output=True,
                 text=True, timeout=20, check=False,
             )
-            return result.returncode != 0
+            if result.returncode == 0:
+                return False
+            candidate_failure = result.stderr + result.stdout
+            return (failure_signature in candidate_failure
+                    if failure_signature else bool(candidate_failure))
         minimized = reduce_integer_literals(
             source.read_text(encoding="utf-8"), sanitizer_still_fails
         )

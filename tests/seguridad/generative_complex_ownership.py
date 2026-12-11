@@ -98,6 +98,21 @@ def nested_collection(depth: int, bad: bool) -> str:
     return "\n".join(lines) + "\n"
 
 
+
+def nested_loan(bad: bool) -> str:
+    call = "pair.left.value, pair.left.value" if bad else \
+           "pair.left.value, pair.right.value"
+    return "\n".join([
+        "struct Cell:", "    value: String",
+        "struct Pair:", "    left: Cell", "    right: Cell",
+        "fn mutate(a: mut String, b: mut String):",
+        '    a = "first"', '    b = "second"',
+        "fn main():",
+        '    var pair = Pair(Cell("left"), Cell("right"))',
+        f"    mutate({call})",
+        "    print(pair.right.value)",
+    ]) + "\n"
+
 def main() -> None:
     if not COMPILER.is_file():
         raise SystemExit(f"No existe el compilador: {COMPILER}")
@@ -132,6 +147,10 @@ def main() -> None:
                                  else m.group(1), source)
                 check(renamed, True, f"fixture-pos-{index}-{variant}", work)
                 counts["fixture_positive"] += 1
+        for bad in (False, True):
+            check(nested_loan(bad), not bad,
+                  f"nested-loan-{'bad' if bad else 'ok'}", work)
+            counts["nested_negative" if bad else "nested_positive"] += 1
         for depth in (1, 2, 3):
             for bad in (False, True):
                 check(nested_struct(depth, bad), not bad,

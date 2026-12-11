@@ -164,6 +164,10 @@ fn location_for_place(place: &PlacePath) -> OwnerLocation {
     location
 }
 
+fn is_materialized_expression(function: &FrontendFunction, id: ValueId) -> bool {
+    expr(function, id).is_ok_and(|item| !matches!(item.kind, FrontendExpressionKind::Local(_) | FrontendExpressionKind::Field { .. }))
+}
+
 fn is_owned_value(function: &FrontendFunction, id: ValueId) -> bool {
     let Ok(item) = expr(function, id) else { return false; };
     if !item.ty.is_resource() { return false; }
@@ -323,10 +327,12 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                 OwnershipInstruction::Operation(operation) => match operation {
                     OwnershipOperation::Declare { local, value } => {
                         if is_owned_value(function, *value) {
-                            let definition = value_definition(function, function_index, *value)?;
-                            actions.push(OwnerAction::Materialize {
-                                owner: definition.id, value: *value, location: definition.location.clone(),
-                            });
+                            if is_materialized_expression(function, *value) {
+                                let definition = value_definition(function, function_index, *value)?;
+                                actions.push(OwnerAction::Materialize {
+                                    owner: definition.id, value: *value, location: definition.location.clone(),
+                                });
+                            }
                             actions.push(OwnerAction::Bind {
                                 source: location_for_value(function, *value)?,
                                 destination: OwnerLocation::Local(*local),
@@ -335,10 +341,12 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                     }
                     OwnershipOperation::AssignLocal { local, value } => {
                         if is_owned_value(function, *value) {
-                            let definition = value_definition(function, function_index, *value)?;
-                            actions.push(OwnerAction::Materialize {
-                                owner: definition.id, value: *value, location: definition.location.clone(),
-                            });
+                            if is_materialized_expression(function, *value) {
+                                let definition = value_definition(function, function_index, *value)?;
+                                actions.push(OwnerAction::Materialize {
+                                    owner: definition.id, value: *value, location: definition.location.clone(),
+                                });
+                            }
                             actions.push(OwnerAction::Replace {
                                 source: location_for_value(function, *value)?,
                                 destination: OwnerLocation::Local(*local),
@@ -349,10 +357,12 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                         if is_owned_value(function, *value) {
                             let source = location_for_value(function, *value)?;
                             let destination = location_for_value(function, *target)?;
-                            let definition = value_definition(function, function_index, *value)?;
-                            actions.push(OwnerAction::Materialize {
-                                owner: definition.id, value: *value, location: definition.location.clone(),
-                            });
+                            if is_materialized_expression(function, *value) {
+                                let definition = value_definition(function, function_index, *value)?;
+                                actions.push(OwnerAction::Materialize {
+                                    owner: definition.id, value: *value, location: definition.location.clone(),
+                                });
+                            }
                             if matches!(destination, OwnerLocation::Field { .. } | OwnerLocation::VariantField { .. } | OwnerLocation::GenericPayload { .. }) {
                                 actions.push(OwnerAction::StoreField { source, destination });
                             } else {
@@ -431,7 +441,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                         }
                     }
                     OwnershipOperation::Evaluate(value) => {
-                        if is_owned_value(function, *value) {
+                        if is_owned_value(function, *value) && is_materialized_expression(function, *value) {
                             let definition = value_definition(function, function_index, *value)?;
                             actions.push(OwnerAction::Materialize {
                                 owner: definition.id, value: *value, location: definition.location.clone(),

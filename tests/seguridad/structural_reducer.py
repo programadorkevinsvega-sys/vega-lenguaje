@@ -107,8 +107,8 @@ def reduce_structurally(source: str, predicate: Predicate,
         # Simplificaciones locales conservadoras: el predicado valida sintaxis
         # y conserva la clase exacta de divergencia/crash del llamador.
         substitutions = [
-            (r"\\b(?:-?\\d{2,})\\b", "0"),
-            (r'"[^"\\n]{2,}"', '""'),
+            (r"\b(?:-?\d{2,})\b", "0"),
+            (r'"[^"\n]{2,}"', '""'),
         ]
         for pattern, replacement in substitutions:
             matches = list(re.finditer(pattern, current))

@@ -1557,7 +1557,8 @@ fn consume(value: own String):
     print(value)
 
 fn main():
-    consume("Vega")
+    var greeting = "Vega"
+    consume(greeting)
 "#;
         let tokens = Lexer::new(source).tokenize().expect("tokens");
         let program = Parser::new(tokens).parse_program().expect("AST");
@@ -1598,7 +1599,8 @@ fn consume(value: own String):
     print(value)
 
 fn main():
-    consume("Vega")
+    var greeting = "Vega"
+    consume(greeting)
 "#;
         let tokens = Lexer::new(source).tokenize().expect("tokens");
         let program = Parser::new(tokens).parse_program().expect("AST");

@@ -988,7 +988,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                     .filter_map(|(index, action)| {
                         matches!(action, OwnerAction::EndBorrow { .. }).then_some(index + 1)
                     })
-                    .last()
+                    .next_back()
                     .unwrap_or(0);
                 if is_owned_value(function, *operand) && is_materialized_expression(function, *operand) {
                     let definition = value_definition(function, function_index, *operand)?;

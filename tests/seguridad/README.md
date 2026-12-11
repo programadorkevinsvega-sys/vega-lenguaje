@@ -66,7 +66,7 @@ Python. Genera combinaciones de 2 a 8 parámetros y comprueba tres invariantes:
 - argumentos mutables con raíces independientes deben aceptarse.
 
 Cada programa generado pasa por el compilador real con `--build`; no se simula
-el resultado del checker. La matriz genera 182 programas por ejecución. El número de casos y la semilla se imprimen en CI.
+el resultado del checker. La matriz genera 126 programas por ejecución (112 negativos de alias mutable directo/indirecto, 7 positivos de lectura compartida y 7 positivos con raíces distintas). El número de casos y la semilla se imprimen en CI.
 Si una futura modificación cambia el contrato, se debe revisar la matriz y
 documentar la razón antes de actualizar los resultados esperados.
 
@@ -124,3 +124,27 @@ El compilador acepta bloques `extern modulo:` que declaran tipos opacos, registr
 El backend C implementa ABI v2: handles opacos con destructor obligatorio, transferencia única de propiedad, receptor `own self`, y `read String` mediante `lg_str_view` (puntero constante y longitud, sin bandera de heap). Los préstamos `read/mut` de registros con recursos embebidos y `mut String` se rechazan mientras no exista una vista ABI recursiva segura. CI compila el adaptador C bajo ASan/UBSan y prueba el manifiesto derivado del AST contra una firma incompatible.
 
 La declaración externa sigue siendo una frontera de confianza: Vega verifica el lado llamador, pero no puede demostrar que cualquier biblioteca binaria obedezca el contrato ni que no retenga una vista. Rust y C++ continúan siendo diseño/documentación; el único backend FFI implementado aquí es C ABI v2. Los contratos externos asíncronos, callbacks y métodos externos genéricos aún no tienen codegen; `ejemplos/api.lang` verifica el frontend, no genera un ejecutable.
+
+## Reducer estructural y generación compleja
+
+`structural_reducer.py` se usa directamente por `fuzz_differential.py` cuando
+un oráculo detecta una divergencia o un crash. Reduce por unidades de nivel
+superior, sentencias/bloques y simplificaciones de literales. Cada candidato se
+acepta solo si el predicado original continúa reproduciéndose; el reducer no
+redefine la clase de fallo ni sustituye el oráculo. Sus invariantes básicos se
+prueban con `test_structural_reducer.py` antes del fuzzing.
+
+`generative_complex_ownership.py` deriva casos de fixtures de regresión ya
+revisados por humanos y aplica renombrados consistentes y deterministas. En cada
+ejecución compila 25 negativos y 9 positivos con el compilador real: structs y
+movimientos de campos, alias mutables, préstamos, iteración/mutación de List y
+casos positivos de reinicialización, lectura y colecciones. La semilla es
+`0xC011EC7`. Estos casos amplían combinaciones de programas conocidos; no
+pretenden sustituir una gramática generativa completa ni un oráculo semántico
+independiente para todas las construcciones.
+
+El runner obligatorio ejecuta primero las pruebas unitarias del reducer,
+después el fuzz diferencial y luego la generación compleja. Un timeout, un
+crash, una aceptación inesperada o un rechazo inesperado bloquean `quality`.
+Los fixtures fuente siguen siendo la autoridad de regresión y no se modifican
+automáticamente cuando el reducer encuentra un fallo.

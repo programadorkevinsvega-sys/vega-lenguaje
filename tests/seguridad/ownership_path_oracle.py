@@ -86,54 +86,58 @@ class State:
                 raise OracleViolation(f"unbalanced terminal state for {name}")
 
 
-def _walk(events: list[tuple], state: State) -> list[State]:
-    states = [state]
+def _walk(events: list[tuple], paths: list[tuple[State, str | None]]) -> list[tuple[State, str | None]]:
+    """Advance every path independently; one invalid arm never hides its siblings."""
     for event in events:
-        next_states: list[State] = []
-        for current in states:
+        next_paths: list[tuple[State, str | None]] = []
+        for state, failure in paths:
+            if failure or state.returned:
+                next_paths.append((state, failure))
+                continue
             op = event[0]
-            if current.returned:
-                next_states.append(current)
-            elif op == "branch":
+            if op == "branch":
                 for arm in event[1]:
-                    next_states.extend(_walk(arm, deepcopy(current)))
+                    next_paths.extend(_walk(arm, [(deepcopy(state), None)]))
             elif op == "loop":
                 body, maximum = event[1], event[2]
                 for count in range(maximum + 1):
-                    branch = deepcopy(current)
+                    iteration_paths = [(deepcopy(state), None)]
                     for _ in range(count):
-                        branch_states = _walk(body, branch)
-                        if len(branch_states) != 1:
-                            raise OracleViolation("nested branching loop requires explicit CFG")
-                        branch = branch_states[0]
-                    next_states.append(branch)
-            elif op == "return":
-                current.finish()
-                current.returned = True
-                next_states.append(current)
+                        iteration_paths = _walk(body, iteration_paths)
+                    next_paths.extend(iteration_paths)
             else:
-                current.apply(event)
-                next_states.append(current)
-        states = next_states
-    return states
+                try:
+                    if op == "return":
+                        state.finish()
+                        state.returned = True
+                    else:
+                        state.apply(event)
+                    next_paths.append((state, None))
+                except OracleViolation as error:
+                    next_paths.append((state, str(error)))
+        paths = next_paths
+    return paths
 
 
 def verify(events: list[tuple], expected_safe: bool, label: str) -> int:
-    """Return explored terminal paths; fail if model safety disagrees with expectation."""
-    try:
-        states = _walk(events, State())
-        for state in states:
-            if not state.returned:
+    """Check every terminal path and return the number explored."""
+    paths = _walk(events, [(State(), None)])
+    for state, failure in paths:
+        if failure is None and not state.returned:
+            try:
                 state.finish()
-        safe = True
-    except OracleViolation:
-        safe = False
-        states = []
+            except OracleViolation as error:
+                failure = str(error)
+        if failure is not None:
+            state.returned = False
+    safe = all(failure is None for _, failure in paths)
     if safe != expected_safe:
+        failures = [failure for _, failure in paths if failure is not None]
         raise AssertionError(
-            f"{label}: independent oracle expected safe={expected_safe}, got {safe}"
+            f"{label}: independent oracle expected safe={expected_safe}, "
+            f"got {safe}; explored={len(paths)}; failures={failures}"
         )
-    return len(states)
+    return len(paths)
 
 
 def matrix() -> dict[str, int]:

@@ -72,6 +72,29 @@ def reduce_integer_literals(source: str, still_fails) -> str:
     return current
 
 
+def backend_output_still_wrong(candidate: str, expected: str, label: str, work: Path) -> bool:
+    source = work / f"{label}.reduce.lang"
+    source.write_text(candidate, encoding="utf-8")
+    outputs = []
+    for backend in ("c", "asm"):
+        binary = work / f"{label}.reduce-{backend}"
+        build = subprocess.run(
+            [str(COMPILER), "--build", f"--backend={backend}", "-o",
+             str(binary), str(source)],
+            cwd=ROOT, capture_output=True, text=True, timeout=15, check=False,
+        )
+        if build.returncode:
+            return False
+        result = subprocess.run(
+            [str(binary)], cwd=ROOT, capture_output=True,
+            text=True, timeout=20, check=False,
+        )
+        if result.returncode:
+            return False
+        outputs.append(result.stdout)
+    return outputs[0] != expected or outputs[1] != expected
+
+
 def run_sanitized(source: Path, label: str, work: Path) -> None:
     generated = work / f"{label}.sanitized.c"
     binary = work / f"{label}.sanitized"
@@ -186,8 +209,18 @@ def main() -> None:
                 outputs.append(run([str(binary)], ROOT))
             expected_output = f"{expected}\n"
             if outputs[0] != expected_output or outputs[1] != expected_output:
-                preserve_failure(f"scalar-{index}", source,
-                                 f"expected={expected_output!r}; C={outputs[0]!r}; ASM={outputs[1]!r}", SEED, mode="backend-differential", metadata_extra={"expected_output": expected_output})
+                minimized = reduce_integer_literals(
+                    source.read_text(encoding="utf-8"),
+                    lambda candidate: backend_output_still_wrong(
+                        candidate, expected_output, f"scalar-{index}", work
+                    ),
+                )
+                preserve_failure(
+                    f"scalar-{index}", source,
+                    f"expected={expected_output!r}; C={outputs[0]!r}; ASM={outputs[1]!r}",
+                    SEED, minimized, mode="backend-differential",
+                    metadata_extra={"expected_output": expected_output},
+                )
                 raise SystemExit(
                     f"Oráculo/C/ASM divergen en caso {index}, seed={SEED}: "
                     f"esperado={expected_output!r}, C={outputs[0]!r}, "
@@ -220,10 +253,16 @@ def main() -> None:
                      "-o", str(binary), str(source)], ROOT)
                 outputs.append(run([str(binary)], ROOT))
             if outputs[0] != expected or outputs[1] != expected or outputs[0] != outputs[1]:
+                minimized = reduce_integer_literals(
+                    source.read_text(encoding="utf-8"),
+                    lambda candidate: backend_output_still_wrong(
+                        candidate, expected, f"scalar-cfg-{index}", work
+                    ),
+                )
                 preserve_failure(
                     f"scalar-cfg-{index}", source,
                     f"expected={expected!r}; C={outputs[0]!r}; ASM={outputs[1]!r}",
-                    SEED, mode="backend-differential",
+                    SEED, minimized, mode="backend-differential",
                     metadata_extra={"expected_output": expected},
                 )
                 raise SystemExit(f"Divergencia C/ASM en CFG escalar: {source.name}")

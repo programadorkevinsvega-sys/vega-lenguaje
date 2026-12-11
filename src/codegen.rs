@@ -836,12 +836,13 @@ fn apply_verified_drop_plans(
                 msg: format!("no existe símbolo C para el nodo de Drop {:?}", ty),
             }])?;
             // String, Error and standard handles are implemented by runtime.h.
-            let runtime_owned = matches!(ty,
-                LayoutType::String
-                | LayoutType::Named { name, args }
-                    if args.is_empty() && (name == "String" || name == "Error"
-                        || name == "Listener" || name == "Conn")
-            );
+            let runtime_owned = match ty {
+                LayoutType::String => true,
+                LayoutType::Named { name, args } => args.is_empty()
+                    && (name == "String" || name == "Error"
+                        || name == "Listener" || name == "Conn"),
+                _ => false,
+            };
             if runtime_owned && !generated.contains(&format!("static inline void {symbol}(")) {
                 continue;
             }

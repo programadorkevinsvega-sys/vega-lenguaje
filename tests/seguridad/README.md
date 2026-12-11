@@ -61,7 +61,9 @@ programa. Cada invocación tiene timeout; panics, señales y fallos de sanitizer
 son fallos de la suite. Ante una divergencia, aplica reducción por eliminación
 de tokens o líneas e imprime el caso mínimo reproducible. El corpus y los
 oráculos se amplían con cada regresión encontrada; no constituyen todavía una
-prueba formal ni sustituyen fuzzing prolongado con corpus externo.
+prueba formal ni sustituyen fuzzing prolongado con corpus externo. Los programas
+generados de auditoría también deben pasar el oráculo de recursos antes de
+comparar su ejecución C/ASM.
 
 ## Pruebas generativas
 

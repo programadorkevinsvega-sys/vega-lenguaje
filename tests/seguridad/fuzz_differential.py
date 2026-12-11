@@ -90,7 +90,8 @@ def save_regression(label: str, mode: str, source: str, stdout: str, stderr: str
     (directory / f"{safe_label}.lang").write_text(source, encoding="utf-8")
     metadata = {
         "label": label, "mode": mode or "frontend", "seed": SEED,
-        "stdout": stdout, "stderr": stderr, "expected_accept": expected_accept,\n        "expected_tokens": expected_tokens,
+        "stdout": stdout, "stderr": stderr, "expected_accept": expected_accept,
+        "expected_tokens": expected_tokens,
     }
     (directory / f"{safe_label}.json").write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2) + chr(10),

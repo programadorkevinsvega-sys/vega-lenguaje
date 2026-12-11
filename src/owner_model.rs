@@ -525,20 +525,55 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                         }
                     }
                     OwnershipOperation::AssignPlace { target, value } => {
-                        if is_owned_value(function, *value) {
-                            let source = location_for_value(function, *value)?;
-                            let destination = location_for_value(function, *target)?;
-                            if is_materialized_expression(function, *value) {
-                                let definition = value_definition(function, function_index, *value)?;
-                                actions.push(OwnerAction::Materialize {
-                                    owner: definition.id, value: *value, location: definition.location.clone(),
-                                });
+                        match &expr(function, *target)?.kind {
+                            FrontendExpressionKind::Index { base, index } => {
+                                let container = location_for_value(function, *base)?;
+                                let operation_id = target.0.wrapping_mul(2);
+                                if is_owned_value(function, *index) {
+                                    if is_materialized_expression(function, *index) {
+                                        let definition = value_definition(function, function_index, *index)?;
+                                        actions.push(OwnerAction::Materialize {
+                                            owner: definition.id, value: *index, location: definition.location.clone(),
+                                        });
+                                    }
+                                    actions.push(OwnerAction::StoreField {
+                                        source: location_for_value(function, *index)?,
+                                        destination: OwnerLocation::GenericPayload {
+                                            base: Box::new(container.clone()), index: operation_id,
+                                        },
+                                    });
+                                }
+                                if is_owned_value(function, *value) {
+                                    if is_materialized_expression(function, *value) {
+                                        let definition = value_definition(function, function_index, *value)?;
+                                        actions.push(OwnerAction::Materialize {
+                                            owner: definition.id, value: *value, location: definition.location.clone(),
+                                        });
+                                    }
+                                    actions.push(OwnerAction::StoreField {
+                                        source: location_for_value(function, *value)?,
+                                        destination: OwnerLocation::GenericPayload {
+                                            base: Box::new(container), index: operation_id.wrapping_add(1),
+                                        },
+                                    });
+                                }
                             }
-                            if matches!(destination, OwnerLocation::Field { .. } | OwnerLocation::VariantField { .. } | OwnerLocation::GenericPayload { .. }) {
-                                actions.push(OwnerAction::StoreField { source, destination });
-                            } else {
-                                actions.push(OwnerAction::Bind { source, destination });
+                            _ if is_owned_value(function, *value) => {
+                                let source = location_for_value(function, *value)?;
+                                let destination = location_for_value(function, *target)?;
+                                if is_materialized_expression(function, *value) {
+                                    let definition = value_definition(function, function_index, *value)?;
+                                    actions.push(OwnerAction::Materialize {
+                                        owner: definition.id, value: *value, location: definition.location.clone(),
+                                    });
+                                }
+                                if matches!(destination, OwnerLocation::Field { .. } | OwnerLocation::VariantField { .. } | OwnerLocation::GenericPayload { .. }) {
+                                    actions.push(OwnerAction::StoreField { source, destination });
+                                } else {
+                                    actions.push(OwnerAction::Bind { source, destination });
+                                }
                             }
+                            _ => {}
                         }
                     }
                     OwnershipOperation::Invoke { call } => {

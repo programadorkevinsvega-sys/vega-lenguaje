@@ -773,7 +773,10 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                             };
                             let constructor = matches!(callee, FrontendCallable::Named(name) if name.chars().next().is_some_and(char::is_uppercase))
                                 && wrapper_variant.is_none();
-                            if (wrapper_variant.is_some() || constructor) && call_expr.ty.is_resource() {
+                            // Toda llamada que devuelve un recurso crea un propietario
+                            // SSA, no solo los constructores y wrappers. Esto cubre
+                            // retornos externos usados inmediatamente como payload de Ok/Some.
+                            if call_expr.ty.is_resource() {
                                 let definition = value_definition(function, function_index, *call)?;
                                 actions.push(OwnerAction::Materialize {
                                     owner: definition.id, value: *call, location: definition.location.clone(),

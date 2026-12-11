@@ -290,6 +290,7 @@ impl ExecutionState {
 fn drop_value_contains_owner(value: &DropValue) -> bool {
     match value {
         DropValue::String(_)
+        | DropValue::StringBuffer { .. }
         | DropValue::Error(_)
         | DropValue::External(_)
         | DropValue::Future { .. }

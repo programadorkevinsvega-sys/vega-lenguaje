@@ -1,0 +1,121 @@
+use std::collections::BTreeMap;
+
+use crate::verified_ir::Type;
+
+use super::{owner_id, FlowState, OwnerDefinition, OwnerId, OwnerIdentityKind, OwnerLocation};
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum DynamicOwnerKey {
+    Phi { function: u32, block: u32, location: OwnerLocation },
+    Projection { parent: OwnerId, variant: String, index: u32 },
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct OwnerIdentityRegistry {
+    identities: BTreeMap<DynamicOwnerKey, OwnerId>,
+    types: BTreeMap<OwnerId, Type>,
+    next_phi: u32,
+    next_projection: u32,
+}
+
+impl OwnerIdentityRegistry {
+    pub(super) fn from_definitions(definitions: &[OwnerDefinition]) -> Result<Self, String> {
+        let mut registry = Self::default();
+        for definition in definitions {
+            if registry.types.insert(definition.id, definition.ty.clone()).is_some() {
+                return Err(format!("identidad duplicada en el registro: {:?}", definition.id));
+            }
+        }
+        Ok(registry)
+    }
+
+    pub(super) fn allocate(&mut self, function: u32, kind: OwnerIdentityKind) -> Result<OwnerId, String> {
+        let mut index = match kind {
+            OwnerIdentityKind::Phi => self.next_phi,
+            OwnerIdentityKind::Projection => self.next_projection,
+            _ => return Err("el registro dinámico no puede asignar identidades estáticas".into()),
+        };
+        loop {
+            let next = index.checked_add(1)
+                .ok_or_else(|| format!("se agotaron las identidades {:?} de la función {function}", kind))?;
+            let id = owner_id(function, index, kind);
+            if !self.types.contains_key(&id) {
+                match kind {
+                    OwnerIdentityKind::Phi => self.next_phi = next,
+                    OwnerIdentityKind::Projection => self.next_projection = next,
+                    _ => unreachable!(),
+                }
+                return Ok(id);
+            }
+            index = next;
+        }
+    }
+
+    pub(super) fn verify_type(&self, owner: OwnerId, expected: &Type) -> Result<(), String> {
+        match self.types.get(&owner) {
+            Some(actual) if actual == expected => Ok(()),
+            Some(actual) => Err(format!("identidad {owner:?} tiene tipo {actual:?}, se esperaba {expected:?}")),
+            None => Err(format!("identidad {owner:?} sin tipo registrado")),
+        }
+    }
+
+    pub(super) fn phi(
+        &mut self,
+        function: u32,
+        block: u32,
+        location: &OwnerLocation,
+        incoming: [Option<OwnerId>; 2],
+    ) -> Result<OwnerId, String> {
+        let key = DynamicOwnerKey::Phi { function, block, location: location.clone() };
+        let ty = incoming.into_iter().flatten().try_fold(None, |known, owner| {
+            let candidate = self.types.get(&owner)
+                .ok_or_else(|| format!("la identidad entrante {owner:?} no tiene tipo registrado"))?;
+            if known.as_ref().is_some_and(|previous| previous != candidate) {
+                return Err(format!("Phi mezcla tipos propietarios incompatibles en {location:?}"));
+            }
+            Ok::<_, String>(Some(candidate.clone()))
+        })?.ok_or_else(|| format!("Phi sin propietarios entrantes en {location:?}"))?;
+        if let Some(id) = self.identities.get(&key).copied() {
+            if self.types.get(&id) != Some(&ty) {
+                return Err(format!("Phi reutilizado con tipo incompatible en {location:?}"));
+            }
+            return Ok(id);
+        }
+        let id = self.allocate(function, OwnerIdentityKind::Phi)?;
+        self.types.insert(id, ty);
+        self.identities.insert(key, id);
+        Ok(id)
+    }
+
+    pub(super) fn projection(
+        &mut self,
+        parent: OwnerId,
+        variant: &str,
+        index: u32,
+        ty: &Type,
+    ) -> Result<OwnerId, String> {
+        let key = DynamicOwnerKey::Projection { parent, variant: variant.to_string(), index };
+        if let Some(id) = self.identities.get(&key).copied() {
+            if self.types.get(&id) != Some(ty) {
+                return Err(format!("proyección {variant}[{index}] reutilizada con tipo incompatible"));
+            }
+            return Ok(id);
+        }
+        if !ty.is_resource() {
+            return Err(format!("proyección propietaria {variant}[{index}] tiene tipo no propietario {ty:?}"));
+        }
+        let id = self.allocate(parent.function, OwnerIdentityKind::Projection)?;
+        self.types.insert(id, ty.clone());
+        self.identities.insert(key, id);
+        Ok(id)
+    }
+
+    pub(super) fn verify_known_types(&self, state: &FlowState) -> Result<(), String> {
+        for owner in state.states.keys().chain(state.locations.values()).chain(state.transit.values()) {
+            if !self.types.contains_key(owner) {
+                return Err(format!("identidad activa sin definición tipada: {owner:?}"));
+            }
+        }
+        Ok(())
+    }
+}

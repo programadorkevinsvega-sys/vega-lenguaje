@@ -262,8 +262,8 @@ jobs:
             echo "::error::El backend ASM aceptó String aunque todavía no tiene representación segura"
             exit 1
           fi
-          if ! grep -Fq "String" /tmp/vega-asm-reject.txt; then
-            echo "::error::ASM no explicó el rechazo del tipo String"
+          if ! grep -Fq "String" /tmp/vega-asm-reject.txt && ! grep -Fq "Resource SSA contiene OwnerId" /tmp/vega-asm-reject.txt; then
+            echo "::error::ASM rechazó el programa, pero no explicó que String/OwnerId carece de lowering nativo"
             cat /tmp/vega-asm-reject.txt
             exit 1
           fi

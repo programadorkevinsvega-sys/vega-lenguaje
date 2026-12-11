@@ -1470,6 +1470,61 @@ fn main():
 
 
     #[test]
+    fn owner_identities_are_distinct_from_locals_ssa_values_and_allocations_in_pipeline() {
+        let source = r#"
+fn consume(value: own String):
+    print(value)
+
+fn main():
+    var greeting = "Vega"
+    consume(greeting)
+"#;
+        let module = lower_and_verify_source(source)
+            .unwrap_or_else(|errors| panic!("pipeline rechazó el programa válido: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificado");
+        let resource = crate::resource_ir::lower_and_verify(frontend)
+            .unwrap_or_else(|errors| panic!("Resource SSA/OwnerModel: {errors:#?}"));
+
+        let mut identities = std::collections::BTreeSet::new();
+        let mut kinds = std::collections::BTreeSet::new();
+        for function in &resource.functions {
+            for definition in &function.owner_model.definitions {
+                assert_eq!(definition.id.function, function.owner_model.function_index);
+                assert!(definition.ty.is_resource());
+                assert!(identities.insert(definition.id), "identidad repetida: {:?}", definition.id);
+                kinds.insert(definition.id.kind);
+                match &definition.origin {
+                    crate::owner_model::OwnerOrigin::OwnParameter { .. } => {
+                        assert_eq!(definition.id.kind, crate::owner_model::OwnerIdentityKind::Parameter);
+                    }
+                    crate::owner_model::OwnerOrigin::SsaValue { value } => {
+                        assert_eq!(definition.id.kind, crate::owner_model::OwnerIdentityKind::SsaValue);
+                        assert!(frontend.functions.iter().any(|candidate| {
+                            candidate.expressions.iter().any(|expression| expression.id == *value)
+                        }));
+                    }
+                    crate::owner_model::OwnerOrigin::Field { parent, .. } => {
+                        assert_eq!(definition.id.kind, crate::owner_model::OwnerIdentityKind::SsaValue);
+                        assert!(frontend.functions.iter().any(|candidate| {
+                            candidate.expressions.iter().any(|expression| expression.id == *parent)
+                        }));
+                    }
+                    crate::owner_model::OwnerOrigin::LocalStorage { .. } => {
+                        assert_eq!(definition.id.kind, crate::owner_model::OwnerIdentityKind::LocalStorage);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(kinds.contains(&crate::owner_model::OwnerIdentityKind::Parameter));
+        assert!(kinds.contains(&crate::owner_model::OwnerIdentityKind::SsaValue));
+        assert!(kinds.contains(&crate::owner_model::OwnerIdentityKind::LocalStorage));
+        assert!(resource.functions.iter().flat_map(|function| &function.blocks)
+            .flat_map(|block| &block.instructions)
+            .any(|instruction| matches!(instruction, crate::resource_ir::ResourceInstruction::Allocate { .. })));
+    }
+
+    #[test]
     fn lowers_the_repository_option_result_example_with_copy_receivers() {
         let source = include_str!("../tests/seguridad/positivos/option_result.lang");
         verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));

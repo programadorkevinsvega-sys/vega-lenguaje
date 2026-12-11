@@ -1741,7 +1741,12 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
                 .map(|(location, owner)| (location.clone(), *owner, state.states.get(owner).copied()))
                 .collect();
             if !live.is_empty() {
-                errors.push(format!("bloque {block_id}: propietarios vivos sin Drop, transferencia o retorno: {live:?}"));
+                errors.push(format!(
+                    "bloque {block_id}: propietarios vivos sin Drop, transferencia o retorno: {live:?}; terminador={:?}; acciones={:?}; entrada={:?}",
+                    block.terminator,
+                    block.actions,
+                    incoming.get(&block_id),
+                ));
             }
         }
         for successor in successors(&block.terminator) {

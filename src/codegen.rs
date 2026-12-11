@@ -5039,7 +5039,7 @@ __attribute__((destructor)) static void verify_dynamic_element_ids(void) {
             "los IDs de elementos dinámicos quedaron sin retirar:\\n{}",
             String::from_utf8_lossy(&run.stderr),
         );
-        assert_eq!(run.stdout, b"dynamic_ids=13/13\n");
+        assert_eq!(run.stdout, b"dynamic_ids=18/18\n");
     }
 
     #[test]

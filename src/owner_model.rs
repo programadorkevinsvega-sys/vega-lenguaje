@@ -1854,6 +1854,9 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
     }
     let tracked_locations: BTreeSet<_> = owner_function.tracked_locations.iter().cloned().collect();
     let tracked_loans: BTreeSet<_> = owner_function.tracked_loans.iter().copied().collect();
+    let max_iterations = owner_function.blocks.len().checked_mul(64)
+        .ok_or_else(|| "CFG demasiado grande para verificar identidades de propietarios".to_string())?
+        .max(64);
     let mut incoming: BTreeMap<u32, FlowState> = BTreeMap::new();
     incoming.insert(owner_function.entry, FlowState::default());
     let mut queue = VecDeque::from([owner_function.entry]);
@@ -1863,7 +1866,7 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
 
     while let Some(block_id) = queue.pop_front() {
         iterations += 1;
-        if iterations > owner_function.blocks.len().saturating_mul(64).max(64) {
+        if iterations > max_iterations {
             errors.push(format!("el análisis de propietarios no converge en bloque {block_id}; se rechaza el CFG"));
             break;
         }
@@ -2041,6 +2044,25 @@ mod tests {
         let mut state = FlowState::default();
         state.states.insert(foreign, OwnerState::Valid);
         assert!(identities.verify_known_types(&state, 0).is_err());
+    }
+
+    #[test]
+    fn location_indices_fail_closed_and_dynamic_indices_are_distinct() {
+        assert_eq!(checked_payload_index(3, 2, 1, "map value").unwrap(), 7);
+        assert!(checked_payload_index(usize::MAX, 2, 1, "map value").is_err());
+        assert!(checked_index(usize::MAX, "list element").is_err());
+
+        let base = OwnerLocation::Local(LocalId(1));
+        let dynamic_index = OwnerLocation::DynamicIndex { base: Box::new(base.clone()) };
+        let max_payload = OwnerLocation::GenericPayload { base: Box::new(base.clone()), index: u32::MAX };
+        let first_call_payload = OwnerLocation::DynamicPayload {
+            base: Box::new(base.clone()), operation: ValueId(10), index: 0,
+        };
+        let second_call_payload = OwnerLocation::DynamicPayload {
+            base: Box::new(base), operation: ValueId(11), index: 0,
+        };
+        assert_ne!(dynamic_index, max_payload);
+        assert_ne!(first_call_payload, second_call_payload);
     }
 
     #[test]

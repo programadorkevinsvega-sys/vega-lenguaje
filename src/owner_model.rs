@@ -1027,6 +1027,15 @@ fn take_owner_with_definitions(
     take_owner(state, location)
 }
 
+fn refine_owner_on_variant_branch(state: &mut FlowState, location: &OwnerLocation) {
+    let owner = state.locations.get(location).or_else(|| state.transit.get(location)).copied();
+    if let Some(owner) = owner {
+        if state.states.get(&owner) == Some(&OwnerState::MaybeValid) {
+            state.states.insert(owner, OwnerState::Valid);
+        }
+    }
+}
+
 fn drop_location(
     state: &mut FlowState,
     location: &OwnerLocation,
@@ -1124,6 +1133,7 @@ fn apply_action(
         }
         OwnerAction::AssumeVariant { place, variant, payloads } => {
             let base = location_for_place(place);
+            refine_owner_on_variant_branch(state, &base);
             let parent = *state.locations.get(&base)
                 .ok_or_else(|| format!("no existe propietario del enum en {base:?} para variante {variant}"))?;
             for (index, ty) in payloads {
@@ -1207,6 +1217,7 @@ fn apply_action(
             state.states.insert(owner, OwnerState::Returned);
         }
         OwnerAction::Propagate { source, .. } => {
+            refine_owner_on_variant_branch(state, source);
             if state.locations.contains_key(source) || state.transit.contains_key(source) {
                 let owner = take_owner_with_definitions(state, source, definitions, temporary_values, function.function_index)
                     .map_err(|error| format!("Propagate {source:?}: {error}"))?;
@@ -1221,6 +1232,7 @@ fn apply_action(
             }
         }
         OwnerAction::UnwrapTry { source, result, payload_type } => {
+            refine_owner_on_variant_branch(state, source);
             let parent = take_owner_with_definitions(
                 state, source, definitions, temporary_values, function.function_index,
             ).map_err(|error| format!("UnwrapTry {source:?}: {error}"))?;

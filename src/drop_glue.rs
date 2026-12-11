@@ -2294,10 +2294,10 @@ fn execute_type(
         (DropGlueBody::List { element }, DropValue::ListBuffer { storage, elements }) => {
             let len = elements.len();
             for element_value in elements {
+                runtime.retire_dynamic_id(element_value.id)?;
                 if let Some(element_ty) = element {
                     execute_type(element_ty, element_value.value, functions, runtime)?;
                 }
-                runtime.retire_dynamic_id(element_value.id)?;
             }
             runtime.release_allocation(storage)?;
             runtime.release_container(ContainerKind::List, len);
@@ -2315,14 +2315,14 @@ fn execute_type(
         }) => {
             let len = entries.len();
             for (key_value, mapped_value) in entries {
+                runtime.retire_dynamic_id(key_value.id)?;
                 if let Some(key_ty) = key {
                     execute_type(key_ty, key_value.value, functions, runtime)?;
                 }
-                runtime.retire_dynamic_id(key_value.id)?;
+                runtime.retire_dynamic_id(mapped_value.id)?;
                 if let Some(value_ty) = value {
                     execute_type(value_ty, mapped_value.value, functions, runtime)?;
                 }
-                runtime.retire_dynamic_id(mapped_value.id)?;
             }
             runtime.release_allocation(entries_storage)?;
             runtime.release_allocation(index_storage)?;
@@ -2580,10 +2580,10 @@ mod tests {
         assert_eq!(
             runtime.events,
             vec![
-                "free:101",
                 "retire:1",
-                "free:102",
+                "free:101",
                 "retire:2",
+                "free:102",
                 "free:100",
                 "container:List:2",
             ]

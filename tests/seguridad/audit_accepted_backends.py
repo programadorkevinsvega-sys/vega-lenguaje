@@ -87,7 +87,7 @@ def run_sanitized(source: Path, label: str, work: Path) -> None:
         def diagnostic_signature(stderr: str) -> str:
             line = next((item.strip() for item in stderr.splitlines()
                          if item.strip()), "sanitizer-compile-failed")
-            return re.sub(r"^.*?\\.c(?::\\d+(?::\\d+)?)?:",
+            return re.sub(r"^.*?\.c(?::\d+(?::\d+)?)?:",
                           "<generated>.c:", line)
         signature = diagnostic_signature(compiled.stderr)
         def sanitizer_compile_still_fails(candidate: str) -> bool:

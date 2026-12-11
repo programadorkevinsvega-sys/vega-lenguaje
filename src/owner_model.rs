@@ -397,7 +397,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                             }
                             for (index, argument) in arguments.iter().enumerate() {
                                 if argument_modes.get(index) == Some(&ParamMode::Own) && is_owned_value(function, *argument) {
-                                    let source = location_for_value(function, *argument)?;
+                                    let source = location_for_consumed_value(function, *argument)?;
                                     if let Some(variant) = &wrapper_variant {
                                         actions.push(OwnerAction::Wrap {
                                             source: location_for_consumed_value(function, *argument)?, wrapper: *call, variant: variant.clone(), field_index: 0,
@@ -429,7 +429,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                                     } else {
                                         actions.push(OwnerAction::TransferCall {
                                             source, call: *call, callee: name.clone(), parameter_index: Some(index as u32),
-                                            argument_type: expr(function, *argument)?.ty.clone(),
+                                            argument_type: expected_argument_types.get(index).cloned().unwrap_or(expr(function, *argument)?.ty.clone()),
                                         });
                                     }
                                 }

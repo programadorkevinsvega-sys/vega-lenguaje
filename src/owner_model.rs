@@ -758,7 +758,14 @@ fn join_states(
             (Some(a), Some(b)) => {
                 let phi = phi_owner_id(function, block, &location);
                 if phi == a || phi == b {
-                    return Err(format!("colisión de identidad phi en {location:?}"));
+                    joined.locations.insert(location, phi);
+                    let merged = OwnerState::Valid;
+                    joined.states.insert(phi, merged);
+                    remap.insert(a, phi);
+                    remap.insert(b, phi);
+                    joined.states.insert(a, OwnerState::Moved);
+                    joined.states.insert(b, OwnerState::Moved);
+                    continue;
                 }
                 let sa = left.states.get(&a).copied().unwrap_or(OwnerState::Uninitialized);
                 let sb = right.states.get(&b).copied().unwrap_or(OwnerState::Uninitialized);
@@ -873,11 +880,10 @@ fn take_owner_with_definitions(
     definitions: &BTreeMap<OwnerId, OwnerDefinition>,
 ) -> Result<OwnerId, String> {
     if !state.locations.contains_key(location) && !state.transit.contains_key(location) {
-        if let Some(definition) = definitions.values().find(|definition| definition.location == *location) {
-            if !state.states.contains_key(&definition.id) {
-                state.locations.insert(location.clone(), definition.id);
-                state.states.insert(definition.id, OwnerState::Valid);
-            }
+        if let Some(definition) = definitions.values().find(|definition|
+            definition.location == *location && !state.states.contains_key(&definition.id)) {
+            state.locations.insert(location.clone(), definition.id);
+            state.states.insert(definition.id, OwnerState::Valid);
         }
     }
     take_owner(state, location)
@@ -903,7 +909,8 @@ fn apply_action(
         OwnerAction::Materialize { owner, location, .. } => {
             match state.states.get(owner) {
                 Some(OwnerState::Valid | OwnerState::InTransit) => {}
-                Some(OwnerState::MaybeValid) if state.locations.get(location) == Some(owner) => {}
+                Some(OwnerState::MaybeValid)
+                    if state.locations.get(location).is_some_and(|existing| existing.kind == OwnerIdentityKind::Phi) => {}
                 Some(other) => return Err(format!("identidad {owner:?} materializada en estado {other:?}")),
                 None => {
                     if state.locations.contains_key(location) {
@@ -926,7 +933,7 @@ fn apply_action(
             let location = location_for_place(place);
             if !tracked_locations.contains(&location) { return Ok(()); }
             if !state.locations.contains_key(&location) {
-                if let Some(definition) = definitions.values().find(|definition| definition.location == location && !matches!(state.states.get(&definition.id), Some(OwnerState::Moved | OwnerState::Destroyed | OwnerState::Transferred | OwnerState::Returned | OwnerState::InTransit))) {
+                if let Some(definition) = definitions.values().find(|definition| definition.location == location && !state.states.contains_key(&definition.id)) {
                     state.locations.insert(location.clone(), definition.id);
                     state.states.insert(definition.id, OwnerState::Valid);
                 } else if let OwnerLocation::Local(local) = &location {
@@ -1047,10 +1054,25 @@ fn apply_action(
             transfer_descendants(state, source, OwnerState::Transferred);
             state.states.insert(owner, OwnerState::Transferred);
         }
-        OwnerAction::Return { source, .. } | OwnerAction::Propagate { source, .. } => {
-            let owner = take_owner_with_definitions(state, source, definitions).map_err(|error| format!("Return/Propagate {source:?}: {error}"))?;
+        OwnerAction::Return { source, .. } => {
+            let owner = take_owner_with_definitions(state, source, definitions)
+                .map_err(|error| format!("Return {source:?}: {error}"))?;
             transfer_descendants(state, source, OwnerState::Returned);
             state.states.insert(owner, OwnerState::Returned);
+        }
+        OwnerAction::Propagate { source, .. } => {
+            if state.locations.contains_key(source) || state.transit.contains_key(source) {
+                let owner = take_owner_with_definitions(state, source, definitions)
+                    .map_err(|error| format!("Propagate {source:?}: {error}"))?;
+                transfer_descendants(state, source, OwnerState::Returned);
+                state.states.insert(owner, OwnerState::Returned);
+            } else {
+                let has_payload = state.locations.keys().chain(state.transit.keys())
+                    .any(|location| is_descendant(location, source));
+                if has_payload {
+                    transfer_descendants(state, source, OwnerState::Returned);
+                }
+            }
         }
         OwnerAction::StoreField { source, destination } => {
             let owner = take_owner_with_definitions(state, source, definitions).map_err(|error| format!("StoreField {source:?} -> {destination:?}: {error}"))?;

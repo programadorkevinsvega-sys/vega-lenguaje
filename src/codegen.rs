@@ -233,6 +233,7 @@ pub fn generate_verified_ir(
 /// plans have been verified. The C emitter remains AST-based during migration,
 /// so this gate checks that every verified Drop root has its matching emitted
 /// destructor symbol and that every ownership Drop event has a plan.
+#[cfg(test)]
 pub fn generate_verified(
     program: &Program,
     module: &crate::verified_ir::Module,

@@ -1369,6 +1369,7 @@ mod tests {
             declarations: Vec::new(),
             layouts: vec![token_layout()],
             borrow_contracts: Vec::new(),
+            external_calls: Vec::new(),
             monomorphized_instances: Vec::new(),
         }
     }
@@ -1788,6 +1789,7 @@ mod tests {
             declarations: Vec::new(),
             layouts: vec![token_layout(), pair_layout],
             borrow_contracts: Vec::new(),
+            external_calls: Vec::new(),
             monomorphized_instances: Vec::new(),
         };
         let paths = selected_paths(&module.functions);

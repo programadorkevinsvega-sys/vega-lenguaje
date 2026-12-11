@@ -26,6 +26,10 @@ compile_sanitized() {
   printf '%s\n' "$binary"
 }
 
+echo "::group::Oráculo independiente de movimientos, préstamos y Drop"
+python3 tests/seguridad/oracle_resources.py
+echo "::endgroup::"
+
 echo "::group::Fuzz diferencial de lexer, parser, typeck y checker"
 python3 tests/seguridad/fuzz_differential.py
 echo "::endgroup::"

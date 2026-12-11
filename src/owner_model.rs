@@ -116,6 +116,7 @@ pub struct OwnerFunction {
     pub return_type: Type,
     pub parameters: Vec<(LocalId, ParamMode, Type)>,
     pub layouts: Vec<FrontendTypeLayout>,
+    pub temporary_values: Vec<(ValueId, LocalId)>,
     pub definitions: Vec<OwnerDefinition>,
     pub tracked_locations: Vec<OwnerLocation>,
     pub tracked_loans: Vec<LoanId>,
@@ -701,8 +702,8 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
     Ok(OwnerFunction {
         name: function.name.clone(), function_index, return_type: function.return_type.clone(),
         parameters: function.params.iter().filter_map(|parameter| function.locals.get(parameter.local.0 as usize).map(|local| (parameter.local, parameter.mode, local.ty.clone()))).collect(),
-        layouts: layouts.to_vec(),
-        definitions, tracked_locations: tracked_locations.into_iter().collect(),
+        layouts: layouts.to_vec(), temporary_values: function.temporary_values.clone(),
+        definitions, tracked_locations, tracked_locations.into_iter().collect(),
         tracked_loans: tracked_loans.into_iter().collect(), blocks, entry: function.ownership_cfg.entry,
     })
 }
@@ -920,23 +921,48 @@ fn take_owner_with_definitions(
     state: &mut FlowState,
     location: &OwnerLocation,
     definitions: &BTreeMap<OwnerId, OwnerDefinition>,
+    temporary_values: &[(ValueId, LocalId)],
+    function_index: u32,
 ) -> Result<OwnerId, String> {
-    if !state.locations.contains_key(location) && !state.transit.contains_key(location) {
-        for definition in definitions.values().filter(|definition| definition.location == *location) {
-            if let Some(actual) = state.locations.iter().find_map(|(actual, owner)| (*owner == definition.id).then_some(actual.clone())) {
-                let owner = state.locations.remove(&actual).expect("active owner location");
-                state.states.insert(owner, OwnerState::InTransit);
-                return Ok(owner);
+    if state.locations.contains_key(location) || state.transit.contains_key(location) {
+        return take_owner(state, location);
+    }
+
+    let mut candidate_ids = Vec::new();
+    candidate_ids.extend(definitions.values()
+        .filter(|definition| definition.location == *location)
+        .map(|definition| definition.id));
+    if let OwnerLocation::Local(local) = location {
+        for (value, temporary_local) in temporary_values {
+            if temporary_local == local {
+                let id = owner_id(function_index, value.0, OwnerIdentityKind::SsaValue);
+                if definitions.contains_key(&id) && !candidate_ids.contains(&id) {
+                    candidate_ids.push(id);
+                }
             }
-            if let Some(actual) = state.transit.iter().find_map(|(actual, owner)| (*owner == definition.id).then_some(actual.clone())) {
-                let owner = state.transit.remove(&actual).expect("in-transit owner location");
-                return Ok(owner);
-            }
-            if !state.states.contains_key(&definition.id) {
-                state.locations.insert(location.clone(), definition.id);
-                state.states.insert(definition.id, OwnerState::Valid);
-                break;
-            }
+        }
+    }
+
+    for candidate in candidate_ids {
+        if let Some(actual) = state.locations.iter()
+            .find_map(|(actual, owner)| (*owner == candidate).then_some(actual.clone())) {
+            let owner = state.locations.remove(&actual).expect("active owner location");
+            state.states.insert(owner, OwnerState::InTransit);
+            state.transit.insert(location.clone(), owner);
+            if actual != *location { rebase_descendants(state, &actual, location)?; }
+            return take_owner(state, location);
+        }
+        if let Some(actual) = state.transit.iter()
+            .find_map(|(actual, owner)| (*owner == candidate).then_some(actual.clone())) {
+            let owner = state.transit.remove(&actual).expect("in-transit owner location");
+            state.transit.insert(location.clone(), owner);
+            if actual != *location { rebase_descendants(state, &actual, location)?; }
+            return take_owner(state, location);
+        }
+        if !state.states.contains_key(&candidate) {
+            state.locations.insert(location.clone(), candidate);
+            state.states.insert(candidate, OwnerState::Valid);
+            return take_owner(state, location);
         }
     }
     take_owner(state, location)
@@ -976,6 +1002,7 @@ fn apply_action(
     definitions: &BTreeMap<OwnerId, OwnerDefinition>,
     tracked_locations: &BTreeSet<OwnerLocation>,
     tracked_loans: &BTreeSet<LoanId>,
+    temporary_values: &[(ValueId, LocalId)],
 ) -> Result<(), String> {
     match action {
         OwnerAction::AcquireParameter { owner, local } => {
@@ -1009,14 +1036,9 @@ fn apply_action(
         OwnerAction::Move { place } => {
             let location = location_for_place(place);
             if !tracked_locations.contains(&location) { return Ok(()); }
-            if !state.locations.contains_key(&location) {
-                if let Some(definition) = definitions.values().find(|definition| definition.location == location && !state.states.contains_key(&definition.id)) {
-                    state.locations.insert(location.clone(), definition.id);
-                    state.states.insert(definition.id, OwnerState::Valid);
-                }
-            }
-            let owner = state.locations.remove(&location)
-                .ok_or_else(|| format!("movimiento sin propietario en {location:?}"))?;
+            let owner = take_owner_with_definitions(
+                state, &location, definitions, temporary_values, function.function_index,
+            ).map_err(|error| format!("movimiento sin propietario en {location:?}: {error}"))?;
             if state.loans.values().any(|(borrowed, _)| *borrowed == owner) {
                 return Err(format!("movimiento de {owner:?} con préstamos activos"));
             }
@@ -1085,7 +1107,7 @@ fn apply_action(
             drop_location(state, location, *conditional)?;
         }
         OwnerAction::Bind { source, destination } => {
-            let owner = take_owner_with_definitions(state, source, definitions)
+            let owner = take_owner_with_definitions(state, source, definitions, temporary_values, function.function_index)
                 .map_err(|error| format!("Bind {source:?} -> {destination:?}: {error}"))?;
             if state.locations.contains_key(destination) {
                 return Err(format!("Bind sobrescribe propietario vivo en {destination:?}"));
@@ -1209,7 +1231,7 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
         };
         let mut state = incoming.get(&block_id).cloned().unwrap_or_default();
         for action in &block.actions {
-            if let Err(message) = apply_action(owner_function, block_id, action, &mut state, &definitions, &tracked_locations, &tracked_loans) {
+            if let Err(message) = apply_action(owner_function, block_id, action, &mut state, &definitions, &tracked_locations, &tracked_loans, &owner_function.temporary_values) {
                 errors.push(format!("bloque {block_id}: {message}"));
             }
         }

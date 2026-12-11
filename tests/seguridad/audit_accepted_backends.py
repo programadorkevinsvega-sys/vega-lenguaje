@@ -46,7 +46,7 @@ def preserve_failure(label: str, source: Path, reason: str, seed: int, minimized
 
 def reduce_integer_literals(source: str, still_fails) -> str:
     current = source
-    pattern = re.compile(r"(?<![A-Za-z_])[-]?\\d+")
+    pattern = re.compile(r"(?<![A-Za-z_])[-]?\d+")
     changed = True
     while changed:
         changed = False

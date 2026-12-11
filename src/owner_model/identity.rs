@@ -119,3 +119,19 @@ impl OwnerIdentityRegistry {
         Ok(())
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exhausted_dynamic_identity_space_fails_closed() {
+        let mut registry = OwnerIdentityRegistry::default();
+        registry.next_phi = u32::MAX;
+        assert!(registry.allocate(0, OwnerIdentityKind::Phi).is_err());
+
+        registry.next_projection = u32::MAX;
+        assert!(registry.allocate(0, OwnerIdentityKind::Projection).is_err());
+    }
+}

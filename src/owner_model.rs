@@ -436,16 +436,6 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                     OwnershipEvent::Read { .. } => {}
                     OwnershipEvent::Move { place } if tracked_locations.contains(&location_for_place(place)) => {
                         let location = location_for_place(place);
-                        if let OwnerLocation::Local(local) = &location {
-                            if let Some(value) = temporary_by_local.get(local) {
-                                if let Some(definition) = definitions.iter().find(|definition|
-                                    definition.origin == (OwnerOrigin::SsaValue { value: *value })) {
-                                    actions.push(OwnerAction::Materialize {
-                                        owner: definition.id, value: *value, location: definition.location.clone(),
-                                    });
-                                }
-                            }
-                        }
                         if let Some(value) = definitions.iter().find_map(|definition| {
                             let OwnerOrigin::SsaValue { value } = &definition.origin else { return None; };
                             let value = *value;

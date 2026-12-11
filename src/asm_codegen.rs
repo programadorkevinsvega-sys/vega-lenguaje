@@ -25,6 +25,7 @@ fn offset(slot: usize) -> isize {
 /// Backend entry point that receives the same concrete Drop plans as C.
 /// x86-64 ASM currently implements only scalar Copy values, so any owner plan
 /// is rejected rather than bypassing verified destruction semantics.
+#[cfg(test)]
 pub fn generate_verified_with_drop_plans(
     module: &crate::verified_ir::Module,
     drop_plans: &std::collections::BTreeMap<

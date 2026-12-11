@@ -845,7 +845,9 @@ fn apply_verified_drop_plans(
                         || name == "Listener" || name == "Conn"),
                 _ => false,
             };
-            if runtime_owned && !generated.contains(&format!("static inline void {symbol}(")) {
+            // These destructors are authoritative runtime primitives. Never
+            // replace them with wrappers that would recursively call themselves.
+            if runtime_owned {
                 continue;
             }
             let body = emit_verified_drop_body(ty, body).map_err(|message| vec![CodegenError {

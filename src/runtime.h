@@ -100,6 +100,30 @@ static inline void *lg_runtime_alloc(size_t n) { return lg_alloc(n); }
 static inline void *lg_runtime_realloc(void *p, size_t n) { return lg_realloc(p, n); }
 static inline void lg_runtime_free(void *p) { lg_free(p); }
 
+/* Todas las rutas de destrucción pasan por esta interfaz de runtime. Los
+ * backends no manipulan directamente el registro de IDs ni liberan buffers
+ * de contenedores por separado. */
+static inline void lg_runtime_retire_id(uint64_t *id) {
+    lg_dynamic_id_retire(id);
+}
+
+static inline void lg_runtime_release_list_storage(void *elements, void *ids) {
+    lg_runtime_free(elements);
+    lg_runtime_free(ids);
+}
+
+static inline void lg_runtime_release_map_storage(void *entries, void *index) {
+    lg_runtime_free(entries);
+    lg_runtime_free(index);
+}
+
+static inline void lg_runtime_drop_external(void **handle, void (*drop)(void *)) {
+    if (handle != NULL && *handle != NULL) {
+        drop(*handle);
+        *handle = NULL;
+    }
+}
+
 static inline void lg_drop_str(lg_str *s) {
     if (s->heap) {
         lg_runtime_free((void *)s->ptr);

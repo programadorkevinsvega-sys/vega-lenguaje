@@ -13,7 +13,7 @@ enum DynamicOwnerKey {
 #[derive(Clone, Debug, Default)]
 pub(super) struct OwnerIdentityRegistry {
     identities: BTreeMap<DynamicOwnerKey, OwnerId>,
-    types: BTreeMap<OwnerId, Type>,
+    pub(super) types: BTreeMap<OwnerId, Type>,
     next_phi: u32,
     next_projection: u32,
 }

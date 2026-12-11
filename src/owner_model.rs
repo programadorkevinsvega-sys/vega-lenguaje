@@ -119,7 +119,6 @@ pub struct OwnerFunction {
     pub function_index: u32,
     pub return_type: Type,
     pub parameters: Vec<(LocalId, ParamMode, Type)>,
-    pub layouts: Vec<FrontendTypeLayout>,
     pub temporary_values: Vec<(ValueId, LocalId)>,
     pub definitions: Vec<OwnerDefinition>,
     pub tracked_locations: Vec<OwnerLocation>,
@@ -436,8 +435,6 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         }
     }
 
-    let definition_by_location: BTreeMap<_, _> = definitions.iter()
-        .map(|definition| (definition.location.clone(), definition.clone())).collect();
     let mut tracked_locations: BTreeSet<OwnerLocation> = definitions.iter().map(|definition| definition.location.clone()).collect();
     for (value, local) in &function.temporary_values {
         if is_owned_value(function, *value) {
@@ -788,7 +785,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
     Ok(OwnerFunction {
         name: function.name.clone(), function_index, return_type: function.return_type.clone(),
         parameters: function.params.iter().filter_map(|parameter| function.locals.get(parameter.local.0 as usize).map(|local| (parameter.local, parameter.mode, local.ty.clone()))).collect(),
-        layouts: layouts.to_vec(), temporary_values: function.temporary_values.clone(),
+        temporary_values: function.temporary_values.clone(),
         definitions, tracked_locations: tracked_locations.into_iter().collect(),
         tracked_loans: tracked_loans.into_iter().collect(), blocks, entry: function.ownership_cfg.entry,
     })

@@ -21,10 +21,14 @@ def main() -> None:
         command = [str(COMPILER)]
         mode = metadata["mode"]
         if mode == "lexer-token-count":
-            command.append("--tokens")
-        elif mode != "frontend":
-            command.append(mode)
-        command.append(str(source))
+            command.extend(["--tokens", str(source)])
+        elif mode == "backend-audit":
+            binary = metadata_file.with_suffix(".replay")
+            command.extend(["--build", "--backend=c", "-o", str(binary), str(source)])
+        else:
+            if mode != "frontend":
+                command.append(mode)
+            command.append(str(source))
         result = subprocess.run(
             command, cwd=ROOT, capture_output=True, text=True,
             timeout=10, check=False,
@@ -33,7 +37,7 @@ def main() -> None:
             valid = (result.returncode == 0 and
                      len(result.stdout.splitlines()) == metadata["expected_tokens"])
         else:
-            valid = (result.returncode == 0) == metadata["expected_accept"]
+            valid = (result.returncode == 0) == metadata.get("expected_accept", True)
         if not valid:
             raise SystemExit(f"Regresión reabierta: {metadata_file.name}")
     print(f"Regresiones permanentes reproducidas: {len(metadata_files)}")

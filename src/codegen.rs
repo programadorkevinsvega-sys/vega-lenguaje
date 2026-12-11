@@ -721,7 +721,7 @@ fn emit_verified_drop_body(
                 ));
             }
             out.push_str("    }\n");
-            out.push_str("    lg_free(v->ptr);\n    lg_free(v->ids);\n");
+            out.push_str("    lg_runtime_free(v->ptr);\n    lg_runtime_free(v->ids);\n");
             out.push_str("    v->ptr = NULL; v->ids = NULL; v->len = 0; v->cap = 0;\n");
         }
         Body::Map { key, value } => {
@@ -742,7 +742,7 @@ fn emit_verified_drop_body(
                 ));
             }
             out.push_str("            v->ents[i].live = 0;\n        }\n    }\n");
-            out.push_str("    lg_free(v->ents);\n    lg_free(v->idx);\n");
+            out.push_str("    lg_runtime_free(v->ents);\n    lg_runtime_free(v->idx);\n");
             out.push_str("    v->ents = NULL; v->idx = NULL; v->n = 0; v->ecap = 0; v->icap = 0; v->len = 0;\n");
         }
         Body::DeferredAsyncFuture { .. } => {
@@ -1536,7 +1536,7 @@ impl Gen {
             "static inline {n} {n}_new(void) {{ {n} l = {{ 0, 0, 0, 0 }}; return l; }}\n"
         ));
         s.push_str(&format!(
-            "static inline void {n}_push({n} *l, {et} v) {{ if (l->len == l->cap) {{ int64_t cap = l->cap ? l->cap * 2 : 4; l->ptr = ({et} *)lg_realloc(l->ptr, (size_t)cap * sizeof({et})); l->ids = (uint64_t *)lg_realloc(l->ids, (size_t)cap * sizeof(uint64_t)); l->cap = cap; }} l->ptr[l->len] = v; l->ids[l->len] = lg_dynamic_id_next(); l->len++; }}\n"
+            "static inline void {n}_push({n} *l, {et} v) {{ if (l->len == l->cap) {{ int64_t cap = l->cap ? l->cap * 2 : 4; l->ptr = ({et} *)lg_runtime_realloc(l->ptr, (size_t)cap * sizeof({et})); l->ids = (uint64_t *)lg_runtime_realloc(l->ids, (size_t)cap * sizeof(uint64_t)); l->cap = cap; }} l->ptr[l->len] = v; l->ids[l->len] = lg_dynamic_id_next(); l->len++; }}\n"
         ));
         s.push_str(&format!(
             "static inline {et} *{n}_at({n} l, int64_t i) {{ if (i < 0 || i >= l.len) lg_panic(\"indice fuera de rango\"); return &l.ptr[i]; }}\n"
@@ -1556,7 +1556,7 @@ impl Gen {
             ));
         }
         s.push_str(&format!(
-            "static inline void lg_drop_{m}({n} *v) {{ {n}_clear(v); lg_free(v->ptr); lg_free(v->ids); v->ptr = 0; v->ids = 0; v->len = 0; v->cap = 0; }}\n"
+            "static inline void lg_drop_{m}({n} *v) {{ {n}_clear(v); lg_runtime_free(v->ptr); lg_runtime_free(v->ids); v->ptr = 0; v->ids = 0; v->len = 0; v->cap = 0; }}\n"
         ));
         s.push_str(&format!(
             "static inline {n} lg_clone_{m}({n} v) {{ {n} r = {{ 0, 0, 0, 0 }}; for (int64_t i = 0; i < v.len; i++) {{ {n}_push(&r, {clone_elem}); }} return r; }}\n\n"
@@ -4973,7 +4973,7 @@ mod tests {
         assert!(generated.contains("lg_drop_List_Str(&v->ptr[i]);"), "{generated}");
         assert!(generated.contains("lg_dynamic_id_retire(&v->ents[i].value_id);"), "{generated}");
         assert!(generated.contains("lg_drop_List_Str(&v->ents[i].val);"), "{generated}");
-        assert!(generated.contains("lg_free(v->ents);"), "{generated}");
+        assert!(generated.contains("lg_runtime_free(v->ents);"), "{generated}");
         generated.insert_str(0, "#define LG_TEST_MEMORY_ACCOUNTING\n");
         generated.push_str(
             r#"

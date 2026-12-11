@@ -2353,8 +2353,8 @@ fn value_kind(value: &DropValue) -> &'static str {
         DropValue::Future { .. } => "Future",
         DropValue::Option(_) => "Option",
         DropValue::Result(_) => "Result",
-        DropValue::List(_) => "List",
-        DropValue::Map(_) => "Map",
+        DropValue::List(_) | DropValue::ListBuffer { .. } => "List",
+        DropValue::Map(_) | DropValue::MapBuffer { .. } => "Map",
     }
 }
 

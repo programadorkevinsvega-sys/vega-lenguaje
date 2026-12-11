@@ -1,6 +1,6 @@
 # Fase 1.1 — Modelo completo de propietarios
 
-**Estado oficial:** `IMPLEMENTADA_NO_CERTIFICADA`  
+**Estado oficial:** `EN IMPLEMENTACIÓN`  
 **Rama de trabajo:** `feature/phase-1-1-owner-model-completion`  
 **Base:** `main` después de integrar el PR #8.  
 **Alcance:** exclusivamente Fase 1.1 del roadmap maestro Resource SSA.
@@ -19,6 +19,8 @@ Toda asignación de un valor propietario debe dejar explícito:
 6. Qué estado queda en origen y destino en cada camino del CFG.
 
 Si cualquiera de estos puntos no puede demostrarse, el programa debe rechazarse antes de codegen. No se permite resolver ambigüedades suponiendo que el recurso sigue vivo, copiando identidades ni omitiendo destrucciones.
+
+**Punto activo:** 1 — Identidad única de propietarios. El punto 2 y todos los posteriores permanecen bloqueados hasta que el punto 1 esté `COMPLETA` y certificado.
 
 ## 2. Checklist de implementación y certificación
 

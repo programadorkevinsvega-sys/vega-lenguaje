@@ -213,6 +213,50 @@ fn type_head(ty: &Type) -> Option<&str> {
     }
 }
 
+fn append_aggregate_payload_actions(
+    function: &FrontendFunction,
+    value: ValueId,
+    actions: &mut Vec<OwnerAction>,
+) -> Result<(), String> {
+    let base = location_for_value(function, value)?;
+    match &expr(function, value)?.kind {
+        FrontendExpressionKind::List(items) => {
+            for (index, item) in items.iter().enumerate() {
+                if is_owned_value(function, *item) {
+                    actions.push(OwnerAction::StoreField {
+                        source: location_for_value(function, *item)?,
+                        destination: OwnerLocation::GenericPayload {
+                            base: Box::new(base.clone()), index: index as u32,
+                        },
+                    });
+                }
+            }
+        }
+        FrontendExpressionKind::Map(entries) => {
+            for (index, (key, item)) in entries.iter().enumerate() {
+                if is_owned_value(function, *key) {
+                    actions.push(OwnerAction::StoreField {
+                        source: location_for_value(function, *key)?,
+                        destination: OwnerLocation::GenericPayload {
+                            base: Box::new(base.clone()), index: (index as u32).saturating_mul(2),
+                        },
+                    });
+                }
+                if is_owned_value(function, *item) {
+                    actions.push(OwnerAction::StoreField {
+                        source: location_for_value(function, *item)?,
+                        destination: OwnerLocation::GenericPayload {
+                            base: Box::new(base.clone()), index: (index as u32).saturating_mul(2).saturating_add(1),
+                        },
+                    });
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn callee_name(function: &FrontendFunction, callable: &FrontendCallable) -> Result<String, String> {
     match callable {
         FrontendCallable::Named(name) => Ok(name.clone()),
@@ -316,7 +360,27 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                                 }
                             }
                         }
+                        if let OwnerLocation::Local(local) = &location {
+                            if let Some(value) = temporary_by_local.get(local) {
+                                if matches!(expr(function, *value)?.kind, FrontendExpressionKind::List(_) | FrontendExpressionKind::Map(_)) {
+                                    let definition = value_definition(function, function_index, *value)?;
+                                    actions.push(OwnerAction::Materialize {
+                                        owner: definition.id, value: *value, location: definition.location.clone(),
+                                    });
+                                    append_aggregate_payload_actions(function, *value, &mut actions)?;
+                                }
+                            }
+                        }
                         actions.push(OwnerAction::Move { place: place.clone() });
+                        match &block.terminator {
+                            OwnershipTerminator::Return(Some(value)) if location_for_value(function, *value).ok().as_ref() == Some(&location) => {
+                                actions.push(OwnerAction::Return { source: location.clone(), value: *value });
+                            }
+                            OwnershipTerminator::Propagate { operand } if location_for_value(function, *operand).ok().as_ref() == Some(&location) => {
+                                actions.push(OwnerAction::Propagate { source: location.clone(), operand: *operand });
+                            }
+                            _ => {}
+                        }
                     }
                     OwnershipEvent::BorrowShared { loan, origin, .. } if tracked_loans.contains(loan) =>
                         actions.push(OwnerAction::Borrow { place: origin.clone(), loan: *loan, mutable: false }),
@@ -342,6 +406,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                                     owner: definition.id, value: *value, location: definition.location.clone(),
                                 });
                             }
+                            append_aggregate_payload_actions(function, *value, &mut actions)?;
                             actions.push(OwnerAction::Bind {
                                 source: location_for_value(function, *value)?,
                                 destination: OwnerLocation::Local(*local),
@@ -356,6 +421,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                                     owner: definition.id, value: *value, location: definition.location.clone(),
                                 });
                             }
+                            append_aggregate_payload_actions(function, *value, &mut actions)?;
                             actions.push(OwnerAction::Replace {
                                 source: location_for_value(function, *value)?,
                                 destination: OwnerLocation::Local(*local),
@@ -456,17 +522,24 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                                 owner: definition.id, value: *value, location: definition.location.clone(),
                             });
                         }
+                        append_aggregate_payload_actions(function, *value, &mut actions)?;
                     }
                 },
             }
         }
 
         match &block.terminator {
-            OwnershipTerminator::Return(Some(value)) if is_owned_value(function, *value) => {
-                actions.push(OwnerAction::Return { source: location_for_consumed_value(function, *value)?, value: *value });
+            OwnershipTerminator::Return(Some(value))
+                if is_owned_value(function, *value)
+                    && !actions.iter().any(|action| matches!(action, OwnerAction::Return { value: returned, .. } if returned == value)) =>
+            {
+                actions.push(OwnerAction::Return { source: location_for_value(function, *value)?, value: *value });
             }
-            OwnershipTerminator::Propagate { operand } if is_owned_value(function, *operand) => {
-                actions.push(OwnerAction::Propagate { source: location_for_consumed_value(function, *operand)?, operand: *operand });
+            OwnershipTerminator::Propagate { operand }
+                if is_owned_value(function, *operand)
+                    && !actions.iter().any(|action| matches!(action, OwnerAction::Propagate { operand: propagated, .. } if propagated == operand)) =>
+            {
+                actions.push(OwnerAction::Propagate { source: location_for_value(function, *operand)?, operand: *operand });
             }
             _ => {}
         }
@@ -735,6 +808,9 @@ fn apply_action(
                         state.states.insert(child, OwnerState::Destroyed);
                     }
                 }
+            } else if let Some(owner) = state.transit.remove(&location) {
+                state.states.insert(owner, OwnerState::Destroyed);
+                transfer_descendants(state, &location, OwnerState::Destroyed);
             } else if !conditional {
                 return Err(format!("Drop de propietario inexistente en {location:?}"));
             }

@@ -425,6 +425,11 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
             }
         }
     }
+    for (value, local_id) in &function.temporary_values {
+        if is_owned_value(function, *value) {
+            owner_local_refs.insert(*local_id);
+        }
+    }
     for local_id in owner_local_refs {
         let location = OwnerLocation::Local(local_id);
         let has_definition = definitions.iter().any(|definition| definition.location == location);

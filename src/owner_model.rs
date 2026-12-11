@@ -1854,11 +1854,20 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
                 let binding = owner_function.value_bindings.iter()
                     .find(|binding| binding.value == *parent)
                     .ok_or_else(|| format!("proyección {:?} no tiene binding para su padre ValueId {}", definition.id, parent.0))?;
-                let parent_owner = binding.owner
-                    .or_else(|| owner_function.definitions.iter()
-                        .find(|candidate| candidate.location == binding.location)
-                        .map(|candidate| candidate.id))
-                    .ok_or_else(|| format!("proyección {:?} no resuelve la identidad propietaria de su padre", definition.id))?;
+                let parent_owner = match binding.owner {
+                    Some(owner) => owner,
+                    None => {
+                        let matches: Vec<_> = owner_function.definitions.iter()
+                            .filter(|candidate| candidate.location == binding.location)
+                            .map(|candidate| candidate.id)
+                            .collect();
+                        match matches.as_slice() {
+                            [owner] => *owner,
+                            [] => return Err(format!("proyección {:?} no resuelve la identidad propietaria de su padre", definition.id)),
+                            _ => return Err(format!("proyección {:?} tiene padre ambiguo en {:?}", definition.id, binding.location)),
+                        }
+                    }
+                };
                 let parent_definition = owner_function.definitions.iter()
                     .find(|candidate| candidate.id == parent_owner)
                     .ok_or_else(|| format!("proyección {:?} refiere padre no declarado {parent_owner:?}", definition.id))?;

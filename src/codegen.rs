@@ -213,7 +213,6 @@ pub fn generate_verified_ir(
     if !plans.is_empty()
         || !frontend.declarations.is_empty()
         || !frontend.borrow_contracts.is_empty()
-        || !frontend.layouts.is_empty()
     {
         return Err(vec![CodegenError {
             func: "<módulo>".into(),

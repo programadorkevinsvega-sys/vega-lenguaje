@@ -2231,7 +2231,8 @@ fn execute_type(
                 "Drop de Future diferido: falta el lowering de state machine async".into()
             );
         }
-        (DropGlueBody::String, DropValue::String(value)) => runtime.drop_string(value),\n        (DropGlueBody::String, DropValue::StringBuffer { allocation, len: _ }) => runtime.release_allocation(allocation)?,
+        (DropGlueBody::String, DropValue::String(value)) => runtime.drop_string(value),
+        (DropGlueBody::String, DropValue::StringBuffer { allocation, len: _ }) => runtime.release_allocation(allocation)?,
         (DropGlueBody::Error, DropValue::Error(message)) => runtime.drop_string(message),
         (DropGlueBody::External(DestructorContract::C { symbol }), DropValue::External(handle)) => {
             runtime.drop_external(symbol, handle);

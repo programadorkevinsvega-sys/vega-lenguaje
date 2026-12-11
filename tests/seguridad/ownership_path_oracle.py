@@ -122,14 +122,15 @@ def _walk(events: list[tuple], paths: list[tuple[State, str | None]]) -> list[tu
 def verify(events: list[tuple], expected_safe: bool, label: str) -> int:
     """Check every terminal path and return the number explored."""
     paths = _walk(events, [(State(), None)])
+    completed = []
     for state, failure in paths:
         if failure is None and not state.returned:
             try:
                 state.finish()
             except OracleViolation as error:
                 failure = str(error)
-        if failure is not None:
-            state.returned = False
+        completed.append((state, failure))
+    paths = completed
     safe = all(failure is None for _, failure in paths)
     if safe != expected_safe:
         failures = [failure for _, failure in paths if failure is not None]

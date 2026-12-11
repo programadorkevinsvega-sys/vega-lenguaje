@@ -26,6 +26,10 @@ compile_sanitized() {
   printf '%s\n' "$binary"
 }
 
+echo "::group::Pruebas unitarias del reducer estructural"
+python3 -m unittest discover -s tests/seguridad -p 'test_*.py' -v
+echo "::endgroup::"
+
 echo "::group::Fuzz diferencial de lexer, parser, typeck y checker"
 python3 tests/seguridad/fuzz_differential.py
 echo "::endgroup::"

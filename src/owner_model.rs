@@ -2002,6 +2002,47 @@ mod tests {
     }
 
     #[test]
+    fn owner_definition_registry_rejects_duplicate_logical_ids() {
+        let id = owner(0, 3);
+        let first = OwnerDefinition {
+            id, ty: Type::String,
+            origin: OwnerOrigin::SsaValue { value: ValueId(1) },
+            location: OwnerLocation::Temporary(ValueId(1)),
+        };
+        let duplicate = OwnerDefinition {
+            id, ty: Type::String,
+            origin: OwnerOrigin::SsaValue { value: ValueId(2) },
+            location: OwnerLocation::Temporary(ValueId(2)),
+        };
+        assert!(OwnerIdentityRegistry::from_definitions(&[first, duplicate]).is_err());
+    }
+
+    #[test]
+    fn owner_module_rejects_duplicate_function_identity_namespaces() {
+        let function = |name: &str| OwnerFunction {
+            name: name.into(),
+            function_index: 4,
+            return_type: Type::Unit,
+            parameters: Vec::new(),
+            temporary_values: Vec::new(),
+            value_bindings: Vec::new(),
+            definitions: Vec::new(),
+            tracked_locations: Vec::new(),
+            tracked_loans: Vec::new(),
+            external_calls: Vec::new(),
+            blocks: vec![OwnerBlock {
+                id: 0,
+                actions: Vec::new(),
+                terminator: OwnershipTerminator::Unreachable,
+            }],
+            entry: 0,
+        };
+        let errors = verify_module(&[function("first"), function("second")])
+            .expect_err("function identity namespace must be unique");
+        assert!(errors.iter().any(|error| error.message.contains("índice de función duplicado")));
+    }
+
+    #[test]
     fn taking_an_in_transit_owner_rejects_active_loans() {
         let location = OwnerLocation::Local(LocalId(3));
         let id = owner(0, 12);

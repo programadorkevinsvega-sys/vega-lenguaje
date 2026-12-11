@@ -129,6 +129,7 @@ pub fn lower(
     let module_names = collect_module_names(program);
     let borrow_contracts = collect_borrow_contracts(program);
     let declarations = collect_declarations(program);
+    let external_calls = collect_external_calls(program);
     let layouts = collect_type_layouts(program);
     let mut functions = Vec::new();
     let mut errors = Vec::new();
@@ -236,6 +237,7 @@ pub fn lower(
         declarations,
         layouts,
         borrow_contracts,
+        external_calls,
         monomorphized_instances: Vec::new(),
     };
     let target = crate::drop_glue::TargetDataLayout::x86_64_sysv();
@@ -284,6 +286,24 @@ fn collect_declarations(program: &Program) -> Vec<verified_ir::FrontendDeclarati
         };
         Some(FrontendDeclaration { kind, name })
     }).collect()
+}
+
+fn collect_external_calls(program: &Program) -> Vec<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for item in &program.items {
+        let Item::Extern(external) = item else { continue; };
+        for function in &external.functions {
+            let receiver = function.params.iter()
+                .find(|parameter| parameter.name == "self")
+                .and_then(|parameter| parameter.ty.as_ref());
+            let name = match receiver {
+                Some(receiver) => format!("{}::{}", receiver.name, function.name),
+                None => format!("{}::{}", external.module, function.name),
+            };
+            names.insert(name);
+        }
+    }
+    names.into_iter().collect()
 }
 
 fn collect_type_layouts(program: &Program) -> Vec<verified_ir::FrontendTypeLayout> {

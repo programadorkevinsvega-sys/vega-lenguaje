@@ -142,3 +142,24 @@ No incluir cambios del reducer estructural ni del oráculo generativo del PR #9 
 La fase solo cambia a **`COMPLETA`** cuando todos los checkboxes obligatorios de esta especificación estén satisfechos, el modelo esté conectado al pipeline obligatorio, los casos positivos y negativos pasen, el codegen quede bloqueado ante estados ambiguos y el CI `quality` esté verde sobre el commit final.
 
 Hasta entonces, el estado oficial permanece **`IMPLEMENTADA_NO_CERTIFICADA`**. No se permite avanzar declarando esta fase cerrada por tener únicamente la estructura del modelo o sus pruebas unitarias.
+
+
+## 9. Regla de cierre secuencial y prohibición de integración parcial
+
+Esta regla es obligatoria para todo el trabajo de este PR y prevalece sobre cualquier planificación que sugiera avanzar por conveniencia.
+
+- **No se comienza el punto siguiente** hasta que el punto actual esté implementado al 100 %, integrado en el pipeline de producción, verificado y certificado con pruebas positivas y negativas.
+- Queda **totalmente prohibido** dejar un punto con implementación parcial, integración parcial, código desconectado, rutas alternativas que omitan el contrato, validación solo en tests, instrumentación que no gobierne la compilación real o stubs presentados como funcionalidad.
+- Un tipo, estructura, helper, API o prueba aislada no cuenta como implementación terminada. La funcionalidad debe ser consumida obligatoriamente por el camino real de compilación y debe bloquear la generación de código cuando falle.
+- No se permite marcar un subpunto como cerrado si su contrato no está conectado de extremo a extremo a todos los consumidores de producción que le correspondan.
+- Cada punto debe incluir: auditoría del estado existente; implementación completa; integración obligatoria; pruebas positivas; pruebas negativas; pruebas de regresión; ejecución del gate `quality`; revisión de los cambios y evidencia del resultado.
+- Si aparece una deuda, ambigüedad o dependencia no resuelta dentro del punto activo, el trabajo se detiene en ese punto. Se corrige ahí; no se desplaza la deuda al punto siguiente ni se documenta como “pendiente para después” para aparentar cierre.
+- Si CI falla, no se avanza. Se corrige la causa y se vuelve a ejecutar el gate completo.
+- El estado `COMPLETA` solo se asigna al punto cuando toda su funcionalidad real está conectada y las pruebas demuestran tanto aceptación válida como rechazo de los casos inválidos.
+
+### Orden obligatorio de ejecución
+
+1. **Punto 1 — Identidad única de propietarios:** identidad sin colisiones e independiente de `LocalId`; propietarios temporales y permanentes; asociación explícita con valores SSA; identidad Phi determinista y sin hashes como garantía de unicidad; separación de identidad lógica, ubicación, valor SSA y asignación física; registro y verificación globales; integración obligatoria en el pipeline antes de codegen. No iniciar el punto 2 hasta cerrar y certificar todo lo anterior.
+2. Punto 2 — Adquisición y transferencia. Bloqueado hasta que el punto 1 esté `COMPLETA`.
+
+El mismo criterio de bloqueo secuencial se aplica a todos los puntos restantes de la sección 2: se ejecutan en orden y ninguno puede quedar parcialmente implementado o conectado.

@@ -287,6 +287,7 @@ pub fn generate_verified_with_resources(
     if plans.is_empty()
         && frontend.declarations.is_empty()
         && frontend.borrow_contracts.is_empty()
+        && resources.functions.iter().all(|function| function.owner_model.definitions.is_empty())
     {
         return generate_verified_ir(module, plans);
     }

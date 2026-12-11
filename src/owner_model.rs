@@ -165,7 +165,18 @@ fn location_for_place(place: &PlacePath) -> OwnerLocation {
 }
 
 fn is_owned_value(function: &FrontendFunction, id: ValueId) -> bool {
-    expr(function, id).is_ok_and(|item| item.ty.is_resource())
+    let Ok(item) = expr(function, id) else { return false; };
+    if !item.ty.is_resource() { return false; }
+    match &item.kind {
+        FrontendExpressionKind::Local(local) => {
+            function.params.iter().find(|parameter| parameter.local == *local)
+                .map(|parameter| parameter.mode == ParamMode::Own)
+                .unwrap_or(true)
+        }
+        FrontendExpressionKind::Field { base, .. } => is_owned_value(function, *base),
+        FrontendExpressionKind::Index { .. } => false,
+        _ => true,
+    }
 }
 
 fn owner_id(function_index: u32, index: u32, kind: OwnerIdentityKind) -> OwnerId {

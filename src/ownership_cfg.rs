@@ -66,6 +66,8 @@ pub enum OwnershipEvent {
 pub enum OwnershipOperation {
     Declare { local: LocalId, value: ValueId },
     AssignLocal { local: LocalId, value: ValueId },
+    /// Transfiere un payload de patrón (p. ej. Ok(value)) a su binding local.
+    BindPattern { source: PlacePath, local: LocalId },
     AssignPlace { target: ValueId, value: ValueId },
     /// Ejecuta una llamada ya resuelta por el frontend, después de evaluar
     /// receptor y argumentos y de emitir sus movimientos/préstamos.
@@ -771,15 +773,20 @@ impl<'a> Builder<'a> {
     fn lower_pattern_ownership(&mut self, pattern: &FrontendPattern, source: Option<PlacePath>) {
         match pattern {
             FrontendPattern::Bind(local) => {
+                let mut moved_source = None;
                 if let Some(place) = source {
                     let copy = self.function.locals.get(local.0 as usize).is_some_and(|decl| decl.ty.is_copy());
                     if copy {
                         self.emit(OwnershipEvent::Read { place });
                     } else {
-                        self.emit(OwnershipEvent::Move { place });
+                        self.emit(OwnershipEvent::Move { place: place.clone() });
+                        moved_source = Some(place);
                     }
                 }
                 self.emit(OwnershipEvent::Init { place: PlacePath::root(*local) });
+                if let Some(source) = moved_source {
+                    self.emit_operation(OwnershipOperation::BindPattern { source, local: *local });
+                }
             }
             FrontendPattern::Variant { name, args } => {
                 if let Some(place) = source {
@@ -1428,6 +1435,11 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
                     if !expression_exists(*target) || !expression_exists(*value) =>
                 {
                     errors.push(format!("ownership CFG: operación de asignación de lugar inválida en bloque {}", block.id));
+                }
+                OwnershipOperation::BindPattern { source, local }
+                    if !local_exists(*local) || !local_exists(source.local) =>
+                {
+                    errors.push(format!("ownership CFG: binding de patrón inválido en bloque {}", block.id));
                 }
                 OwnershipOperation::Invoke { call }
                     if !function.expressions.get(call.0 as usize)

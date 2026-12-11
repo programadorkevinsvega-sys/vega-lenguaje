@@ -1052,11 +1052,11 @@ fn join_states(
     owners.extend(left.states.keys().copied());
     owners.extend(right.states.keys().copied());
     for owner in owners {
-        if !joined.states.contains_key(&owner) {
+        joined.states.entry(owner).or_insert_with(|| {
             let a = left.states.get(&owner).copied().unwrap_or(OwnerState::Uninitialized);
             let b = right.states.get(&owner).copied().unwrap_or(OwnerState::Uninitialized);
-            joined.states.insert(owner, if a == b { a } else { OwnerState::MaybeValid });
-        }
+            if a == b { a } else { OwnerState::MaybeValid }
+        });
     }
     Ok(joined)
 }
@@ -1207,6 +1207,8 @@ fn drop_location(
     Ok(())
 }
 
+// El intérprete recibe los cuatro dominios verificados que necesita para resolver identidades.
+#[allow(clippy::too_many_arguments)]
 fn apply_action(
     function: &OwnerFunction,
     block: u32,

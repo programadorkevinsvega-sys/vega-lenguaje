@@ -108,12 +108,12 @@ def nested_loan(bad: bool) -> str:
     call = "pair.left.value, pair.left.value" if bad else \
            "pair.left.value, pair.right.value"
     return "\n".join([
-        "struct Cell:", "    value: String",
+        "struct Cell:", "    value: Int",
         "struct Pair:", "    left: Cell", "    right: Cell",
-        "fn mutate(a: mut String, b: mut String):",
-        '    a = "first"', '    b = "second"',
+        "fn mutate(a: mut Int, b: mut Int):",
+        "    a = 11", "    b = 22",
         "fn main():",
-        '    var pair = Pair(Cell("left"), Cell("right"))',
+        "    var pair = Pair(Cell(1), Cell(2))",
         f"    mutate({call})",
         "    print(pair.right.value)",
     ]) + "\n"

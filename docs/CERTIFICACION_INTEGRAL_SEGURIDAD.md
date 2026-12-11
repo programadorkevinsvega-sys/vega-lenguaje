@@ -75,6 +75,23 @@ Está prohibido inferir que una llamada desconocida es de lectura, que un tipo d
 - Incluir positivos sincronizados, negativos de carrera/aliasing, transferencia no-`Send`, ciclo de vida y destrucción.
 - Una prueba C aislada de TSan solo valida el detector; no es evidencia de concurrencia segura de Vega.
 
+## 8. Validación independiente de aceptación y equivalencia de backends
+
+La certificación debe revisar tanto los programas que el compilador rechaza como, de forma sistemática, los que acepta. Una suite de negativos solo detecta algunos falsos negativos del compilador; no demuestra que los programas admitidos sean seguros ni que su ejecución respete la semántica de Vega.
+
+Requisitos obligatorios:
+
+- **Oráculos independientes:** mantener modelos de referencia separados del checker y del runtime bajo prueba para movimientos/propiedad, préstamos/aliasing y destrucción. Los oráculos deben expresar reglas explícitas, no reutilizar las mismas funciones internas que se están verificando. Registrar qué propiedades y límites cubre cada oráculo.
+- **Generación segura e insegura:** generar programas Vega a partir de gramáticas y modelos de estado. Clasificar cada caso por la semántica del generador; incluir movimientos, préstamos compartidos y mutables, alias exactos y solapados, campos disjuntos, ramas, bucles, retornos, errores y destrucción. La clasificación no debe depender de la respuesta del compilador.
+- **Rechazo de inseguros:** todo programa generado cuya violación esté demostrada por el oráculo debe ser rechazado. Un programa inseguro aceptado es un fallo bloqueante de certificación.
+- **Auditoría de aceptados:** todo programa que el compilador acepte debe contrastarse con el oráculo y ejecutarse cuando tenga semántica ejecutable. Comprobar que no hay movimientos inválidos, préstamos incompatibles, usos después de mover, dobles destrucciones, fugas ni divergencias de comportamiento. Revisar también positivos escritos a mano y corpus histórico; no limitar la revisión a los casos generados recientemente.
+- **Equivalencia C/ASM:** para cada programa admitido soportado por ambos backends, ejecutar los binarios con las mismas entradas y comparar resultado observable, salida, errores controlados y efectos definidos. Usar casos diferenciales y un oráculo semántico cuando esté disponible. Un backend que todavía no soporte una construcción debe declararla no soportada/rechazarla; no se cuenta como equivalencia. Nunca comparar solo compilación exitosa.
+- **Sanitizers:** ejecutar C generado bajo ASan/UBSan para los caminos positivos y negativos de runtime relevantes. Ejecutar programas Vega concurrentes admitidos, generados por el backend, bajo TSan. Una prueba C aislada que demuestra que TSan detecta una carrera no sustituye esta obligación.
+- **Reducción y regresiones:** reducir automáticamente cada divergencia, aceptación insegura, rechazo incorrecto, fallo de sanitizer, crash, timeout o diferencia C/ASM a un caso mínimo reproducible. Guardar el caso, la semilla, la configuración y el resultado esperado como regresión permanente; ejecutar todo el corpus en CI.
+- **Trazabilidad:** cada requisito debe enlazarse con su generador/oráculo, fixture o prueba ejecutable, comando de ejecución y job obligatorio de CI. Los resultados deben distinguir claramente implementado, ejecutado y certificado.
+
+Los oráculos deben incluir pruebas de autoconsistencia y casos conocidos para evitar que un defecto compartido entre generador y oráculo produzca una falsa certificación. Cuando no exista un oráculo fiable para una propiedad, esa propiedad queda pendiente: no se sustituye por la salida del compilador ni por una comparación C/ASM aislada.
+
 ## Una sola pasada de CI
 
 El job obligatorio de calidad debe ejecutar, en este orden:

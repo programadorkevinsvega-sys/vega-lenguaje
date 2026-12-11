@@ -624,9 +624,12 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
 
     let mut init_owners = BTreeMap::new();
     let mut init_sites: BTreeMap<LocalId, u32> = BTreeMap::new();
-    let mut next_owner_index = match definitions.iter().map(|definition| definition.id.index).max() {
+    let mut next_owner_index = match definitions.iter()
+        .filter(|definition| definition.id.kind == OwnerIdentityKind::LocalStorage)
+        .map(|definition| definition.id.index).max()
+    {
         Some(index) => index.checked_add(1)
-            .ok_or_else(|| "se agotaron los índices de identidad de propietarios".to_string())?,
+            .ok_or_else(|| "se agotaron los índices de identidad de almacenamiento local".to_string())?,
         None => 0,
     };
     for cfg_block in &function.ownership_cfg.blocks {
@@ -2096,6 +2099,22 @@ mod tests {
         reversed.types.insert(a, Type::String);
         reversed.types.insert(b, Type::String);
         assert_eq!(joined, join_states(&right, &left, 0, 7, &mut reversed).expect("deterministic phi"));
+    }
+
+    #[test]
+    fn dynamic_identity_allocator_skips_reserved_ids() {
+        let reserved = OwnerId { function: 0, index: 0, kind: OwnerIdentityKind::Phi };
+        let a = owner(0, 10);
+        let b = owner(0, 20);
+        let mut identities = OwnerIdentityRegistry::default();
+        identities.types.insert(reserved, Type::Bool);
+        identities.types.insert(a, Type::String);
+        identities.types.insert(b, Type::String);
+        let phi = identities.phi(
+            0, 5, &OwnerLocation::Local(LocalId(2)), [Some(a), Some(b)],
+        ).unwrap();
+        assert_ne!(phi, reserved);
+        assert_eq!(identities.types.get(&phi), Some(&Type::String));
     }
 
     #[test]

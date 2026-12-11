@@ -727,7 +727,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         name: function.name.clone(), function_index, return_type: function.return_type.clone(),
         parameters: function.params.iter().filter_map(|parameter| function.locals.get(parameter.local.0 as usize).map(|local| (parameter.local, parameter.mode, local.ty.clone()))).collect(),
         layouts: layouts.to_vec(), temporary_values: function.temporary_values.clone(),
-        definitions, tracked_locations, tracked_locations.into_iter().collect(),
+        definitions, tracked_locations: tracked_locations.into_iter().collect(),
         tracked_loans: tracked_loans.into_iter().collect(), blocks, entry: function.ownership_cfg.entry,
     })
 }

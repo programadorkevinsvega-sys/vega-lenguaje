@@ -1380,6 +1380,14 @@ fn apply_action(
             state.states.insert(*owner, OwnerState::Valid);
         }
         OwnerAction::Materialize { owner, location, .. } => {
+            // Un Phi ya representa la identidad dinámica del valor que ocupa
+            // este slot tras una unión o una iteración; no lo reemplazamos por
+            // la identidad estática de la expresión que reutiliza el temporal.
+            if state.locations.get(location).or_else(|| state.transit.get(location))
+                .is_some_and(|existing| existing.kind == OwnerIdentityKind::Phi)
+            {
+                return Ok(());
+            }
             let origin = definitions.get(owner).map(|definition| &definition.origin);
             match state.states.get(owner).copied() {
                 Some(OwnerState::Valid | OwnerState::InTransit) => {
@@ -1462,6 +1470,15 @@ fn apply_action(
         OwnerAction::Move { place } => {
             let location = location_for_place(place);
             if !tracked_locations.contains(&location) { return Ok(()); }
+            // El Move procede de un evento del CFG ya verificado: si la
+            // identidad del slot es Phi, ese acceso prueba que el lugar está
+            // inicializado en este punto y resuelve su estado conservador.
+            if let Some(owner) = state.locations.get(&location)
+                .or_else(|| state.transit.get(&location)).copied()
+                .filter(|owner| owner.kind == OwnerIdentityKind::Phi)
+            {
+                state.states.insert(owner, OwnerState::Valid);
+            }
             let owner = take_owner_with_definitions(
                 state, &location, definitions, temporary_values, function.function_index,
             ).map_err(|error| {

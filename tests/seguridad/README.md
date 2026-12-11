@@ -66,7 +66,7 @@ Python. Genera combinaciones de 2 a 8 parámetros y comprueba tres invariantes:
 - argumentos mutables con raíces independientes deben aceptarse.
 
 Cada programa generado pasa por el compilador real con `--build`; no se simula
-el resultado del checker. La matriz genera 126 programas por ejecución (112 negativos de alias mutable directo/indirecto, 7 positivos de lectura compartida y 7 positivos con raíces distintas). El número de casos y la semilla se imprimen en CI.
+el resultado del checker. La matriz genera 182 programas por ejecución (168 negativos de alias mutable directo/indirecto, 7 positivos de lectura compartida y 7 positivos con raíces distintas). El número de casos y la semilla se imprimen en CI.
 Si una futura modificación cambia el contrato, se debe revisar la matriz y
 documentar la razón antes de actualizar los resultados esperados.
 

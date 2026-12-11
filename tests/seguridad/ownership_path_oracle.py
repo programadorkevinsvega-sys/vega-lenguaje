@@ -154,6 +154,12 @@ def matrix() -> dict[str, int]:
         "loop_move_then_read": ([("init", "x"),
             ("loop", [("move", "x", "iteration_owner")], 3),
             ("read", "x")], False),
+        "loop_branch_loans": ([("init", "x"),
+            ("loop", [("branch", [
+                [("borrow", "r", "x", "read"), ("end", "r"), ("read", "x")],
+                [("read", "x")]])], 2)], True),
+        "nested_loop_counts": ([("init", "x"),
+            ("loop", [("loop", [("read", "x")], 2)], 2)], True),
         "early_return_cleanup": ([("init", "a"), ("init", "b"),
             ("borrow", "view", "a", "read"),
             ("branch", [[("return",)], [("end", "view")]])], True),

@@ -197,7 +197,7 @@ fn emit_value(
 
     match &expr.kind {
         FrontendExpressionKind::String(value) => {
-            if !matches!(type_head(&expr.ty), Some("String")) {
+            if expr.ty != Type::String {
                 return Err(format!("literal String con tipo de recurso incompatible en ValueId {}", id.0));
             }
             output.push(ResourceInstruction::AllocateString {

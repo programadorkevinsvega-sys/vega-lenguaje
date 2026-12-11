@@ -569,10 +569,9 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         }
     }
 
-    let mut payloads_emitted = BTreeSet::new();
-
     let mut blocks = Vec::with_capacity(function.ownership_cfg.blocks.len());
     for block in &function.ownership_cfg.blocks {
+        let mut payloads_emitted = BTreeSet::new();
         let mut actions = Vec::new();
         if block.id == function.ownership_cfg.entry {
             for parameter in &function.params {

@@ -493,7 +493,7 @@ fn main() {
     }
 
     if compilar && backend.as_deref() == Some("asm") {
-        let assembly = match asm_codegen::generate_verified_with_drop_plans(&verified_module, &verified_drop_plans) {
+        let assembly = match asm_codegen::generate_verified_with_resources(&verified_module, &verified_resources, &verified_drop_plans) {
             Ok(assembly) => assembly,
             Err(errors) => {
                 for error in errors { eprintln!("{}", error); }

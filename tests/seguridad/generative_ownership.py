@@ -108,11 +108,11 @@ def main() -> None:
 
                 indirect = (
                     function(params)
-                    + "fn main():\\n"
-                    + "    var shared = Buffer(1)\\n"
-                    + "".join(f"    var v{i} = Buffer({i + 2})\\n" for i in range(arity))
-                    + "    g = target\\n"
-                    + f"    g({', '.join(args)})\\n"
+                    + "fn main():\n"
+                    + "    var shared = Buffer(1)\n"
+                    + "".join(f"    var v{i} = Buffer({i + 2})\n" for i in range(arity))
+                    + "    g = target\n"
+                    + f"    g({', '.join(args)})\n"
                 )
                 compile_case(indirect, oracle_mutable_alias(), f"alias-mut-indirect-{arity}-{left}-{right}", work)
                 generated += 1

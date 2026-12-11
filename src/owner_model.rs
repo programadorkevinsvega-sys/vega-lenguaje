@@ -747,7 +747,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                 let success_block = blocks.iter_mut().find(|block| block.id == *success)
                     .ok_or_else(|| format!("bloque success {success} de Try inexistente"))?;
                 let insert_at = success_block.actions.iter().rposition(|action|
-                    matches!(action, OwnerAction::EndBorrow { .. } | OwnerAction::EndBorrowIfActive { .. }))
+                    matches!(action, OwnerAction::EndBorrow { .. }))
                     .map_or(0, |index| index + 1);
                 success_block.actions.insert(insert_at, OwnerAction::UnwrapTry {
                     source: location_for_value(function, *operand)?,

@@ -88,6 +88,14 @@ Cuando dos caminos llegan a una misma ubicación con identidades diferentes, se 
 
 Los préstamos se unen conservando sus identidades; un `EndBorrow` no condicional que no pueda demostrarse en todos los caminos se rechaza.
 
+Al reutilizar un slot temporal, el evento `Init` solo puede llegar desde un CFG ya verificado: retira la identidad `Phi` de la generación anterior antes de materializar el nuevo valor. `Materialize` nunca sustituye una identidad `Phi` que ya ocupa el slot; la identidad dinámica de la unión se conserva hasta que una transición verificada la mueva o destruya.
+
+Para `Result?`, `UnwrapTry` se ejecuta después de los `EndBorrow` necesarios y antes del primer `Drop` del operando o de cualquiera de sus ancestros. Así el wrapper no se destruye antes de extraer el payload `Ok`; la ruta de error lo consume mediante `Propagate`.
+
+## Limpieza terminal de temporales
+
+Los temporales propietarios SSA no siempre pertenecen a un scope léxico. Por eso cada bloque terminal (`Return`, `Propagate` o `Unreachable`) recibe `DropLocation` condicionales para los slots temporales rastreados. Estas acciones se ejecutan después de las transferencias de retorno/propagación: si un temporal ya fue movido a un campo, payload genérico, contenedor o llamador, su slot está vacío y el Drop es un no-op. Si todavía conserva un propietario, se destruye en esa salida. Los Drops explícitos del CFG no se duplican.
+
 ## Pruebas de la fase
 
 Las pruebas unitarias de `owner_model` cubren:

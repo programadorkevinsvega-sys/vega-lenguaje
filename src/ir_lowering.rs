@@ -1592,6 +1592,37 @@ fn main():
     }
 
     #[test]
+    fn c_backend_emits_the_canonical_owner_identity_manifest() {
+        let source = r#"
+fn consume(value: own String):
+    print(value)
+
+fn main():
+    consume("Vega")
+"#;
+        let tokens = Lexer::new(source).tokenize().expect("tokens");
+        let program = Parser::new(tokens).parse_program().expect("AST");
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+        let module = lower(&program, &type_facts, &ownership_facts)
+            .unwrap_or_else(|errors| panic!("lowering: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend");
+        let resources = crate::resource_ir::lower_and_verify(frontend)
+            .unwrap_or_else(|errors| panic!("Resource SSA: {errors:#?}"));
+        let plans = crate::drop_glue::build_module_drop_plans(
+            frontend, &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        ).unwrap_or_else(|errors| panic!("Drop plans: {errors:#?}"));
+        let generated = crate::codegen::generate_verified_with_resources(
+            &program, &module, &resources, &plans,
+        ).unwrap_or_else(|errors| panic!("C backend: {errors:#?}"));
+        assert!(generated.contains("vega_owner_identity_manifest"));
+        assert!(generated.contains("{0u, 0u, 0u}"), "el OwnerId del parámetro own debe conservarse");
+    }
+
+    #[test]
     fn lowers_the_repository_option_result_example_with_copy_receivers() {
         let source = include_str!("../tests/seguridad/positivos/option_result.lang");
         verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));

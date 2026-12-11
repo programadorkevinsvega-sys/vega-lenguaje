@@ -28,6 +28,7 @@ pub enum OwnerIdentityKind {
     SsaValue,
     Projection,
     Phi,
+    LocalStorage,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -69,10 +70,12 @@ pub enum OwnerOrigin {
     Field { parent: ValueId, name: String },
     VariantPayload { parent: ValueId, variant: String, index: u32 },
     GenericPayload { parent: ValueId, index: u32 },
+    LocalStorage { local: LocalId, site: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OwnerAction {
+    Init { place: PlacePath, owner: OwnerId },
     AcquireParameter { owner: OwnerId, local: LocalId },
     Materialize { owner: OwnerId, value: ValueId, location: OwnerLocation },
     Read { place: PlacePath },
@@ -383,6 +386,31 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         }
     }
 
+    let mut init_owners = BTreeMap::new();
+    let mut init_sites: BTreeMap<LocalId, u32> = BTreeMap::new();
+    let mut next_owner_index = definitions.iter().map(|definition| definition.id.index).max().unwrap_or(0).saturating_add(1);
+    for cfg_block in &function.ownership_cfg.blocks {
+        for (instruction_index, instruction) in cfg_block.instructions.iter().enumerate() {
+            if let OwnershipInstruction::Event(OwnershipEvent::Init { place }) = instruction {
+                if let Some(local) = function.locals.get(place.local.0 as usize) {
+                    if local.ty.is_resource() {
+                        let site = init_sites.entry(place.local).or_default();
+                        let owner = owner_id(function_index, next_owner_index, OwnerIdentityKind::LocalStorage);
+                        next_owner_index = next_owner_index.saturating_add(1);
+                        definitions.push(OwnerDefinition {
+                            id: owner,
+                            ty: local.ty.clone(),
+                            origin: OwnerOrigin::LocalStorage { local: place.local, site: *site },
+                            location: OwnerLocation::Local(place.local),
+                        });
+                        init_owners.insert((cfg_block.id, instruction_index), owner);
+                        *site = site.saturating_add(1);
+                    }
+                }
+            }
+        }
+    }
+
     let definition_by_location: BTreeMap<_, _> = definitions.iter()
         .map(|definition| (definition.location.clone(), definition.clone())).collect();
     let mut tracked_locations: BTreeSet<OwnerLocation> = definitions.iter().map(|definition| definition.location.clone()).collect();
@@ -441,7 +469,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
             }
         }
 
-        for instruction in &block.instructions {
+        for (instruction_index, instruction) in block.instructions.iter().enumerate() {
             match instruction {
                 OwnershipInstruction::Event(event) => match event {
                     OwnershipEvent::Read { place } if tracked_locations.contains(&location_for_place(place)) => actions.push(OwnerAction::Read { place: place.clone() }),
@@ -494,7 +522,11 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                             });
                         }
                     }
-                    OwnershipEvent::Init { .. } => {}
+                    OwnershipEvent::Init { place } => {
+                        if let Some(owner) = init_owners.get(&(block.id, instruction_index)) {
+                            actions.push(OwnerAction::Init { place: place.clone(), owner: *owner });
+                        }
+                    }
                 },
                 OwnershipInstruction::Operation(operation) => match operation {
                     OwnershipOperation::Declare { local, value } => {
@@ -1032,6 +1064,15 @@ fn apply_action(
     temporary_values: &[(ValueId, LocalId)],
 ) -> Result<(), String> {
     match action {
+        OwnerAction::Init { owner, .. } => {
+            match state.states.get(owner) {
+                None | Some(OwnerState::Uninitialized) => { state.states.insert(*owner, OwnerState::Uninitialized); }
+                Some(OwnerState::Moved | OwnerState::Destroyed | OwnerState::Transferred | OwnerState::Returned) => {
+                    state.states.insert(*owner, OwnerState::Uninitialized);
+                }
+                Some(other) => return Err(format!("Init reutiliza identidad de almacenamiento en estado {other:?}")),
+            }
+        }
         OwnerAction::AcquireParameter { owner, local } => {
             if state.locations.insert(OwnerLocation::Local(*local), *owner).is_some() {
                 return Err(format!("el parámetro own {local:?} ya tiene propietario"));

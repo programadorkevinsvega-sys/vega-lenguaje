@@ -97,7 +97,8 @@ class Oracle:
             key = f"{name}.{field_name}"
             if key in self.owners:
                 raise Violation("projection-reused")
-            self.owners[key] = Owner(self.owners[name].identity)
+            self.resources[key] = Resource()
+            self.owners[key] = Owner(key)
 
     def _projection(self, name: str) -> tuple[Owner, Resource]:
         owner = self._owner(name)
@@ -105,10 +106,8 @@ class Oracle:
 
     def move_field(self, parent: str, field_name: str, target: str) -> None:
         path = f"{parent}.{field_name}"
-        parent_owner = self._owner(parent)
+        self._owner(parent)
         field_owner, item = self._projection(path)
-        if field_owner.identity != parent_owner.identity:
-            raise Violation("field-owner-mismatch")
         if item.shared or item.mutable:
             raise Violation("move-while-borrowed")
         if target in self.owners:
@@ -223,8 +222,9 @@ def main() -> None:
     must_reject(lambda: projected.read_field("packet", "payload"))
     projected.read_field("packet", "header")
     projected.drop("owned_payload")
-    projected.drop("packet")
+    projected.drop_record("packet")
     projected.assert_exactly_once("packet")
+    projected.assert_exactly_once("packet.header")
     projected.assert_exactly_once("owned_payload")
 
     left_path = Oracle()

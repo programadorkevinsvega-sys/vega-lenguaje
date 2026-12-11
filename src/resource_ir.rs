@@ -151,6 +151,10 @@ fn allocation_id(function_index: usize, value: ValueId) -> AllocationId {
     AllocationId(((function_index as u64) << 32) | u64::from(value.0))
 }
 
+fn mutation_element_id(container: ValueId, call: ValueId, role: ElementRole) -> DynamicElementId {
+    DynamicElementId { container, ordinal: call.0, role }
+}
+
 fn expression(function: &FrontendFunction, id: ValueId) -> Result<&crate::verified_ir::FrontendExpression, String> {
     function.expressions.get(id.0 as usize)
         .filter(|expression| expression.id == id)
@@ -257,21 +261,21 @@ fn emit_value(
             let receiver_type = &expression(function, *receiver)?.ty;
             match (type_head(receiver_type), *receiver_mode, name.as_str()) {
                 (Some("List"), Some(ParamMode::Mut | ParamMode::Own), "push" | "append") => {
-                    let inserted_id = arguments.first().map(|_| DynamicElementId {
-                        container: id, ordinal: 0, role: ElementRole::ListValue,
+                    let inserted_id = arguments.first().map(|_| {
+                        mutation_element_id(*receiver, id, ElementRole::ListValue)
                     });
                     output.push(ResourceInstruction::ListMutate {
                         container: *receiver, operation: ListOperation::Push,
-                        arguments: arguments.clone(), inserted_id: inserted_id.map(|mut id| { id.container = *receiver; id }),
+                        arguments: arguments.clone(), inserted_id,
                     });
                 }
                 (Some("List"), Some(ParamMode::Mut | ParamMode::Own), "insert") => {
-                    let inserted_id = (arguments.len() >= 2).then_some(DynamicElementId {
-                        container: id, ordinal: 0, role: ElementRole::ListValue,
-                    });
+                    let inserted_id = (arguments.len() >= 2).then_some(
+                        mutation_element_id(*receiver, id, ElementRole::ListValue)
+                    );
                     output.push(ResourceInstruction::ListMutate {
                         container: *receiver, operation: ListOperation::Insert,
-                        arguments: arguments.clone(), inserted_id: inserted_id.map(|mut id| { id.container = *receiver; id }),
+                        arguments: arguments.clone(), inserted_id,
                     });
                 }
                 (Some("List"), Some(ParamMode::Mut | ParamMode::Own), "remove") => {
@@ -300,8 +304,8 @@ fn emit_value(
                 }
                 (Some("Map"), Some(ParamMode::Mut | ParamMode::Own), "insert") => {
                     let ids = (arguments.len() >= 2).then_some((
-                        DynamicElementId { container: *receiver, ordinal: 0, role: ElementRole::MapKey },
-                        DynamicElementId { container: *receiver, ordinal: 0, role: ElementRole::MapValue },
+                        mutation_element_id(*receiver, id, ElementRole::MapKey),
+                        mutation_element_id(*receiver, id, ElementRole::MapValue),
                     ));
                     output.push(ResourceInstruction::MapMutate {
                         container: *receiver, operation: MapOperation::Insert,
@@ -477,8 +481,8 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                             errors.push(ResourceIrError { function: function.name.clone(), message: "IDs dinámicos Map inválidos o duplicados".into() });
                         }
                     }
-                    ResourceInstruction::ListMutate { inserted_id, .. } => {
-                        if inserted_id.is_some_and(|id| id.role != ElementRole::ListValue || !dynamic_ids.insert(id)) {
+                    ResourceInstruction::ListMutate { container, inserted_id, .. } => {
+                        if inserted_id.is_some_and(|id| id.container != *container || id.role != ElementRole::ListValue || !dynamic_ids.insert(id)) {
                             errors.push(ResourceIrError { function: function.name.clone(), message: "ID de inserción List inválido o duplicado".into() });
                         }
                     }
@@ -546,5 +550,19 @@ mod tests {
     fn allocation_ids_are_stable_for_function_and_value_pair() {
         assert_eq!(allocation_id(2, ValueId(9)), allocation_id(2, ValueId(9)));
         assert_ne!(allocation_id(2, ValueId(9)), allocation_id(3, ValueId(9)));
+    }
+
+    #[test]
+    fn dynamic_mutation_ids_are_unique_per_insert_call() {
+        let container = ValueId(7);
+        let first = mutation_element_id(container, ValueId(20), ElementRole::ListValue);
+        let second = mutation_element_id(container, ValueId(21), ElementRole::ListValue);
+        assert_ne!(first, second);
+
+        let key = mutation_element_id(container, ValueId(22), ElementRole::MapKey);
+        let value = mutation_element_id(container, ValueId(22), ElementRole::MapValue);
+        assert_ne!(key, value);
+        assert_eq!(key.ordinal, value.ordinal);
+        assert_eq!(key.container, value.container);
     }
 }

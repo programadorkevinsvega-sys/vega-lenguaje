@@ -432,9 +432,6 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
     let mut errors = Vec::new();
     let mut names = BTreeSet::new();
     for function in &module.functions {
-        if let Err(message) = crate::owner_model::verify_function_model(&function.owner_model) {
-            errors.push(ResourceIrError { function: function.name.clone(), message: format!("modelo de propietarios inválido: {message}") });
-        }
         if !names.insert(function.name.clone()) {
             errors.push(ResourceIrError { function: function.name.clone(), message: "función duplicada en Resource SSA".into() });
         }
@@ -515,6 +512,11 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
         }
         if function.entry as usize >= function.blocks.len() && !function.blocks.is_empty() {
             errors.push(ResourceIrError { function: function.name.clone(), message: "bloque de entrada Resource SSA inexistente".into() });
+        }
+    }
+    if let Err(owner_errors) = crate::owner_model::verify_module(&module.functions.iter().map(|function| function.owner_model.clone()).collect::<Vec<_>>()) {
+        for error in owner_errors {
+            errors.push(ResourceIrError { function: error.function, message: format!("modelo de propietarios inválido: {}", error.message) });
         }
     }
     if errors.is_empty() { Ok(()) } else { Err(errors) }

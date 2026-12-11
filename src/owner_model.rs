@@ -74,6 +74,7 @@ pub enum OwnerOrigin {
 pub enum OwnerAction {
     AcquireParameter { owner: OwnerId, local: LocalId },
     Materialize { owner: OwnerId, value: ValueId, location: OwnerLocation },
+    Read { place: PlacePath },
     Move { place: PlacePath },
     Borrow { place: PlacePath, loan: LoanId, mutable: bool },
     EndBorrow { loan: LoanId, conditional: bool },
@@ -85,6 +86,7 @@ pub enum OwnerAction {
         call: ValueId,
         callee: String,
         parameter_index: Option<u32>,
+        argument_type: Type,
     },
     Return { source: OwnerLocation, value: ValueId },
     StoreField { source: OwnerLocation, destination: OwnerLocation },
@@ -108,6 +110,7 @@ pub struct OwnerFunction {
     pub name: String,
     pub function_index: u32,
     pub return_type: Type,
+    pub parameters: Vec<(LocalId, ParamMode, Type)>,
     pub definitions: Vec<OwnerDefinition>,
     pub temporary_values: Vec<(ValueId, LocalId)>,
     pub blocks: Vec<OwnerBlock>,
@@ -176,11 +179,23 @@ fn value_definition(function: &FrontendFunction, function_index: u32, id: ValueI
     })
 }
 
-fn callee_name(callable: &FrontendCallable) -> String {
+fn type_head(ty: &Type) -> Option<&str> {
+    match ty {
+        Type::Vega { head, .. } | Type::Resource(head) => Some(head),
+        _ => None,
+    }
+}
+
+fn callee_name(function: &FrontendFunction, callable: &FrontendCallable) -> Result<String, String> {
     match callable {
-        FrontendCallable::Named(name) => name.clone(),
-        FrontendCallable::Value(value) => format!("indirect#{}", value.0),
-        FrontendCallable::Method { name, .. } => format!("method::{name}"),
+        FrontendCallable::Named(name) => Ok(name.clone()),
+        FrontendCallable::Value(value) => Ok(format!("indirect#{}", value.0)),
+        FrontendCallable::Method { receiver, name } => {
+            let receiver_type = &expr(function, *receiver)?.ty;
+            let head = type_head(receiver_type)
+                .ok_or_else(|| format!("no se puede resolver el tipo del receptor de {name}"))?;
+            Ok(format!("{head}::{name}"))
+        }
     }
 }
 
@@ -233,6 +248,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
         for instruction in &block.instructions {
             match instruction {
                 OwnershipInstruction::Event(event) => match event {
+                    OwnershipEvent::Read { place } => actions.push(OwnerAction::Read { place: place.clone() }),
                     OwnershipEvent::Move { place } => {
                         let location = location_for_place(place);
                         if let OwnerLocation::Local(local) = &location {
@@ -257,7 +273,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                         actions.push(OwnerAction::EndBorrow { loan: *loan, conditional: true }),
                     OwnershipEvent::Drop { place, .. } =>
                         actions.push(OwnerAction::Drop { place: place.clone(), conditional: true }),
-                    OwnershipEvent::Init { .. } | OwnershipEvent::Read { .. } | OwnershipEvent::AssumeVariant { .. } => {}
+                    OwnershipEvent::Init { .. } | OwnershipEvent::AssumeVariant { .. } => {}
                 },
                 OwnershipInstruction::Operation(operation) => match operation {
                     OwnershipOperation::Declare { local, value } => {
@@ -302,7 +318,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                     OwnershipOperation::Invoke { call } => {
                         let call_expr = expr(function, *call)?;
                         if let FrontendExpressionKind::Call { callee, arguments, argument_modes, receiver_mode, .. } = &call_expr.kind {
-                            let name = callee_name(callee);
+                            let name = callee_name(function, callee)?;
                             let wrapper_variant = match callee {
                                 FrontendCallable::Named(name) if matches!(name.as_str(), "Some" | "Ok" | "Err") => Some(name.clone()),
                                 _ => None,
@@ -320,7 +336,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                                         });
                                     } else {
                                         actions.push(OwnerAction::TransferCall {
-                                            source, call: *call, callee: name.clone(), parameter_index: Some(index as u32),
+                                            source, call: *call, callee: name.clone(), parameter_index: Some(index as u32), argument_type: expr(function, *argument)?.ty.clone(),
                                         });
                                     }
                                 }
@@ -329,7 +345,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                                 if is_owned_value(function, *receiver) {
                                     actions.push(OwnerAction::TransferCall {
                                         source: location_for_value(function, *receiver)?, call: *call,
-                                        callee: name.clone(), parameter_index: None,
+                                        callee: name.clone(), parameter_index: None, argument_type: expr(function, *receiver)?.ty.clone(),
                                     });
                                 }
                             }
@@ -364,6 +380,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
     let _ = definition_by_location;
     Ok(OwnerFunction {
         name: function.name.clone(), function_index, return_type: function.return_type.clone(),
+        parameters: function.params.iter().filter_map(|parameter| function.locals.get(parameter.local.0 as usize).map(|local| (parameter.local, parameter.mode, local.ty.clone()))).collect(),
         definitions, temporary_values: function.temporary_values.clone(), blocks, entry: function.ownership_cfg.entry,
     })
 }
@@ -472,6 +489,13 @@ fn apply_action(
                     state.locations.insert(location.clone(), *owner);
                     state.states.insert(*owner, OwnerState::Valid);
                 }
+            }
+        }
+        OwnerAction::Read { place } => {
+            let location = location_for_place(place);
+            let owner = state.locations.get(&location).ok_or_else(|| format!("lectura de un lugar sin propietario: {location:?}"))?;
+            if !matches!(state.states.get(owner), Some(OwnerState::Valid | OwnerState::BorrowedShared | OwnerState::BorrowedMutable)) {
+                return Err(format!("lectura de propietario {owner:?} en estado no válido"));
             }
         }
         OwnerAction::Move { place } => {
@@ -677,6 +701,149 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }
 
+pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), String> {
+    let mut ids = BTreeSet::new();
+    let mut definitions = BTreeMap::new();
+    for definition in &owner_function.definitions {
+        if definition.id.function != owner_function.function_index || !ids.insert(definition.id) {
+            return Err("identidad de propietario duplicada o perteneciente a otra función".into());
+        }
+        if !definition.ty.is_resource() {
+            return Err(format!("propietario {} asociado a tipo no propietario {:?}", definition.id.index, definition.ty));
+        }
+        definitions.insert(definition.id, definition.clone());
+    }
+    if owner_function.blocks.is_empty() || owner_function.entry as usize >= owner_function.blocks.len() {
+        return Err("bloque de entrada del modelo de propietarios inexistente".into());
+    }
+    for (index, block) in owner_function.blocks.iter().enumerate() {
+        if block.id as usize != index {
+            return Err("bloques del modelo de propietarios fuera de orden".into());
+        }
+    }
+    let temp_values: BTreeMap<_, _> = owner_function.temporary_values.iter()
+        .map(|(value, local)| (*local, *value)).collect();
+    let mut incoming: BTreeMap<u32, FlowState> = BTreeMap::new();
+    incoming.insert(owner_function.entry, FlowState::default());
+    let mut queue = VecDeque::from([owner_function.entry]);
+    let mut reported_joins = BTreeSet::new();
+    let mut iterations = 0usize;
+    let mut errors = Vec::new();
+
+    while let Some(block_id) = queue.pop_front() {
+        iterations += 1;
+        if iterations > owner_function.blocks.len().saturating_mul(64).max(64) {
+            errors.push(format!("el análisis de propietarios no converge en bloque {block_id}; se rechaza el CFG"));
+            break;
+        }
+        let Some(block) = owner_function.blocks.get(block_id as usize) else {
+            errors.push(format!("bloque de propietarios inexistente: {block_id}"));
+            continue;
+        };
+        let mut state = incoming.get(&block_id).cloned().unwrap_or_default();
+        for action in &block.actions {
+            if let Err(message) = apply_action(owner_function, block_id, action, &mut state, &definitions, &temp_values) {
+                errors.push(format!("bloque {block_id}: {message}"));
+            }
+        }
+        if matches!(block.terminator, OwnershipTerminator::Return(_) | OwnershipTerminator::Propagate { .. } | OwnershipTerminator::Unreachable) {
+            if !state.transit.is_empty() {
+                errors.push(format!("bloque {block_id}: la función termina con propietarios en tránsito sin transferir ni retornar"));
+            }
+            if !state.loans.is_empty() {
+                errors.push(format!("bloque {block_id}: la función termina con préstamos activos"));
+            }
+            if state.locations.values().any(|owner| matches!(state.states.get(owner), Some(OwnerState::Valid | OwnerState::BorrowedShared | OwnerState::BorrowedMutable | OwnerState::MaybeValid))) {
+                errors.push(format!("bloque {block_id}: la función termina con propietarios vivos sin Drop, transferencia o retorno"));
+            }
+        }
+        for successor in successors(&block.terminator) {
+            if successor as usize >= owner_function.blocks.len() {
+                errors.push(format!("bloque {block_id}: arista hacia bloque inexistente {successor}"));
+                continue;
+            }
+            match incoming.get(&successor) {
+                None => { incoming.insert(successor, state.clone()); queue.push_back(successor); }
+                Some(previous) => match join_states(previous, &state) {
+                    Ok(joined) if &joined != previous => { incoming.insert(successor, joined); queue.push_back(successor); }
+                    Ok(_) => {}
+                    Err(message) => {
+                        if reported_joins.insert(successor) {
+                            errors.push(format!("bloque {successor}: {message}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for block in &owner_function.blocks {
+        for action in &block.actions {
+            let referenced = match action {
+                OwnerAction::AcquireParameter { owner, .. } => Some(*owner),
+                OwnerAction::Materialize { owner, .. } => Some(*owner),
+                _ => None,
+            };
+            if referenced.is_some_and(|id| !definitions.contains_key(&id)) {
+                errors.push(format!("bloque {}: acción refiere identidad de propietario no declarada", block.id));
+            }
+            if let OwnerAction::Return { value, .. } = action {
+                if !owner_function.return_type.is_resource() {
+                    errors.push(format!("bloque {}: retorna propietario ValueId {} desde función no propietaria", block.id, value.0));
+                }
+            }
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+}
+
+pub fn verify_module(models: &[OwnerFunction]) -> Result<(), Vec<OwnerModelError>> {
+    let mut errors = Vec::new();
+    let by_name: BTreeMap<_, _> = models.iter().map(|function| (function.name.as_str(), function)).collect();
+    for function in models {
+        if let Err(message) = verify_function_model(function) {
+            errors.push(OwnerModelError { function: function.name.clone(), block: None, message });
+        }
+        for block in &function.blocks {
+            for action in &block.actions {
+                if let OwnerAction::TransferCall { callee, parameter_index, argument_type, .. } = action {
+                    if let Some(target) = by_name.get(callee.as_str()) {
+                        match parameter_index {
+                            Some(index) => {
+                                match target.parameters.get(*index as usize) {
+                                    Some((_, ParamMode::Own, target_type)) if target_type == argument_type => {}
+                                    Some((_, mode, target_type)) => errors.push(OwnerModelError {
+                                        function: function.name.clone(), block: Some(block.id),
+                                        message: format!("transferencia own a {callee} parámetro {index} incompatible: modo {mode:?}, tipo destino {target_type:?}, tipo origen {argument_type:?}"),
+                                    }),
+                                    None => errors.push(OwnerModelError {
+                                        function: function.name.clone(), block: Some(block.id),
+                                        message: format!("transferencia own a {callee} refiere parámetro inexistente {index}"),
+                                    }),
+                                }
+                            }
+                            None => {
+                                if !target.parameters.iter().any(|(_, mode, ty)| *mode == ParamMode::Own && ty == argument_type) {
+                                    errors.push(OwnerModelError {
+                                        function: function.name.clone(), block: Some(block.id),
+                                        message: format!("transferencia own del receptor a {callee} sin parámetro own compatible"),
+                                    });
+                                }
+                            }
+                        }
+                    } else {
+                        errors.push(OwnerModelError {
+                            function: function.name.clone(), block: Some(block.id),
+                            message: format!("transferencia de propietario a destino no resuelto {callee}; falta contrato de llamada"),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors) }
+}
+
 pub fn verify(module: &OwnerModule) -> Result<(), Vec<OwnerModelError>> {
     let mut errors = Vec::new();
     let mut names = BTreeSet::new();
@@ -684,9 +851,9 @@ pub fn verify(module: &OwnerModule) -> Result<(), Vec<OwnerModelError>> {
         if !names.insert(function.name.clone()) {
             errors.push(OwnerModelError { function: function.name.clone(), block: None, message: "función duplicada en OwnerModel".into() });
         }
-        if let Err(message) = verify_function_model(function) {
-            errors.push(OwnerModelError { function: function.name.clone(), block: None, message });
-        }
+    }
+    if let Err(mut module_errors) = verify_module(&module.functions) {
+        errors.append(&mut module_errors);
     }
     if errors.is_empty() { Ok(()) } else { Err(errors) }
 }

@@ -42,6 +42,7 @@ pub enum OwnerLocation {
     VariantField { base: Box<OwnerLocation>, variant: String, index: u32 },
     GenericPayload { base: Box<OwnerLocation>, index: u32 },
     DynamicPayload { base: Box<OwnerLocation>, operation: ValueId, index: u32 },
+    DynamicIndex { base: Box<OwnerLocation> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,7 +184,7 @@ fn location_for_place(place: &PlacePath) -> OwnerLocation {
             Projection::Field(name) => OwnerLocation::Field { base: Box::new(location), name: name.clone() },
             Projection::VariantField { variant, index } =>
                 OwnerLocation::VariantField { base: Box::new(location), variant: variant.clone(), index: *index },
-            Projection::DynamicIndex => OwnerLocation::GenericPayload { base: Box::new(location), index: u32::MAX },
+            Projection::DynamicIndex => OwnerLocation::DynamicIndex { base: Box::new(location) },
         };
     }
     location
@@ -867,7 +868,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                                     });
                                 }
                                 if matches!(destination, OwnerLocation::Field { .. } | OwnerLocation::VariantField { .. }
-                                    | OwnerLocation::GenericPayload { .. } | OwnerLocation::DynamicPayload { .. }) {
+                                    | OwnerLocation::GenericPayload { .. } | OwnerLocation::DynamicPayload { .. } | OwnerLocation::DynamicIndex { .. }) {
                                     actions.push(OwnerAction::StoreField { source, destination });
                                 } else {
                                     actions.push(OwnerAction::Bind { source, destination });
@@ -1276,7 +1277,8 @@ fn is_descendant(candidate: &OwnerLocation, parent: &OwnerLocation) -> bool {
         OwnerLocation::Field { base, .. }
         | OwnerLocation::VariantField { base, .. }
         | OwnerLocation::GenericPayload { base, .. }
-        | OwnerLocation::DynamicPayload { base, .. } => {
+        | OwnerLocation::DynamicPayload { base, .. }
+        | OwnerLocation::DynamicIndex { base } => {
             base.as_ref() == parent || is_descendant(base, parent)
         }
         OwnerLocation::Local(_) | OwnerLocation::Temporary(_) => false,
@@ -1300,6 +1302,8 @@ fn rebase_location(
             rebase_location(base, from, to).map(|base| OwnerLocation::DynamicPayload {
                 base: Box::new(base), operation: *operation, index: *index,
             }),
+        OwnerLocation::DynamicIndex { base } =>
+            rebase_location(base, from, to).map(|base| OwnerLocation::DynamicIndex { base: Box::new(base) }),
         OwnerLocation::Local(_) | OwnerLocation::Temporary(_) => None,
     }
 }
@@ -1595,7 +1599,8 @@ fn apply_action(
             state.transit.insert(location.clone(), owner);
             let parent = match &location {
                 OwnerLocation::Field { base, .. } | OwnerLocation::VariantField { base, .. }
-                | OwnerLocation::GenericPayload { base, .. } | OwnerLocation::DynamicPayload { base, .. } => Some((**base).clone()),
+                | OwnerLocation::GenericPayload { base, .. } | OwnerLocation::DynamicPayload { base, .. }
+                | OwnerLocation::DynamicIndex { base } => Some((**base).clone()),
                 _ => None,
             };
             if let Some(parent_location) = parent {

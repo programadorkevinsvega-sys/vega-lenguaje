@@ -2150,12 +2150,16 @@ mod tests {
     #[test]
     fn distinct_projection_keys_receive_distinct_collision_free_ids() {
         let parent = owner(0, 5);
+        let other_parent = owner(0, 6);
         let mut identities = OwnerIdentityRegistry::default();
         identities.types.insert(parent, Type::String);
+        identities.types.insert(other_parent, Type::String);
         let left = identities.projection(parent, "Some", 0, &Type::String).unwrap();
         let right = identities.projection(parent, "Some", 1, &Type::String).unwrap();
+        let other = identities.projection(other_parent, "Some", 0, &Type::String).unwrap();
         let repeated = identities.projection(parent, "Some", 0, &Type::String).unwrap();
         assert_ne!(left, right);
+        assert_ne!(left, other);
         assert_eq!(left, repeated);
         assert_eq!(identities.types.get(&left), Some(&Type::String));
     }

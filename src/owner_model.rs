@@ -350,7 +350,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                     }
                     OwnershipOperation::Invoke { call } => {
                         let call_expr = expr(function, *call)?;
-                        if let FrontendExpressionKind::Call { callee, arguments, argument_modes, receiver_mode, .. } = &call_expr.kind {
+                        if let FrontendExpressionKind::Call { callee, arguments, argument_modes, expected_argument_types, receiver_mode, .. } = &call_expr.kind {
                             let name = callee_name(function, callee)?;
                             let wrapper_variant = match callee {
                                 FrontendCallable::Named(name) if matches!(name.as_str(), "Some" | "Ok" | "Err") => Some(name.clone()),
@@ -391,7 +391,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                                         } else {
                                             actions.push(OwnerAction::TransferCall {
                                                 source, call: *call, callee: name.clone(), parameter_index: Some(index as u32),
-                                                argument_type: expr(function, *argument)?.ty.clone(),
+                                                argument_type: expected_argument_types.get(index).cloned().unwrap_or(expr(function, *argument)?.ty.clone()),
                                             });
                                         }
                                     } else {
@@ -567,7 +567,7 @@ fn apply_action(
             let location = location_for_place(place);
             if !tracked_locations.contains(&location) { return Ok(()); }
             if !state.locations.contains_key(&location) {
-                if let Some(definition) = definitions.values().find(|definition| definition.location == location) {
+                if let Some(definition) = definitions.values().find(|definition| definition.location == location && !matches!(state.states.get(&definition.id), Some(OwnerState::Moved | OwnerState::Destroyed | OwnerState::Transferred | OwnerState::Returned | OwnerState::InTransit))) {
                     state.locations.insert(location.clone(), definition.id);
                     state.states.insert(definition.id, OwnerState::Valid);
                 } else if let OwnerLocation::Local(local) = &location {
@@ -588,13 +588,22 @@ fn apply_action(
                 return Err(format!("movimiento de {owner:?} con préstamos activos"));
             }
             state.states.insert(owner, OwnerState::InTransit);
-            state.transit.insert(location, owner);
+            state.transit.insert(location.clone(), owner);
+            let parent = match &location {
+                OwnerLocation::Field { base, .. } | OwnerLocation::VariantField { base, .. } | OwnerLocation::GenericPayload { base, .. } => Some((**base).clone()),
+                _ => None,
+            };
+            if let Some(parent_location) = parent {
+                if let Some(parent_owner) = state.locations.get(&parent_location).copied() {
+                    state.states.insert(parent_owner, OwnerState::PartiallyMoved);
+                }
+            }
         }
         OwnerAction::Borrow { place, loan, mutable } => {
             let location = location_for_place(place);
             if !tracked_locations.contains(&location) { return Ok(()); }
             if !state.locations.contains_key(&location) {
-                if let Some(definition) = definitions.values().find(|definition| definition.location == location) {
+                if let Some(definition) = definitions.values().find(|definition| definition.location == location && !matches!(state.states.get(&definition.id), Some(OwnerState::Moved | OwnerState::Destroyed | OwnerState::Transferred | OwnerState::Returned | OwnerState::InTransit))) {
                     state.locations.insert(location.clone(), definition.id);
                     state.states.insert(definition.id, OwnerState::Valid);
                 }
@@ -619,12 +628,6 @@ fn apply_action(
         OwnerAction::Drop { place, conditional } => {
             let location = location_for_place(place);
             if !tracked_locations.contains(&location) { return Ok(()); }
-            if !state.locations.contains_key(&location) {
-                if let Some(definition) = definitions.values().find(|definition| definition.location == location) {
-                    state.locations.insert(location.clone(), definition.id);
-                    state.states.insert(definition.id, OwnerState::Valid);
-                }
-            }
             if let Some(owner) = state.locations.remove(&location) {
                 if state.loans.values().any(|(borrowed, _)| *borrowed == owner) {
                     return Err(format!("destrucción de {owner:?} con préstamos activos"));

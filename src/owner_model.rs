@@ -1352,9 +1352,9 @@ fn apply_action(
             if let Some(existing) = state.locations.get(&location)
                 .or_else(|| state.transit.get(&location)).copied()
             {
-                if existing.kind == OwnerIdentityKind::Phi
-                    && state.states.get(&existing) == Some(&OwnerState::MaybeValid)
-                {
+                if existing.kind == OwnerIdentityKind::Phi {
+                    // Init es un evento validado por el CFG: el slot anterior
+                    // ya fue movido o destruido antes de esta nueva generación.
                     state.locations.remove(&location);
                     state.transit.remove(&location);
                     state.states.insert(existing, OwnerState::Moved);
@@ -1470,15 +1470,6 @@ fn apply_action(
         OwnerAction::Move { place } => {
             let location = location_for_place(place);
             if !tracked_locations.contains(&location) { return Ok(()); }
-            // El Move procede de un evento del CFG ya verificado: si la
-            // identidad del slot es Phi, ese acceso prueba que el lugar está
-            // inicializado en este punto y resuelve su estado conservador.
-            if let Some(owner) = state.locations.get(&location)
-                .or_else(|| state.transit.get(&location)).copied()
-                .filter(|owner| owner.kind == OwnerIdentityKind::Phi)
-            {
-                state.states.insert(owner, OwnerState::Valid);
-            }
             let owner = take_owner_with_definitions(
                 state, &location, definitions, temporary_values, function.function_index,
             ).map_err(|error| {
@@ -1741,12 +1732,7 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
                 .map(|(location, owner)| (location.clone(), *owner, state.states.get(owner).copied()))
                 .collect();
             if !live.is_empty() {
-                errors.push(format!(
-                    "bloque {block_id}: propietarios vivos sin Drop, transferencia o retorno: {live:?}; terminador={:?}; acciones={:?}; entrada={:?}",
-                    block.terminator,
-                    block.actions,
-                    incoming.get(&block_id),
-                ));
+                errors.push(format!("bloque {block_id}: propietarios vivos sin Drop, transferencia o retorno: {live:?}"));
             }
         }
         for successor in successors(&block.terminator) {

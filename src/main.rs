@@ -377,10 +377,25 @@ fn main() {
             process::exit(1);
         }
     };
-    if let Err(errors) = verified_ir::verify(&verified_module) {
+    let verified_resources = match verified_module.frontend.as_ref() {
+        Some(frontend) => match resource_ir::lower_and_verify(frontend) {
+            Ok(resources) => resources,
+            Err(errors) => {
+                for error in errors {
+                    eprintln!("Resource SSA/OwnerId inválida en '{}': {}", error.function, error.message);
+                }
+                process::exit(1);
+            }
+        },
+        None => {
+            eprintln!("IR de Vega no contiene el módulo frontend verificado");
+            process::exit(1);
+        }
+    };
+    if let Err(errors) = verified_ir::verify_with_resources(&verified_module, &verified_resources) {
         for error in errors {
             eprintln!(
-                "IR de Vega no verificada en '{}': {}",
+                "IR/OwnerId de Vega no verificada en '{}': {}",
                 error.function, error.message
             );
         }
@@ -467,7 +482,7 @@ fn main() {
     // 3) Backend de ensamblador nativo. La IR escalar rechaza cualquier
     // construcción sin representación probada; nunca cae al backend C.
     if emitir_asm {
-        match asm_codegen::generate_verified_with_drop_plans(&verified_module, &verified_drop_plans) {
+        match asm_codegen::generate_verified_with_resources(&verified_module, &verified_resources, &verified_drop_plans) {
             Ok(assembly) => print!("{}", assembly),
             Err(errors) => {
                 for error in errors { eprintln!("{}", error); }
@@ -537,7 +552,7 @@ fn main() {
     }
 
     // 4) Backend C ejecutable.
-    let c = match codegen::generate_verified(&programa, &verified_module, &verified_drop_plans) {
+    let c = match codegen::generate_verified_with_resources(&programa, &verified_module, &verified_resources, &verified_drop_plans) {
         Ok(c) => c,
         Err(errs) => {
             for e in &errs {

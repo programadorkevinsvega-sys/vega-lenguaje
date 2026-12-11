@@ -685,7 +685,7 @@ fn apply_action(
             }
         }
         OwnerAction::Bind { source, destination } => {
-            let owner = take_owner(state, source)?;
+            let owner = take_owner(state, source).map_err(|error| format!("Bind {source:?} -> {destination:?}: {error}"))?;
             if state.locations.contains_key(destination) {
                 return Err(format!("asignación sin retirar propietario anterior de {destination:?}"));
             }
@@ -693,7 +693,7 @@ fn apply_action(
             state.states.insert(owner, OwnerState::Valid);
         }
         OwnerAction::Replace { source, destination } => {
-            let owner = take_owner(state, source)?;
+            let owner = take_owner(state, source).map_err(|error| format!("Replace {source:?} -> {destination:?}: {error}"))?;
             if state.locations.contains_key(destination) {
                 return Err(format!("reemplazo sin destruir explícitamente el propietario anterior de {destination:?}"));
             }
@@ -701,11 +701,11 @@ fn apply_action(
             state.states.insert(owner, OwnerState::Valid);
         }
         OwnerAction::TransferCall { source, .. } => {
-            let owner = take_owner(state, source)?;
+            let owner = take_owner(state, source).map_err(|error| format!("TransferCall {source:?}: {error}"))?;
             state.states.insert(owner, OwnerState::Transferred);
         }
         OwnerAction::Return { source, .. } | OwnerAction::Propagate { source, .. } => {
-            let owner = take_owner(state, source)?;
+            let owner = take_owner(state, source).map_err(|error| format!("Return/Propagate {source:?}: {error}"))?;
             state.states.insert(owner, OwnerState::Returned);
             let descendants: Vec<_> = state.locations.keys()
                 .filter(|candidate| is_descendant(candidate, source)).cloned().collect();
@@ -716,7 +716,7 @@ fn apply_action(
             }
         }
         OwnerAction::StoreField { source, destination } => {
-            let owner = take_owner(state, source)?;
+            let owner = take_owner(state, source).map_err(|error| format!("StoreField {source:?} -> {destination:?}: {error}"))?;
             if state.locations.contains_key(destination) {
                 return Err(format!("almacenamiento en campo sobrescribe propietario vivo {destination:?}"));
             }
@@ -724,7 +724,7 @@ fn apply_action(
             state.states.insert(owner, OwnerState::Valid);
         }
         OwnerAction::Wrap { source, wrapper, variant, field_index } => {
-            let owner = take_owner(state, source)?;
+            let owner = take_owner(state, source).map_err(|error| format!("Wrap {source:?}: {error}"))?;
             let base = definitions.values().find(|definition|
                 definition.origin == (OwnerOrigin::SsaValue { value: *wrapper }))
                 .map(|definition| definition.location.clone())
@@ -804,8 +804,12 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
             if !state.loans.is_empty() {
                 errors.push(format!("bloque {block_id}: la función termina con préstamos activos"));
             }
-            if state.locations.values().any(|owner| matches!(state.states.get(owner), Some(OwnerState::Valid | OwnerState::BorrowedShared | OwnerState::BorrowedMutable | OwnerState::PartiallyMoved | OwnerState::MaybeValid))) {
-                errors.push(format!("bloque {block_id}: la función termina con propietarios vivos sin Drop, transferencia o retorno"));
+            let live: Vec<_> = state.locations.iter()
+                .filter(|(_, owner)| matches!(state.states.get(owner), Some(OwnerState::Valid | OwnerState::BorrowedShared | OwnerState::BorrowedMutable | OwnerState::PartiallyMoved | OwnerState::MaybeValid)))
+                .map(|(location, owner)| (location.clone(), *owner, state.states.get(owner).copied()))
+                .collect();
+            if !live.is_empty() {
+                errors.push(format!("bloque {block_id}: propietarios vivos sin Drop, transferencia o retorno: {live:?}"));
             }
         }
         for successor in successors(&block.terminator) {

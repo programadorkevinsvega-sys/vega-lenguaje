@@ -80,7 +80,7 @@ pub fn generate_verified_with_resources(
     })?;
     if resources.functions.iter().any(|function| !function.owner_model.definitions.is_empty()) {
         return Err(vec![
-            "backend ASM: Resource SSA contiene OwnerId que aún no tienen lowering nativo; se rechaza sin reconstruir identidades".into()
+            "backend ASM: no implementado: Resource SSA contiene OwnerId que aún no tienen lowering nativo; se rechaza sin reconstruir identidades".into()
         ]);
     }
     if !drop_plans.is_empty() {

@@ -772,6 +772,7 @@ fn replace_c_function_body(
     let mut index = open;
     let mut state = 0u8; // normal, string, char, line comment, block comment
     let mut escaped = false;
+    let mut close = None;
     while index < bytes.len() {
         let byte = bytes[index];
         let next = bytes.get(index + 1).copied();
@@ -786,8 +787,8 @@ fn replace_c_function_body(
                     depth = depth.checked_sub(1)
                         .ok_or_else(|| format!("llaves C desbalanceadas en '{symbol}'"))?;
                     if depth == 0 {
-                        source.replace_range(open..=index, &format!("{{\n{body}}}"));
-                        return Ok(true);
+                        close = Some(index);
+                        break;
                     }
                 }
                 _ => {}
@@ -805,7 +806,9 @@ fn replace_c_function_body(
         }
         index += 1;
     }
-    Err(format!("cuerpo C sin cerrar para '{symbol}'"))
+    let close = close.ok_or_else(|| format!("cuerpo C sin cerrar para '{symbol}'"))?;
+    source.replace_range(open..=close, &format!("{{\n{body}}}"));
+    Ok(true)
 }
 
 /// Makes every emitted destructor consume its verified recursive plan.

@@ -1017,6 +1017,35 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         }
     }
 
+    // Los temporales SSA no siempre pertenecen a un scope léxico. En cada
+    // salida terminal se programa su Drop condicional: si ya se movieron a un
+    // contenedor/retorno, el slot está vacío y no se destruye dos veces.
+    let temporary_locations: BTreeSet<_> = function.temporary_values.iter()
+        .filter(|(value, _)| is_owned_value(function, *value))
+        .map(|(_, local)| OwnerLocation::Local(*local))
+        .filter(|location| tracked_locations.contains(location))
+        .collect();
+    for block in &mut blocks {
+        if matches!(
+            block.terminator,
+            OwnershipTerminator::Return(_) | OwnershipTerminator::Propagate { .. } | OwnershipTerminator::Unreachable
+        ) {
+            for location in &temporary_locations {
+                let already_dropped = block.actions.iter().any(|action| match action {
+                    OwnerAction::Drop { place, .. } => location_for_place(place) == *location,
+                    OwnerAction::DropLocation { location: dropped, .. } => dropped == location,
+                    _ => false,
+                });
+                if !already_dropped {
+                    block.actions.push(OwnerAction::DropLocation {
+                        location: location.clone(),
+                        conditional: true,
+                    });
+                }
+            }
+        }
+    }
+
     Ok(OwnerFunction {
         name: function.name.clone(), function_index, return_type: function.return_type.clone(),
         parameters: function.params.iter().filter_map(|parameter| function.locals.get(parameter.local.0 as usize).map(|local| (parameter.local, parameter.mode, local.ty.clone()))).collect(),

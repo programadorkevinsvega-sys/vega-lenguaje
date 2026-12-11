@@ -768,7 +768,6 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         blocks.push(OwnerBlock { id: block.id, actions, terminator: block.terminator.clone() });
     }
 
-    let _ = definition_by_location;
     for cfg_block in &function.ownership_cfg.blocks {
         if let OwnershipTerminator::Try { operand, success, .. } = &cfg_block.terminator {
             if is_owned_value(function, *operand) {

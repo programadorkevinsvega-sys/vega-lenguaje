@@ -1490,6 +1490,8 @@ fn main():
         let mut identities = std::collections::BTreeSet::new();
         let mut kinds = std::collections::BTreeSet::new();
         let mut saw_ssa_identity_independent_of_value_id = false;
+        let mut direct_value_bindings = 0usize;
+        let mut location_alias_bindings = 0usize;
         for function in &resource.functions {
             for definition in &function.owner_model.definitions {
                 assert_eq!(definition.id.function, function.owner_model.function_index);
@@ -1524,6 +1526,24 @@ fn main():
         assert!(kinds.contains(&crate::owner_model::OwnerIdentityKind::Parameter));
         assert!(kinds.contains(&crate::owner_model::OwnerIdentityKind::SsaValue));
         assert!(kinds.contains(&crate::owner_model::OwnerIdentityKind::LocalStorage));
+        for function in &resource.functions {
+            for binding in &function.owner_model.value_bindings {
+                assert!(binding.ty.is_resource());
+                if let Some(owner) = binding.owner {
+                    direct_value_bindings += 1;
+                    let definition = function.owner_model.definitions.iter()
+                        .find(|definition| definition.id == owner)
+                        .expect("binding directo tiene definición");
+                    assert_eq!(definition.location, binding.location);
+                    assert_eq!(definition.ty, binding.ty);
+                } else {
+                    location_alias_bindings += 1;
+                    assert!(matches!(binding.location, crate::owner_model::OwnerLocation::Local(_)));
+                }
+            }
+        }
+        assert!(direct_value_bindings > 0, "faltan asociaciones SSA -> OwnerId");
+        assert!(location_alias_bindings > 0, "faltan asociaciones SSA -> ubicación propietaria");
         assert!(saw_ssa_identity_independent_of_value_id, "OwnerId no debe reutilizar el índice de ValueId");
         assert!(resource.functions.iter().flat_map(|function| &function.blocks)
             .flat_map(|block| &block.instructions)

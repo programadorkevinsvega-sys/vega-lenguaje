@@ -972,9 +972,24 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                 };
                 let success_block = blocks.iter_mut().find(|block| block.id == *success)
                     .ok_or_else(|| format!("bloque success {success} de Try inexistente"))?;
-                let mut insert_at = success_block.actions.iter().rposition(|action|
-                    matches!(action, OwnerAction::EndBorrow { .. }))
-                    .map_or(0, |index| index + 1);
+                let source = location_for_value(function, *operand)?;
+                let first_drop = success_block.actions.iter().position(|action| match action {
+                    OwnerAction::Drop { place, .. } => {
+                        let location = location_for_place(place);
+                        location == source || is_descendant(&source, &location)
+                    }
+                    OwnerAction::DropLocation { location, .. } =>
+                        location == &source || is_descendant(&source, location),
+                    _ => false,
+                });
+                let before_drop = first_drop.unwrap_or(success_block.actions.len());
+                let mut insert_at = success_block.actions.iter().enumerate()
+                    .take(before_drop)
+                    .filter_map(|(index, action)| {
+                        matches!(action, OwnerAction::EndBorrow { .. }).then_some(index + 1)
+                    })
+                    .last()
+                    .unwrap_or(0);
                 if is_owned_value(function, *operand) && is_materialized_expression(function, *operand) {
                     let definition = value_definition(function, function_index, *operand)?;
                     success_block.actions.insert(insert_at, OwnerAction::Materialize {
@@ -983,7 +998,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                     insert_at += 1;
                 }
                 success_block.actions.insert(insert_at, OwnerAction::UnwrapTry {
-                    source: location_for_value(function, *operand)?,
+                    source,
                     result: location_for_value(function, try_value.id)?,
                     payload_type,
                 });

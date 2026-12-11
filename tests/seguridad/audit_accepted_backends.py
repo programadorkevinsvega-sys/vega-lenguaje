@@ -297,7 +297,7 @@ def main() -> None:
                             if execution.returncode:
                                 return False
                             outputs.append(execution.stdout)
-                        return outputs[0] != outputs[1] or outputs[1] != expected
+                        return outputs[0] != outputs[1]
                     minimized = reduce_integer_literals(
                         fixture.read_text(encoding="utf-8"), backends_still_diverge
                     )

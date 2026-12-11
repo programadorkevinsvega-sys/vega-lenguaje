@@ -41,6 +41,7 @@ pub enum OwnerLocation {
     Field { base: Box<OwnerLocation>, name: String },
     VariantField { base: Box<OwnerLocation>, variant: String, index: u32 },
     GenericPayload { base: Box<OwnerLocation>, index: u32 },
+    DynamicPayload { base: Box<OwnerLocation>, operation: ValueId, index: u32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -827,10 +828,6 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                         match &expr(function, *target)?.kind {
                             FrontendExpressionKind::Index { base, index } => {
                                 let container = location_for_value(function, *base)?;
-                                let operation_id = target.0.checked_mul(2)
-                                    .ok_or_else(|| "índice de operación de colección desbordado".to_string())?;
-                                let value_operation_id = operation_id.checked_add(1)
-                                    .ok_or_else(|| "índice de payload de colección desbordado".to_string())?;
                                 if is_owned_value(function, *index) {
                                     if is_materialized_expression(function, *index) {
                                         let definition = value_definition(function, function_index, *index)?;
@@ -840,8 +837,8 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                                     }
                                     actions.push(OwnerAction::StoreField {
                                         source: location_for_value(function, *index)?,
-                                        destination: OwnerLocation::GenericPayload {
-                                            base: Box::new(container.clone()), index: operation_id,
+                                        destination: OwnerLocation::DynamicPayload {
+                                            base: Box::new(container.clone()), operation: *target, index: 0,
                                         },
                                     });
                                 }
@@ -854,8 +851,8 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                                     }
                                     actions.push(OwnerAction::StoreField {
                                         source: location_for_value(function, *value)?,
-                                        destination: OwnerLocation::GenericPayload {
-                                            base: Box::new(container), index: value_operation_id,
+                                        destination: OwnerLocation::DynamicPayload {
+                                            base: Box::new(container), operation: *target, index: 1,
                                         },
                                     });
                                 }
@@ -869,7 +866,8 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                                         owner: definition.id, value: *value, location: definition.location.clone(),
                                     });
                                 }
-                                if matches!(destination, OwnerLocation::Field { .. } | OwnerLocation::VariantField { .. } | OwnerLocation::GenericPayload { .. }) {
+                                if matches!(destination, OwnerLocation::Field { .. } | OwnerLocation::VariantField { .. }
+                                    | OwnerLocation::GenericPayload { .. } | OwnerLocation::DynamicPayload { .. }) {
                                     actions.push(OwnerAction::StoreField { source, destination });
                                 } else {
                                     actions.push(OwnerAction::Bind { source, destination });
@@ -928,17 +926,10 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                                         if matches!(receiver_head, Some("List" | "Map")) {
                                             actions.push(OwnerAction::StoreField {
                                                 source,
-                                                destination: OwnerLocation::GenericPayload {
+                                                destination: OwnerLocation::DynamicPayload {
                                                     base: Box::new(location_for_value(function, *receiver)?),
-                                                    index: {
-                                                        if index >= 16 {
-                                                            return Err("llamada de colección excede 16 payloads por operación".into());
-                                                        }
-                                                        let argument_index = checked_index(index, "argumento de colección")?;
-                                                        call.0.checked_mul(16)
-                                                            .and_then(|base| base.checked_add(argument_index))
-                                                            .ok_or_else(|| "índice de payload de llamada desbordado".to_string())?
-                                                    },
+                                                    operation: *call,
+                                                    index: checked_index(index, "argumento de colección")?,
                                                 },
                                             });
                                         } else {
@@ -1284,7 +1275,8 @@ fn is_descendant(candidate: &OwnerLocation, parent: &OwnerLocation) -> bool {
     match candidate {
         OwnerLocation::Field { base, .. }
         | OwnerLocation::VariantField { base, .. }
-        | OwnerLocation::GenericPayload { base, .. } => {
+        | OwnerLocation::GenericPayload { base, .. }
+        | OwnerLocation::DynamicPayload { base, .. } => {
             base.as_ref() == parent || is_descendant(base, parent)
         }
         OwnerLocation::Local(_) | OwnerLocation::Temporary(_) => false,
@@ -1304,6 +1296,10 @@ fn rebase_location(
             rebase_location(base, from, to).map(|base| OwnerLocation::VariantField { base: Box::new(base), variant: variant.clone(), index: *index }),
         OwnerLocation::GenericPayload { base, index } =>
             rebase_location(base, from, to).map(|base| OwnerLocation::GenericPayload { base: Box::new(base), index: *index }),
+        OwnerLocation::DynamicPayload { base, operation, index } =>
+            rebase_location(base, from, to).map(|base| OwnerLocation::DynamicPayload {
+                base: Box::new(base), operation: *operation, index: *index,
+            }),
         OwnerLocation::Local(_) | OwnerLocation::Temporary(_) => None,
     }
 }
@@ -1598,7 +1594,8 @@ fn apply_action(
             state.states.insert(owner, OwnerState::InTransit);
             state.transit.insert(location.clone(), owner);
             let parent = match &location {
-                OwnerLocation::Field { base, .. } | OwnerLocation::VariantField { base, .. } | OwnerLocation::GenericPayload { base, .. } => Some((**base).clone()),
+                OwnerLocation::Field { base, .. } | OwnerLocation::VariantField { base, .. }
+                | OwnerLocation::GenericPayload { base, .. } | OwnerLocation::DynamicPayload { base, .. } => Some((**base).clone()),
                 _ => None,
             };
             if let Some(parent_location) = parent {

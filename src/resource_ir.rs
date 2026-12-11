@@ -197,6 +197,9 @@ fn emit_value(
 
     match &expr.kind {
         FrontendExpressionKind::String(value) => {
+            if !matches!(type_head(&expr.ty), Some("String")) {
+                return Err(format!("literal String con tipo de recurso incompatible en ValueId {}", id.0));
+            }
             output.push(ResourceInstruction::AllocateString {
                 allocation: allocation_id(function_index, id),
                 value: id,
@@ -205,6 +208,9 @@ fn emit_value(
             });
         }
         FrontendExpressionKind::List(items) => {
+            if type_head(&expr.ty) != Some("List") {
+                return Err(format!("literal List con tipo incompatible en ValueId {}", id.0));
+            }
             output.push(ResourceInstruction::Allocate {
                 allocation: allocation_id(function_index, id),
                 value: id,
@@ -225,6 +231,9 @@ fn emit_value(
             }
         }
         FrontendExpressionKind::Map(entries) => {
+            if type_head(&expr.ty) != Some("Map") {
+                return Err(format!("literal Map con tipo incompatible en ValueId {}", id.0));
+            }
             output.push(ResourceInstruction::Allocate {
                 allocation: allocation_id(function_index, id),
                 value: id,
@@ -252,7 +261,7 @@ fn emit_value(
                     });
                     output.push(ResourceInstruction::ListMutate {
                         container: *receiver, operation: ListOperation::Push,
-                        arguments: arguments.clone(), inserted_id,
+                        arguments: arguments.clone(), inserted_id: inserted_id.map(|mut id| { id.container = *receiver; id }),
                     });
                 }
                 (Some("List"), Some(ParamMode::Mut | ParamMode::Own), "insert") => {
@@ -261,7 +270,7 @@ fn emit_value(
                     });
                     output.push(ResourceInstruction::ListMutate {
                         container: *receiver, operation: ListOperation::Insert,
-                        arguments: arguments.clone(), inserted_id,
+                        arguments: arguments.clone(), inserted_id: inserted_id.map(|mut id| { id.container = *receiver; id }),
                     });
                 }
                 (Some("List"), Some(ParamMode::Mut | ParamMode::Own), "remove") => {
@@ -290,8 +299,8 @@ fn emit_value(
                 }
                 (Some("Map"), Some(ParamMode::Mut | ParamMode::Own), "insert") => {
                     let ids = (arguments.len() >= 2).then_some((
-                        DynamicElementId { container: id, ordinal: 0, role: ElementRole::MapKey },
-                        DynamicElementId { container: id, ordinal: 0, role: ElementRole::MapValue },
+                        DynamicElementId { container: *receiver, ordinal: 0, role: ElementRole::MapKey },
+                        DynamicElementId { container: *receiver, ordinal: 0, role: ElementRole::MapValue },
                     ));
                     output.push(ResourceInstruction::MapMutate {
                         container: *receiver, operation: MapOperation::Insert,
@@ -346,11 +355,21 @@ fn lower_function(function: &FrontendFunction, function_index: usize) -> Result<
                 OwnershipInstruction::Operation(operation) => match operation {
                     OwnershipOperation::Declare { local, value } => {
                         emit_value(function, function_index, *value, &mut emitted, &mut instructions)?;
-                        instructions.push(ResourceInstruction::AssignOwner { local: *local, value: *value, replaces_owner: false });
+                        let local_ty = &function.locals.get(local.0 as usize)
+                            .ok_or_else(|| format!("LocalId {} inexistente en Declare", local.0))?.ty;
+                        let value_ty = &expression(function, *value)?.ty;
+                        if resource_owner(local_ty) || resource_owner(value_ty) {
+                            instructions.push(ResourceInstruction::AssignOwner { local: *local, value: *value, replaces_owner: false });
+                        }
                     }
                     OwnershipOperation::AssignLocal { local, value } => {
                         emit_value(function, function_index, *value, &mut emitted, &mut instructions)?;
-                        instructions.push(ResourceInstruction::AssignOwner { local: *local, value: *value, replaces_owner: true });
+                        let local_ty = &function.locals.get(local.0 as usize)
+                            .ok_or_else(|| format!("LocalId {} inexistente en AssignLocal", local.0))?.ty;
+                        let value_ty = &expression(function, *value)?.ty;
+                        if resource_owner(local_ty) || resource_owner(value_ty) {
+                            instructions.push(ResourceInstruction::AssignOwner { local: *local, value: *value, replaces_owner: true });
+                        }
                     }
                     OwnershipOperation::AssignPlace { target, value } => {
                         emit_value(function, function_index, *target, &mut emitted, &mut instructions)?;
@@ -462,7 +481,7 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                     }
                     ResourceInstruction::MapMutate { inserted_key_id, inserted_value_id, .. } => {
                         match (inserted_key_id, inserted_value_id) {
-                            (Some(key), Some(value)) if key.container == value.container
+                            (Some(key), Some(value)) if key.container == *container && value.container == *container
                                 && key.ordinal == value.ordinal
                                 && key.role == ElementRole::MapKey
                                 && value.role == ElementRole::MapValue

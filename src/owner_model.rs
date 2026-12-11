@@ -395,17 +395,32 @@ impl OwnerIdentityRegistry {
     }
 
     fn allocate(&mut self, function: u32, kind: OwnerIdentityKind) -> Result<OwnerId, String> {
-        let next = match kind {
-            OwnerIdentityKind::Phi => &mut self.next_phi,
-            OwnerIdentityKind::Projection => &mut self.next_projection,
+        let mut index = match kind {
+            OwnerIdentityKind::Phi => self.next_phi,
+            OwnerIdentityKind::Projection => self.next_projection,
             _ => return Err("el registro dinámico no puede asignar identidades estáticas".into()),
         };
         loop {
-            let index = *next;
-            *next = next.checked_add(1)
+            let next = index.checked_add(1)
                 .ok_or_else(|| format!("se agotaron las identidades {:?} de la función {function}", kind))?;
             let id = owner_id(function, index, kind);
-            if !self.types.contains_key(&id) { return Ok(id); }
+            if !self.types.contains_key(&id) {
+                match kind {
+                    OwnerIdentityKind::Phi => self.next_phi = next,
+                    OwnerIdentityKind::Projection => self.next_projection = next,
+                    _ => unreachable!(),
+                }
+                return Ok(id);
+            }
+            index = next;
+        }
+    }
+
+    fn verify_type(&self, owner: OwnerId, expected: &Type) -> Result<(), String> {
+        match self.types.get(&owner) {
+            Some(actual) if actual == expected => Ok(()),
+            Some(actual) => Err(format!("identidad {owner:?} tiene tipo {actual:?}, se esperaba {expected:?}")),
+            None => Err(format!("identidad {owner:?} sin tipo registrado")),
         }
     }
 
@@ -1731,7 +1746,10 @@ fn apply_action(
                 .or_else(|| state.transit.remove(&payload_location));
             if payload_type.is_resource() {
                 let payload_owner = match payload_owner {
-                    Some(owner) => owner,
+                    Some(owner) => {
+                        identities.verify_type(owner, payload_type)?;
+                        owner
+                    }
                     None => identities.projection(parent, "Ok", 0, payload_type)?,
                 };
                 if state.locations.contains_key(result) {
@@ -1844,6 +1862,9 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
             if let Err(message) = apply_action(owner_function, block_id, action, &mut state, &definitions, &tracked_locations, &tracked_loans, &owner_function.temporary_values, &mut identities) {
                 errors.push(format!("bloque {block_id}: {message}"));
             }
+        }
+        if let Err(message) = identities.verify_known_types(&state) {
+            errors.push(format!("bloque {block_id}: {message}"));
         }
         if matches!(block.terminator, OwnershipTerminator::Return(_) | OwnershipTerminator::Propagate { .. } | OwnershipTerminator::Unreachable) {
             if !state.transit.is_empty() {
@@ -2050,10 +2071,53 @@ mod tests {
         let phi = *joined.locations.get(&location).expect("phi location");
         assert_eq!(phi.kind, OwnerIdentityKind::Phi);
         assert_eq!(joined.states.get(&phi), Some(&OwnerState::Valid));
+        assert_eq!(identities.types.get(&phi), Some(&Type::String));
         let mut reversed = OwnerIdentityRegistry::default();
         reversed.types.insert(a, Type::String);
         reversed.types.insert(b, Type::String);
         assert_eq!(joined, join_states(&right, &left, 0, 7, &mut reversed).expect("deterministic phi"));
+    }
+
+    #[test]
+    fn distinct_phi_keys_receive_distinct_collision_free_ids() {
+        let first = OwnerLocation::Local(LocalId(3));
+        let second = OwnerLocation::Local(LocalId(4));
+        let a = owner(0, 10);
+        let b = owner(0, 20);
+        let mut identities = OwnerIdentityRegistry::default();
+        identities.types.insert(a, Type::String);
+        identities.types.insert(b, Type::String);
+
+        let first_phi = identities.phi(0, 7, &first, [Some(a), Some(b)]).unwrap();
+        let second_phi = identities.phi(0, 7, &second, [Some(a), Some(b)]).unwrap();
+        let repeated = identities.phi(0, 7, &first, [Some(a), Some(b)]).unwrap();
+        assert_ne!(first_phi, second_phi);
+        assert_eq!(first_phi, repeated);
+        assert_eq!(identities.types.get(&first_phi), Some(&Type::String));
+    }
+
+    #[test]
+    fn distinct_projection_keys_receive_distinct_collision_free_ids() {
+        let parent = owner(0, 5);
+        let mut identities = OwnerIdentityRegistry::default();
+        identities.types.insert(parent, Type::String);
+        let left = identities.projection(parent, "Some", 0, &Type::String).unwrap();
+        let right = identities.projection(parent, "Some", 1, &Type::String).unwrap();
+        let repeated = identities.projection(parent, "Some", 0, &Type::String).unwrap();
+        assert_ne!(left, right);
+        assert_eq!(left, repeated);
+        assert_eq!(identities.types.get(&left), Some(&Type::String));
+    }
+
+    #[test]
+    fn phi_rejects_incompatible_incoming_owner_types() {
+        let location = OwnerLocation::Local(LocalId(8));
+        let a = owner(0, 10);
+        let b = owner(0, 20);
+        let mut identities = OwnerIdentityRegistry::default();
+        identities.types.insert(a, Type::String);
+        identities.types.insert(b, Type::Vega { head: "List".into(), args: vec![Type::String] });
+        assert!(identities.phi(0, 9, &location, [Some(a), Some(b)]).is_err());
     }
 
     #[test]

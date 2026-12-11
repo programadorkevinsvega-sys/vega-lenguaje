@@ -380,6 +380,11 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
     let definition_by_location: BTreeMap<_, _> = definitions.iter()
         .map(|definition| (definition.location.clone(), definition.clone())).collect();
     let mut tracked_locations: BTreeSet<OwnerLocation> = definitions.iter().map(|definition| definition.location.clone()).collect();
+    for (value, local) in &function.temporary_values {
+        if is_owned_value(function, *value) {
+            tracked_locations.insert(OwnerLocation::Local(*local));
+        }
+    }
     for parameter in &function.params {
         if parameter.mode == ParamMode::Own && function.locals.get(parameter.local.0 as usize).is_some_and(|local| local.ty.is_resource()) {
             tracked_locations.insert(OwnerLocation::Local(parameter.local));

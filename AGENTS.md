@@ -97,3 +97,154 @@ Antes de modificar el lenguaje, lee obligatoriamente [docs/ESPECIFICACION_V0.md]
 - Si código, pruebas y especificación discrepan, identifica la discrepancia y resuélvela en todas las capas afectadas; no debilites las garantías para hacer pasar CI.
 - Añade pruebas positivas y negativas para cambios semánticos, incluyendo ejecución del C generado cuando corresponda.
 - Si se aprueba un cambio de diseño, actualiza la especificación en el mismo conjunto de cambios.
+
+
+## Política normativa integral de seguridad de memoria
+
+Esta sección es obligatoria para todo agente y prevalece sobre cualquier instrucción ambigua o incompleta. La seguridad de memoria es una propiedad de la semántica de Vega y del pipeline verificado; no se delega al lenguaje del compilador, al backend, al runtime, al sistema operativo ni a sanitizadores.
+
+### 1. Principio de seguridad y rechazo conservador
+
+- Vega solo admite una operación cuando el compilador puede demostrar que respeta los invariantes de tipos, propiedad, préstamos, vidas útiles, límites, aliasing, concurrencia y destrucción.
+- Si una prueba no puede establecerse, se rechaza antes de generar código. No sustituir el rechazo por una suposición optimista, cast, puntero genérico, ruta histórica ni fallback.
+- Una declaración, anotación, firma ABI, manifiesto o contrato externo expresa una obligación; por sí sola no demuestra que la implementación externa la cumpla.
+- Diferenciar siempre: especificado, documentado, implementado, conectado al camino de producción y certificado por pruebas/CI. No presentar una etapa como otra.
+- El runtime puede defender invariantes y detectar errores, pero no sustituye la prueba estática ni autoriza operaciones rechazadas por frontend/IR.
+
+### 2. Invariantes obligatorios del modelo de memoria Vega
+
+1. Cada valor propietario vivo tiene identidad única, estable y verificable (OwnerId/ValueId según la capa), ubicación y tipo registrados.
+2. Cada asignación, buffer, recurso y elemento dinámico tiene identidad, propietario y estado de inicialización verificables.
+3. Un movimiento transfiere un único propietario y deja el origen inaccesible hasta una reinicialización válida.
+4. Se rechaza todo uso después de mover, liberar o destruir.
+5. No se permiten dobles liberaciones, destrucciones duplicadas, uso después de liberar ni fugas en los caminos que el modelo promete gestionar.
+6. Los préstamos compartidos y mutables respetan exclusividad, aliasing y duración; no puede existir una combinación incompatible.
+7. Los préstamos terminan según liveness/último uso y análisis de flujo de control, no mediante heurísticas que fallen en ramas, bucles o llamadas indirectas.
+8. Los campos parcialmente movidos tienen estado individual; reinicializarlos no revive otros campos movidos.
+9. Las proyecciones de campos, variantes y payloads tienen padre existente, tipado, propietario cuando corresponda, binding inequívoco e identidad determinista.
+10. Las vistas str, Slice y equivalentes no sobreviven a su origen; no se almacenan ni retornan fuera de las reglas from especificadas.
+11. List, Map y demás colecciones rastrean elementos reales, identidad dinámica, inicialización, movimientos, alias y destrucción; no basta instrumentar valores ficticios.
+12. Todo acceso indexado o por rango valida límites, overflow, longitud, capacidad y validez de la asignación.
+13. Layouts respetan tamaño, alineamiento, padding, offsets, variantes y ABI del target concreto. Rechazar layouts ambiguos, recursión por valor no soportada y tamaños genéricos no especializados.
+14. La destrucción ocurre exactamente una vez en cada camino aplicable, incluidos return, error, propagación ?, break/continue, ramas, bucles, panic/unwind y cancelación async cuando estén soportados.
+15. La concurrencia respeta Send/Shared/Weak/Mutex y exclusividad; no hay data races ni acceso mutable concurrente no sincronizado.
+16. Errores de asignación e inicialización parcial conservan un estado de propiedad/destrucción coherente.
+17. Si un invariante no está implementado para una construcción, esa construcción permanece rechazada.
+
+### 3. IR verificada como autoridad semántica única
+
+- La IR verificada representa explícitamente tipos, ValueId, OwnerId, slots/asignaciones, propietarios, proyecciones, inicialización, movimientos, préstamos, CFG, operaciones reales de colecciones, transferencias, errores y destrucciones.
+- Resource SSA, CFG de ownership, low-level SSA, layouts y planes Drop conservan identidades y contratos hasta sus consumidores. Verificar y luego descartar el resultado no satisface esta regla.
+- Los consumidores reciben el mismo modelo canónico verificado, o una transformación cuya equivalencia se verifica explícitamente. No regenerar identidades independientemente ni confiar en un objeto sustituido o mutado después de verificarlo.
+- Cada transformación entre IR preserva y vuelve a comprobar los invariantes relevantes.
+- C y ASM consumen la misma semántica verificada y los mismos contratos de propiedad/destrucción. Una diferencia de representación no autoriza diferencias semánticas.
+- Ningún camino de compilación, optimización, CLI, generación o ejecución puede omitir el gate de verificación.
+- Si un backend aún no implementa una operación, la rechaza explícitamente antes de emitir código. No genera código aproximado ni hace fallback.
+- Manifiestos e instrumentación son evidencia auxiliar; no sustituyen la implementación real de movimientos, préstamos, acceso, Drop y runtime.
+
+### 4. Requisitos obligatorios del backend C
+
+- Preservar exactamente las decisiones verificadas de propiedad, movimiento, préstamo, inicialización, límites y destrucción.
+- No reconstruir OwnerId ni inferir propiedad por nombres, tipos C, direcciones o convenciones implícitas.
+- Evitar punteros colgantes, uso después de mover/liberar, dobles liberaciones, lecturas no inicializadas, overflow, accesos fuera de límites y violaciones de alineamiento.
+- Respetar tamaño, capacidad, longitud, layout y alineamiento; validar cálculos de bytes y conversiones antes de aritmética de punteros.
+- Conectar Drop glue verificado con liberaciones reales del runtime y probar exactamente una destrucción en todos los caminos.
+- Comprobar fallos de asignación y mantener estado válido si reserva o inicialización falla.
+- No habilitar structs, enums, recursos, colecciones ni vistas solo porque puedan representarse en C: exigir lowering completo y pruebas end-to-end.
+- Compilar correctamente no demuestra seguridad semántica. Ejecutar pruebas sobre C producido y comparar resultados con el modelo/otros backends.
+
+### 5. Requisitos obligatorios del backend ASM
+
+- Respetar los mismos OwnerId, movimientos, préstamos, inicialización, límites, layouts, ABI y planes Drop que la IR verificada.
+- Respetar calling convention, registros preservados, stack alignment, offsets, tamaños y reglas de retorno del perfil ABI seleccionado.
+- No usar direcciones, enteros o registros como sustitutos no tipados de recursos Vega para eludir el verificador.
+- No omitir destructores, checks de límites, transferencias o limpieza.
+- Si el lowering nativo no existe o no está certificado, rechazar antes de emitir ASM.
+- Prohibido fallback oculto a C o a una ruta histórica que no consuma el mismo contrato.
+- Declarar paridad C/ASM solo para el subconjunto probado diferencialmente.
+
+### 6. Frontera de confianza para bibliotecas externas
+
+- Toda biblioteca externa, runtime externo, callback, plugin nativo y código FFI es una frontera de confianza, incluso si está escrito en Rust seguro.
+- Firma compatible, documentación, const, anotación read, manifiesto o contrato no prueban el comportamiento real.
+- Todo contrato externo declara firma completa, representación, modos read/mut/own, receptor, alias permitidos, duración, retención/escape de punteros, callbacks, tamaños/capacidades, ownership de retornos, destructor, errores, concurrencia y fallos.
+- No asumir que una función externa solo lee, no retiene punteros, no modifica memoria, libera correctamente o es thread-safe.
+- Ningún puntero/view prestado puede escapar de su duración. Si la biblioteca puede retenerlo, exigir transferencia de ownership contractual o handle/copia estable; si no se demuestra, rechazar.
+- mut exige exclusividad real durante la llamada y cualquier retención autorizada. own transfiere un único dueño y define quién destruye en éxito, error y callback.
+- Validar puntero, longitud, capacidad, overflow, alineamiento y duración de buffers. Puntero no nulo no demuestra asignación válida.
+- Versionar y auditar contratos y ligarlos a la versión/build real cuando sea posible. No whitelists por nombre ni contratos implícitos.
+- Contrato ausente, ambiguo, incompatible o no verificable implica rechazo en compilación.
+- FFI in-process no es sandbox. Para código no confiable que requiera aislamiento, usar frontera de proceso con protocolo y límites de recursos validados.
+
+### 7. Reglas específicas para FFI C
+
+- Usar representaciones ABI C explícitas y verificadas para target/toolchain.
+- const T* no prueba que la función no modifique mediante alias ni que no conserve el puntero.
+- read solo cruza como vista ABI cuya duración y no-retención estén justificadas; read String requiere vista explícita (por ejemplo lg_str_view), nunca metadatos internos de propiedad.
+- No transferir recursos propietarios como read; todo retorno de memoria especifica allocator, ownership y destructor compatible.
+- Funciones de creación/destrucción forman pares contractuales; nunca liberar con allocator distinto del que reservó.
+- Auditar callbacks, reentrancia, retención de context pointers, hilos, errores y retornos parciales.
+- Nunca inferir seguridad por nombre de función o cabecera C aislada.
+
+### 8. Reglas específicas para FFI Rust
+
+- Respetar docs/FFI_ABI.md y el subconjunto realmente implementado; no ampliar soporte por analogía.
+- Usar la frontera ABI y backend Rust explícitamente implementados. No fingir que Rust ABI es estable entre toolchains ni enlazar artefactos incompatibles.
+- Para interoperabilidad C-compatible, preferir repr(C) y handles opacos; no exponer layouts privados de String, Vec, referencias, traits o tipos sin ABI estable.
+- No fabricar/reconstruir referencias Rust desde punteros. &T/&mut T solo se crean en Rust bajo invariantes demostrables de validez, duración y exclusividad.
+- read/mut/own se traducen según el contrato real (por ejemplo &T/&mut T/move en la ruta Rust nativa soportada); String, str, Result, Option y tipos anidados requieren tratamiento tipado y pruebas.
+- Drop se ejecuta en el lado propietario y con allocator correcto. Handles opacos tienen ciclo de vida explícito.
+- Auditar todo unsafe del adaptador/crate: punteros, aliasing, inicialización, tamaño, alineamiento, lifetime, Send/Sync, callbacks y unwind.
+- No cruzar panic/unwind por ABI que no lo soporte ni convertir panic en error Vega sin mecanismo explícito y probado.
+- Genéricos, async, vistas, tipos o combinaciones no soportadas por manifiesto/backend se rechazan.
+- Fijar/verificar target, toolchain, Cargo.lock, configuración/flags y dependencias locales; Cargo.lock no fija por sí solo contenido de dependencias path.
+
+### 9. Asignadores, buffers, colecciones y runtime
+
+- Todos los asignadores se integran al modelo de recursos; no crean rutas paralelas que eviten OwnerId.
+- Registrar por recurso identidad, propietario, tipo, tamaño, alineamiento, capacidad, inicialización, allocator/deallocator compatible y estado de destrucción.
+- Comprobar overflow antes de calcular tamaños, multiplicaciones, offsets o rangos.
+- Buffers no se exponen después de liberar, mover o invalidar almacenamiento; toda vista queda limitada por el préstamo que la respalda.
+- List/Map actualizan identidad y propiedad en insert, replace, remove, move, clone permitido, resize, reallocation, iteración y destrucción.
+- Reallocation invalida o actualiza verificablemente las vistas/alias afectados.
+- Drop glue recursivo y especializado opera sobre recursos reales, no solo contadores o valores instrumentados.
+- Cubrir transferencias caller/callee, retornos, errores, destrucción anidada, panic/unwind y cancelación async cuando estén habilitados.
+- Rechazar tipos/layouts/operaciones sin plan completo de asignación y destrucción.
+
+### 10. Pruebas y certificación obligatorias
+
+Cada cambio de memoria, ownership, préstamos, IR, backend, runtime, FFI, colecciones o concurrencia incluye pruebas positivas y negativas adecuadas:
+
+- Uso después de mover/liberar, doble liberación, referencias colgantes y lecturas no inicializadas.
+- Alias directos/indirectos, préstamos entre ramas, bucles, llamadas indirectas y último uso.
+- Movimientos parciales, reinicialización, variantes y payloads.
+- List/Map con elementos reales, IDs dinámicos, resize/reallocation, remove/replace y Drop anidado.
+- Índices/rangos fuera de límites, overflow, alineamiento y fallos de asignación.
+- Destrucción exactamente una vez en todos los caminos, incluidos retornos, propagación de errores, loops y salidas anticipadas.
+- Transferencias entre funciones, argumentos own, retornos y destructores.
+- FFI: contratos ausentes/ambiguos/incompatibles, retención de punteros, callbacks, buffers, allocator mismatch, reentrancia y concurrencia.
+- Programas seguros generados se aceptan y programas inseguros generados se rechazan antes de emitir código.
+- Oráculos independientes para movimientos, préstamos, identidad y destrucción; no reutilizar como oráculo el mismo algoritmo bajo prueba.
+- Reducir cada fallo y conservarlo como regresión permanente.
+- Ejecutar C y ASM sobre el mismo corpus admitido y comparar salida, exit code y efectos observables.
+- ASan/UBSan para C/runtime y TSan para concurrencia donde el entorno lo soporte. Sanitizadores complementan; no sustituyen la prueba estática ni certifican bibliotecas arbitrarias.
+- Probar adaptadores FFI con bibliotecas reales y fixtures controlados incorrectos/maliciosos; contratos falsos o incompatibles deben rechazarse.
+- No retirar, saltar ni debilitar pruebas para lograr CI verde.
+
+### 11. Límites explícitos de las garantías
+
+- Vega puede garantizar que el código generado y los adaptadores bajo su control respeten invariantes verificados dentro del modelo y targets certificados.
+- Una declaración no demuestra que una biblioteca binaria arbitraria, defectuosa o maliciosa cumpla su contrato. Se requiere auditoría, pruebas de conformidad, aislamiento o rechazo.
+- ASan, UBSan, TSan, tests y revisión reducen riesgo y detectan clases de fallos; no demuestran matemáticamente ausencia de todos los errores.
+- No describir FFI in-process como sandbox ni afirmar seguridad absoluta de código externo no auditado.
+- Toda limitación conocida se documenta junto al contrato y se refleja en el checker: capacidad no certificada significa operación no habilitada.
+
+### 12. Gate de CI y disciplina de trabajo para agentes
+
+- Mantener quality como gate obligatorio; no modificar protecciones de rama sin autorización.
+- Ejecutar formato, check/build, Clippy con warnings como errores, tests unitarios/integración, ejemplos y pruebas de seguridad exigidas por workflows.
+- Si CI falla, corregir en la misma rama/PR de la tarea activa y volver a ejecutar pipeline completo. No abrir PR duplicados.
+- No trabajar directamente sobre main, no fusionar ni cerrar PR sin autorización y respetar dependencias entre ramas/PR.
+- Procurar que archivos nuevos no superen 200 líneas cuando sea viable, dividiendo por responsabilidad; nunca omitir verificaciones por ese límite.
+- No iniciar el siguiente punto de una fase hasta que el activo esté implementado, conectado a producción, documentado, probado positiva y negativamente, auditado y con CI verde.
+- La entrega indica rama/PR, archivos, commit, pruebas realmente ejecutadas, resultados CI y limitaciones pendientes. Nunca afirmar una prueba o garantía sin evidencia observable.

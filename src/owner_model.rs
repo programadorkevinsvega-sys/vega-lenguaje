@@ -2111,6 +2111,40 @@ mod tests {
     }
 
     #[test]
+    fn verifier_rejects_owner_ids_with_wrong_category_or_non_deterministic_index() {
+        let verify_bad_definition = |id: OwnerId| {
+            let function = OwnerFunction {
+                name: "invalid_identity".into(),
+                function_index: 0,
+                return_type: Type::Unit,
+                parameters: Vec::new(),
+                temporary_values: Vec::new(),
+                value_bindings: Vec::new(),
+                definitions: vec![OwnerDefinition {
+                    id,
+                    ty: Type::String,
+                    origin: OwnerOrigin::SsaValue { value: ValueId(0) },
+                    location: OwnerLocation::Temporary(ValueId(0)),
+                }],
+                tracked_locations: vec![OwnerLocation::Temporary(ValueId(0))],
+                tracked_loans: Vec::new(),
+                external_calls: Vec::new(),
+                blocks: vec![OwnerBlock {
+                    id: 0,
+                    actions: Vec::new(),
+                    terminator: OwnershipTerminator::Unreachable,
+                }],
+                entry: 0,
+            };
+            verify_function_model(&function)
+        };
+        let wrong_category = OwnerId { function: 0, index: 0, kind: OwnerIdentityKind::Parameter };
+        let unstable_index = OwnerId { function: 0, index: 9, kind: OwnerIdentityKind::SsaValue };
+        assert!(verify_bad_definition(wrong_category).unwrap_err().contains("categoría"));
+        assert!(verify_bad_definition(unstable_index).unwrap_err().contains("determinista"));
+    }
+
+    #[test]
     fn owner_definition_registry_rejects_duplicate_logical_ids() {
         let id = owner(0, 3);
         let first = OwnerDefinition {

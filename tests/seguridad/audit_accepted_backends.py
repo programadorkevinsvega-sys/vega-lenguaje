@@ -80,7 +80,7 @@ def run_sanitized(source: Path, label: str, work: Path) -> None:
         capture_output=True, text=True, timeout=15, check=False,
     )
     if emitted.returncode:
-        preserve_failure(label + "-emit-c", source, emitted.stderr, SEED)
+        preserve_failure(label + "-emit-c", source, emitted.stderr, SEED, mode="sanitizer")
         raise SystemExit(f"Fallo al generar C para sanitizer: {label}")
     generated.write_text(emitted.stdout, encoding="utf-8")
     compiled = subprocess.run(
@@ -120,7 +120,7 @@ def run_sanitized(source: Path, label: str, work: Path) -> None:
             source.read_text(encoding="utf-8"), sanitizer_compile_still_fails
         )
         preserve_failure(label + "-sanitizer-compile", source,
-                         compiled.stderr, SEED, minimized)
+                         compiled.stderr, SEED, minimized, mode="sanitizer")
         raise SystemExit(f"Falló compilación ASan/UBSan: {label}")
     executed = subprocess.run(
         [str(binary)], cwd=ROOT, capture_output=True, text=True,
@@ -156,7 +156,7 @@ def run_sanitized(source: Path, label: str, work: Path) -> None:
             source.read_text(encoding="utf-8"), sanitizer_still_fails
         )
         preserve_failure(label + "-sanitizer-run", source,
-                         executed.stderr or executed.stdout, SEED, minimized)
+                         executed.stderr or executed.stdout, SEED, minimized, mode="sanitizer")
         raise SystemExit(f"Falló ejecución ASan/UBSan: {label}")
 
 def main() -> None:
@@ -187,7 +187,7 @@ def main() -> None:
             expected_output = f"{expected}\n"
             if outputs[0] != expected_output or outputs[1] != expected_output:
                 preserve_failure(f"scalar-{index}", source,
-                                 f"expected={expected_output!r}; C={outputs[0]!r}; ASM={outputs[1]!r}", SEED)
+                                 f"expected={expected_output!r}; C={outputs[0]!r}; ASM={outputs[1]!r}", SEED, mode="backend-differential", metadata_extra={"expected_output": expected_output})
                 raise SystemExit(
                     f"Oráculo/C/ASM divergen en caso {index}, seed={SEED}: "
                     f"esperado={expected_output!r}, C={outputs[0]!r}, "
@@ -223,7 +223,8 @@ def main() -> None:
                 preserve_failure(
                     f"scalar-cfg-{index}", source,
                     f"expected={expected!r}; C={outputs[0]!r}; ASM={outputs[1]!r}",
-                    SEED,
+                    SEED, mode="backend-differential",
+                    metadata_extra={"expected_output": expected},
                 )
                 raise SystemExit(f"Divergencia C/ASM en CFG escalar: {source.name}")
             checked += 1
@@ -272,7 +273,7 @@ def main() -> None:
                 raise
             if actual != expected:
                 preserve_failure(f"fixture-{fixture.stem}-c", fixture,
-                                 f"expected={expected!r}; actual={actual!r}", SEED)
+                                 f"expected={expected!r}; actual={actual!r}", SEED, mode="backend-output", metadata_extra={"expected_output": expected})
                 raise SystemExit(f"Backend C diverge del oráculo: {fixture.name}")
             run_sanitized(fixture, f"fixture-{fixture.stem}", work)
             c_checked += 1
@@ -312,7 +313,8 @@ def main() -> None:
                     )
                     preserve_failure(f"fixture-{fixture.stem}-asm", fixture,
                                      f"expected={expected!r}; actual={asm_output!r}",
-                                     SEED, minimized)
+                                     SEED, minimized, mode="backend-differential",
+                                     metadata_extra={"expected_output": expected})
                     raise SystemExit(f"Backend ASM diverge del oráculo: {fixture.name}")
                 asm_checked += 1
             elif not any(word in asm.stderr.lower() for word in

@@ -338,7 +338,7 @@ fn emit_value(
     Ok(())
 }
 
-fn lower_function(function: &FrontendFunction, function_index: usize, layouts: &[FrontendTypeLayout]) -> Result<ResourceSsaFunction, String> {
+fn lower_function(function: &FrontendFunction, function_index: usize, layouts: &[FrontendTypeLayout], external_calls: &[String]) -> Result<ResourceSsaFunction, String> {
     let mut blocks = Vec::with_capacity(function.ownership_cfg.blocks.len());
     // A frontend ValueId is one SSA definition even when several CFG blocks
     // consume it (notably loop conditions and branch joins).
@@ -410,7 +410,7 @@ fn lower_function(function: &FrontendFunction, function_index: usize, layouts: &
         }
         blocks.push(ResourceBlock { id: block.id, instructions, terminator: block.terminator.clone() });
     }
-    let owner_model = crate::owner_model::lower_function_for_resource(function, function_index as u32, layouts)?;
+    let owner_model = crate::owner_model::lower_function_for_resource(function, function_index as u32, layouts, external_calls)?;
     Ok(ResourceSsaFunction {
         name: function.name.clone(),
         owner_model,
@@ -424,7 +424,7 @@ pub fn lower(module: &FrontendModule) -> Result<ResourceSsaModule, Vec<ResourceI
     let mut functions = Vec::with_capacity(module.functions.len());
     let mut errors = Vec::new();
     for (index, function) in module.functions.iter().enumerate() {
-        match lower_function(function, index, &module.layouts) {
+        match lower_function(function, index, &module.layouts, &module.external_calls) {
             Ok(lowered) => functions.push(lowered),
             Err(message) => errors.push(ResourceIrError { function: function.name.clone(), message }),
         }

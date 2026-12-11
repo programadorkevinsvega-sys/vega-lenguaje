@@ -70,7 +70,7 @@ pub struct OwnerDefinition {
 pub enum OwnerOrigin {
     OwnParameter { local: LocalId },
     SsaValue { value: ValueId },
-    Field { parent: ValueId, name: String },
+    Field { value: ValueId, parent: ValueId, name: String },
     VariantPayload { parent: ValueId, variant: String, index: u32 },
     GenericPayload { parent: ValueId, index: u32 },
     LocalStorage { local: LocalId, site: u32 },
@@ -208,13 +208,29 @@ fn owner_id(function_index: u32, index: u32, kind: OwnerIdentityKind) -> OwnerId
     OwnerId { function: function_index, index, kind }
 }
 
+fn ssa_owner_index(function: &FrontendFunction, id: ValueId) -> Result<u32, String> {
+    expr(function, id)?;
+    let mut next = 0u32;
+    for item in &function.expressions {
+        if !is_owned_value(function, item.id) || matches!(item.kind, FrontendExpressionKind::Local(_)) {
+            continue;
+        }
+        if item.id == id { return Ok(next); }
+        next = next.checked_add(1)
+            .ok_or_else(|| format!("demasiados valores SSA propietarios en '{}'", function.name))?;
+    }
+    Err(format!("ValueId {} no tiene identidad SSA propietaria", id.0))
+}
+
 fn value_definition(function: &FrontendFunction, function_index: u32, id: ValueId) -> Result<OwnerDefinition, String> {
     let item = expr(function, id)?;
+    let index = ssa_owner_index(function, id)?;
     Ok(OwnerDefinition {
-        id: owner_id(function_index, id.0, OwnerIdentityKind::SsaValue),
+        id: owner_id(function_index, index, OwnerIdentityKind::SsaValue),
         ty: item.ty.clone(),
         origin: match &item.kind {
-            FrontendExpressionKind::Field { base, name } => OwnerOrigin::Field { parent: *base, name: name.clone() },
+            FrontendExpressionKind::Field { base, name } =>
+                OwnerOrigin::Field { value: id, parent: *base, name: name.clone() },
             _ => OwnerOrigin::SsaValue { value: id },
         },
         location: location_for_value(function, id)?,
@@ -1278,7 +1294,6 @@ fn take_owner_with_definitions(
     location: &OwnerLocation,
     definitions: &BTreeMap<OwnerId, OwnerDefinition>,
     temporary_values: &[(ValueId, LocalId)],
-    function_index: u32,
 ) -> Result<OwnerId, String> {
     if state.locations.contains_key(location) || state.transit.contains_key(location) {
         return take_owner(state, location);
@@ -1291,9 +1306,15 @@ fn take_owner_with_definitions(
     if let OwnerLocation::Local(local) = location {
         for (value, temporary_local) in temporary_values {
             if temporary_local == local {
-                let id = owner_id(function_index, value.0, OwnerIdentityKind::SsaValue);
-                if definitions.contains_key(&id) && !candidate_ids.contains(&id) {
-                    candidate_ids.push(id);
+                if let Some(id) = definitions.values().find_map(|definition| {
+                    let matches_value = match &definition.origin {
+                        OwnerOrigin::SsaValue { value: candidate }
+                        | OwnerOrigin::Field { value: candidate, .. } => candidate == value,
+                        _ => false,
+                    };
+                    (matches_value && definition.location == *location).then_some(definition.id)
+                }) {
+                    if !candidate_ids.contains(&id) { candidate_ids.push(id); }
                 }
             }
         }
@@ -1316,7 +1337,7 @@ fn take_owner_with_definitions(
             return take_owner(state, location);
         }
         let is_ssa_value = definitions.get(&candidate).is_some_and(|definition| {
-            matches!(&definition.origin, OwnerOrigin::SsaValue { .. })
+            matches!(&definition.origin, OwnerOrigin::SsaValue { .. } | OwnerOrigin::Field { .. })
         });
         if !state.states.contains_key(&candidate)
             || (is_ssa_value && state.states.get(&candidate) == Some(&OwnerState::Uninitialized))
@@ -1508,7 +1529,7 @@ fn apply_action(
             let location = location_for_place(place);
             if !tracked_locations.contains(&location) { return Ok(()); }
             let owner = take_owner_with_definitions(
-                state, &location, definitions, temporary_values, function.function_index,
+                state, &location, definitions, temporary_values,
             ).map_err(|error| {
                 let candidates: Vec<_> = definitions.values()
                     .filter(|definition| definition.location == location)
@@ -1592,7 +1613,7 @@ fn apply_action(
             drop_location(state, location, *conditional)?;
         }
         OwnerAction::Bind { source, destination } => {
-            let owner = take_owner_with_definitions(state, source, definitions, temporary_values, function.function_index)
+            let owner = take_owner_with_definitions(state, source, definitions, temporary_values)
                 .map_err(|error| format!("Bind {source:?} -> {destination:?}: {error}"))?;
             if state.locations.contains_key(destination) {
                 return Err(format!("Bind sobrescribe propietario vivo en {destination:?}"));
@@ -1602,7 +1623,7 @@ fn apply_action(
             state.states.insert(owner, OwnerState::Valid);
         }
         OwnerAction::Replace { source, destination } => {
-            let owner = take_owner_with_definitions(state, source, definitions, temporary_values, function.function_index)
+            let owner = take_owner_with_definitions(state, source, definitions, temporary_values)
                 .map_err(|error| format!("Replace {source:?} -> {destination:?}: {error}"))?;
             if state.locations.contains_key(destination) {
                 return Err(format!("Replace no destruyó el propietario anterior de {destination:?}"));
@@ -1612,13 +1633,13 @@ fn apply_action(
             state.states.insert(owner, OwnerState::Valid);
         }
         OwnerAction::TransferCall { source, .. } => {
-            let owner = take_owner_with_definitions(state, source, definitions, temporary_values, function.function_index)
+            let owner = take_owner_with_definitions(state, source, definitions, temporary_values)
                 .map_err(|error| format!("TransferCall {source:?}: {error}"))?;
             transfer_descendants(state, source, OwnerState::Transferred);
             state.states.insert(owner, OwnerState::Transferred);
         }
         OwnerAction::Return { source, .. } => {
-            let owner = take_owner_with_definitions(state, source, definitions, temporary_values, function.function_index)
+            let owner = take_owner_with_definitions(state, source, definitions, temporary_values)
                 .map_err(|error| format!("Return {source:?}: {error}"))?;
             transfer_descendants(state, source, OwnerState::Returned);
             state.states.insert(owner, OwnerState::Returned);
@@ -1626,7 +1647,7 @@ fn apply_action(
         OwnerAction::Propagate { source, .. } => {
             refine_owner_on_variant_branch(state, source);
             if state.locations.contains_key(source) || state.transit.contains_key(source) {
-                let owner = take_owner_with_definitions(state, source, definitions, temporary_values, function.function_index)
+                let owner = take_owner_with_definitions(state, source, definitions, temporary_values)
                     .map_err(|error| format!("Propagate {source:?}: {error}"))?;
                 transfer_descendants(state, source, OwnerState::Returned);
                 state.states.insert(owner, OwnerState::Returned);
@@ -1641,7 +1662,7 @@ fn apply_action(
         OwnerAction::UnwrapTry { source, result, payload_type } => {
             refine_owner_on_variant_branch(state, source);
             let parent = take_owner_with_definitions(
-                state, source, definitions, temporary_values, function.function_index,
+                state, source, definitions, temporary_values,
             ).map_err(|error| format!("UnwrapTry {source:?}: {error}"))?;
             let payload_location = OwnerLocation::VariantField {
                 base: Box::new(source.clone()), variant: "Ok".into(), index: 0,
@@ -1685,14 +1706,14 @@ fn apply_action(
                 }
                 return Err(format!("almacenamiento en campo sobrescribe propietario vivo {destination:?}"));
             }
-            let owner = take_owner_with_definitions(state, source, definitions, temporary_values, function.function_index)
+            let owner = take_owner_with_definitions(state, source, definitions, temporary_values)
                 .map_err(|error| format!("StoreField {source:?} -> {destination:?}: {error}"))?;
             rebase_descendants(state, source, destination)?;
             state.locations.insert(destination.clone(), owner);
             state.states.insert(owner, OwnerState::Valid);
         }
         OwnerAction::Wrap { source, wrapper, variant, field_index } => {
-            let owner = take_owner_with_definitions(state, source, definitions, temporary_values, function.function_index).map_err(|error| format!("Wrap {source:?}: {error}"))?;
+            let owner = take_owner_with_definitions(state, source, definitions, temporary_values).map_err(|error| format!("Wrap {source:?}: {error}"))?;
             let base = definitions.values().find(|definition|
                 definition.origin == (OwnerOrigin::SsaValue { value: *wrapper }))
                 .map(|definition| definition.location.clone())
@@ -2094,7 +2115,7 @@ mod tests {
         let mut state = FlowState::default();
         state.states.insert(old, OwnerState::Destroyed);
 
-        let selected = take_owner_with_definitions(&mut state, &location, &definitions, &[], 0)
+        let selected = take_owner_with_definitions(&mut state, &location, &definitions, &[])
             .expect("next SSA owner in reused slot");
         assert_eq!(selected, fresh);
         assert_eq!(state.states.get(&fresh), Some(&OwnerState::InTransit));

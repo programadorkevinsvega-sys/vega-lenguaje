@@ -211,17 +211,20 @@ def main() -> None:
                 counts["fixture_positive"] += 1
         for bad in (False, True):
             check(nested_loan(bad), not bad,
-                  f"nested-loan-{'bad' if bad else 'ok'}", work)
+                  f"nested-loan-{'bad' if bad else 'ok'}", work,
+                  model=oracle_model("same_mut" if bad else "disjoint_mut", not bad))
             counts["nested_negative" if bad else "nested_positive"] += 1
         for depth in (1, 2, 3):
             for bad in (False, True):
                 check(nested_struct(depth, bad), not bad,
-                      f"nested-struct-{depth}-{'bad' if bad else 'ok'}", work)
+                      f"nested-struct-{depth}-{'bad' if bad else 'ok'}", work,
+                      model=oracle_model("field_move" if bad else "partial_fields", not bad))
                 counts["nested_negative" if bad else "nested_positive"] += 1
             # List ownership is nested inside successively wrapped structs.
             for bad in (False, True):
                 check(nested_collection(depth, bad), not bad,
-                      f"nested-list-{depth}-{'bad' if bad else 'ok'}", work)
+                      f"nested-list-{depth}-{'bad' if bad else 'ok'}", work,
+                      model=oracle_model("collection_move" if bad else "collection_owner", not bad))
                 counts["nested_negative" if bad else "nested_positive"] += 1
     total = sum(counts.values())
     print(f"Generación composicional ownership: {counts}; total={total}; seed={SEED}")

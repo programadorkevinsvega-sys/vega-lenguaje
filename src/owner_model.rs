@@ -509,7 +509,9 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                         actions.push(OwnerAction::EndBorrow { loan: *loan, conditional: false }),
                     OwnershipEvent::EndBorrowIfActive { loan } if tracked_loans.contains(loan) =>
                         actions.push(OwnerAction::EndBorrow { loan: *loan, conditional: true }),
-                    OwnershipEvent::Drop { place, .. } if tracked_locations.contains(&location_for_place(place)) =>
+                    OwnershipEvent::Drop { place, .. } if tracked_locations.contains(&location_for_place(place))
+                        && !matches!(&block.terminator, OwnershipTerminator::Try { operand, .. }
+                            if location_for_value(function, *operand).ok().as_ref() == Some(&location_for_place(place))) =>
                         actions.push(OwnerAction::Drop { place: place.clone(), conditional: true }),
                     OwnershipEvent::BorrowShared { .. } | OwnershipEvent::BorrowMut { .. } |
                     OwnershipEvent::EndBorrow { .. } | OwnershipEvent::EndBorrowIfActive { .. } |
@@ -1076,7 +1078,7 @@ fn apply_action(
         OwnerAction::Init { owner, .. } => {
             match state.states.get(owner) {
                 None | Some(OwnerState::Uninitialized) => { state.states.insert(*owner, OwnerState::Uninitialized); }
-                Some(OwnerState::Moved | OwnerState::Destroyed | OwnerState::Transferred | OwnerState::Returned) => {
+                Some(OwnerState::Moved | OwnerState::Destroyed | OwnerState::Transferred | OwnerState::Returned | OwnerState::MaybeValid) => {
                     state.states.insert(*owner, OwnerState::Uninitialized);
                 }
                 Some(other) => return Err(format!("Init reutiliza identidad de almacenamiento en estado {other:?}")),

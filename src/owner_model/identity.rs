@@ -4,8 +4,6 @@ use crate::verified_ir::Type;
 
 use super::{owner_id, FlowState, OwnerDefinition, OwnerId, OwnerIdentityKind, OwnerLocation};
 
-fn parent_type_owner_function(owner: OwnerId) -> u32 { owner.function }
-
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum DynamicOwnerKey {
     Phi { function: u32, block: u32, location: OwnerLocation },
@@ -102,9 +100,6 @@ impl OwnerIdentityRegistry {
         let parent_type = self.types.get(&parent).ok_or_else(|| {
             format!("proyección {variant}[{index}] referencia propietario padre inexistente: {parent:?}")
         })?;
-        if parent.function != parent_type_owner_function(parent) {
-            return Err(format!("proyección {variant}[{index}] usa namespace de padre inválido"));
-        }
         if !parent_type.is_resource() {
             return Err(format!("proyección {variant}[{index}] tiene padre no propietario {parent_type:?}"));
         }

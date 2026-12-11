@@ -75,6 +75,55 @@ def _try_chunks(lines: list[str], ranges: list[tuple[int, int]],
     return lines, changed
 
 
+
+def _comma_list_candidates(source: str) -> list[str]:
+    """Genera candidatos quitando elementos de listas delimitadas y balanceadas."""
+    pairs = {")": "(", "]": "[", "}": "{"}
+    stack: list[dict[str, object]] = []
+    candidates: list[str] = []
+    quote = ""
+    escaped = False
+    comment = False
+    for index, char in enumerate(source):
+        if comment:
+            if char == "\n":
+                comment = False
+            continue
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+            continue
+        if char == "#":
+            comment = True
+        elif char in ("'", '"'):
+            quote = char
+        elif char in "([{":
+            stack.append({"open": char, "start": index, "commas": []})
+        elif char == "," and stack:
+            stack[-1]["commas"].append(index)
+        elif char in pairs and stack and stack[-1]["open"] == pairs[char]:
+            frame = stack.pop()
+            commas = frame["commas"]
+            if not commas:
+                continue
+            start = int(frame["start"]) + 1
+            bounds = [start] + [int(pos) + 1 for pos in commas]
+            ends = [int(pos) for pos in commas] + [index]
+            for item, (left, right) in enumerate(zip(bounds, ends)):
+                if not source[left:right].strip():
+                    continue
+                if item < len(commas):
+                    remove_start, remove_end = left, int(commas[item]) + 1
+                else:
+                    remove_start, remove_end = int(commas[item - 1]), right
+                candidates.append(source[:remove_start] + source[remove_end:])
+    return candidates
+
+
 def reduce_structurally(source: str, predicate: Predicate,
                         max_passes: int = 8) -> str:
     """Aplica reducción por declaraciones, sentencias y expresiones."""
@@ -116,6 +165,16 @@ def reduce_structurally(source: str, predicate: Predicate,
                 candidate = current[:match.start()] + replacement + current[match.end():]
                 if candidate != current and predicate(candidate):
                     current = candidate
+        # Reduce también campos, parámetros y argumentos separados por comas.
+        for _ in range(2):
+            reduced_list = False
+            for candidate in _comma_list_candidates(current)[:80]:
+                if candidate.strip() and predicate(candidate):
+                    current = candidate
+                    reduced_list = True
+                    break
+            if not reduced_list:
+                break
         if current == before:
             break
     return current

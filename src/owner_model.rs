@@ -853,7 +853,7 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
         }
         if matches!(block.terminator, OwnershipTerminator::Return(_) | OwnershipTerminator::Propagate { .. } | OwnershipTerminator::Unreachable) {
             if !state.transit.is_empty() {
-                errors.push(format!("bloque {block_id}: la función termina con propietarios en tránsito sin transferir ni retornar"));
+                errors.push(format!("bloque {block_id}: la función termina con propietarios en tránsito sin transferir ni retornar: {:?}", state.transit));
             }
             if !state.loans.is_empty() {
                 errors.push(format!("bloque {block_id}: la función termina con préstamos activos"));

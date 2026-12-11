@@ -4984,6 +4984,7 @@ fn main():
         assert!(generated.contains("lg_drop_List_Str(&v->ptr[i]);"), "{generated}");
         assert!(generated.contains("lg_dynamic_id_retire(&v->ents[i].value_id);"), "{generated}");
         assert!(generated.contains("lg_drop_List_Str(&v->ents[i].val);"), "{generated}");
+        assert!(generated.contains("lg_runtime_alloc("), "{generated}");
         assert!(generated.contains("lg_runtime_free(v->ents);"), "{generated}");
         assert!(generated.contains("lg_runtime_realloc(l->ptr"), "{generated}");
         assert!(generated.contains("lg_drop_str(&v->f_text);"), "{generated}");

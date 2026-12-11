@@ -1170,7 +1170,7 @@ fn take_owner_with_definitions(
             return take_owner(state, location);
         }
         let is_ssa_value = definitions.get(&candidate).is_some_and(|definition| {
-            matches!(definition.origin, OwnerOrigin::SsaValue { .. })
+            matches!(&definition.origin, OwnerOrigin::SsaValue { .. })
         });
         if !state.states.contains_key(&candidate)
             || (is_ssa_value && state.states.get(&candidate) == Some(&OwnerState::Uninitialized))

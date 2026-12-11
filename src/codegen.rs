@@ -4895,7 +4895,16 @@ mod tests {
 
     #[test]
     fn runtime_retires_each_dynamic_list_and_map_element_id_once() {
-        let source = r#"fn main():
+        let source = r#"struct Record:
+    text: String
+
+enum Packet:
+    Message(String)
+    Empty
+
+fn main():
+    record = Record("struct" + "owner")
+    packet = Message("enum" + "owner")
     var first: List[String] = []
     first.push("left" + "right")
     item = first.pop()
@@ -4976,6 +4985,10 @@ mod tests {
         assert!(generated.contains("lg_dynamic_id_retire(&v->ents[i].value_id);"), "{generated}");
         assert!(generated.contains("lg_drop_List_Str(&v->ents[i].val);"), "{generated}");
         assert!(generated.contains("lg_runtime_free(v->ents);"), "{generated}");
+        assert!(generated.contains("lg_runtime_realloc(l->ptr"), "{generated}");
+        assert!(generated.contains("lg_drop_str(&v->f_text);"), "{generated}");
+        assert!(generated.contains("switch (v->tag)"), "{generated}");
+        assert!(generated.contains("lg_drop_str(&v->as.Message.f0);"), "{generated}");
         generated.insert_str(0, "#define LG_TEST_MEMORY_ACCOUNTING\n");
         generated.push_str(
             r#"

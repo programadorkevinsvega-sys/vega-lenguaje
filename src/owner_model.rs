@@ -1185,7 +1185,10 @@ fn take_owner_with_definitions(
             matches!(&definition.origin, OwnerOrigin::SsaValue { .. })
         });
         if !state.states.contains_key(&candidate)
-            || (is_ssa_value && state.states.get(&candidate) == Some(&OwnerState::Uninitialized))
+            || (is_ssa_value && matches!(
+                state.states.get(&candidate),
+                Some(OwnerState::Uninitialized | OwnerState::MaybeValid)
+            ))
         {
             if state.locations.contains_key(location) || state.transit.contains_key(location) {
                 return Err(format!("no se puede materializar {candidate:?}: destino ocupado en {location:?}"));
@@ -1299,6 +1302,18 @@ fn apply_action(
                         state.locations.insert(location.clone(), *owner);
                         state.states.insert(*owner, OwnerState::Valid);
                     }
+                }
+                Some(OwnerState::MaybeValid)
+                    if matches!(origin, Some(OwnerOrigin::SsaValue { .. })) =>
+                {
+                    if let Some(existing) = state.locations.get(location).or_else(|| state.transit.get(location)) {
+                        if existing != owner {
+                            return Err(format!("materialización sobrescribe propietario vivo en {location:?}"));
+                        }
+                    } else {
+                        state.locations.insert(location.clone(), *owner);
+                    }
+                    state.states.insert(*owner, OwnerState::Valid);
                 }
                 Some(OwnerState::MaybeValid) => {}
                 Some(OwnerState::Uninitialized) if matches!(origin, Some(OwnerOrigin::SsaValue { .. })) => {

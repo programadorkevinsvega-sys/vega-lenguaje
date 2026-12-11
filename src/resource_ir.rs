@@ -117,6 +117,7 @@ pub struct ResourceBlock {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceSsaFunction {
     pub name: String,
+    pub owner_model: crate::owner_model::OwnerFunction,
     pub locals: Vec<(LocalId, Type, Option<ParamMode>)>,
     pub blocks: Vec<ResourceBlock>,
     pub entry: u32,
@@ -405,8 +406,10 @@ fn lower_function(function: &FrontendFunction, function_index: usize) -> Result<
         }
         blocks.push(ResourceBlock { id: block.id, instructions, terminator: block.terminator.clone() });
     }
+    let owner_model = crate::owner_model::lower_function_for_resource(function, function_index as u32)?;
     Ok(ResourceSsaFunction {
         name: function.name.clone(),
+        owner_model,
         locals: function.locals.iter().map(|local| (local.id, local.ty.clone(), local.parameter)).collect(),
         blocks,
         entry: function.ownership_cfg.entry,
@@ -429,6 +432,9 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
     let mut errors = Vec::new();
     let mut names = BTreeSet::new();
     for function in &module.functions {
+        if let Err(message) = crate::owner_model::verify_function_model(&function.owner_model) {
+            errors.push(ResourceIrError { function: function.name.clone(), message: format!("modelo de propietarios inválido: {message}") });
+        }
         if !names.insert(function.name.clone()) {
             errors.push(ResourceIrError { function: function.name.clone(), message: "función duplicada en Resource SSA".into() });
         }

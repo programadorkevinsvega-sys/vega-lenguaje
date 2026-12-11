@@ -714,7 +714,9 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                     OwnershipEvent::EndBorrowIfActive { loan } if tracked_loans.contains(loan) =>
                         actions.push(OwnerAction::EndBorrow { loan: *loan, conditional: true }),
                     OwnershipEvent::Drop { place, .. } if tracked_locations.contains(&location_for_place(place))
-                        && !deferred_transfer_locations.contains(&location_for_place(place)) =>
+                        && !deferred_transfer_locations.contains(&location_for_place(place))
+                        && !matches!(&block.terminator, OwnershipTerminator::Try { operand, .. }
+                            if location_for_value(function, *operand).ok().as_ref() == Some(&location_for_place(place))) =>
                         actions.push(OwnerAction::Drop { place: place.clone(), conditional: true }),
                     OwnershipEvent::BorrowShared { .. } | OwnershipEvent::BorrowMut { .. } |
                     OwnershipEvent::EndBorrow { .. } | OwnershipEvent::EndBorrowIfActive { .. } |

@@ -34,6 +34,10 @@ echo "::group::Pruebas generativas deterministas de ownership"
 python3 tests/seguridad/generative_ownership.py
 echo "::endgroup::"
 
+echo "::group::Generación compleja de structs, colecciones y préstamos"
+python3 tests/seguridad/generative_complex_ownership.py
+echo "::endgroup::"
+
 echo "::group::Pruebas negativas de ownership y préstamos"
 negative_count=0
 for source in tests/seguridad/negativos/*.lang; do

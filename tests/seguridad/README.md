@@ -77,8 +77,9 @@ Si una futura modificación cambia el contrato, se debe revisar la matriz y
 documentar la razón antes de actualizar los resultados esperados.
 
 El oráculo de recursos añade reinicialización de campos movidos, alias indirectos
-encadenados, 12 iteraciones con préstamo y destrucción por iteración, y
-comprobación de liberación en caminos alternativos. La auditoría genera además
+encadenados, 12 iteraciones con préstamo y destrucción por iteración, IDs propios
+para elementos dinámicos de List/Map, extracción y clear, y comprobación de
+liberación en caminos alternativos. La auditoría genera además
 12 programas con structs propietarios, parámetros de lectura y operaciones
 reales de List/Map; C se ejecuta bajo ASan/UBSan y ASM debe ejecutarlos si los
 soporta o rechazarlos con un diagnóstico explícito.

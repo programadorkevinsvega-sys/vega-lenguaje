@@ -185,3 +185,33 @@ tempranos y normales, structs con recursos anidados, List[Envelope] con dos
 iteraciones, clear de listas/mapas y liberación al salir de ámbito. El oráculo
 exige MEMORY_LIVE=0, además de salida exacta. Esto verifica las rutas ejercitadas
 en el fixture; no equivale a una prueba exhaustiva de todos los CFG posibles.
+
+
+## Oráculo independiente sensible a caminos
+
+`ownership_path_oracle.py` es un modelo de referencia separado del compilador.
+El generador lo invoca para cada familia de fixtures y cada caso anidado antes
+de comparar la aceptación real de Vega. El modelo sigue estados por identidad
+de propietario (`live`, `moved`, `dropped`), préstamos activos (`read`/`mut`)
+y número de destrucciones por propietario.
+
+El explorador enumera ambas alternativas de cada rama, y para cada bucle
+comprueba todos los conteos desde cero hasta el máximo configurado. Las salidas
+normales y los `return` ejecutan limpieza independiente: terminan préstamos
+locales y destruyen cada propietario que siga vivo exactamente una vez. Una
+operación inválida en cualquier camino hace fallar el oráculo, aunque otro
+camino sea válido.
+
+La matriz conectada al generador incluye: movimiento condicional y uso posterior,
+lecturas repetidas en varias iteraciones, movimiento seguido de uso después del
+bucle, retorno temprano con préstamos activos, préstamo que impide destruir,
+fin de préstamo seguido de destrucción, alias mutable y doble destrucción.
+Los modelos de cada familia de fixtures se contrastan con la decisión del
+compilador; no se usa el diagnóstico de Vega para decidir si el modelo es seguro.
+
+Este oráculo es una especificación ejecutable acotada, no extrae todavía el CFG
+interno ni prueba exhaustivamente bucles con bifurcaciones anidadas. Para evitar
+afirmaciones falsas, los bucles anidados con ramas no están admitidos por el
+intérprete del modelo y deben expresarse como caminos CFG explícitos antes de
+añadirse al generador. La contabilidad ASan/UBSan existente sigue siendo un
+oráculo de runtime complementario, no un sustituto del seguimiento por camino.

@@ -167,6 +167,13 @@ fn location_for_place(place: &PlacePath) -> OwnerLocation {
     location
 }
 
+fn location_for_consumed_value(function: &FrontendFunction, id: ValueId) -> Result<OwnerLocation, String> {
+    if let Some((_, local)) = function.temporary_values.iter().find(|(value, _)| *value == id) {
+        return Ok(OwnerLocation::Local(*local));
+    }
+    location_for_value(function, id)
+}
+
 fn is_materialized_expression(function: &FrontendFunction, id: ValueId) -> bool {
     expr(function, id).is_ok_and(|item| !matches!(item.kind, FrontendExpressionKind::Local(_) | FrontendExpressionKind::Field { .. }))
 }
@@ -393,7 +400,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                                     let source = location_for_value(function, *argument)?;
                                     if let Some(variant) = &wrapper_variant {
                                         actions.push(OwnerAction::Wrap {
-                                            source, wrapper: *call, variant: variant.clone(), field_index: 0,
+                                            source: location_for_consumed_value(function, *argument)?, wrapper: *call, variant: variant.clone(), field_index: 0,
                                         });
                                     } else if constructor {
                                         actions.push(OwnerAction::StoreField {
@@ -430,7 +437,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                             if let (FrontendCallable::Method { receiver, .. }, Some(ParamMode::Own)) = (callee, receiver_mode) {
                                 if is_owned_value(function, *receiver) && !matches!(type_head(&expr(function, *receiver)?.ty), Some("List" | "Map")) {
                                     actions.push(OwnerAction::TransferCall {
-                                        source: location_for_value(function, *receiver)?, call: *call,
+                                        source: location_for_consumed_value(function, *receiver)?, call: *call,
                                         callee: name.clone(), parameter_index: None, argument_type: expr(function, *receiver)?.ty.clone(),
                                     });
                                 }
@@ -457,10 +464,10 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
 
         match &block.terminator {
             OwnershipTerminator::Return(Some(value)) if is_owned_value(function, *value) => {
-                actions.push(OwnerAction::Return { source: location_for_value(function, *value)?, value: *value });
+                actions.push(OwnerAction::Return { source: location_for_consumed_value(function, *value)?, value: *value });
             }
             OwnershipTerminator::Propagate { operand } if is_owned_value(function, *operand) => {
-                actions.push(OwnerAction::Propagate { source: location_for_value(function, *operand)?, operand: *operand });
+                actions.push(OwnerAction::Propagate { source: location_for_consumed_value(function, *operand)?, operand: *operand });
             }
             _ => {}
         }

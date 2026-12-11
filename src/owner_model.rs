@@ -2190,6 +2190,10 @@ mod tests {
         let errors = verify_module(&[function("first"), function("second")])
             .expect_err("function identity namespace must be unique");
         assert!(errors.iter().any(|error| error.message.contains("índice de función duplicado")));
+
+        let duplicate_names = verify_module(&[function("same"), function("same")])
+            .expect_err("function names must be unique in the owner model");
+        assert!(duplicate_names.iter().any(|error| error.message.contains("nombre de función duplicado")));
     }
 
     #[test]

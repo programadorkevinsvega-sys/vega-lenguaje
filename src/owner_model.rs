@@ -494,6 +494,12 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                     OwnershipOperation::AssignPlace { target, value } if is_owned_value(function, *value) => {
                         tracked_locations.insert(location_for_value(function, *target)?);
                     }
+                    OwnershipOperation::BindPattern { source, local }
+                        if function.locals.get(local.0 as usize).is_some_and(|decl| decl.ty.is_resource()) =>
+                    {
+                        tracked_locations.insert(location_for_place(source));
+                        tracked_locations.insert(OwnerLocation::Local(*local));
+                    }
                     _ => {}
                 }
             }
@@ -705,6 +711,12 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                                 destination: OwnerLocation::Local(*local),
                             });
                         }
+                    }
+                    OwnershipOperation::BindPattern { source, local } => {
+                        actions.push(OwnerAction::Bind {
+                            source: location_for_place(source),
+                            destination: OwnerLocation::Local(*local),
+                        });
                     }
                     OwnershipOperation::AssignPlace { target, value } => {
                         match &expr(function, *target)?.kind {

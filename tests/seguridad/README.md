@@ -148,3 +148,16 @@ después el fuzz diferencial y luego la generación compleja. Un timeout, un
 crash, una aceptación inesperada o un rechazo inesperado bloquean `quality`.
 Los fixtures fuente siguen siendo la autoridad de regresión y no se modifican
 automáticamente cuando el reducer encuentra un fallo.
+
+## Regresiones minimizadas permanentes
+
+Cuando el fuzzing detecta una divergencia, primero aplica el reducer con el
+mismo predicado y guarda el caso mínimo junto con metadatos de modo y resultado
+esperado en `tests/seguridad/regresiones/`. `regression_replay.py` reproduce
+todos los casos versionados en cada ejecución del gate.
+
+El workflow archiva también los casos nuevos como artefacto incluso cuando el
+job falla. Un caso descubierto debe revisarse y promoverse en pareja
+`.lang`/`.json` al directorio versionado, corregir el defecto y comprobar
+que el replay pasa. No se auto-aceptan fixtures no revisados ni se cambia el
+oráculo para hacer pasar CI.

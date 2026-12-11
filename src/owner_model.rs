@@ -116,7 +116,6 @@ pub struct OwnerFunction {
     pub parameters: Vec<(LocalId, ParamMode, Type)>,
     pub layouts: Vec<FrontendTypeLayout>,
     pub definitions: Vec<OwnerDefinition>,
-    pub temporary_values: Vec<(ValueId, LocalId)>,
     pub tracked_locations: Vec<OwnerLocation>,
     pub tracked_loans: Vec<LoanId>,
     pub blocks: Vec<OwnerBlock>,
@@ -414,8 +413,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
             }
         }
     }
-    let temporary_by_local: BTreeMap<_, _> = function.temporary_values.iter()
-        .map(|(value, local)| (*local, *value)).collect();
+    let mut payloads_emitted = BTreeSet::new();
 
     let mut blocks = Vec::with_capacity(function.ownership_cfg.blocks.len());
     for block in &function.ownership_cfg.blocks {
@@ -448,16 +446,21 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                                 }
                             }
                         }
-                        if let OwnerLocation::Local(local) = &location {
-                            if let Some(value) = temporary_by_local.get(local) {
-                                if matches!(expr(function, *value)?.kind, FrontendExpressionKind::List(_) | FrontendExpressionKind::Map(_)) {
-                                    let definition = value_definition(function, function_index, *value)?;
-                                    actions.push(OwnerAction::Materialize {
-                                        owner: definition.id, value: *value, location: definition.location.clone(),
-                                    });
-                                    append_aggregate_payload_actions(function, *value, &mut actions)?;
-                                }
-                            }
+                        if let Some(value) = definitions.iter().find_map(|definition| {
+                            if definition.location != location || payloads_emitted.contains(&match definition.origin {
+                                OwnerOrigin::SsaValue { value } => value,
+                                _ => return None,
+                            }) { return None; }
+                            let OwnerOrigin::SsaValue { value } = definition.origin else { return None; };
+                            matches!(expr(function, value).ok()?.kind, FrontendExpressionKind::List(_) | FrontendExpressionKind::Map(_))
+                                .then_some(value)
+                        }) {
+                            payloads_emitted.insert(value);
+                            let definition = value_definition(function, function_index, value)?;
+                            actions.push(OwnerAction::Materialize {
+                                owner: definition.id, value, location: definition.location.clone(),
+                            });
+                            append_aggregate_payload_actions(function, value, &mut actions)?;
                         }
                         actions.push(OwnerAction::Move { place: place.clone() });
                         match &block.terminator {
@@ -659,7 +662,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         name: function.name.clone(), function_index, return_type: function.return_type.clone(),
         parameters: function.params.iter().filter_map(|parameter| function.locals.get(parameter.local.0 as usize).map(|local| (parameter.local, parameter.mode, local.ty.clone()))).collect(),
         layouts: layouts.to_vec(),
-        definitions, temporary_values: function.temporary_values.clone(), tracked_locations: tracked_locations.into_iter().collect(),
+        definitions, tracked_locations: tracked_locations.into_iter().collect(),
         tracked_loans: tracked_loans.into_iter().collect(), blocks, entry: function.ownership_cfg.entry,
     })
 }
@@ -758,13 +761,13 @@ fn join_states(
             (Some(a), Some(b)) => {
                 let phi = phi_owner_id(function, block, &location);
                 if phi == a || phi == b {
-                    joined.locations.insert(location, phi);
                     let merged = OwnerState::Valid;
+                    joined.locations.insert(location, phi);
                     joined.states.insert(phi, merged);
                     remap.insert(a, phi);
                     remap.insert(b, phi);
-                    joined.states.insert(a, OwnerState::Moved);
-                    joined.states.insert(b, OwnerState::Moved);
+                    if a != phi { joined.states.insert(a, OwnerState::Moved); }
+                    if b != phi { joined.states.insert(b, OwnerState::Moved); }
                     continue;
                 }
                 let sa = left.states.get(&a).copied().unwrap_or(OwnerState::Uninitialized);
@@ -895,7 +898,6 @@ fn apply_action(
     action: &OwnerAction,
     state: &mut FlowState,
     definitions: &BTreeMap<OwnerId, OwnerDefinition>,
-    temp_values: &BTreeMap<LocalId, ValueId>,
     tracked_locations: &BTreeSet<OwnerLocation>,
     tracked_loans: &BTreeSet<LoanId>,
 ) -> Result<(), String> {
@@ -936,16 +938,6 @@ fn apply_action(
                 if let Some(definition) = definitions.values().find(|definition| definition.location == location && !state.states.contains_key(&definition.id)) {
                     state.locations.insert(location.clone(), definition.id);
                     state.states.insert(definition.id, OwnerState::Valid);
-                } else if let OwnerLocation::Local(local) = &location {
-                    if let Some(value) = temp_values.get(local) {
-                        if let Some(definition) = definitions.values().find(|definition|
-                            definition.origin == (OwnerOrigin::SsaValue { value: *value })) {
-                            if !state.locations.contains_key(&definition.location) {
-                                state.locations.insert(definition.location.clone(), definition.id);
-                                state.states.insert(definition.id, OwnerState::Valid);
-                            }
-                        }
-                    }
                 }
             }
             let owner = state.locations.remove(&location)
@@ -1132,8 +1124,6 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
             return Err("bloques del modelo de propietarios fuera de orden".into());
         }
     }
-    let temp_values: BTreeMap<_, _> = owner_function.temporary_values.iter()
-        .map(|(value, local)| (*local, *value)).collect();
     let tracked_locations: BTreeSet<_> = owner_function.tracked_locations.iter().cloned().collect();
     let tracked_loans: BTreeSet<_> = owner_function.tracked_loans.iter().copied().collect();
     let mut incoming: BTreeMap<u32, FlowState> = BTreeMap::new();
@@ -1155,7 +1145,7 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
         };
         let mut state = incoming.get(&block_id).cloned().unwrap_or_default();
         for action in &block.actions {
-            if let Err(message) = apply_action(owner_function, block_id, action, &mut state, &definitions, &temp_values, &tracked_locations, &tracked_loans) {
+            if let Err(message) = apply_action(owner_function, block_id, action, &mut state, &definitions, &tracked_locations, &tracked_loans) {
                 errors.push(format!("bloque {block_id}: {message}"));
             }
         }

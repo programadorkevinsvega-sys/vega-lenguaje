@@ -2050,7 +2050,11 @@ mod tests {
     fn location_indices_fail_closed_and_dynamic_indices_are_distinct() {
         assert_eq!(checked_payload_index(3, 2, 1, "map value").unwrap(), 7);
         assert!(checked_payload_index(usize::MAX, 2, 1, "map value").is_err());
-        assert!(checked_index(usize::MAX, "list element").is_err());
+        if usize::BITS > 32 {
+            assert!(checked_index(usize::MAX, "list element").is_err());
+        } else {
+            assert_eq!(checked_index(usize::MAX, "list element").unwrap(), u32::MAX);
+        }
 
         let base = OwnerLocation::Local(LocalId(1));
         let dynamic_index = OwnerLocation::DynamicIndex { base: Box::new(base.clone()) };

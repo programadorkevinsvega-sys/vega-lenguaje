@@ -70,6 +70,23 @@ el resultado del checker. La matriz genera 182 programas por ejecución. El núm
 Si una futura modificación cambia el contrato, se debe revisar la matriz y
 documentar la razón antes de actualizar los resultados esperados.
 
+## Validación diferencial y auditoría de programas admitidos
+
+La suite debe verificar los dos lados de la decisión del compilador. Rechazar fixtures inseguros es necesario, pero también se debe demostrar que los programas aceptados cumplen las reglas de propiedad, préstamos y destrucción.
+
+Contrato obligatorio para ampliar la suite:
+
+1. Mantener oráculos independientes para movimientos/propiedad, préstamos/aliasing y destrucción. No deben llamar al checker, al runtime ni a las mismas rutinas internas evaluadas.
+2. Generar programas seguros e inseguros de forma reproducible. La clasificación semántica debe proceder del modelo/generador, no del resultado de Vega.
+3. Exigir el rechazo de cada programa inseguro demostrado por el oráculo. Cualquier aceptación insegura bloquea CI.
+4. Auditar todos los programas aceptados del corpus generado y los positivos escritos a mano: contrastar movimientos, préstamos y destrucción con los oráculos; ejecutar los casos posibles y comprobar efectos, errores, contadores y ausencia de fallos de memoria.
+5. Ejecutar cada programa admitido que sea compatible con ambos backends en C y ASM, con entradas equivalentes, y comparar salidas, códigos de terminación, errores controlados y efectos definidos. Los programas no soportados por un backend deben rechazarse explícitamente; no se omiten silenciosamente de la matriz.
+6. Ejecutar los binarios C relevantes con ASan/UBSan y los programas Vega concurrentes admitidos con TSan. El test de carrera C aislado sigue siendo solo una comprobación del detector.
+7. Reducir cada fallo (aceptación insegura, rechazo incorrecto, divergencia de oráculo, diferencia C/ASM, crash, timeout o sanitizer) y conservar el caso mínimo, semilla y expectativa como regresión permanente.
+8. Publicar en CI una matriz requisito → oráculo/generador → prueba → backend/sanitizer → resultado. Ningún punto se marca completo solo por tener documentación.
+
+La auditoría de aceptados es obligatoria: un positivo que compila no es automáticamente correcto. Si no hay oráculo independiente suficiente para una propiedad, debe figurar como pendiente y no puede contarse como certificada.
+
 ## Protocolo para añadir una regla
 
 Para cada regla semántica nueva o corregida:

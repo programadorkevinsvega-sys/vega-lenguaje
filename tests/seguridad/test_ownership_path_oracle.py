@@ -1,6 +1,7 @@
 import unittest
 
 from ownership_path_oracle import OracleViolation, State, matrix, verify
+from ownership_scenarios import oracle_model
 
 
 class OwnershipPathOracleTests(unittest.TestCase):
@@ -9,6 +10,14 @@ class OwnershipPathOracleTests(unittest.TestCase):
         self.assertGreaterEqual(paths["branch_move_safe"], 2)
         self.assertGreaterEqual(paths["loop_repeated_read"], 4)
         self.assertGreaterEqual(paths["early_return_cleanup"], 2)
+        self.assertEqual(paths["branch_move_unsafe"], 2)
+        self.assertEqual(paths["loop_move_then_read"], 4)
+
+    def test_generated_fixture_models_cover_all_control_flow_kinds(self):
+        for kind in ("conditional_move", "loop_mutation", "destruction_paths",
+                     "move_while_borrowed", "same_mut", "disjoint_mut"):
+            safe = kind in ("destruction_paths", "disjoint_mut")
+            verify(oracle_model(kind), safe, kind)
 
     def test_move_transfers_identity_and_drop_exactly_once(self):
         state = State()

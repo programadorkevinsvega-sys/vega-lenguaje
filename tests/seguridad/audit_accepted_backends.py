@@ -26,18 +26,24 @@ def run(command: list[str], cwd: Path) -> str:
     return result.stdout
 
 
-def preserve_failure(label: str, source: Path, reason: str, seed: int, minimized: str | None = None) -> None:
+def preserve_failure(
+    label: str, source: Path, reason: str, seed: int,
+    minimized: str | None = None, mode: str = "backend-audit",
+    metadata_extra: dict | None = None,
+) -> None:
     corpus = ROOT / "tests" / "seguridad" / "regresiones"
     corpus.mkdir(parents=True, exist_ok=True)
     safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in label)
     target = corpus / f"backend-{safe}.lang"
     target.write_text(minimized if minimized is not None else source.read_text(encoding="utf-8"), encoding="utf-8")
+    metadata = {
+        "label": label, "mode": mode, "seed": seed,
+        "reason": reason, "expected_accept": True,
+    }
+    if metadata_extra:
+        metadata.update(metadata_extra)
     (corpus / f"backend-{safe}.json").write_text(
-        json.dumps(
-            {"label": label, "mode": "backend-audit", "seed": seed,
-             "reason": reason, "expected_accept": True},
-            ensure_ascii=False, indent=2,
-        ) + "\n",
+        json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
 

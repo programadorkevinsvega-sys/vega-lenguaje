@@ -953,7 +953,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
     }
 
     for cfg_block in &function.ownership_cfg.blocks {
-        if let OwnershipTerminator::Try { operand, success, .. } = &cfg_block.terminator {
+        if let OwnershipTerminator::Try { operand, success, error } = &cfg_block.terminator {
             if is_owned_value(function, *operand) {
                 let try_value = function.expressions.iter().find(|item|
                     matches!(item.kind, FrontendExpressionKind::Try(value) if value == *operand))

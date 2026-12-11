@@ -639,7 +639,6 @@ fn emit_verified_drop_body(
 
     let child_drop = |child: &LayoutType| {
         c_drop_symbol_for_layout(child)
-            .map(|symbol| format!("{symbol}"))
             .ok_or_else(|| format!("no hay símbolo C para el Drop hijo {child:?}"))
     };
     let mut out = String::new();

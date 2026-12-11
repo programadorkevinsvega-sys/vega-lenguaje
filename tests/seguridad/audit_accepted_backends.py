@@ -24,6 +24,22 @@ def run(command: list[str], cwd: Path) -> str:
     return result.stdout
 
 
+def preserve_failure(label: str, source: Path, reason: str, seed: int) -> None:
+    corpus = ROOT / "tests" / "seguridad" / "regresiones"
+    corpus.mkdir(parents=True, exist_ok=True)
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in label)
+    target = corpus / f"backend-{safe}.lang"
+    target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    (corpus / f"backend-{safe}.json").write_text(
+        __import__("json").dumps(
+            {"label": label, "mode": "backend-audit", "seed": seed,
+             "reason": reason, "expected_accept": True},
+            ensure_ascii=False, indent=2,
+        ) + "\\n",
+        encoding="utf-8",
+    )
+
+
 def main() -> None:
     rng = random.Random(SEED)
     checked = 0
@@ -51,12 +67,58 @@ def main() -> None:
                 outputs.append(run([str(binary)], ROOT))
             expected_output = f"{expected}\n"
             if outputs[0] != expected_output or outputs[1] != expected_output:
+                preserve_failure(f"scalar-{index}", source,
+                                 f"expected={expected_output!r}; C={outputs[0]!r}; ASM={outputs[1]!r}", SEED)
                 raise SystemExit(
                     f"Oráculo/C/ASM divergen en caso {index}, seed={SEED}: "
                     f"esperado={expected_output!r}, C={outputs[0]!r}, "
                     f"ASM={outputs[1]!r}"
                 )
             checked += 1
+
+        # Audita también cada fixture positivo histórico, no solo los generados.
+        fixtures = sorted((ROOT / "tests/seguridad/positivos").glob("*.lang"))
+        c_checked = 0
+        asm_checked = 0
+        for fixture in fixtures:
+            expected_file = fixture.with_suffix(".expected")
+            if not expected_file.is_file():
+                raise SystemExit(f"Falta oráculo de salida: {expected_file}")
+            expected = expected_file.read_text(encoding="utf-8")
+            c_binary = work / f"fixture-{fixture.stem}-c"
+            try:
+                run([str(COMPILER), "--build", "--backend=c", "-o",
+                     str(c_binary), str(fixture)], ROOT)
+                actual = run([str(c_binary)], ROOT)
+            except SystemExit as error:
+                preserve_failure(f"fixture-{fixture.stem}-c", fixture, str(error), SEED)
+                raise
+            if actual != expected:
+                preserve_failure(f"fixture-{fixture.stem}-c", fixture,
+                                 f"expected={expected!r}; actual={actual!r}", SEED)
+                raise SystemExit(f"Backend C diverge del oráculo: {fixture.name}")
+            c_checked += 1
+            asm_binary = work / f"fixture-{fixture.stem}-asm"
+            asm = subprocess.run(
+                [str(COMPILER), "--build", "--backend=asm", "-o",
+                 str(asm_binary), str(fixture)],
+                cwd=ROOT, capture_output=True, text=True, timeout=15, check=False,
+            )
+            if asm.returncode == 0:
+                asm_output = run([str(asm_binary)], ROOT)
+                if asm_output != expected:
+                    preserve_failure(f"fixture-{fixture.stem}-asm", fixture,
+                                     f"expected={expected!r}; actual={asm_output!r}", SEED)
+                    raise SystemExit(f"Backend ASM diverge del oráculo: {fixture.name}")
+                asm_checked += 1
+            elif not any(word in asm.stderr.lower() for word in
+                         ("no admite", "no soporta", "unsupported", "no implementado")):
+                preserve_failure(f"fixture-{fixture.stem}-asm", fixture,
+                                 asm.stderr, SEED)
+                raise SystemExit(f"ASM falló sin rechazo explícito: {fixture.name}")
+        print(f"Fixtures aceptados auditados: C={c_checked}; ASM={asm_checked}; "
+              f"semilla={SEED}; ASM restante rechazado explícitamente.")
+
     print(f"Auditoría diferencial de aceptados: {checked} programas; seed={SEED}")
 
 

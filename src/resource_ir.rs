@@ -326,9 +326,11 @@ fn emit_value(
 
 fn lower_function(function: &FrontendFunction, function_index: usize) -> Result<ResourceSsaFunction, String> {
     let mut blocks = Vec::with_capacity(function.ownership_cfg.blocks.len());
+    // A frontend ValueId is one SSA definition even when several CFG blocks
+    // consume it (notably loop conditions and branch joins).
+    let mut emitted = BTreeSet::new();
     for block in &function.ownership_cfg.blocks {
         let mut instructions = Vec::new();
-        let mut emitted = BTreeSet::new();
         for instruction in &block.instructions {
             match instruction {
                 OwnershipInstruction::Event(event) => match event {

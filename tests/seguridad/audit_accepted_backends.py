@@ -278,9 +278,9 @@ def main() -> None:
             name, detail = f"item-{index}", f"detail-{index}"
             oracle = Oracle()
             oracle.create_record("item", ("name", "detail"))
-            oracle.borrow_shared("item")
+            oracle.borrow_shared("item.name")
             oracle.read_field("item", "name")
-            oracle.end_shared("item")
+            oracle.end_shared("item.name")
             oracle.drop_record("item")
             oracle.create_collection("items")
             [oracle.push_element("items") for _ in range(2)]

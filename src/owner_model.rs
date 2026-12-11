@@ -447,11 +447,9 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                             }
                         }
                         if let Some(value) = definitions.iter().find_map(|definition| {
-                            if definition.location != location || payloads_emitted.contains(&match definition.origin {
-                                OwnerOrigin::SsaValue { value } => value,
-                                _ => return None,
-                            }) { return None; }
-                            let OwnerOrigin::SsaValue { value } = definition.origin else { return None; };
+                            let OwnerOrigin::SsaValue { value } = &definition.origin else { return None; };
+                            let value = *value;
+                            if definition.location != location || payloads_emitted.contains(&value) { return None; }
                             matches!(expr(function, value).ok()?.kind, FrontendExpressionKind::List(_) | FrontendExpressionKind::Map(_))
                                 .then_some(value)
                         }) {

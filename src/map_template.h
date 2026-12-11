@@ -32,8 +32,8 @@ static inline int64_t @N@_find(@N@ m, @K@ key, uint64_t h) {
 static inline void @N@_rebuild(@N@ *m, int64_t new_ecap) {
     int64_t icap = 8;
     while (icap < new_ecap * 2) icap *= 2;
-    @N@_ent *ne = (@N@_ent *)lg_alloc((size_t)new_ecap * sizeof(@N@_ent));
-    int64_t *ni = (int64_t *)lg_alloc((size_t)icap * sizeof(int64_t));
+    @N@_ent *ne = (@N@_ent *)lg_runtime_alloc((size_t)new_ecap * sizeof(@N@_ent));
+    int64_t *ni = (int64_t *)lg_runtime_alloc((size_t)icap * sizeof(int64_t));
     for (int64_t i = 0; i < icap; i++) ni[i] = -1;
     uint64_t mask = (uint64_t)icap - 1;
     int64_t k = 0;
@@ -45,8 +45,8 @@ static inline void @N@_rebuild(@N@ *m, int64_t new_ecap) {
         ni[s] = k;
         k++;
     }
-    lg_free(m->ents);
-    lg_free(m->idx);
+    lg_runtime_free(m->ents);
+    lg_runtime_free(m->idx);
     m->ents = ne;
     m->idx = ni;
     m->n = k;
@@ -156,8 +156,8 @@ static inline void @N@_clear(@N@ *m) {
             m->ents[i].live = 0;
         }
     }
-    lg_free(m->ents);
-    lg_free(m->idx);
+    lg_runtime_free(m->ents);
+    lg_runtime_free(m->idx);
     m->ents = 0;
     m->idx = 0;
     m->n = 0;

@@ -12,7 +12,7 @@ use crate::ownership_cfg::{
     PlacePath, Projection,
 };
 use crate::verified_ir::{
-    FrontendCallable, FrontendExpressionKind, FrontendFunction, FrontendModule, LocalId, ParamMode, Type, ValueId,
+    FrontendCallable, FrontendExpressionKind, FrontendFunction, FrontendModule, FrontendTypeLayout, FrontendTypeLayoutKind, LayoutType, LocalId, ParamMode, Type, ValueId, ValueOwnership,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -77,6 +77,7 @@ pub enum OwnerAction {
     Read { place: PlacePath },
     Move { place: PlacePath },
     Borrow { place: PlacePath, loan: LoanId, mutable: bool },
+    AssumeVariant { place: PlacePath, variant: String, payloads: Vec<(u32, Type)> },
     EndBorrow { loan: LoanId, conditional: bool },
     Drop { place: PlacePath, conditional: bool },
     Bind { source: OwnerLocation, destination: OwnerLocation },
@@ -112,6 +113,7 @@ pub struct OwnerFunction {
     pub function_index: u32,
     pub return_type: Type,
     pub parameters: Vec<(LocalId, ParamMode, Type)>,
+    pub layouts: Vec<FrontendTypeLayout>,
     pub definitions: Vec<OwnerDefinition>,
     pub temporary_values: Vec<(ValueId, LocalId)>,
     pub tracked_locations: Vec<OwnerLocation>,
@@ -269,7 +271,85 @@ fn callee_name(function: &FrontendFunction, callable: &FrontendCallable) -> Resu
     }
 }
 
-fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<OwnerFunction, String> {
+fn resolve_layout_type(
+    layout_type: &LayoutType,
+    generic_params: &[crate::verified_ir::LayoutGenericParameter],
+    generic_args: &[Type],
+    layouts: &[FrontendTypeLayout],
+) -> Type {
+    match layout_type {
+        LayoutType::Unit => Type::Unit,
+        LayoutType::Bool => Type::Bool,
+        LayoutType::I8 | LayoutType::I16 | LayoutType::I32 | LayoutType::I64
+        | LayoutType::U8 | LayoutType::U16 | LayoutType::U32 | LayoutType::U64 => Type::I64,
+        LayoutType::F32 | LayoutType::F64 => Type::F64,
+        LayoutType::Char => Type::I64,
+        LayoutType::String => Type::String,
+        LayoutType::View => Type::Ref {
+            kind: crate::verified_ir::BorrowKind::Shared,
+            pointee: Box::new(Type::Unknown("layout view".into())),
+        },
+        LayoutType::Parameter(name) => generic_params.iter().position(|parameter| parameter.name == *name)
+            .and_then(|index| generic_args.get(index)).cloned()
+            .unwrap_or_else(|| Type::Unknown(format!("generic parameter {name}"))),
+        LayoutType::Named { name, args } => {
+            let resolved_args: Vec<_> = args.iter()
+                .map(|argument| resolve_layout_type(argument, generic_params, generic_args, layouts))
+                .collect();
+            let derives_copy = layouts.iter().find(|layout| layout.name == *name)
+                .is_some_and(|layout| layout.derives_copy)
+                && resolved_args.iter().all(Type::is_copy);
+            Type::Vega {
+                head: name.clone(),
+                args: resolved_args,
+                ownership: if derives_copy { ValueOwnership::Copy } else { ValueOwnership::Owned },
+            }
+        }
+    }
+}
+
+fn variant_payload_types(
+    function: &FrontendFunction,
+    layouts: &[FrontendTypeLayout],
+    place: &PlacePath,
+    variant: &str,
+) -> Vec<(u32, Type)> {
+    let Some(local) = function.locals.get(place.local.0 as usize) else { return Vec::new(); };
+    match &local.ty {
+        Type::Vega { head, args, .. } if head == "Option" && variant == "Some" => {
+            return args.first().filter(|ty| ty.is_resource()).cloned().map(|ty| vec![(0, ty)]).unwrap_or_default();
+        }
+        Type::Vega { head, args, .. } if head == "Result" => {
+            let index = match variant { "Ok" => Some(0), "Err" => Some(1), _ => None };
+            return index.and_then(|index| args.get(index).filter(|ty| ty.is_resource()).cloned().map(|ty| vec![(0, ty)]))
+                .unwrap_or_default();
+        }
+        _ => {}
+    }
+    let (head, generic_args) = match &local.ty {
+        Type::Vega { head, args, .. } => (head.as_str(), args.as_slice()),
+        Type::Resource(head) => (head.as_str(), &[][..]),
+        _ => return Vec::new(),
+    };
+    let Some(layout) = layouts.iter().find(|layout| layout.name == head) else { return Vec::new(); };
+    let FrontendTypeLayoutKind::Enum { variants } = &layout.kind else { return Vec::new(); };
+    let Some(selected) = variants.iter().find(|item| item.name == variant) else { return Vec::new(); };
+    selected.fields.iter().enumerate().filter_map(|(index, field)| {
+        let ty = resolve_layout_type(&field.ty, &layout.generic_params, generic_args, layouts);
+        ty.is_resource().then_some((index as u32, ty))
+    }).collect()
+}
+
+fn projection_owner_id(parent: OwnerId, variant: &str, index: u32) -> OwnerId {
+    let mut hash = 2_166_136_261u32 ^ parent.index ^ parent.function.rotate_left(13) ^ index;
+    for byte in variant.bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    OwnerId { function: parent.function, index: hash, kind: OwnerIdentityKind::Projection }
+}
+
+fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[FrontendTypeLayout]) -> Result<OwnerFunction, String> {
     let mut definitions = Vec::new();
     let mut definition_ids = BTreeSet::new();
 
@@ -287,7 +367,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
     }
 
     for item in &function.expressions {
-        if item.ty.is_resource() && !matches!(item.kind, FrontendExpressionKind::Local(_)) {
+        if is_owned_value(function, item.id) && !matches!(item.kind, FrontendExpressionKind::Local(_)) {
             let definition = value_definition(function, function_index, item.id)?;
             if !definition_ids.insert(definition.id) {
                 return Err(format!("identidad duplicada para ValueId {}", item.id.0));
@@ -306,6 +386,13 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
     }
     for block in &function.ownership_cfg.blocks {
         for instruction in &block.instructions {
+            if let OwnershipInstruction::Event(OwnershipEvent::AssumeVariant { place, variant }) = instruction {
+                for (index, _) in variant_payload_types(function, layouts, place, variant) {
+                    tracked_locations.insert(OwnerLocation::VariantField {
+                        base: Box::new(location_for_place(place)), variant: variant.clone(), index,
+                    });
+                }
+            }
             if let OwnershipInstruction::Operation(operation) = instruction {
                 match operation {
                     OwnershipOperation::Declare { local, value } | OwnershipOperation::AssignLocal { local, value }
@@ -395,7 +482,15 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                     OwnershipEvent::BorrowShared { .. } | OwnershipEvent::BorrowMut { .. } |
                     OwnershipEvent::EndBorrow { .. } | OwnershipEvent::EndBorrowIfActive { .. } |
                     OwnershipEvent::Drop { .. } | OwnershipEvent::Move { .. } => {}
-                    OwnershipEvent::Init { .. } | OwnershipEvent::AssumeVariant { .. } => {}
+                    OwnershipEvent::AssumeVariant { place, variant } => {
+                        let payloads = variant_payload_types(function, layouts, place, variant);
+                        if !payloads.is_empty() && tracked_locations.contains(&location_for_place(place)) {
+                            actions.push(OwnerAction::AssumeVariant {
+                                place: place.clone(), variant: variant.clone(), payloads,
+                            });
+                        }
+                    }
+                    OwnershipEvent::Init { .. } => {}
                 },
                 OwnershipInstruction::Operation(operation) => match operation {
                     OwnershipOperation::Declare { local, value } => {
@@ -451,9 +546,15 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                             let name = callee_name(function, callee)?;
                             let wrapper_variant = match callee {
                                 FrontendCallable::Named(name) if matches!(name.as_str(), "Some" | "Ok" | "Err") => Some(name.clone()),
+                                FrontendCallable::Named(name) if layouts.iter().any(|layout| {
+                                    layout.name == type_head(&call_expr.ty).unwrap_or("")
+                                        && matches!(&layout.kind, FrontendTypeLayoutKind::Enum { variants }
+                                            if variants.iter().any(|variant| variant.name == *name))
+                                }) => Some(name.clone()),
                                 _ => None,
                             };
-                            let constructor = matches!(callee, FrontendCallable::Named(name) if name.chars().next().is_some_and(char::is_uppercase));
+                            let constructor = matches!(callee, FrontendCallable::Named(name) if name.chars().next().is_some_and(char::is_uppercase))
+                                && wrapper_variant.is_none();
                             if (wrapper_variant.is_some() || constructor) && call_expr.ty.is_resource() {
                                 let definition = value_definition(function, function_index, *call)?;
                                 actions.push(OwnerAction::Materialize {
@@ -465,14 +566,20 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
                                     let source = location_for_consumed_value(function, *argument)?;
                                     if let Some(variant) = &wrapper_variant {
                                         actions.push(OwnerAction::Wrap {
-                                            source: location_for_consumed_value(function, *argument)?, wrapper: *call, variant: variant.clone(), field_index: 0,
+                                            source: location_for_consumed_value(function, *argument)?, wrapper: *call, variant: variant.clone(), field_index: index as u32,
                                         });
                                     } else if constructor {
+                                        let field_name = layouts.iter().find(|layout| layout.name == type_head(&call_expr.ty).unwrap_or(""))
+                                            .and_then(|layout| match &layout.kind {
+                                                FrontendTypeLayoutKind::Struct { fields } => fields.get(index).map(|field| field.name.clone()),
+                                                _ => None,
+                                            })
+                                            .ok_or_else(|| format!("constructor propietario {} sin campo/layout verificable para argumento {index}", name))?;
                                         actions.push(OwnerAction::StoreField {
                                             source,
-                                            destination: OwnerLocation::GenericPayload {
+                                            destination: OwnerLocation::Field {
                                                 base: Box::new(location_for_value(function, *call)?),
-                                                index: index as u32,
+                                                name: field_name,
                                             },
                                         });
                                     } else if let FrontendCallable::Method { receiver, .. } = callee {
@@ -550,6 +657,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32) -> Result<Ow
     Ok(OwnerFunction {
         name: function.name.clone(), function_index, return_type: function.return_type.clone(),
         parameters: function.params.iter().filter_map(|parameter| function.locals.get(parameter.local.0 as usize).map(|local| (parameter.local, parameter.mode, local.ty.clone()))).collect(),
+        layouts: layouts.to_vec(),
         definitions, temporary_values: function.temporary_values.clone(), tracked_locations: tracked_locations.into_iter().collect(),
         tracked_loans: tracked_loans.into_iter().collect(), blocks, entry: function.ownership_cfg.entry,
     })
@@ -560,7 +668,7 @@ pub fn lower(module: &FrontendModule) -> Result<OwnerModule, Vec<OwnerModelError
     let mut errors = Vec::new();
     for (index, function) in module.functions.iter().enumerate() {
         match u32::try_from(index).map_err(|_| "demasiadas funciones".to_string())
-            .and_then(|index| lower_function(function, index)) {
+            .and_then(|index| lower_function(function, index, &module.layouts)) {
             Ok(function) => functions.push(function),
             Err(message) => errors.push(OwnerModelError { function: function.name.clone(), block: None, message }),
         }
@@ -767,6 +875,24 @@ fn apply_action(
                 }
             }
         }
+        OwnerAction::AssumeVariant { place, variant, payloads } => {
+            let base = location_for_place(place);
+            let parent = *state.locations.get(&base)
+                .ok_or_else(|| format!("no existe propietario del enum en {base:?} para variante {variant}"))?;
+            for (index, ty) in payloads {
+                if !ty.is_resource() { continue; }
+                let location = OwnerLocation::VariantField {
+                    base: Box::new(base.clone()), variant: variant.clone(), index: *index,
+                };
+                if state.locations.contains_key(&location) { continue; }
+                let owner = projection_owner_id(parent, variant, *index);
+                if state.states.contains_key(&owner) {
+                    return Err(format!("identidad de payload de variante duplicada {owner:?}"));
+                }
+                state.locations.insert(location, owner);
+                state.states.insert(owner, OwnerState::Valid);
+            }
+        }
         OwnerAction::Borrow { place, loan, mutable } => {
             let location = location_for_place(place);
             if !tracked_locations.contains(&location) { return Ok(()); }
@@ -876,8 +1002,9 @@ fn apply_action(
 pub fn lower_function_for_resource(
     function: &FrontendFunction,
     function_index: u32,
+    layouts: &[FrontendTypeLayout],
 ) -> Result<OwnerFunction, String> {
-    lower_function(function, function_index)
+    lower_function(function, function_index, layouts)
 }
 
 pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), String> {

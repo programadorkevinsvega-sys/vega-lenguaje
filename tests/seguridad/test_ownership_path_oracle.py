@@ -12,6 +12,8 @@ class OwnershipPathOracleTests(unittest.TestCase):
         self.assertGreaterEqual(paths["early_return_cleanup"], 2)
         self.assertEqual(paths["branch_move_unsafe"], 2)
         self.assertEqual(paths["loop_move_then_read"], 4)
+        self.assertEqual(paths["loop_branch_loans"], 7)
+        self.assertEqual(paths["nested_loop_counts"], 13)
 
     def test_generated_fixture_models_cover_all_control_flow_kinds(self):
         for kind in ("conditional_move", "loop_mutation", "destruction_paths",

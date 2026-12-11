@@ -1865,9 +1865,9 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
                             [owner] => *owner,
                             [] => {
                                 return Err(format!(
-                                    "proyección {:?} no resuelve la identidad propietaria de su padre",
-                                    definition.id
-                                ))
+                                  "proyección {:?} no resuelve la identidad propietaria de su padre",
+                                  definition.id
+                            ))
                             }
                             _ => return Err(format!("proyección {:?} tiene padre ambiguo en {:?}", definition.id, binding.location)),
                         }

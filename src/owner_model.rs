@@ -1190,10 +1190,7 @@ fn take_owner_with_definitions(
             matches!(&definition.origin, OwnerOrigin::SsaValue { .. })
         });
         if !state.states.contains_key(&candidate)
-            || (is_ssa_value && matches!(
-                state.states.get(&candidate),
-                Some(OwnerState::Uninitialized | OwnerState::MaybeValid)
-            ))
+            || (is_ssa_value && state.states.get(&candidate) == Some(&OwnerState::Uninitialized))
         {
             if state.locations.contains_key(location) || state.transit.contains_key(location) {
                 return Err(format!("no se puede materializar {candidate:?}: destino ocupado en {location:?}"));
@@ -1256,14 +1253,28 @@ fn apply_action(
     match action {
         OwnerAction::Init { place, owner } => {
             let location = location_for_place(place);
-            let previous = state.locations.remove(&location)
-                .map(|previous| (previous, false))
-                .or_else(|| state.transit.remove(&location).map(|previous| (previous, true)));
+            let is_ssa_value = definitions.get(owner).is_some_and(|definition| {
+                matches!(&definition.origin, OwnerOrigin::SsaValue { .. })
+            });
+            let previous = state.locations.get(&location).copied().map(|previous| (previous, false))
+                .or_else(|| state.transit.get(&location).copied().map(|previous| (previous, true)));
             if let Some((previous, was_in_transit)) = previous {
+                if previous == *owner {
+                    if is_ssa_value {
+                        state.transit.remove(&location);
+                        state.locations.insert(location, *owner);
+                        state.states.insert(*owner, OwnerState::Valid);
+                    } else {
+                        state.states.insert(*owner, OwnerState::Uninitialized);
+                    }
+                    return Ok(());
+                }
                 let previous_state = state.states.get(&previous).copied().unwrap_or(OwnerState::Uninitialized);
                 if matches!(previous_state, OwnerState::Valid | OwnerState::BorrowedShared | OwnerState::BorrowedMutable) {
                     return Err(format!("Init sobrescribe propietario vivo {previous:?} en {location:?}"));
                 }
+                state.locations.remove(&location);
+                state.transit.remove(&location);
                 let terminal = if was_in_transit || previous_state == OwnerState::InTransit {
                     OwnerState::Moved
                 } else {
@@ -1272,12 +1283,17 @@ fn apply_action(
                 state.states.insert(previous, terminal);
                 transfer_descendants(state, &location, terminal);
             }
-            match state.states.get(owner) {
-                None | Some(OwnerState::Uninitialized) => { state.states.insert(*owner, OwnerState::Uninitialized); }
-                Some(OwnerState::Moved | OwnerState::Destroyed | OwnerState::Transferred | OwnerState::Returned | OwnerState::MaybeValid) => {
-                    state.states.insert(*owner, OwnerState::Uninitialized);
+            if is_ssa_value {
+                state.locations.insert(location, *owner);
+                state.states.insert(*owner, OwnerState::Valid);
+            } else {
+                match state.states.get(owner) {
+                    None | Some(OwnerState::Uninitialized) => { state.states.insert(*owner, OwnerState::Uninitialized); }
+                    Some(OwnerState::Moved | OwnerState::Destroyed | OwnerState::Transferred | OwnerState::Returned | OwnerState::MaybeValid) => {
+                        state.states.insert(*owner, OwnerState::Uninitialized);
+                    }
+                    Some(other) => return Err(format!("Init reutiliza identidad de almacenamiento en estado {other:?}")),
                 }
-                Some(other) => return Err(format!("Init reutiliza identidad de almacenamiento en estado {other:?}")),
             }
         }
         OwnerAction::AcquireParameter { owner, local } => {

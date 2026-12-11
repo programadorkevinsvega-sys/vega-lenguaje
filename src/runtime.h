@@ -96,8 +96,12 @@ static inline void lg_free(void *p) {
 static inline void lg_drop_str(lg_str *s) {
     if (s->heap) {
         lg_free((void *)s->ptr);
-        s->heap = 0;
     }
+    /* Deja el valor inerte: el Drop recursivo puede ser invocado de nuevo
+     * sobre una ruta ya consumida sin volver a liberar el buffer. */
+    s->ptr = NULL;
+    s->len = 0;
+    s->heap = 0;
 }
 
 /* Copia profunda: una vista estática se comparte; un buffer propio se duplica. */

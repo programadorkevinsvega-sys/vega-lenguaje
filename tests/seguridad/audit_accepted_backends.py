@@ -84,7 +84,34 @@ def run_sanitized(source: Path, label: str, work: Path) -> None:
         cwd=ROOT, capture_output=True, text=True, timeout=30, check=False,
     )
     if compiled.returncode:
-        preserve_failure(label + "-sanitizer-compile", source, compiled.stderr, SEED)
+        signature = next((line.strip() for line in compiled.stderr.splitlines()
+                          if line.strip()), "sanitizer-compile-failed")
+        def sanitizer_compile_still_fails(candidate: str) -> bool:
+            candidate_source = work / f"{label}.compile-reduced.lang"
+            candidate_source.write_text(candidate, encoding="utf-8")
+            emission = subprocess.run(
+                [str(COMPILER), "--emit-c", str(candidate_source)],
+                cwd=ROOT, capture_output=True, text=True, timeout=15, check=False,
+            )
+            if emission.returncode:
+                return False
+            candidate_c = work / f"{label}.compile-reduced.c"
+            candidate_bin = work / f"{label}.compile-reduced"
+            candidate_c.write_text(emission.stdout, encoding="utf-8")
+            build = subprocess.run(
+                ["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                 "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
+                 str(candidate_c), "-o", str(candidate_bin)],
+                cwd=ROOT, capture_output=True, text=True, timeout=30, check=False,
+            )
+            first_error = next((line.strip() for line in build.stderr.splitlines()
+                                if line.strip()), "sanitizer-compile-failed")
+            return build.returncode != 0 and first_error == signature
+        minimized = reduce_integer_literals(
+            source.read_text(encoding="utf-8"), sanitizer_compile_still_fails
+        )
+        preserve_failure(label + "-sanitizer-compile", source,
+                         compiled.stderr, SEED, minimized)
         raise SystemExit(f"Falló compilación ASan/UBSan: {label}")
     executed = subprocess.run(
         [str(binary)], cwd=ROOT, capture_output=True, text=True,
@@ -191,8 +218,34 @@ def main() -> None:
             if asm.returncode == 0:
                 asm_output = run([str(asm_binary)], ROOT)
                 if asm_output != expected:
+                    def backends_still_diverge(candidate: str) -> bool:
+                        candidate_source = work / f"{fixture.stem}.diff-reduced.lang"
+                        candidate_source.write_text(candidate, encoding="utf-8")
+                        outputs = []
+                        for backend in ("c", "asm"):
+                            candidate_bin = work / f"{fixture.stem}.diff-{backend}"
+                            build = subprocess.run(
+                                [str(COMPILER), "--build", f"--backend={backend}",
+                                 "-o", str(candidate_bin), str(candidate_source)],
+                                cwd=ROOT, capture_output=True, text=True,
+                                timeout=15, check=False,
+                            )
+                            if build.returncode:
+                                return False
+                            execution = subprocess.run(
+                                [str(candidate_bin)], cwd=ROOT, capture_output=True,
+                                text=True, timeout=20, check=False,
+                            )
+                            if execution.returncode:
+                                return False
+                            outputs.append(execution.stdout)
+                        return outputs[0] != outputs[1] or outputs[1] != expected
+                    minimized = reduce_integer_literals(
+                        fixture.read_text(encoding="utf-8"), backends_still_diverge
+                    )
                     preserve_failure(f"fixture-{fixture.stem}-asm", fixture,
-                                     f"expected={expected!r}; actual={asm_output!r}", SEED)
+                                     f"expected={expected!r}; actual={asm_output!r}",
+                                     SEED, minimized)
                     raise SystemExit(f"Backend ASM diverge del oráculo: {fixture.name}")
                 asm_checked += 1
             elif not any(word in asm.stderr.lower() for word in

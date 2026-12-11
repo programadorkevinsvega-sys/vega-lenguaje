@@ -131,7 +131,8 @@ class Oracle:
                 item.drops += 1
         self.drop(parent)
 
-    def branch_join(self, left: Oracle, right: Oracle) -> Oracle:
+    @staticmethod
+    def branch_join(left: Oracle, right: Oracle) -> Oracle:
         joined = Oracle()
         for name in set(left.owners) | set(right.owners):
             a, b = left.owners.get(name), right.owners.get(name)

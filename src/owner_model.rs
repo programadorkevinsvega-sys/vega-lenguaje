@@ -1324,7 +1324,10 @@ fn apply_action(
                 }
                 let previous_state = state.states.get(&previous).copied().unwrap_or(OwnerState::Uninitialized);
                 if matches!(previous_state, OwnerState::Valid | OwnerState::BorrowedShared | OwnerState::BorrowedMutable) {
-                    return Err(format!("Init sobrescribe propietario vivo {previous:?} en {location:?}"));
+                    let new_origin = definitions.get(owner).map(|definition| definition.origin.clone());
+                    return Err(format!(
+                        "Init sobrescribe propietario vivo {previous:?} en {location:?}; nuevo={owner:?} origen={new_origin:?}"
+                    ));
                 }
                 state.locations.remove(&location);
                 state.transit.remove(&location);

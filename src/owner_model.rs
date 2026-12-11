@@ -1164,7 +1164,7 @@ fn apply_action(
         }
         OwnerAction::Propagate { source, .. } => {
             if state.locations.contains_key(source) || state.transit.contains_key(source) {
-                let owner = take_owner_with_definitions(state, source, definitions)
+                let owner = take_owner_with_definitions(state, source, definitions, temporary_values, function.function_index)
                     .map_err(|error| format!("Propagate {source:?}: {error}"))?;
                 transfer_descendants(state, source, OwnerState::Returned);
                 state.states.insert(owner, OwnerState::Returned);
@@ -1201,7 +1201,7 @@ fn apply_action(
             transfer_descendants(state, source, OwnerState::Destroyed);
         }
         OwnerAction::StoreField { source, destination } => {
-            let owner = take_owner_with_definitions(state, source, definitions).map_err(|error| format!("StoreField {source:?} -> {destination:?}: {error}"))?;
+            let owner = take_owner_with_definitions(state, source, definitions, temporary_values, function.function_index).map_err(|error| format!("StoreField {source:?} -> {destination:?}: {error}"))?;
             if state.locations.contains_key(destination) {
                 return Err(format!("almacenamiento en campo sobrescribe propietario vivo {destination:?}"));
             }
@@ -1210,7 +1210,7 @@ fn apply_action(
             state.states.insert(owner, OwnerState::Valid);
         }
         OwnerAction::Wrap { source, wrapper, variant, field_index } => {
-            let owner = take_owner_with_definitions(state, source, definitions).map_err(|error| format!("Wrap {source:?}: {error}"))?;
+            let owner = take_owner_with_definitions(state, source, definitions, temporary_values, function.function_index).map_err(|error| format!("Wrap {source:?}: {error}"))?;
             let base = definitions.values().find(|definition|
                 definition.origin == (OwnerOrigin::SsaValue { value: *wrapper }))
                 .map(|definition| definition.location.clone())

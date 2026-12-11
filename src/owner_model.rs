@@ -1506,10 +1506,23 @@ fn apply_action(
             transfer_descendants(state, source, OwnerState::Destroyed);
         }
         OwnerAction::StoreField { source, destination } => {
-            let owner = take_owner_with_definitions(state, source, definitions, temporary_values, function.function_index).map_err(|error| format!("StoreField {source:?} -> {destination:?}: {error}"))?;
-            if state.locations.contains_key(destination) {
+            if let Some(existing) = state.locations.get(destination).copied()
+                .or_else(|| state.transit.get(destination).copied())
+            {
+                let source_still_owns = state.locations.get(source).copied()
+                    .or_else(|| state.transit.get(source).copied()) == Some(existing);
+                let same_transfer = definitions.get(&existing)
+                    .is_some_and(|definition| definition.location == *source);
+                if same_transfer && !source_still_owns {
+                    // El worklist puede volver a evaluar el mismo bloque con
+                    // el estado de una iteración anterior. Reaplicar la misma
+                    // transferencia al mismo slot es idempotente, no un replace.
+                    return Ok(());
+                }
                 return Err(format!("almacenamiento en campo sobrescribe propietario vivo {destination:?}"));
             }
+            let owner = take_owner_with_definitions(state, source, definitions, temporary_values, function.function_index)
+                .map_err(|error| format!("StoreField {source:?} -> {destination:?}: {error}"))?;
             rebase_descendants(state, source, destination)?;
             state.locations.insert(destination.clone(), owner);
             state.states.insert(owner, OwnerState::Valid);

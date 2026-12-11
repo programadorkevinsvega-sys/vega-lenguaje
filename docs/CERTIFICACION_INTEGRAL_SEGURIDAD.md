@@ -125,7 +125,7 @@ Cualquier etapa fallida bloquea el job. No se omiten suites por plataforma sin u
 **Pendiente de implementación y evidencia:**
 - Cierre exhaustivo de escapes de vistas en todos los contenedores, ramas, bucles, errores y transferencias.
 - Auditoría exhaustiva de destrucción exactamente una vez en todos los caminos de control, tipos y recursos de red/archivos; el contador actual cubre un corpus representativo, no todos los caminos.
-- Ampliar el corpus diferencial y mantener fuzzing prolongado/property-based para lexer, parser, typeck y checker; ya existe un generador determinista por etapas con oráculos reducidos y minimización integrado en CI.
+- Ampliar el corpus diferencial y mantener fuzzing prolongado/property-based para lexer, parser, typeck y checker. La cobertura determinista actual añade alias indirectos, 12 casos de structs/colecciones/préstamos y 16 casos CFG C/ASM; el minimizador de backend y sanitizer reduce literales enteros y conserva expectativas reproducibles. Sigue pendiente un reducer estructural por gramática, más semillas y fuzzing prolongado.
 - Propiedad compartida y sincronización Vega end-to-end (`Shared`, `Weak`, `Mutex`, transferencia a hilos y ciclo de vida).
 - TSan de extremo a extremo sobre programas Vega generados; el TSan C aislado actual solo valida el detector.
 - El bound `T: Send` ya se comprueba estructuralmente y rechaza tipos externos opacos sin contrato; esto no habilita todavía concurrencia ni afirma que Shared/Mutex sean seguros.

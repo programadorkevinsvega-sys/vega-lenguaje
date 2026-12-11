@@ -30,6 +30,10 @@ echo "::group::Oráculo independiente de movimientos, préstamos y Drop"
 python3 tests/seguridad/oracle_resources.py
 echo "::endgroup::"
 
+echo "::group::Auditoría generativa de programas aceptados en C y ASM"
+python3 tests/seguridad/audit_accepted_backends.py
+echo "::endgroup::"
+
 echo "::group::Equivalencia diferencial C/ASM en fixture escalar admitido"
 scalar_source="tests/fixtures/asm/scalars.lang"
 "$compiler" --build --backend=c -o "$work/scalars-c" "$scalar_source"

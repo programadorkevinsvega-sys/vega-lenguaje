@@ -2002,6 +2002,21 @@ mod tests {
     }
 
     #[test]
+    fn phi_and_active_states_reject_cross_function_owner_ids() {
+        let location = OwnerLocation::Local(LocalId(9));
+        let local = owner(0, 10);
+        let foreign = OwnerId { function: 1, index: 11, kind: OwnerIdentityKind::SsaValue };
+        let mut identities = OwnerIdentityRegistry::default();
+        identities.types.insert(local, Type::String);
+        identities.types.insert(foreign, Type::String);
+        assert!(identities.phi(0, 2, &location, [Some(local), Some(foreign)]).is_err());
+
+        let mut state = FlowState::default();
+        state.states.insert(foreign, OwnerState::Valid);
+        assert!(identities.verify_known_types(&state, 0).is_err());
+    }
+
+    #[test]
     fn owner_definition_registry_rejects_duplicate_logical_ids() {
         let id = owner(0, 3);
         let first = OwnerDefinition {

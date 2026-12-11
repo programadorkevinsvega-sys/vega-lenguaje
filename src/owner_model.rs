@@ -1169,7 +1169,15 @@ fn take_owner_with_definitions(
             if actual != *location { rebase_descendants(state, &actual, location)?; }
             return take_owner(state, location);
         }
-        if !state.states.contains_key(&candidate) {
+        let is_ssa_value = definitions.get(&candidate).is_some_and(|definition| {
+            matches!(definition.origin, OwnerOrigin::SsaValue { .. })
+        });
+        if !state.states.contains_key(&candidate)
+            || (is_ssa_value && state.states.get(&candidate) == Some(&OwnerState::Uninitialized))
+        {
+            if state.locations.contains_key(location) || state.transit.contains_key(location) {
+                return Err(format!("no se puede materializar {candidate:?}: destino ocupado en {location:?}"));
+            }
             state.locations.insert(location.clone(), candidate);
             state.states.insert(candidate, OwnerState::Valid);
             return take_owner(state, location);
@@ -1242,12 +1250,58 @@ fn apply_action(
             state.states.insert(*owner, OwnerState::Valid);
         }
         OwnerAction::Materialize { owner, location, .. } => {
-            match state.states.get(owner) {
-                Some(OwnerState::Valid | OwnerState::InTransit) => {}
+            let origin = definitions.get(owner).map(|definition| &definition.origin);
+            match state.states.get(owner).copied() {
+                Some(OwnerState::Valid | OwnerState::InTransit) => {
+                    if state.locations.get(location) == Some(owner)
+                        || state.transit.get(location) == Some(owner)
+                    {
+                        return Ok(());
+                    }
+                    if let Some(actual) = state.locations.iter()
+                        .find_map(|(actual, existing)| (*existing == *owner).then_some(actual.clone()))
+                    {
+                        if state.locations.contains_key(location) || state.transit.contains_key(location) {
+                            return Err(format!("materialización sobrescribe propietario vivo en {location:?}"));
+                        }
+                        state.locations.remove(&actual);
+                        rebase_descendants(state, &actual, location)?;
+                        state.locations.insert(location.clone(), *owner);
+                    } else if let Some(actual) = state.transit.iter()
+                        .find_map(|(actual, existing)| (*existing == *owner).then_some(actual.clone()))
+                    {
+                        if state.locations.contains_key(location) || state.transit.contains_key(location) {
+                            return Err(format!("materialización sobrescribe propietario vivo en {location:?}"));
+                        }
+                        state.transit.remove(&actual);
+                        rebase_descendants(state, &actual, location)?;
+                        state.locations.insert(location.clone(), *owner);
+                        state.states.insert(*owner, OwnerState::Valid);
+                    } else {
+                        if !matches!(origin, Some(OwnerOrigin::SsaValue { .. })) {
+                            return Err(format!("identidad {owner:?} válida sin ubicación verificable"));
+                        }
+                        if state.locations.contains_key(location) || state.transit.contains_key(location) {
+                            return Err(format!("materialización sobrescribe propietario vivo en {location:?}"));
+                        }
+                        state.locations.insert(location.clone(), *owner);
+                        state.states.insert(*owner, OwnerState::Valid);
+                    }
+                }
                 Some(OwnerState::MaybeValid) => {}
+                Some(OwnerState::Uninitialized) if matches!(origin, Some(OwnerOrigin::SsaValue { .. })) => {
+                    if let Some(existing) = state.locations.get(location).or_else(|| state.transit.get(location)) {
+                        if existing != owner {
+                            return Err(format!("materialización sobrescribe propietario vivo en {location:?}"));
+                        }
+                    } else {
+                        state.locations.insert(location.clone(), *owner);
+                    }
+                    state.states.insert(*owner, OwnerState::Valid);
+                }
                 Some(other) => return Err(format!("identidad {owner:?} materializada en estado {other:?}")),
                 None => {
-                    if state.locations.contains_key(location) {
+                    if state.locations.contains_key(location) || state.transit.contains_key(location) {
                         return Err(format!("materialización sobrescribe propietario vivo en {location:?}"));
                     }
                     state.locations.insert(location.clone(), *owner);

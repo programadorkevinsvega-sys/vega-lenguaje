@@ -43,6 +43,10 @@ fi
 echo "C/ASM equivalentes para el subconjunto escalar compartido."
 echo "::endgroup::"
 
+echo "::group::Reejecución del corpus de regresiones"
+python3 tests/seguridad/replay_regressions.py
+echo "::endgroup::"
+
 echo "::group::Fuzz diferencial de lexer, parser, typeck y checker"
 python3 tests/seguridad/fuzz_differential.py
 echo "::endgroup::"

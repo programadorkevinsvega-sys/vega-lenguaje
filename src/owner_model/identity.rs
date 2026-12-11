@@ -66,6 +66,9 @@ impl OwnerIdentityRegistry {
         location: &OwnerLocation,
         incoming: [Option<OwnerId>; 2],
     ) -> Result<OwnerId, String> {
+        if incoming.into_iter().flatten().any(|owner| owner.function != function) {
+            return Err(format!("Phi en función {function} recibe propietario de otro espacio de identidades"));
+        }
         let key = DynamicOwnerKey::Phi { function, block, location: location.clone() };
         let ty = incoming.into_iter().flatten().try_fold(None, |known, owner| {
             let candidate = self.types.get(&owner)
@@ -110,8 +113,11 @@ impl OwnerIdentityRegistry {
         Ok(id)
     }
 
-    pub(super) fn verify_known_types(&self, state: &FlowState) -> Result<(), String> {
+    pub(super) fn verify_known_types(&self, state: &FlowState, function: u32) -> Result<(), String> {
         for owner in state.states.keys().chain(state.locations.values()).chain(state.transit.values()) {
+            if owner.function != function {
+                return Err(format!("identidad activa {owner:?} pertenece a otra función, se esperaba {function}"));
+            }
             if !self.types.contains_key(owner) {
                 return Err(format!("identidad activa sin definición tipada: {owner:?}"));
             }

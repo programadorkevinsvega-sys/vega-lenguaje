@@ -2100,6 +2100,51 @@ mod tests {
         OwnerId { function, index, kind: OwnerIdentityKind::SsaValue }
     }
 
+    fn projection_model(index: u32) -> OwnerFunction {
+        let parent = owner(0, 0);
+        let parent_location = OwnerLocation::Local(LocalId(0));
+        OwnerFunction {
+            name: "projection".into(),
+            function_index: 0,
+            return_type: Type::Unit,
+            parameters: Vec::new(),
+            temporary_values: Vec::new(),
+            value_bindings: vec![OwnerValueBinding {
+                value: ValueId(0), ty: Type::String,
+                location: parent_location.clone(), owner: Some(parent),
+            }],
+            definitions: vec![
+                OwnerDefinition {
+                    id: parent, ty: Type::String,
+                    origin: OwnerOrigin::SsaValue { value: ValueId(0) },
+                    location: parent_location.clone(),
+                },
+                OwnerDefinition {
+                    id: OwnerId { function: 0, index, kind: OwnerIdentityKind::Projection },
+                    ty: Type::String,
+                    origin: OwnerOrigin::GenericPayload { parent: ValueId(0), index: 0 },
+                    location: OwnerLocation::GenericPayload {
+                        base: Box::new(parent_location.clone()), index: 0,
+                    },
+                },
+            ],
+            tracked_locations: vec![parent_location],
+            tracked_loans: Vec::new(),
+            external_calls: Vec::new(),
+            blocks: vec![OwnerBlock {
+                id: 0, actions: Vec::new(), terminator: OwnershipTerminator::Return(None),
+            }],
+            entry: 0,
+        }
+    }
+
+    #[test]
+    fn projection_definitions_require_parent_binding_and_deterministic_indices() {
+        assert!(verify_function_model(&projection_model(0)).is_ok());
+        let error = verify_function_model(&projection_model(1)).unwrap_err();
+        assert!(error.contains("Projection") && error.contains("determinista"), "{error}");
+    }
+
     #[test]
     fn phi_and_active_states_reject_cross_function_owner_ids() {
         let location = OwnerLocation::Local(LocalId(9));

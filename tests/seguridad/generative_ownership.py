@@ -15,6 +15,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from oracle_resources import Oracle, Violation
+
 ROOT = Path(__file__).resolve().parents[2]
 COMPILER = ROOT / "target" / "debug" / "lenguaje"
 SEED = 0x5E6A
@@ -43,8 +45,54 @@ def compile_case(source: str, should_accept: bool, label: str, work: Path) -> No
         raise SystemExit(1)
 
 
+def compile_frontend_case(source: str, should_accept: bool, label: str, work: Path) -> None:
+    src = work / f"{label}.lang"
+    src.write_text(source, encoding="utf-8")
+    result = subprocess.run(
+        [str(COMPILER), str(src)], cwd=ROOT, capture_output=True,
+        text=True, timeout=10, check=False,
+    )
+    if (result.returncode == 0) != should_accept:
+        expectation = "aceptado" if should_accept else "rechazado"
+        raise SystemExit(
+            f"{label}: debía ser {expectation} en frontend\\n{source}\\n{result.stderr}"
+        )
+
+
 def function(params: list[str]) -> str:
     return "struct Buffer:\n    value: Int\n\nfn target(" + ", ".join(params) + "):\n    return\n\n"
+
+
+def oracle_mutable_alias() -> bool:
+    model = Oracle()
+    model.create("same")
+    model.borrow_mut("same")
+    try:
+        model.borrow_mut("same")
+    except Violation:
+        return False
+    return True
+
+
+def oracle_shared_alias(arity: int) -> bool:
+    model = Oracle()
+    model.create("same")
+    for _ in range(arity):
+        model.borrow_shared("same")
+    for _ in range(arity):
+        model.end_shared("same")
+    return True
+
+
+def oracle_distinct_mutable(arity: int) -> bool:
+    model = Oracle()
+    for index in range(arity):
+        name = f"root-{index}"
+        model.create(name)
+        model.borrow_mut(name)
+    for index in range(arity):
+        model.end_mut(f"root-{index}")
+    return True
 
 
 def main() -> None:
@@ -69,19 +117,35 @@ def main() -> None:
                     + "".join(f"    var v{i} = Buffer({i + 2})\n" for i in range(arity))
                     + f"    target({', '.join(args)})\n"
                 )
-                compile_case(source, False, f"alias-mut-{arity}-{left}-{right}", work)
+                compile_case(source, oracle_mutable_alias(), f"alias-mut-{arity}-{left}-{right}", work)
                 generated += 1
 
                 indirect = (
                     function(params)
-                    + "fn main():\\n"
-                    + "    var shared = Buffer(1)\\n"
-                    + "".join(f"    var v{i} = Buffer({i + 2})\\n" for i in range(arity))
-                    + "    g = target\\n"
-                    + f"    g({', '.join(args)})\\n"
+                    + "fn main():\n"
+                    + "    var shared = Buffer(1)\n"
+                    + "".join(f"    var v{i} = Buffer({i + 2})\n" for i in range(arity))
+                    + "    g = target\n"
+                    + f"    g({', '.join(args)})\n"
                 )
-                compile_case(indirect, False, f"alias-mut-indirect-{arity}-{left}-{right}", work)
+                compile_frontend_case(indirect, oracle_mutable_alias(),
+                                      f"alias-mut-indirect-{arity}-{left}-{right}", work)
                 generated += 1
+
+        # La llamada indirecta con raíces independientes debe ser válida;
+        # así se demuestra que los casos negativos anteriores alcanzan ownership.
+        params = ["p0: mut Buffer", "p1: mut Buffer"]
+        indirect_safe = (
+            function(params)
+            + "fn main():\n"
+            + "    var v0 = Buffer(1)\n"
+            + "    var v1 = Buffer(2)\n"
+            + "    g = target\n"
+            + "    g(v0, v1)\n"
+        )
+        compile_frontend_case(indirect_safe, oracle_distinct_mutable(2),
+                              "alias-mut-indirect-distinct", work)
+        generated += 1
 
         # Los préstamos de lectura simultáneos no crean alias mutable.
         for arity in range(2, 9):
@@ -93,7 +157,7 @@ def main() -> None:
                 + "    shared = Buffer(1)\n"
                 + f"    target({', '.join(args)})\n"
             )
-            compile_case(source, True, f"alias-read-{arity}", work)
+            compile_case(source, oracle_shared_alias(arity), f"alias-read-{arity}", work)
             generated += 1
 
         # Argumentos mutables con raíces distintas son válidos; permutar el
@@ -109,7 +173,7 @@ def main() -> None:
                 + "".join(f"    var v{i} = Buffer({i + 1})\n" for i in range(arity))
                 + f"    target({', '.join(args)})\n"
             )
-            compile_case(source, True, f"alias-distinct-{arity}", work)
+            compile_case(source, oracle_distinct_mutable(arity), f"alias-distinct-{arity}", work)
             generated += 1
 
     print(f"Pruebas generativas de ownership: {generated} casos; seed={SEED}")

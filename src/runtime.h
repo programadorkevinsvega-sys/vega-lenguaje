@@ -38,12 +38,39 @@ __attribute__((noreturn)) static inline void lg_panic(const char *m) {
 #ifdef LG_TEST_MEMORY_ACCOUNTING
 static size_t lg_test_allocations = 0;
 static size_t lg_test_frees = 0;
+static uint64_t lg_test_dynamic_ids_created = 0;
+static uint64_t lg_test_dynamic_ids_retired = 0;
 #define LG_TEST_ALLOC_HIT() (++lg_test_allocations)
 #define LG_TEST_FREE_HIT() (++lg_test_frees)
+#define LG_TEST_DYNAMIC_ID_CREATED() (++lg_test_dynamic_ids_created)
+#define LG_TEST_DYNAMIC_ID_RETIRED() (++lg_test_dynamic_ids_retired)
 #else
 #define LG_TEST_ALLOC_HIT() ((void)0)
 #define LG_TEST_FREE_HIT() ((void)0)
+#define LG_TEST_DYNAMIC_ID_CREATED() ((void)0)
+#define LG_TEST_DYNAMIC_ID_RETIRED() ((void)0)
 #endif
+
+/* Identidad no reutilizable de cada elemento dinámico que entra en un
+ * contenedor. El ID de slot se retira al destruir o mover el elemento fuera. */
+static uint64_t lg_dynamic_id_counter = 1;
+
+static inline uint64_t lg_dynamic_id_next(void) {
+    uint64_t id = __atomic_fetch_add(&lg_dynamic_id_counter, 1, __ATOMIC_RELAXED);
+    if (id == 0 || id == UINT64_MAX) {
+        lg_panic("se agotaron los IDs de elementos dinámicos");
+    }
+    LG_TEST_DYNAMIC_ID_CREATED();
+    return id;
+}
+
+static inline void lg_dynamic_id_retire(uint64_t *id) {
+    if (id == NULL || *id == 0) {
+        lg_panic("ID dinámico ausente o destruido dos veces");
+    }
+    *id = 0;
+    LG_TEST_DYNAMIC_ID_RETIRED();
+}
 
 static inline void *lg_alloc(size_t n) {
     void *p = malloc(n ? n : 1);
@@ -66,11 +93,46 @@ static inline void lg_free(void *p) {
     }
 }
 
+/* Interfaz estable del asignador consumida por los destructores verificados
+ * y por el almacenamiento de List/Map. La implementación predeterminada
+ * conserva el contador de pruebas y delega en lg_alloc/lg_realloc/lg_free. */
+static inline void *lg_runtime_alloc(size_t n) { return lg_alloc(n); }
+static inline void *lg_runtime_realloc(void *p, size_t n) { return lg_realloc(p, n); }
+static inline void lg_runtime_free(void *p) { lg_free(p); }
+
+/* Todas las rutas de destrucción pasan por esta interfaz de runtime. Los
+ * backends no manipulan directamente el registro de IDs ni liberan buffers
+ * de contenedores por separado. */
+static inline void lg_runtime_retire_id(uint64_t *id) {
+    lg_dynamic_id_retire(id);
+}
+
+static inline void lg_runtime_release_list_storage(void *elements, void *ids) {
+    lg_runtime_free(elements);
+    lg_runtime_free(ids);
+}
+
+static inline void lg_runtime_release_map_storage(void *entries, void *index) {
+    lg_runtime_free(entries);
+    lg_runtime_free(index);
+}
+
+static inline void lg_runtime_drop_external(void **handle, void (*drop)(void *)) {
+    if (handle != NULL && *handle != NULL) {
+        drop(*handle);
+        *handle = NULL;
+    }
+}
+
 static inline void lg_drop_str(lg_str *s) {
     if (s->heap) {
-        lg_free((void *)s->ptr);
-        s->heap = 0;
+        lg_runtime_free((void *)s->ptr);
     }
+    /* Deja el valor inerte: el Drop recursivo puede ser invocado de nuevo
+     * sobre una ruta ya consumida sin volver a liberar el buffer. */
+    s->ptr = NULL;
+    s->len = 0;
+    s->heap = 0;
 }
 
 /* Copia profunda: una vista estática se comparte; un buffer propio se duplica. */

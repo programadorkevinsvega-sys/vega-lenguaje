@@ -1,0 +1,14 @@
+fn add(a: Int, b: Int) -> Int:
+    return a + b
+
+fn main():
+    var total = add(19, 23)
+    print(total)
+    if total == 42:
+        print(1)
+    else:
+        print(0)
+    var i = 0
+    while i < 3:
+        print(i)
+        i = i + 1

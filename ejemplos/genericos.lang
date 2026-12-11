@@ -27,7 +27,7 @@ fn intercambiar[T](p: own Par[T]) -> Par[T]:
 fn mostrar[T: Describible](x: T) -> String:
     return x.doble()
 
-fn valor_o[T](o: Opcion[T], otro: T) -> T:
+fn valor_o[T](o: own Opcion[T], otro: own T) -> T:
     match o:
         Alguno(v) -> v
         Nada -> otro

@@ -1,0 +1,577 @@
+//! Explicit resource/ownership IR derived from the verified typed frontend.
+//!
+//! This layer makes heap allocation, owner transfer, container element identity
+//! and destruction visible to both native backends. It deliberately contains no
+//! AST nodes and preserves the source ownership CFG block structure.
+
+use std::collections::BTreeSet;
+
+use crate::ownership_cfg::{
+    OwnershipEvent, OwnershipInstruction, OwnershipOperation, PlacePath,
+};
+use crate::verified_ir::{
+    FrontendCallable, FrontendExpressionKind, FrontendFunction, FrontendModule, FrontendTypeLayout,
+    LocalId, ParamMode, Type, ValueId,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AllocationId(pub u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DynamicElementId {
+    pub container: ValueId,
+    pub ordinal: u32,
+    pub role: ElementRole,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ElementRole {
+    ListValue,
+    MapKey,
+    MapValue,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ContainerKind {
+    List,
+    Map,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ListOperation {
+    Push,
+    Insert,
+    Remove,
+    Pop,
+    Clear,
+    Truncate,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MapOperation {
+    Insert,
+    Remove,
+    Clear,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResourceInstruction {
+    Allocate {
+        allocation: AllocationId,
+        value: ValueId,
+        owner_slot: Option<LocalId>,
+        kind: ContainerKind,
+        capacity: u32,
+    },
+    AllocateString {
+        allocation: AllocationId,
+        value: ValueId,
+        owner_slot: Option<LocalId>,
+        byte_len: u32,
+    },
+    ListInsert {
+        container: ValueId,
+        element: ValueId,
+        id: DynamicElementId,
+    },
+    MapInsert {
+        container: ValueId,
+        key: ValueId,
+        value: ValueId,
+        key_id: DynamicElementId,
+        value_id: DynamicElementId,
+    },
+    ListMutate {
+        container: ValueId,
+        operation: ListOperation,
+        arguments: Vec<ValueId>,
+        inserted_id: Option<DynamicElementId>,
+    },
+    MapMutate {
+        container: ValueId,
+        operation: MapOperation,
+        arguments: Vec<ValueId>,
+        inserted_key_id: Option<DynamicElementId>,
+        inserted_value_id: Option<DynamicElementId>,
+    },
+    InitializeOwner { place: PlacePath },
+    ReadOwner { place: PlacePath },
+    MoveOwner { place: PlacePath },
+    BorrowOwner { place: PlacePath, mutable: bool },
+    EndBorrow { loan: crate::ownership_cfg::LoanId },
+    DropOwner { place: PlacePath, ty: Type, conditional: bool },
+    AssignOwner { local: LocalId, value: ValueId, replaces_owner: bool },
+    BindPattern { source: PlacePath, local: LocalId },
+    AssignPlace { target: ValueId, value: ValueId },
+    Invoke { call: ValueId },
+    Evaluate(ValueId),
+    AssumeVariant { place: PlacePath, variant: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceBlock {
+    pub id: u32,
+    pub instructions: Vec<ResourceInstruction>,
+    pub terminator: crate::ownership_cfg::OwnershipTerminator,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceSsaFunction {
+    pub name: String,
+    pub owner_model: crate::owner_model::OwnerFunction,
+    pub locals: Vec<(LocalId, Type, Option<ParamMode>)>,
+    pub blocks: Vec<ResourceBlock>,
+    pub entry: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResourceSsaModule {
+    pub functions: Vec<ResourceSsaFunction>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceIrError {
+    pub function: String,
+    pub message: String,
+}
+
+fn type_head(ty: &Type) -> Option<&str> {
+    match ty {
+        Type::Vega { head, .. } => Some(head),
+        Type::Resource(name) => Some(name),
+        _ => None,
+    }
+}
+
+fn resource_owner(ty: &Type) -> bool {
+    ty.is_resource()
+        || matches!(type_head(ty), Some("List" | "Map" | "Option" | "Result" | "Shared" | "Weak" | "Mutex"))
+}
+
+fn allocation_id(function_index: usize, value: ValueId) -> AllocationId {
+    AllocationId(((function_index as u64) << 32) | u64::from(value.0))
+}
+
+fn mutation_element_id(container: ValueId, call: ValueId, role: ElementRole) -> DynamicElementId {
+    DynamicElementId { container, ordinal: call.0, role }
+}
+
+fn expression(function: &FrontendFunction, id: ValueId) -> Result<&crate::verified_ir::FrontendExpression, String> {
+    function.expressions.get(id.0 as usize)
+        .filter(|expression| expression.id == id)
+        .ok_or_else(|| format!("ValueId {} no existe", id.0))
+}
+
+fn emit_value(
+    function: &FrontendFunction,
+    function_index: usize,
+    id: ValueId,
+    emitted: &mut BTreeSet<ValueId>,
+    output: &mut Vec<ResourceInstruction>,
+) -> Result<(), String> {
+    if !emitted.insert(id) { return Ok(()); }
+    let expr = expression(function, id)?;
+    let mut children = Vec::new();
+    match &expr.kind {
+        FrontendExpressionKind::Unary { operand, .. }
+        | FrontendExpressionKind::Try(operand)
+        | FrontendExpressionKind::Await(operand) => children.push(*operand),
+        FrontendExpressionKind::Binary { left, right, .. } => {
+            children.extend([*left, *right]);
+        }
+        FrontendExpressionKind::Call { callee, arguments, .. } => {
+            if let FrontendCallable::Method { receiver, .. } = callee {
+                children.push(*receiver);
+            }
+            children.extend(arguments.iter().copied());
+        }
+        FrontendExpressionKind::Field { base, .. } => children.push(*base),
+        FrontendExpressionKind::Index { base, index } => children.extend([*base, *index]),
+        FrontendExpressionKind::Lambda { body, .. } => children.push(*body),
+        FrontendExpressionKind::List(items) => children.extend(items.iter().copied()),
+        FrontendExpressionKind::Map(entries) => {
+            for (key, value) in entries { children.extend([*key, *value]); }
+        }
+        _ => {}
+    }
+    for child in children {
+        emit_value(function, function_index, child, emitted, output)?;
+    }
+
+    let owner_slot = function.temporary_values.iter()
+        .find_map(|(value, local)| (*value == id).then_some(*local));
+
+    match &expr.kind {
+        FrontendExpressionKind::String(value) => {
+            if expr.ty != Type::String {
+                return Err(format!("literal String con tipo de recurso incompatible en ValueId {}", id.0));
+            }
+            output.push(ResourceInstruction::AllocateString {
+                allocation: allocation_id(function_index, id),
+                value: id,
+                owner_slot,
+                byte_len: u32::try_from(value.len()).map_err(|_| "String literal excede el límite de IR".to_string())?,
+            });
+        }
+        FrontendExpressionKind::List(items) => {
+            if type_head(&expr.ty) != Some("List") {
+                return Err(format!("literal List con tipo incompatible en ValueId {}", id.0));
+            }
+            output.push(ResourceInstruction::Allocate {
+                allocation: allocation_id(function_index, id),
+                value: id,
+                owner_slot,
+                kind: ContainerKind::List,
+                capacity: u32::try_from(items.len()).map_err(|_| "List literal excede el límite de IR".to_string())?,
+            });
+            for (ordinal, element) in items.iter().enumerate() {
+                output.push(ResourceInstruction::ListInsert {
+                    container: id,
+                    element: *element,
+                    id: DynamicElementId {
+                        container: id,
+                        ordinal: u32::try_from(ordinal).map_err(|_| "demasiados elementos en List".to_string())?,
+                        role: ElementRole::ListValue,
+                    },
+                });
+            }
+        }
+        FrontendExpressionKind::Map(entries) => {
+            if type_head(&expr.ty) != Some("Map") {
+                return Err(format!("literal Map con tipo incompatible en ValueId {}", id.0));
+            }
+            output.push(ResourceInstruction::Allocate {
+                allocation: allocation_id(function_index, id),
+                value: id,
+                owner_slot,
+                kind: ContainerKind::Map,
+                capacity: u32::try_from(entries.len()).map_err(|_| "Map literal excede el límite de IR".to_string())?,
+            });
+            for (ordinal, (key, value)) in entries.iter().enumerate() {
+                let ordinal = u32::try_from(ordinal).map_err(|_| "demasiadas entradas en Map".to_string())?;
+                output.push(ResourceInstruction::MapInsert {
+                    container: id,
+                    key: *key,
+                    value: *value,
+                    key_id: DynamicElementId { container: id, ordinal, role: ElementRole::MapKey },
+                    value_id: DynamicElementId { container: id, ordinal, role: ElementRole::MapValue },
+                });
+            }
+        }
+        FrontendExpressionKind::Call { callee: FrontendCallable::Method { receiver, name }, arguments, receiver_mode, .. } => {
+            let receiver_type = &expression(function, *receiver)?.ty;
+            match (type_head(receiver_type), *receiver_mode, name.as_str()) {
+                (Some("List"), Some(ParamMode::Mut | ParamMode::Own), "push" | "append") => {
+                    let inserted_id = arguments.first().map(|_| {
+                        mutation_element_id(*receiver, id, ElementRole::ListValue)
+                    });
+                    output.push(ResourceInstruction::ListMutate {
+                        container: *receiver, operation: ListOperation::Push,
+                        arguments: arguments.clone(), inserted_id,
+                    });
+                }
+                (Some("List"), Some(ParamMode::Mut | ParamMode::Own), "insert") => {
+                    let inserted_id = (arguments.len() >= 2).then_some(
+                        mutation_element_id(*receiver, id, ElementRole::ListValue)
+                    );
+                    output.push(ResourceInstruction::ListMutate {
+                        container: *receiver, operation: ListOperation::Insert,
+                        arguments: arguments.clone(), inserted_id,
+                    });
+                }
+                (Some("List"), Some(ParamMode::Mut | ParamMode::Own), "remove") => {
+                    output.push(ResourceInstruction::ListMutate {
+                        container: *receiver, operation: ListOperation::Remove,
+                        arguments: arguments.clone(), inserted_id: None,
+                    });
+                }
+                (Some("List"), Some(ParamMode::Mut | ParamMode::Own), "pop") => {
+                    output.push(ResourceInstruction::ListMutate {
+                        container: *receiver, operation: ListOperation::Pop,
+                        arguments: arguments.clone(), inserted_id: None,
+                    });
+                }
+                (Some("List"), Some(ParamMode::Mut | ParamMode::Own), "clear") => {
+                    output.push(ResourceInstruction::ListMutate {
+                        container: *receiver, operation: ListOperation::Clear,
+                        arguments: arguments.clone(), inserted_id: None,
+                    });
+                }
+                (Some("List"), Some(ParamMode::Mut | ParamMode::Own), "truncate") => {
+                    output.push(ResourceInstruction::ListMutate {
+                        container: *receiver, operation: ListOperation::Truncate,
+                        arguments: arguments.clone(), inserted_id: None,
+                    });
+                }
+                (Some("Map"), Some(ParamMode::Mut | ParamMode::Own), "insert") => {
+                    let ids = (arguments.len() >= 2).then_some((
+                        mutation_element_id(*receiver, id, ElementRole::MapKey),
+                        mutation_element_id(*receiver, id, ElementRole::MapValue),
+                    ));
+                    output.push(ResourceInstruction::MapMutate {
+                        container: *receiver, operation: MapOperation::Insert,
+                        arguments: arguments.clone(),
+                        inserted_key_id: ids.map(|pair| pair.0),
+                        inserted_value_id: ids.map(|pair| pair.1),
+                    });
+                }
+                (Some("Map"), Some(ParamMode::Mut | ParamMode::Own), "remove") => {
+                    output.push(ResourceInstruction::MapMutate {
+                        container: *receiver, operation: MapOperation::Remove,
+                        arguments: arguments.clone(), inserted_key_id: None, inserted_value_id: None,
+                    });
+                }
+                (Some("Map"), Some(ParamMode::Mut | ParamMode::Own), "clear") => {
+                    output.push(ResourceInstruction::MapMutate {
+                        container: *receiver, operation: MapOperation::Clear,
+                        arguments: arguments.clone(), inserted_key_id: None, inserted_value_id: None,
+                    });
+                }
+                (Some("List"), Some(ParamMode::Mut | ParamMode::Own), _) |
+                (Some("Map"), Some(ParamMode::Mut | ParamMode::Own), _) => {
+                    return Err(format!("mutación de contenedor no modelada: {}.{}", type_head(receiver_type).unwrap_or("container"), name));
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn lower_function(function: &FrontendFunction, function_index: usize, layouts: &[FrontendTypeLayout], external_calls: &[String]) -> Result<ResourceSsaFunction, String> {
+    let mut blocks = Vec::with_capacity(function.ownership_cfg.blocks.len());
+    // A frontend ValueId is one SSA definition even when several CFG blocks
+    // consume it (notably loop conditions and branch joins).
+    let mut emitted = BTreeSet::new();
+    for block in &function.ownership_cfg.blocks {
+        let mut instructions = Vec::new();
+        for instruction in &block.instructions {
+            match instruction {
+                OwnershipInstruction::Event(event) => match event {
+                    OwnershipEvent::Init { place } => instructions.push(ResourceInstruction::InitializeOwner { place: place.clone() }),
+                    OwnershipEvent::Read { place } => instructions.push(ResourceInstruction::ReadOwner { place: place.clone() }),
+                    OwnershipEvent::Move { place } => instructions.push(ResourceInstruction::MoveOwner { place: place.clone() }),
+                    OwnershipEvent::BorrowShared { origin, .. } => instructions.push(ResourceInstruction::BorrowOwner { place: origin.clone(), mutable: false }),
+                    OwnershipEvent::BorrowMut { origin, .. } => instructions.push(ResourceInstruction::BorrowOwner { place: origin.clone(), mutable: true }),
+                    OwnershipEvent::EndBorrow { loan } | OwnershipEvent::EndBorrowIfActive { loan } => instructions.push(ResourceInstruction::EndBorrow { loan: *loan }),
+                    OwnershipEvent::Drop { place, ty } => instructions.push(ResourceInstruction::DropOwner { place: place.clone(), ty: ty.clone(), conditional: true }),
+                    OwnershipEvent::AssumeVariant { place, variant } => instructions.push(ResourceInstruction::AssumeVariant { place: place.clone(), variant: variant.clone() }),
+                },
+                OwnershipInstruction::Operation(operation) => match operation {
+                    OwnershipOperation::Declare { local, value } => {
+                        emit_value(function, function_index, *value, &mut emitted, &mut instructions)?;
+                        let local_ty = &function.locals.get(local.0 as usize)
+                            .ok_or_else(|| format!("LocalId {} inexistente en Declare", local.0))?.ty;
+                        let value_ty = &expression(function, *value)?.ty;
+                        if resource_owner(local_ty) || resource_owner(value_ty) {
+                            instructions.push(ResourceInstruction::AssignOwner { local: *local, value: *value, replaces_owner: false });
+                        }
+                    }
+                    OwnershipOperation::AssignLocal { local, value } => {
+                        emit_value(function, function_index, *value, &mut emitted, &mut instructions)?;
+                        let local_ty = &function.locals.get(local.0 as usize)
+                            .ok_or_else(|| format!("LocalId {} inexistente en AssignLocal", local.0))?.ty;
+                        let value_ty = &expression(function, *value)?.ty;
+                        if resource_owner(local_ty) || resource_owner(value_ty) {
+                            instructions.push(ResourceInstruction::AssignOwner { local: *local, value: *value, replaces_owner: true });
+                        }
+                    }
+                    OwnershipOperation::BindPattern { source, local } => {
+                        instructions.push(ResourceInstruction::BindPattern { source: source.clone(), local: *local });
+                    }
+                    OwnershipOperation::AssignPlace { target, value } => {
+                        emit_value(function, function_index, *target, &mut emitted, &mut instructions)?;
+                        emit_value(function, function_index, *value, &mut emitted, &mut instructions)?;
+                        instructions.push(ResourceInstruction::AssignPlace { target: *target, value: *value });
+                    }
+                    OwnershipOperation::Invoke { call } => {
+                        emit_value(function, function_index, *call, &mut emitted, &mut instructions)?;
+                        instructions.push(ResourceInstruction::Invoke { call: *call });
+                    }
+                    OwnershipOperation::Evaluate(value) => {
+                        emit_value(function, function_index, *value, &mut emitted, &mut instructions)?;
+                        instructions.push(ResourceInstruction::Evaluate(*value));
+                    }
+                },
+            }
+        }
+        match &block.terminator {
+            crate::ownership_cfg::OwnershipTerminator::Branch { condition, .. } => {
+                emit_value(function, function_index, *condition, &mut emitted, &mut instructions)?;
+            }
+            crate::ownership_cfg::OwnershipTerminator::Match { scrutinee, .. } => {
+                emit_value(function, function_index, *scrutinee, &mut emitted, &mut instructions)?;
+            }
+            crate::ownership_cfg::OwnershipTerminator::ForNext { iterable, .. } => {
+                emit_value(function, function_index, *iterable, &mut emitted, &mut instructions)?;
+            }
+            crate::ownership_cfg::OwnershipTerminator::Try { operand, .. }
+            | crate::ownership_cfg::OwnershipTerminator::Propagate { operand } => {
+                emit_value(function, function_index, *operand, &mut emitted, &mut instructions)?;
+            }
+            _ => {}
+        }
+        blocks.push(ResourceBlock { id: block.id, instructions, terminator: block.terminator.clone() });
+    }
+    let owner_model = crate::owner_model::lower_function_for_resource(function, function_index as u32, layouts, external_calls)?;
+    Ok(ResourceSsaFunction {
+        name: function.name.clone(),
+        owner_model,
+        locals: function.locals.iter().map(|local| (local.id, local.ty.clone(), local.parameter)).collect(),
+        blocks,
+        entry: function.ownership_cfg.entry,
+    })
+}
+
+pub fn lower(module: &FrontendModule) -> Result<ResourceSsaModule, Vec<ResourceIrError>> {
+    let mut functions = Vec::with_capacity(module.functions.len());
+    let mut errors = Vec::new();
+    for (index, function) in module.functions.iter().enumerate() {
+        match lower_function(function, index, &module.layouts, &module.external_calls) {
+            Ok(lowered) => functions.push(lowered),
+            Err(message) => errors.push(ResourceIrError { function: function.name.clone(), message }),
+        }
+    }
+    if errors.is_empty() { Ok(ResourceSsaModule { functions }) } else { Err(errors) }
+}
+
+pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
+    let mut errors = Vec::new();
+    let mut names = BTreeSet::new();
+    for function in &module.functions {
+        if !names.insert(function.name.clone()) {
+            errors.push(ResourceIrError { function: function.name.clone(), message: "función duplicada en Resource SSA".into() });
+        }
+        let local_count = function.locals.len();
+        let mut allocation_ids = BTreeSet::new();
+        let mut dynamic_ids = BTreeSet::new();
+        let mut value_ids = BTreeSet::new();
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            if block.id as usize != block_index {
+                errors.push(ResourceIrError { function: function.name.clone(), message: "bloques Resource SSA fuera de orden".into() });
+            }
+            for instruction in &block.instructions {
+                match instruction {
+                    ResourceInstruction::Allocate { allocation, value, owner_slot, kind, .. } => {
+                        if !allocation_ids.insert(*allocation) || !value_ids.insert(*value) {
+                            errors.push(ResourceIrError { function: function.name.clone(), message: "allocation o ValueId duplicado".into() });
+                        }
+                        if owner_slot.is_some_and(|slot| slot.0 as usize >= local_count) {
+                            errors.push(ResourceIrError { function: function.name.clone(), message: "slot propietario inexistente".into() });
+                        }
+                        if *kind != ContainerKind::List && *kind != ContainerKind::Map {
+                            errors.push(ResourceIrError { function: function.name.clone(), message: "tipo de contenedor inválido".into() });
+                        }
+                    }
+                    ResourceInstruction::AllocateString { allocation, value, owner_slot, .. } => {
+                        if !allocation_ids.insert(*allocation) || !value_ids.insert(*value) {
+                            errors.push(ResourceIrError { function: function.name.clone(), message: "allocation o ValueId duplicado".into() });
+                        }
+                        if owner_slot.is_some_and(|slot| slot.0 as usize >= local_count) {
+                            errors.push(ResourceIrError { function: function.name.clone(), message: "slot String inexistente".into() });
+                        }
+                    }
+                    ResourceInstruction::ListInsert { container, id, .. } => {
+                        if id.container != *container || id.role != ElementRole::ListValue || !dynamic_ids.insert(*id) {
+                            errors.push(ResourceIrError { function: function.name.clone(), message: "ID dinámico List inválido o duplicado".into() });
+                        }
+                    }
+                    ResourceInstruction::MapInsert { container, key_id, value_id, .. } => {
+                        if key_id.container != *container || value_id.container != *container
+                            || key_id.role != ElementRole::MapKey || value_id.role != ElementRole::MapValue
+                            || key_id.ordinal != value_id.ordinal
+                            || !dynamic_ids.insert(*key_id) || !dynamic_ids.insert(*value_id) {
+                            errors.push(ResourceIrError { function: function.name.clone(), message: "IDs dinámicos Map inválidos o duplicados".into() });
+                        }
+                    }
+                    ResourceInstruction::ListMutate { container, inserted_id, .. } => {
+                        if inserted_id.is_some_and(|id| id.container != *container || id.role != ElementRole::ListValue || !dynamic_ids.insert(id)) {
+                            errors.push(ResourceIrError { function: function.name.clone(), message: "ID de inserción List inválido o duplicado".into() });
+                        }
+                    }
+                    ResourceInstruction::MapMutate { container, inserted_key_id, inserted_value_id, .. } => {
+                        match (inserted_key_id, inserted_value_id) {
+                            (Some(key), Some(value)) if key.container == *container && value.container == *container
+                                && key.ordinal == value.ordinal
+                                && key.role == ElementRole::MapKey
+                                && value.role == ElementRole::MapValue
+                                && dynamic_ids.insert(*key) && dynamic_ids.insert(*value) => {}
+                            (None, None) => {}
+                            _ => errors.push(ResourceIrError { function: function.name.clone(), message: "par de IDs dinámicos Map inválido".into() }),
+                        }
+                    }
+                    ResourceInstruction::InitializeOwner { place }
+                    | ResourceInstruction::ReadOwner { place }
+                    | ResourceInstruction::MoveOwner { place }
+                    | ResourceInstruction::BorrowOwner { place, .. }
+                    | ResourceInstruction::DropOwner { place, .. }
+                    | ResourceInstruction::AssumeVariant { place, .. } => {
+                        if place.local.0 as usize >= local_count {
+                            errors.push(ResourceIrError { function: function.name.clone(), message: "operación de ownership referencia un local inexistente".into() });
+                        }
+                    }
+                    ResourceInstruction::BindPattern { source, local } => {
+                        if source.local.0 as usize >= local_count || local.0 as usize >= local_count {
+                            errors.push(ResourceIrError { function: function.name.clone(), message: "binding de patrón referencia un local inexistente".into() });
+                        }
+                    }
+                    ResourceInstruction::AssignOwner { local, .. } if local.0 as usize >= local_count => {
+                        errors.push(ResourceIrError { function: function.name.clone(), message: "asignación referencia un local inexistente".into() });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if function.entry as usize >= function.blocks.len() && !function.blocks.is_empty() {
+            errors.push(ResourceIrError { function: function.name.clone(), message: "bloque de entrada Resource SSA inexistente".into() });
+        }
+    }
+    if let Err(owner_errors) = crate::owner_model::verify_module(&module.functions.iter().map(|function| function.owner_model.clone()).collect::<Vec<_>>()) {
+        for error in owner_errors {
+            errors.push(ResourceIrError { function: error.function, message: format!("modelo de propietarios inválido: {}", error.message) });
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors) }
+}
+
+pub fn lower_and_verify(module: &FrontendModule) -> Result<ResourceSsaModule, Vec<ResourceIrError>> {
+    let lowered = lower(module)?;
+    verify(&lowered)?;
+    Ok(lowered)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dynamic_element_ids_distinguish_map_key_and_value() {
+        let container = ValueId(7);
+        let key = DynamicElementId { container, ordinal: 0, role: ElementRole::MapKey };
+        let value = DynamicElementId { container, ordinal: 0, role: ElementRole::MapValue };
+        assert_ne!(key, value);
+        assert_eq!(key.container, value.container);
+        assert_eq!(key.ordinal, value.ordinal);
+    }
+
+    #[test]
+    fn allocation_ids_are_stable_for_function_and_value_pair() {
+        assert_eq!(allocation_id(2, ValueId(9)), allocation_id(2, ValueId(9)));
+        assert_ne!(allocation_id(2, ValueId(9)), allocation_id(3, ValueId(9)));
+    }
+
+    #[test]
+    fn dynamic_mutation_ids_are_unique_per_insert_call() {
+        let container = ValueId(7);
+        let first = mutation_element_id(container, ValueId(20), ElementRole::ListValue);
+        let second = mutation_element_id(container, ValueId(21), ElementRole::ListValue);
+        assert_ne!(first, second);
+
+        let key = mutation_element_id(container, ValueId(22), ElementRole::MapKey);
+        let value = mutation_element_id(container, ValueId(22), ElementRole::MapValue);
+        assert_ne!(key, value);
+        assert_eq!(key.ordinal, value.ordinal);
+        assert_eq!(key.container, value.container);
+    }
+}

@@ -1,0 +1,180 @@
+# Arquitectura del compilador Vega
+
+> **Decisión arquitectónica aprobada.** Este documento define la arquitectura objetivo y sus invariantes. Distingue expresamente el diseño aprobado de las partes que ya están implementadas.
+
+## 1. Decisión principal
+
+Vega tendrá **un solo lenguaje, una sola semántica y un solo frontend**, que producirá una **IR intermedia verificada de Vega**. Los backends C y ASM serán independientes entre sí y consumirán esa IR.
+
+La selección del backend cambia únicamente la estrategia de generación y el toolchain de destino. No cambia el significado del programa, las reglas del sistema de tipos ni las garantías de ownership, préstamos, lifetimes o seguridad.
+
+## 2. Arquitectura aprobada
+
+```text
+                         Código fuente Vega
+                                  |
+                                  v
+                         Frontend común
+              Lexer · Parser · Resolución de nombres
+                 Tipos · Ownership · Préstamos
+                       Lifetimes · Seguridad
+                                  |
+                                  v
+                    IR intermedia verificada
+                              de Vega
+          Tipos explícitos · Movimientos · Préstamos
+          Liberaciones · Inicialización · Flujo de control
+                                  |
+                    +-------------+-------------+
+                    |                           |
+                    v                           v
+                Backend C                  Backend ASM
+             Generador C             Generador de instrucciones
+                    |                    nativas por target
+                    v                           |
+               GCC / Clang                Ensamblador
+                    |                           |
+                    v                           v
+              Binario nativo               Binario nativo
+```
+
+Los dos backends reciben la misma representación semántica verificada. El backend ASM **no** genera C ni utiliza el backend C como paso intermedio. El backend C genera C y delega la compilación/enlace en GCC o Clang.
+
+## 3. Responsabilidades por capa
+
+### 3.1 Frontend común
+
+El frontend es la única autoridad sobre la semántica del lenguaje. Incluye:
+
+- Lexer y parser.
+- Resolución de nombres, módulos y símbolos.
+- Sistema de tipos y comprobación de contratos.
+- Análisis de ownership y movimientos.
+- Análisis de préstamos, aliasing y lifetimes.
+- Análisis de inicialización y flujo de control.
+- Reglas de seguridad y validación semántica.
+
+No se permiten verificadores paralelos que interpreten de forma diferente las mismas reglas para C y ASM. Un backend no puede aceptar un programa que el frontend haya rechazado por razones semánticas o de seguridad.
+
+### 3.2 IR intermedia verificada de Vega
+
+La IR es el contrato entre el frontend y los backends. No es C, no es ensamblador y no está ligada a una CPU concreta.
+
+La representación deberá conservar, de forma explícita y comprobable, al menos:
+
+- Tipos concretos y sus layouts validados cuando sean necesarios.
+- Operaciones, valores y efectos con semántica definida.
+- Bloques básicos, terminadores y flujo de control.
+- Estado de inicialización y movimientos, incluidos los movimientos parciales de campos.
+- Origen, alcance y exclusividad de préstamos.
+- Puntos de finalización de préstamos y reglas de lifetimes.
+- Destrucción/liberación de recursos y limpieza en todas las salidas de alcance, función y flujo de error.
+- Orden de evaluación y semántica de llamadas.
+- Comprobaciones de límites y demás operaciones que sean necesarias para mantener las garantías del lenguaje.
+- Contratos y modos de ownership de las llamadas externas que hayan sido verificadas.
+
+La lista es un contrato de diseño, no una afirmación de que todos esos nodos ya existan en el código actual. La especificación detallada de cada instrucción deberá acompañarse de invariantes y pruebas.
+
+### 3.3 Verificador de IR
+
+La IR deberá pasar un verificador independiente antes de ser entregada a cualquier backend. El verificador comprobará, como mínimo:
+
+- Coherencia de tipos y firmas.
+- Validez de referencias a bloques, valores y variables.
+- Reglas de definición y uso de valores.
+- Estados válidos de inicialización y movimiento.
+- Compatibilidad de préstamos y aliasing.
+- Dominancia y coherencia del flujo de control cuando aplique.
+- Presencia y orden de las liberaciones/destructores requeridos.
+- Correspondencia entre contratos de llamadas y argumentos.
+- Ausencia de operaciones cuya semántica no esté definida.
+
+Los backends podrán comprobar adicionalmente que soportan el target, ABI y las instrucciones de IR recibidas. Esa validación de capacidades no sustituye al verificador semántico ni puede relajar sus reglas.
+
+Una IR inválida es un error interno del compilador; no debe producirse código nativo. Una operación válida para el lenguaje pero aún no implementada por el backend elegido debe rechazarse explícitamente con un diagnóstico de capacidad no soportada.
+
+### 3.4 Backend C
+
+Consume la IR verificada y genera código C. GCC o Clang compilan y enlazan el resultado para obtener el binario nativo.
+
+El backend C no decide ownership, préstamos ni lifetimes. Su obligación es materializar fielmente las operaciones y limpiezas indicadas por la IR, sin omitir comprobaciones o destructores.
+
+### 3.5 Backend ASM
+
+Consume la misma IR verificada y genera instrucciones nativas para un target y ABI concretos. El ensamblador y el enlazador producen el objeto y el binario nativo.
+
+ASM no puede traducir a C, delegar silenciosamente en el backend C ni inventar representaciones para tipos que no entienda. Cada target tendrá sus propias reglas de registros, llamadas, alineación, stack frame, secciones, relocaciones y enlace; esas reglas pertenecen al backend y no cambian la semántica de Vega.
+
+## 4. Invariantes no negociables
+
+1. **Una semántica:** C y ASM implementan exactamente las mismas reglas del lenguaje.
+2. **Un frontend:** el análisis semántico y de seguridad no se duplica por backend.
+3. **Una IR verificada:** ambos backends consumen la misma IR semántica como arquitectura final.
+4. **Sin pérdida de ownership:** movimientos, préstamos, lifetimes y destrucción deben llegar a la IR y reflejarse en el código emitido.
+5. **Sin fallback oculto:** un backend que no soporte una operación debe fallar explícitamente; nunca cambiar al otro backend por debajo.
+6. **Sin degradación de tipos:** no convertir tipos desconocidos, propietarios o referencias en enteros o punteros genéricos para evitar rechazos.
+7. **Independencia:** el backend ASM no depende del código generado por C ni de la implementación interna del backend C.
+8. **Equivalencia comprobable:** las pruebas comparan comportamiento C/ASM en el subconjunto común, además de comprobar por separado los diagnósticos negativos.
+9. **Targets explícitos:** cada backend declara y valida sus targets, ABI y toolchains soportados.
+10. **Self-hosting separado:** esta arquitectura no implica ni autoriza que Vega se compile a sí mismo en esta etapa.
+
+## 5. Estado actual y migración hacia la arquitectura
+
+La arquitectura anterior es el destino aprobado; **no describe todavía el estado completo del código**.
+
+En el estado actual del proyecto:
+
+- El frontend común ejecuta lexer, parser, resolución, typeck/contratos y ownership antes de cualquier generación.
+- \`src/typeck.rs\` entrega al lowering los tipos resueltos de expresiones, tipos esperados de argumentos, tipos concretos de variables y clasificaciones \`Copy/Owned\`. Las identidades de nodos AST usadas para asociar esos hechos son claves efímeras de una compilación; no se serializan ni salen del lowering.
+- \`src/checker.rs\` entrega los modos de acceso comprobados (\`read/mut/own\`) de las expresiones y constancia de las funciones cuyos cuerpos analizó sin errores.
+- \`src/ir_lowering.rs\` transforma el AST y esos hechos en \`verified_ir::Module.frontend\`: IDs locales/expresión, tipos, firmas de parámetros, modos esperados en llamadas, expresiones tipadas, asignaciones, retornos, ramas, bucles, patrones y metadata de genéricos/async/atributos/\`from\`.
+- La compilación normal llama a \`verified_ir::verify\` inmediatamente después de typeck y ownership y **antes de cualquier generación C, ASM, Rust o cabecera FFI**. Si el lowering o el verificador falla, el proceso termina y no se ejecuta ningún generador.
+- \`src/verified_ir.rs\` sigue siendo independiente del AST y de los generadores. Verifica que el snapshot tipado conserva los tipos y accesos entregados por los análisis, y también mantiene el verificador CFG/SSA de la IR de instrucciones de bajo nivel.
+
+Hay que distinguir el progreso del CFG frontend de la IR low-level SSA:
+
+- El módulo producido por el lowering contiene `Module.frontend`, con expresiones tipadas, operaciones ejecutables (`Declare`, `AssignLocal`, `AssignPlace`, `Evaluate`) y un CFG de ownership por función.
+- Cada bloque del CFG conserva una sola secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`, más su terminador para ramas, bucles, patrones y salidas. El verificador reconstruye el CFG esperado y procesa los eventos en orden, comprobando estados por proyección, préstamos, uniones y caminos de limpieza.
+- El backend ASM de producción consume directamente `verified_ir::Module.frontend` y `FrontendFunction.ownership_cfg` para su subconjunto escalar. Ya no usa `src/ir.rs` en el binario normal; ese lowering histórico se conserva solo como regresión de tests.
+- El backend C existente continúa generando desde el AST verificado. Los backends Rust/FFI también conservan sus generadores actuales. Por tanto, **ASM ya consume el CFG frontend verificado, pero C todavía no consume esa misma representación**.
+- La IR low-level SSA de `Module.functions` sigue siendo un modelo separado y todavía no se llena desde programas fuente. El CFG frontend ejecutable es el consumidor actual de ASM; no debemos afirmar que la migración completa a SSA común está terminada.
+
+El CFG v0 modela proyecciones de campos y payloads de variantes, movimientos parciales, uniones y análisis de liveness con punto fijo. `FrontendModule.layouts` conserva los layouts de structs, enums y tipos externos; el verificador comprueba su forma y materializa tamaños, alineaciones y offsets para x86-64 Linux/System V. `DropGluePlan` genera el grafo recursivo por tipo/variante y el verificador exige un plan para cada evento Drop. Hay pruebas instrumentadas y un probe C compilado/ejecutado que cuenta llamadas reales. Los opacos Rust nativos conservan su destructor Rust, pero no reciben un layout C inventado. El builtin de red `Request` también entra al registro con cuatro campos `String` y glue recursivo; `Listener` y `Conn` conservan su representación de handles del runtime.
+
+Este avance todavía no conecta el glue con los generadores de producción: ASM sigue en escalares Copy y C sigue generando desde AST. Faltan especialización genérica completa, integración de liberación de contenedores/FFI en runtime y pruebas de exactamente una destrucción por camino del CFG completo. `Future[T]` queda identificado como Drop diferido hasta el lowering de su state machine; no se inventa layout físico ni destructor ejecutable.
+
+La transición se hará por etapas pequeñas y verificables:
+
+1. **Lowering frontend y gate obligatorio:** implementados.
+2. **CFG, operaciones y eventos de ownership:** implementada la secuencia ordenada y la unión conservadora de préstamos persistentes por titular/modo. Sigue pendiente endurecer ramas anidadas, patrones, loops y caminos de terminación, además de las pruebas exhaustivas.
+3. **Layouts y Drop glue verificados:** implementados los descriptores fuente, el cálculo x86-64, los planes recursivos, el ejecutor instrumentable y el probe C ejecutado. Pendientes especialización genérica completa, runtime de producción y cobertura exactly-once de todos los caminos.
+4. **Ampliar ASM sobre el CFG verificado:** implementado para escalares Copy, llamadas directas y control `if/while`; quedan `for`, `match`, recursos y tipos compuestos.
+5. **Portar C a la misma representación:** migrar el generador C desde AST de forma independiente, sin reducir las capacidades existentes ni omitir los eventos verificados.
+6. **Consolidar consumidores:** unificar C y ASM en una IR semántica común y retirar las rutas temporales tras demostrar paridad por familias de características.
+
+
+
+No es necesario modificar ni reutilizar el generador C para avanzar el backend ASM. La migración de C a la IR es una etapa posterior y separada.
+
+
+## 6. Pruebas y criterios de aceptación
+
+Cada instrucción o familia de instrucciones de IR debe incluir:
+
+- Pruebas de construcción y validación de IR.
+- Pruebas negativas de IR mal tipada, flujo inválido o ownership inconsistente.
+- Pruebas de generación de C y ejecución mediante GCC/Clang.
+- Pruebas de generación ASM, ensamblado, enlace y ejecución en el target declarado.
+- Pruebas diferenciales C/ASM para el subconjunto común, comparando salida, resultado y comportamiento de error.
+- Pruebas específicas de movimientos, préstamos, liberación exactamente una vez y limpieza en todos los caminos relevantes.
+- Diagnósticos claros cuando un backend no soporte una capacidad.
+
+Ninguna prueba diferencial aislada certifica la seguridad global. Las pruebas deben acompañar al verificador de IR y a las pruebas semánticas del frontend.
+
+## 7. Límites de alcance vigentes
+
+- El backend C continúa siendo el predeterminado para programas Vega ordinarios.
+- El backend ASM actual continúa limitado a x86-64 Linux/System V/GNU AT&T y al subconjunto implementado.
+- La interoperabilidad `extern "Rust"` mantiene su ruta nativa de Cargo/rustc; no se transforma en C ni se mezcla con C/ASM en un mismo programa.
+- C++ permanece fuera del alcance hasta una decisión explícita.
+- El self-hosting permanece fuera del alcance actual.

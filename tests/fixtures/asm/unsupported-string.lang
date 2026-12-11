@@ -1,0 +1,2 @@
+fn main():
+    print("Vega ASM todavía no representa String")

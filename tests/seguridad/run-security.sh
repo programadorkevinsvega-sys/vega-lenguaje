@@ -26,6 +26,35 @@ compile_sanitized() {
   printf '%s\n' "$binary"
 }
 
+echo "::group::Oráculo independiente de movimientos, préstamos y Drop"
+python3 tests/seguridad/oracle_resources.py
+echo "::endgroup::"
+
+echo "::group::Auditoría generativa de programas aceptados en C y ASM"
+python3 tests/seguridad/audit_accepted_backends.py
+echo "::endgroup::"
+
+echo "::group::Equivalencia diferencial C/ASM en fixture escalar admitido"
+scalar_source="tests/fixtures/asm/scalars.lang"
+"$compiler" --build --backend=c -o "$work/scalars-c" "$scalar_source"
+"$compiler" --build --backend=asm -o "$work/scalars-asm" "$scalar_source"
+timeout 15s "$work/scalars-c" > "$work/scalars-c.out"
+timeout 15s "$work/scalars-asm" > "$work/scalars-asm.out"
+if ! diff -u "$work/scalars-c.out" "$work/scalars-asm.out"; then
+  echo "::error::C y ASM divergen para el mismo programa Vega admitido"
+  exit 1
+fi
+echo "C/ASM equivalentes para el subconjunto escalar compartido."
+echo "::endgroup::"
+
+echo "::group::Promoción controlada y reproducción de regresiones"
+python3 tests/seguridad/test_regression_pipeline.py
+echo "::endgroup::"
+
+echo "::group::Reejecución del corpus de regresiones"
+python3 tests/seguridad/replay_regressions.py
+echo "::endgroup::"
+
 echo "::group::Fuzz diferencial de lexer, parser, typeck y checker"
 python3 tests/seguridad/fuzz_differential.py
 echo "::endgroup::"

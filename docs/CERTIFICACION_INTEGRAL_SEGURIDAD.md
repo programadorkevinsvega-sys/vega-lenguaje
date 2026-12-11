@@ -75,6 +75,23 @@ Está prohibido inferir que una llamada desconocida es de lectura, que un tipo d
 - Incluir positivos sincronizados, negativos de carrera/aliasing, transferencia no-`Send`, ciclo de vida y destrucción.
 - Una prueba C aislada de TSan solo valida el detector; no es evidencia de concurrencia segura de Vega.
 
+## 8. Validación independiente de aceptación y equivalencia de backends
+
+La certificación debe revisar tanto los programas que el compilador rechaza como, de forma sistemática, los que acepta. Una suite de negativos solo detecta algunos falsos negativos del compilador; no demuestra que los programas admitidos sean seguros ni que su ejecución respete la semántica de Vega.
+
+Requisitos obligatorios:
+
+- **Oráculos independientes:** mantener modelos de referencia separados del checker y del runtime bajo prueba para movimientos/propiedad, préstamos/aliasing y destrucción. Los oráculos deben expresar reglas explícitas, no reutilizar las mismas funciones internas que se están verificando. Registrar qué propiedades y límites cubre cada oráculo.
+- **Generación segura e insegura:** generar programas Vega a partir de gramáticas y modelos de estado. Clasificar cada caso por la semántica del generador; incluir movimientos, préstamos compartidos y mutables, alias exactos y solapados, campos disjuntos, ramas, bucles, retornos, errores y destrucción. La clasificación no debe depender de la respuesta del compilador.
+- **Rechazo de inseguros:** todo programa generado cuya violación esté demostrada por el oráculo debe ser rechazado. Un programa inseguro aceptado es un fallo bloqueante de certificación.
+- **Auditoría de aceptados:** todo programa que el compilador acepte debe contrastarse con el oráculo y ejecutarse cuando tenga semántica ejecutable. Comprobar que no hay movimientos inválidos, préstamos incompatibles, usos después de mover, dobles destrucciones, fugas ni divergencias de comportamiento. Revisar también positivos escritos a mano y corpus histórico; no limitar la revisión a los casos generados recientemente.
+- **Equivalencia C/ASM:** para cada programa admitido soportado por ambos backends, ejecutar los binarios con las mismas entradas y comparar resultado observable, salida, errores controlados y efectos definidos. Usar casos diferenciales y un oráculo semántico cuando esté disponible. Un backend que todavía no soporte una construcción debe declararla no soportada/rechazarla; no se cuenta como equivalencia. Nunca comparar solo compilación exitosa.
+- **Sanitizers:** ejecutar C generado bajo ASan/UBSan para los caminos positivos y negativos de runtime relevantes. Ejecutar programas Vega concurrentes admitidos, generados por el backend, bajo TSan. Una prueba C aislada que demuestra que TSan detecta una carrera no sustituye esta obligación.
+- **Reducción y regresiones:** reducir automáticamente cada divergencia, aceptación insegura, rechazo incorrecto, fallo de sanitizer, crash, timeout o diferencia C/ASM a un caso mínimo reproducible. Guardar el caso, la semilla, la configuración y el resultado esperado como regresión permanente; ejecutar todo el corpus en CI.
+- **Trazabilidad:** cada requisito debe enlazarse con su generador/oráculo, fixture o prueba ejecutable, comando de ejecución y job obligatorio de CI. Los resultados deben distinguir claramente implementado, ejecutado y certificado.
+
+Los oráculos deben incluir pruebas de autoconsistencia y casos conocidos para evitar que un defecto compartido entre generador y oráculo produzca una falsa certificación. Cuando no exista un oráculo fiable para una propiedad, esa propiedad queda pendiente: no se sustituye por la salida del compilador ni por una comparación C/ASM aislada.
+
 ## Una sola pasada de CI
 
 El job obligatorio de calidad debe ejecutar, en este orden:
@@ -86,8 +103,10 @@ El job obligatorio de calidad debe ejecutar, en este orden:
 5. Pruebas de vistas y escapes en todos los caminos de flujo.
 6. Auditoría de destrucción con contadores y C generado bajo ASan/UBSan.
 7. Fuzzing determinista con reducción y corpus de regresiones.
-8. Compilación y ejecución de programas Vega concurrentes bajo TSan.
-9. Ejemplos Vega: cada ejemplo se clasifica y todos los positivos se compilan; los ejecutables finitos se ejecutan.
+8. Generación segura/insegura con oráculos independientes de movimientos, préstamos y destrucción; rechazo de inseguros y auditoría de todos los aceptados.
+9. Ejecución diferencial C/ASM de los programas admitidos compatibles con ambos backends, comparando resultados observables.
+10. Compilación y ejecución de programas Vega concurrentes admitidos bajo TSan; la prueba C aislada no sustituye esta etapa.
+11. Ejemplos Vega: cada ejemplo se clasifica y todos los positivos se compilan; los ejecutables finitos se ejecutan.
 
 Cualquier etapa fallida bloquea el job. No se omiten suites por plataforma sin un motivo documentado y una alternativa equivalente. No se marca un frente como completado por tener solo documentación o tests aislados.
 
@@ -106,7 +125,7 @@ Cualquier etapa fallida bloquea el job. No se omiten suites por plataforma sin u
 **Pendiente de implementación y evidencia:**
 - Cierre exhaustivo de escapes de vistas en todos los contenedores, ramas, bucles, errores y transferencias.
 - Auditoría exhaustiva de destrucción exactamente una vez en todos los caminos de control, tipos y recursos de red/archivos; el contador actual cubre un corpus representativo, no todos los caminos.
-- Ampliar el corpus diferencial y mantener fuzzing prolongado/property-based para lexer, parser, typeck y checker; ya existe un generador determinista por etapas con oráculos reducidos y minimización integrado en CI.
+- Ampliar el corpus diferencial y mantener fuzzing prolongado/property-based para lexer, parser, typeck y checker. La cobertura determinista actual añade alias indirectos, 12 casos de structs/colecciones/préstamos y 16 casos CFG C/ASM; el minimizador de backend y sanitizer reduce literales enteros y conserva expectativas reproducibles. Sigue pendiente un reducer estructural por gramática, más semillas y fuzzing prolongado.
 - Propiedad compartida y sincronización Vega end-to-end (`Shared`, `Weak`, `Mutex`, transferencia a hilos y ciclo de vida).
 - TSan de extremo a extremo sobre programas Vega generados; el TSan C aislado actual solo valida el detector.
 - El bound `T: Send` ya se comprueba estructuralmente y rechaza tipos externos opacos sin contrato; esto no habilita todavía concurrencia ni afirma que Shared/Mutex sean seguros.

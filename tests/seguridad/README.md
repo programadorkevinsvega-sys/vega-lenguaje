@@ -16,6 +16,11 @@ de compilar el compilador. El runner:
 4. ejecuta pruebas generativas deterministas de ownership;
 5. instrumenta el runtime C y comprueba que TSan detecta una carrera intencional;
 6. compila/ejecuta los ejemplos Vega clasificados explícitamente.
+7. audita 32 programas escalares generados y todos los fixtures positivos históricos contra oráculo Python y backend C;
+8. ejecuta el corpus positivo también bajo ASan/UBSan y compara ASM cuando el fixture está soportado;
+9. reduce y conserva fallos de backend, compilación sanitizer y ejecución sanitizer;
+10. reejecuta el corpus versionado de regresiones.
+
 
 ## Matriz de reglas y evidencia
 
@@ -35,6 +40,7 @@ de compilar el compilador. El runner:
 | C generado / runtime | caminos ejecutados instrumentados | panic controlado, ASan/UBSan | runner |
 | FFI C ABI v2 | vistas `lg_str_view`, handles opacos, `read/mut/own`, destructores y manifiesto derivado del AST | préstamos de registros con recursos, `mut String`, manifiestos/firma incompatibles | adaptador C ASan/UBSan + CI |
 | Concurrencia | detector TSan en escenario C sincronizado | carrera C intencional detectada | solo valida herramienta TSan |
+| Equivalencia C/ASM | 32 programas aritméticos + 16 programas CFG con llamadas, ramas y bucles | divergencia contra oráculo o entre backends | subconjunto escalar/CFG compartido |
 
 ## Fuzzing diferencial del frontend
 
@@ -55,7 +61,9 @@ programa. Cada invocación tiene timeout; panics, señales y fallos de sanitizer
 son fallos de la suite. Ante una divergencia, aplica reducción por eliminación
 de tokens o líneas e imprime el caso mínimo reproducible. El corpus y los
 oráculos se amplían con cada regresión encontrada; no constituyen todavía una
-prueba formal ni sustituyen fuzzing prolongado con corpus externo.
+prueba formal ni sustituyen fuzzing prolongado con corpus externo. Los programas
+generados de auditoría también deben pasar el oráculo de recursos antes de
+comparar su ejecución C/ASM.
 
 ## Pruebas generativas
 
@@ -66,9 +74,40 @@ Python. Genera combinaciones de 2 a 8 parámetros y comprueba tres invariantes:
 - argumentos mutables con raíces independientes deben aceptarse.
 
 Cada programa generado pasa por el compilador real con `--build`; no se simula
-el resultado del checker. La matriz genera 182 programas por ejecución. El número de casos y la semilla se imprimen en CI.
+el resultado del checker. La matriz genera 183 programas por ejecución. El número de casos y la semilla se imprimen en CI.
 Si una futura modificación cambia el contrato, se debe revisar la matriz y
 documentar la razón antes de actualizar los resultados esperados.
+
+El oráculo de recursos añade reinicialización de campos movidos, alias indirectos
+encadenados, 12 iteraciones con préstamo y destrucción por iteración, IDs propios
+para elementos dinámicos de List/Map, extracción y clear, y comprobación de
+liberación en caminos alternativos. La auditoría genera además
+12 programas con structs propietarios, parámetros de lectura y operaciones
+reales de List/Map; C se ejecuta bajo ASan/UBSan y ASM debe ejecutarlos si los
+soporta o rechazarlos con un diagnóstico explícito.
+
+## Validación diferencial y auditoría de programas admitidos
+
+La suite debe verificar los dos lados de la decisión del compilador. Rechazar fixtures inseguros es necesario, pero también se debe demostrar que los programas aceptados cumplen las reglas de propiedad, préstamos y destrucción.
+
+Contrato obligatorio para ampliar la suite:
+
+1. Mantener oráculos independientes para movimientos/propiedad, préstamos/aliasing y destrucción. No deben llamar al checker, al runtime ni a las mismas rutinas internas evaluadas.
+2. Generar programas seguros e inseguros de forma reproducible. La clasificación semántica debe proceder del modelo/generador, no del resultado de Vega.
+3. Exigir el rechazo de cada programa inseguro demostrado por el oráculo. Cualquier aceptación insegura bloquea CI.
+4. Auditar todos los programas aceptados del corpus generado y los positivos escritos a mano: contrastar movimientos, préstamos y destrucción con los oráculos; ejecutar los casos posibles y comprobar efectos, errores, contadores y ausencia de fallos de memoria.
+5. Ejecutar cada programa admitido que sea compatible con ambos backends en C y ASM, con entradas equivalentes, y comparar salidas, códigos de terminación, errores controlados y efectos definidos. Los programas no soportados por un backend deben rechazarse explícitamente; no se omiten silenciosamente de la matriz.
+6. Ejecutar los binarios C relevantes con ASan/UBSan y los programas Vega concurrentes admitidos con TSan. El test de carrera C aislado sigue siendo solo una comprobación del detector.
+7. Reducir cada fallo (aceptación insegura, rechazo incorrecto, divergencia de oráculo, diferencia C/ASM, crash, timeout o sanitizer) y conservar el caso mínimo, semilla y expectativa como regresión permanente.
+8. Publicar en CI una matriz requisito → oráculo/generador → prueba → backend/sanitizer → resultado. Ningún punto se marca completo solo por tener documentación.
+
+La auditoría de aceptados es obligatoria: un positivo que compila no es automáticamente correcto. Si no hay oráculo independiente suficiente para una propiedad, debe figurar como pendiente y no puede contarse como certificada.
+
+La reducción de divergencias C/ASM conserva el fallo solo mientras ambos backends
+compilen y ejecuten y sus salidas sigan siendo distintas. Para fallos de
+compilación ASan/UBSan, el minimizador conserva la misma primera línea de
+diagnóstico del compilador C. Esta reducción actual minimiza literales enteros;
+no sustituye todavía un reducer estructural por gramática.
 
 ## Protocolo para añadir una regla
 
@@ -115,6 +154,12 @@ El workflow `.github/workflows/ci.yml` ejecuta esta suite dentro del job
 `quality` en cada PR hacia `main`. El ruleset de `main` debe exigir el check
 `Formato, Rust y ejemplos Vega`, sin bypass. Ningún resultado local o parcial
 sustituye el estado real de GitHub Actions.
+
+`test_regression_pipeline.py` inyecta una expectativa incorrecta controlada,
+comprueba que se detecta la divergencia y luego reproduce el fixture
+`promotion-control` ya versionado junto con todo el corpus. Las regresiones
+reducidas se suben como artefacto de CI; su promoción permanente se hace mediante
+un commit revisable en la rama/PR, no mediante pushes automáticos del bot.
 
 
 ## Interoperabilidad FFI C ABI v2

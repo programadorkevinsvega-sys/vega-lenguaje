@@ -170,13 +170,16 @@ impl ExecutionState {
             | DropValue::I64(_)
             | DropValue::F64(_)
             | DropValue::String(_)
+            | DropValue::StringBuffer { .. }
             | DropValue::Error(_)
             | DropValue::External(_)
             | DropValue::Future { .. }
             | DropValue::Option(_)
             | DropValue::Result(_)
             | DropValue::List(_)
-            | DropValue::Map(_) => {}
+            | DropValue::Map(_)
+            | DropValue::ListBuffer { .. }
+            | DropValue::MapBuffer { .. } => {}
         }
     }
 
@@ -291,7 +294,9 @@ fn drop_value_contains_owner(value: &DropValue) -> bool {
         | DropValue::External(_)
         | DropValue::Future { .. }
         | DropValue::List(_)
-        | DropValue::Map(_) => true,
+        | DropValue::Map(_)
+        | DropValue::ListBuffer { .. }
+        | DropValue::MapBuffer { .. } => true,
         DropValue::Struct(fields) => fields.values()
             .any(|value| value.as_deref().is_some_and(drop_value_contains_owner)),
         DropValue::Enum { fields, .. } => fields.iter()

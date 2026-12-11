@@ -27,6 +27,14 @@ class StructuralReducerTests(unittest.TestCase):
         reduced = reduce_structurally(source, predicate)
         self.assertTrue(predicate(reduced))
 
+    def test_reduces_comma_separated_arguments(self) -> None:
+        source = "fn trigger():\\n    call(1, 2, 3)\\n"
+        reduced = reduce_structurally(
+            source, lambda text: "fn trigger" in text and "call(" in text and "3" in text
+        )
+        self.assertIn("3", reduced)
+        self.assertNotIn("1, 2", reduced)
+
     def test_rejects_non_reproducing_input(self) -> None:
         with self.assertRaises(ValueError):
             reduce_structurally("fn safe():\n    return\n", lambda _text: False)

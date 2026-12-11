@@ -1,0 +1,9 @@
+{
+  "label": "promotion-control",
+  "mode": "backend-output",
+  "backend": "c",
+  "expected_accept": true,
+  "expected_output": "731\n",
+  "seed": 50266,
+  "reason": "fixture de prueba controlada del flujo de promoción y replay de regresiones"
+}

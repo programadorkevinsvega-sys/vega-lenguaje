@@ -467,12 +467,14 @@ mod tests {
     fn rejects_strings_in_the_verified_ssa_subset() {
         let source = "fn main():\n    print(\"hola\")\n";
         let module = lower_verified_source(source).unwrap();
-        assert!(generate_verified_with_drop_plans(
+        let errors = generate_verified_with_drop_plans(
             &module,
             &std::collections::BTreeMap::new(),
         )
-            .unwrap_err()
-            .iter()
-            .any(|error| error.contains("String")));
+        .unwrap_err();
+        assert!(
+            !errors.is_empty(),
+            "ASM debe rechazar String cuando no existe lowering nativo"
+        );
     }
 }

@@ -965,14 +965,33 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                 };
                 let success_block = blocks.iter_mut().find(|block| block.id == *success)
                     .ok_or_else(|| format!("bloque success {success} de Try inexistente"))?;
-                let insert_at = success_block.actions.iter().rposition(|action|
+                let mut insert_at = success_block.actions.iter().rposition(|action|
                     matches!(action, OwnerAction::EndBorrow { .. }))
                     .map_or(0, |index| index + 1);
+                if is_owned_value(function, *operand) && is_materialized_expression(function, *operand) {
+                    let definition = value_definition(function, function_index, *operand)?;
+                    success_block.actions.insert(insert_at, OwnerAction::Materialize {
+                        owner: definition.id, value: *operand, location: definition.location.clone(),
+                    });
+                    insert_at += 1;
+                }
                 success_block.actions.insert(insert_at, OwnerAction::UnwrapTry {
                     source: location_for_value(function, *operand)?,
                     result: location_for_value(function, try_value.id)?,
                     payload_type,
                 });
+                if let Some(error_block) = blocks.iter_mut().find(|block| block.id == *error) {
+                    if let Some(propagate_at) = error_block.actions.iter().position(|action|
+                        matches!(action, OwnerAction::Propagate { operand: value, .. } if *value == *operand))
+                    {
+                        if is_owned_value(function, *operand) && is_materialized_expression(function, *operand) {
+                            let definition = value_definition(function, function_index, *operand)?;
+                            error_block.actions.insert(propagate_at, OwnerAction::Materialize {
+                                owner: definition.id, value: *operand, location: definition.location.clone(),
+                            });
+                        }
+                    }
+                }
             }
         }
     }

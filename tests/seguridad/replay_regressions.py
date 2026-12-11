@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,7 +24,7 @@ def main() -> None:
         if mode == "lexer-token-count":
             command.extend(["--tokens", str(source)])
         elif mode == "backend-audit":
-            binary = metadata_file.with_suffix(".replay")
+            binary = Path(tempfile.gettempdir()) / f"{metadata_file.stem}.replay"
             command.extend(["--build", "--backend=c", "-o", str(binary), str(source)])
         else:
             if mode != "frontend":

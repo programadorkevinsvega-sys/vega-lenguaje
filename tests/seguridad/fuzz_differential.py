@@ -83,14 +83,14 @@ def reduce_case(source: str, mode: str, expected_accept: bool, work: Path) -> st
     return "".join(lines)
 
 
-def save_regression(label: str, mode: str, source: str, stdout: str, stderr: str, expected_accept: bool) -> None:
+def save_regression(label: str, mode: str, source: str, stdout: str, stderr: str, expected_accept: bool, expected_tokens: int | None = None) -> None:
     directory = ROOT / "tests" / "seguridad" / "regresiones"
     directory.mkdir(parents=True, exist_ok=True)
     safe_label = re.sub(r"[^a-zA-Z0-9_-]+", "-", label)[:80]
     (directory / f"{safe_label}.lang").write_text(source, encoding="utf-8")
     metadata = {
         "label": label, "mode": mode or "frontend", "seed": SEED,
-        "stdout": stdout, "stderr": stderr, "expected_accept": expected_accept,
+        "stdout": stdout, "stderr": stderr, "expected_accept": expected_accept,\n        "expected_tokens": expected_tokens,
     }
     (directory / f"{safe_label}.json").write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2) + chr(10),
@@ -166,7 +166,7 @@ def fuzz_lexer(work: Path) -> int:
         expected_tokens = len(reference_lex(source)) + 2  # Newline final y Eof.
         if crashed or status != 0 or token_lines != expected_tokens:
             minimal = reduce_lexer(source, work)
-            save_regression(f"lexer-valid-{index}", "--tokens", minimal, out, err, True)
+            save_regression(f"lexer-valid-{index}", "lexer-token-count", minimal, out, err, True, len(reference_lex(minimal)) + 2)
             print(f"FALLO diferencial lexer: lexer-valid-{index}")
             print(minimal)
             print(out)

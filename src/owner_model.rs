@@ -1265,3 +1265,119 @@ pub fn verify(module: &OwnerModule) -> Result<(), Vec<OwnerModelError>> {
     }
     if errors.is_empty() { Ok(()) } else { Err(errors) }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn owner(function: u32, index: u32) -> OwnerId {
+        OwnerId { function, index, kind: OwnerIdentityKind::SsaValue }
+    }
+
+    #[test]
+    fn owner_identity_survives_rebinding_between_locals() {
+        let first = OwnerLocation::Local(LocalId(1));
+        let second = OwnerLocation::Local(LocalId(9));
+        let id = owner(2, 41);
+        let mut state = FlowState::default();
+        state.locations.insert(first.clone(), id);
+        state.states.insert(id, OwnerState::Valid);
+
+        let moved = take_owner(&mut state, &first).expect("move out");
+        state.transit.insert(first.clone(), moved);
+        let moved = take_owner(&mut state, &first).expect("take in-transit owner");
+        state.locations.insert(second.clone(), moved);
+        state.states.insert(moved, OwnerState::Valid);
+
+        assert_eq!(state.locations.get(&second), Some(&id));
+        assert!(!state.locations.contains_key(&first));
+    }
+
+    #[test]
+    fn owner_phi_is_stable_and_merges_distinct_branch_values() {
+        let location = OwnerLocation::Local(LocalId(3));
+        let a = owner(0, 10);
+        let b = owner(0, 20);
+        let mut left = FlowState::default();
+        left.locations.insert(location.clone(), a);
+        left.states.insert(a, OwnerState::Valid);
+        let mut right = FlowState::default();
+        right.locations.insert(location.clone(), b);
+        right.states.insert(b, OwnerState::Valid);
+
+        let joined = join_states(&left, &right, 0, 7).expect("valid owner phi");
+        let phi = *joined.locations.get(&location).expect("phi location");
+        assert_eq!(phi.kind, OwnerIdentityKind::Phi);
+        assert_eq!(joined.states.get(&phi), Some(&OwnerState::Valid));
+        assert_eq!(joined, join_states(&right, &left, 0, 7).expect("deterministic phi"));
+    }
+
+    #[test]
+    fn nested_owner_locations_follow_parent_rebinding() {
+        let from = OwnerLocation::Local(LocalId(1));
+        let to = OwnerLocation::Local(LocalId(2));
+        let child = OwnerLocation::Field {
+            base: Box::new(from.clone()),
+            name: "text".into(),
+        };
+        let id = owner(0, 5);
+        let mut state = FlowState::default();
+        state.locations.insert(child, id);
+        state.states.insert(id, OwnerState::Valid);
+
+        rebase_descendants(&mut state, &from, &to).expect("rebase child");
+        let expected = OwnerLocation::Field {
+            base: Box::new(to),
+            name: "text".into(),
+        };
+        assert_eq!(state.locations.get(&expected), Some(&id));
+        assert_eq!(state.states.get(&id), Some(&OwnerState::Valid));
+    }
+
+    #[test]
+    fn reused_temporary_slot_selects_a_fresh_ssa_owner() {
+        let location = OwnerLocation::Local(LocalId(4));
+        let old = owner(0, 1);
+        let fresh = owner(0, 2);
+        let mut definitions = BTreeMap::new();
+        definitions.insert(old, OwnerDefinition {
+            id: old,
+            ty: Type::String,
+            origin: OwnerOrigin::SsaValue { value: ValueId(1) },
+            location: location.clone(),
+        });
+        definitions.insert(fresh, OwnerDefinition {
+            id: fresh,
+            ty: Type::String,
+            origin: OwnerOrigin::SsaValue { value: ValueId(2) },
+            location: location.clone(),
+        });
+        let mut state = FlowState::default();
+        state.states.insert(old, OwnerState::Destroyed);
+
+        let selected = take_owner_with_definitions(&mut state, &location, &definitions)
+            .expect("next SSA owner in reused slot");
+        assert_eq!(selected, fresh);
+        assert_eq!(state.states.get(&fresh), Some(&OwnerState::InTransit));
+    }
+
+    #[test]
+    fn dropping_a_parent_retires_nested_owner_once() {
+        let parent = OwnerLocation::Local(LocalId(0));
+        let child_location = OwnerLocation::GenericPayload {
+            base: Box::new(parent.clone()),
+            index: 2,
+        };
+        let id = owner(0, 8);
+        let mut state = FlowState::default();
+        state.locations.insert(child_location.clone(), id);
+        state.states.insert(id, OwnerState::Valid);
+
+        transfer_descendants(&mut state, &parent, OwnerState::Destroyed);
+        assert!(!state.locations.contains_key(&child_location));
+        assert_eq!(state.states.get(&id), Some(&OwnerState::Destroyed));
+        transfer_descendants(&mut state, &parent, OwnerState::Destroyed);
+        assert_eq!(state.states.get(&id), Some(&OwnerState::Destroyed));
+    }
+}

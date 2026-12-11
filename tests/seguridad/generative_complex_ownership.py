@@ -33,7 +33,7 @@ def rename_symbols(source: str, suffix: str) -> str:
     names = ("Buffer", "Pair", "modificar", "texto", "pair", "left", "right",
              "xs", "value", "a", "b")
     for name in names:
-        source = re.sub(rf"\\b{re.escape(name)}\\b", f"{name}_{suffix}", source)
+        source = re.sub(rf"\b{re.escape(name)}\b", f"{name}_{suffix}", source)
     return source
 
 

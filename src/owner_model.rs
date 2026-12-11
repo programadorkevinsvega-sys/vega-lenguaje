@@ -1151,7 +1151,7 @@ fn apply_action(
             state.states.insert(owner, OwnerState::Valid);
         }
         OwnerAction::TransferCall { source, .. } => {
-            let owner = take_owner_with_definitions(state, source, definitions)
+            let owner = take_owner_with_definitions(state, source, definitions, temporary_values, function.function_index)
                 .map_err(|error| format!("TransferCall {source:?}: {error}"))?;
             transfer_descendants(state, source, OwnerState::Transferred);
             state.states.insert(owner, OwnerState::Transferred);

@@ -1795,15 +1795,56 @@ pub fn lower_function_for_resource(
     lower_function(function, function_index, layouts, external_calls)
 }
 
+fn expected_identity_kind(origin: &OwnerOrigin) -> OwnerIdentityKind {
+    match origin {
+        OwnerOrigin::OwnParameter { .. } => OwnerIdentityKind::Parameter,
+        OwnerOrigin::SsaValue { .. } | OwnerOrigin::Field { .. } => OwnerIdentityKind::SsaValue,
+        OwnerOrigin::VariantPayload { .. } | OwnerOrigin::GenericPayload { .. } => OwnerIdentityKind::Projection,
+        OwnerOrigin::LocalStorage { .. } => OwnerIdentityKind::LocalStorage,
+    }
+}
+
 pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), String> {
     let mut ids = BTreeSet::new();
     let mut definitions = BTreeMap::new();
+    let mut next_ssa_identity = 0u32;
+    let mut next_local_storage_identity = 0u32;
     for definition in &owner_function.definitions {
         if definition.id.function != owner_function.function_index || !ids.insert(definition.id) {
             return Err("identidad de propietario duplicada o perteneciente a otra función".into());
         }
         if !definition.ty.is_resource() {
             return Err(format!("propietario {} asociado a tipo no propietario {:?}", definition.id.index, definition.ty));
+        }
+        let expected_kind = expected_identity_kind(&definition.origin);
+        if definition.id.kind != expected_kind {
+            return Err(format!("identidad {:?} no coincide con la categoría {:?} de su origen", definition.id, definition.origin));
+        }
+        match &definition.origin {
+            OwnerOrigin::OwnParameter { local } => {
+                let expected_index = owner_function.parameters.iter()
+                    .position(|(parameter, _, _)| parameter == local)
+                    .and_then(|index| u32::try_from(index).ok())
+                    .ok_or_else(|| format!("parámetro propietario {local:?} no está declarado"))?;
+                if definition.id.index != expected_index {
+                    return Err(format!("identidad de parámetro {:?} no corresponde a su posición {expected_index}", definition.id));
+                }
+            }
+            OwnerOrigin::SsaValue { .. } | OwnerOrigin::Field { .. } => {
+                if definition.id.index != next_ssa_identity {
+                    return Err(format!("identidad SSA {:?} no es determinista; se esperaba índice {next_ssa_identity}", definition.id));
+                }
+                next_ssa_identity = next_ssa_identity.checked_add(1)
+                    .ok_or_else(|| "se agotaron las identidades SSA de la función".to_string())?;
+            }
+            OwnerOrigin::LocalStorage { .. } => {
+                if definition.id.index != next_local_storage_identity {
+                    return Err(format!("identidad de almacenamiento {:?} no es determinista; se esperaba índice {next_local_storage_identity}", definition.id));
+                }
+                next_local_storage_identity = next_local_storage_identity.checked_add(1)
+                    .ok_or_else(|| "se agotaron las identidades de almacenamiento local".to_string())?;
+            }
+            OwnerOrigin::VariantPayload { .. } | OwnerOrigin::GenericPayload { .. } => {}
         }
         definitions.insert(definition.id, definition.clone());
     }

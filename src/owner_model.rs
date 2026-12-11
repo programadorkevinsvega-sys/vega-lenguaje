@@ -27,6 +27,7 @@ pub enum OwnerIdentityKind {
     Parameter,
     SsaValue,
     Projection,
+    Phi,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -712,31 +713,96 @@ fn successors(terminator: &OwnershipTerminator) -> Vec<u32> {
     }
 }
 
-fn join_states(left: &FlowState, right: &FlowState) -> Result<FlowState, String> {
+fn phi_owner_id(function: u32, block: u32, location: &OwnerLocation) -> OwnerId {
+    let mut hash = 2_166_136_261u32 ^ function.rotate_left(7) ^ block;
+    for byte in format!("{location:?}").bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    OwnerId { function, index: hash, kind: OwnerIdentityKind::Phi }
+}
+
+fn join_states(
+    left: &FlowState,
+    right: &FlowState,
+    function: u32,
+    block: u32,
+) -> Result<FlowState, String> {
     if left == right { return Ok(left.clone()); }
     let mut joined = FlowState::default();
     let mut locations = BTreeSet::new();
     locations.extend(left.locations.keys().cloned());
     locations.extend(right.locations.keys().cloned());
+    locations.extend(left.transit.keys().cloned());
+    locations.extend(right.transit.keys().cloned());
+    let mut remap = BTreeMap::new();
+
     for location in locations {
-        match (left.locations.get(&location), right.locations.get(&location)) {
-            (Some(a), Some(b)) if a == b => { joined.locations.insert(location, *a); }
+        let left_owner = left.locations.get(&location).or_else(|| left.transit.get(&location)).copied();
+        let right_owner = right.locations.get(&location).or_else(|| right.transit.get(&location)).copied();
+        match (left_owner, right_owner) {
+            (Some(a), Some(b)) if a == b => {
+                joined.locations.insert(location, a);
+                let sa = left.states.get(&a).copied().unwrap_or(OwnerState::Uninitialized);
+                let sb = right.states.get(&b).copied().unwrap_or(OwnerState::Uninitialized);
+                let merged = match (sa, sb) {
+                    (OwnerState::Valid, OwnerState::InTransit) | (OwnerState::InTransit, OwnerState::Valid)
+                    | (OwnerState::Valid, OwnerState::Valid) | (OwnerState::InTransit, OwnerState::InTransit) => OwnerState::Valid,
+                    (OwnerState::BorrowedShared, OwnerState::BorrowedShared) => OwnerState::BorrowedShared,
+                    (OwnerState::BorrowedMutable, OwnerState::BorrowedMutable) => OwnerState::BorrowedMutable,
+                    (x, y) if x == y => x,
+                    _ => OwnerState::MaybeValid,
+                };
+                joined.states.insert(a, merged);
+            }
+            (Some(a), Some(b)) => {
+                let phi = phi_owner_id(function, block, &location);
+                if phi == a || phi == b {
+                    return Err(format!("colisión de identidad phi en {location:?}"));
+                }
+                let sa = left.states.get(&a).copied().unwrap_or(OwnerState::Uninitialized);
+                let sb = right.states.get(&b).copied().unwrap_or(OwnerState::Uninitialized);
+                let merged = if matches!(sa, OwnerState::Valid | OwnerState::InTransit | OwnerState::BorrowedShared)
+                    && matches!(sb, OwnerState::Valid | OwnerState::InTransit | OwnerState::BorrowedShared) {
+                    OwnerState::Valid
+                } else {
+                    OwnerState::MaybeValid
+                };
+                joined.locations.insert(location, phi);
+                joined.states.insert(phi, merged);
+                remap.insert(a, phi);
+                remap.insert(b, phi);
+                joined.states.insert(a, OwnerState::Moved);
+                joined.states.insert(b, OwnerState::Moved);
+            }
+            (Some(owner), None) | (None, Some(owner)) => {
+                let phi = phi_owner_id(function, block, &location);
+                if phi == owner { return Err(format!("colisión de identidad phi en {location:?}")); }
+                joined.locations.insert(location, phi);
+                joined.states.insert(phi, OwnerState::MaybeValid);
+                remap.insert(owner, phi);
+                joined.states.insert(owner, OwnerState::Moved);
+            }
             (None, None) => {}
-            _ => return Err(format!("unión ambigua de propietarios en {location:?}; falta una identidad phi demostrable")),
         }
     }
-    if left.transit != right.transit || left.loans != right.loans {
-        return Err("la unión de ramas contiene transferencias o préstamos incompatibles".into());
+
+    let mut loans = BTreeMap::new();
+    for (loan, (owner, mutable)) in left.loans.iter().chain(right.loans.iter()) {
+        let mapped = remap.get(owner).copied().unwrap_or(*owner);
+        loans.entry(*loan).or_insert((mapped, *mutable));
     }
-    joined.transit = left.transit.clone();
-    joined.loans = left.loans.clone();
+    joined.loans = loans;
+
     let mut owners = BTreeSet::new();
     owners.extend(left.states.keys().copied());
     owners.extend(right.states.keys().copied());
     for owner in owners {
-        let a = left.states.get(&owner).copied().unwrap_or(OwnerState::Uninitialized);
-        let b = right.states.get(&owner).copied().unwrap_or(OwnerState::Uninitialized);
-        joined.states.insert(owner, if a == b { a } else { OwnerState::MaybeValid });
+        if !joined.states.contains_key(&owner) {
+            let a = left.states.get(&owner).copied().unwrap_or(OwnerState::Uninitialized);
+            let b = right.states.get(&owner).copied().unwrap_or(OwnerState::Uninitialized);
+            joined.states.insert(owner, if a == b { a } else { OwnerState::MaybeValid });
+        }
     }
     Ok(joined)
 }
@@ -770,13 +836,14 @@ fn rebase_location(
 }
 
 fn rebase_descendants(state: &mut FlowState, from: &OwnerLocation, to: &OwnerLocation) -> Result<(), String> {
-    let descendants: Vec<_> = state.locations.keys()
+    let descendants: Vec<_> = state.locations.keys().chain(state.transit.keys())
         .filter(|candidate| is_descendant(candidate, from)).cloned().collect();
     let mut rebased = Vec::new();
     for old in descendants {
         let new = rebase_location(&old, from, to)
             .ok_or_else(|| format!("no se pudo reubicar el propietario anidado {old:?}"))?;
-        let owner = state.locations.remove(&old).expect("descendant was present");
+        let owner = state.locations.remove(&old).or_else(|| state.transit.remove(&old))
+            .ok_or_else(|| format!("propietario anidado desapareció durante transferencia: {old:?}"))?;
         rebased.push((new, owner));
     }
     for (location, owner) in rebased {
@@ -791,13 +858,29 @@ fn rebase_descendants(state: &mut FlowState, from: &OwnerLocation, to: &OwnerLoc
 }
 
 fn transfer_descendants(state: &mut FlowState, parent: &OwnerLocation, terminal: OwnerState) {
-    let descendants: Vec<_> = state.locations.keys()
+    let descendants: Vec<_> = state.locations.keys().chain(state.transit.keys())
         .filter(|candidate| is_descendant(candidate, parent)).cloned().collect();
     for location in descendants {
-        if let Some(owner) = state.locations.remove(&location) {
+        if let Some(owner) = state.locations.remove(&location).or_else(|| state.transit.remove(&location)) {
             state.states.insert(owner, terminal);
         }
     }
+}
+
+fn take_owner_with_definitions(
+    state: &mut FlowState,
+    location: &OwnerLocation,
+    definitions: &BTreeMap<OwnerId, OwnerDefinition>,
+) -> Result<OwnerId, String> {
+    if !state.locations.contains_key(location) && !state.transit.contains_key(location) {
+        if let Some(definition) = definitions.values().find(|definition| definition.location == *location) {
+            if !state.states.contains_key(&definition.id) {
+                state.locations.insert(location.clone(), definition.id);
+                state.states.insert(definition.id, OwnerState::Valid);
+            }
+        }
+    }
+    take_owner(state, location)
 }
 
 fn apply_action(
@@ -942,7 +1025,7 @@ fn apply_action(
             }
         }
         OwnerAction::Bind { source, destination } => {
-            let owner = take_owner(state, source).map_err(|error| format!("Bind {source:?} -> {destination:?}: {error}"))?;
+            let owner = take_owner_with_definitions(state, source, definitions).map_err(|error| format!("Bind {source:?} -> {destination:?}: {error}"))?;
             if state.locations.contains_key(destination) {
                 return Err(format!("asignación sin retirar propietario anterior de {destination:?}"));
             }
@@ -951,7 +1034,7 @@ fn apply_action(
             state.states.insert(owner, OwnerState::Valid);
         }
         OwnerAction::Replace { source, destination } => {
-            let owner = take_owner(state, source).map_err(|error| format!("Replace {source:?} -> {destination:?}: {error}"))?;
+            let owner = take_owner_with_definitions(state, source, definitions).map_err(|error| format!("Replace {source:?} -> {destination:?}: {error}"))?;
             if state.locations.contains_key(destination) {
                 return Err(format!("reemplazo sin destruir explícitamente el propietario anterior de {destination:?}"));
             }
@@ -960,17 +1043,17 @@ fn apply_action(
             state.states.insert(owner, OwnerState::Valid);
         }
         OwnerAction::TransferCall { source, .. } => {
-            let owner = take_owner(state, source).map_err(|error| format!("TransferCall {source:?}: {error}"))?;
+            let owner = take_owner_with_definitions(state, source, definitions).map_err(|error| format!("TransferCall {source:?}: {error}"))?;
             transfer_descendants(state, source, OwnerState::Transferred);
             state.states.insert(owner, OwnerState::Transferred);
         }
         OwnerAction::Return { source, .. } | OwnerAction::Propagate { source, .. } => {
-            let owner = take_owner(state, source).map_err(|error| format!("Return/Propagate {source:?}: {error}"))?;
+            let owner = take_owner_with_definitions(state, source, definitions).map_err(|error| format!("Return/Propagate {source:?}: {error}"))?;
             transfer_descendants(state, source, OwnerState::Returned);
             state.states.insert(owner, OwnerState::Returned);
         }
         OwnerAction::StoreField { source, destination } => {
-            let owner = take_owner(state, source).map_err(|error| format!("StoreField {source:?} -> {destination:?}: {error}"))?;
+            let owner = take_owner_with_definitions(state, source, definitions).map_err(|error| format!("StoreField {source:?} -> {destination:?}: {error}"))?;
             if state.locations.contains_key(destination) {
                 return Err(format!("almacenamiento en campo sobrescribe propietario vivo {destination:?}"));
             }
@@ -979,7 +1062,7 @@ fn apply_action(
             state.states.insert(owner, OwnerState::Valid);
         }
         OwnerAction::Wrap { source, wrapper, variant, field_index } => {
-            let owner = take_owner(state, source).map_err(|error| format!("Wrap {source:?}: {error}"))?;
+            let owner = take_owner_with_definitions(state, source, definitions).map_err(|error| format!("Wrap {source:?}: {error}"))?;
             let base = definitions.values().find(|definition|
                 definition.origin == (OwnerOrigin::SsaValue { value: *wrapper }))
                 .map(|definition| definition.location.clone())
@@ -1076,7 +1159,7 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
             }
             match incoming.get(&successor) {
                 None => { incoming.insert(successor, state.clone()); queue.push_back(successor); }
-                Some(previous) => match join_states(previous, &state) {
+                Some(previous) => match join_states(previous, &state, owner_function.function_index, successor) {
                     Ok(joined) if &joined != previous => { incoming.insert(successor, joined); queue.push_back(successor); }
                     Ok(_) => {}
                     Err(message) => {

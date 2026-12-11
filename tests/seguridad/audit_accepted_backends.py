@@ -191,17 +191,17 @@ def main() -> None:
         for index in range(16):
             value, threshold, iterations = index + 3, index // 2, index % 5 + 1
             result = value * 2 if value > threshold else value - 1
-            expected = f"{result}\\n" + "".join(f"{step}\\n" for step in range(iterations))
+            expected = f"{result}\n" + "".join(f"{step}\n" for step in range(iterations))
             source = work / f"scalar-cfg-{index}.lang"
             source.write_text(
-                "fn classify(x: Int) -> Int:\\n"
-                f"    if x > {threshold}:\\n        return x * 2\\n"
-                "    else:\\n        return x - 1\\n\\n"
-                "fn main():\\n"
-                f"    print(classify({value}))\\n"
-                "    var i = 0\\n"
-                f"    while i < {iterations}:\\n"
-                "        print(i)\\n        i = i + 1\\n",
+                "fn classify(x: Int) -> Int:\n"
+                f"    if x > {threshold}:\n        return x * 2\n"
+                "    else:\n        return x - 1\n\n"
+                "fn main():\n"
+                f"    print(classify({value}))\n"
+                "    var i = 0\n"
+                f"    while i < {iterations}:\n"
+                "        print(i)\n        i = i + 1\n",
                 encoding="utf-8",
             )
             outputs = []

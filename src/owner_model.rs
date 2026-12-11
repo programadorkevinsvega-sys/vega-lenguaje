@@ -1359,8 +1359,6 @@ fn apply_action(
                     state.transit.remove(&location);
                     state.states.insert(existing, OwnerState::Moved);
                     transfer_descendants(state, &location, OwnerState::Moved);
-                } else {
-                    return Err(format!("Init sobrescribe propietario todavía vivo en {location:?}"));
                 }
             }
             // Init inicializa el almacenamiento local, no el valor SSA que

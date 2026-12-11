@@ -282,3 +282,14 @@ jobs:
       - name: Pruebas obligatorias de seguridad Vega
         shell: bash
         run: bash tests/seguridad/run-security.sh
+
+      - name: Archivar casos minimizados de seguridad
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-regressions-${{ github.run_id }}
+          path: |
+            tests/seguridad/regresiones/*.lang
+            tests/seguridad/regresiones/*.json
+          if-no-files-found: ignore
+          retention-days: 90

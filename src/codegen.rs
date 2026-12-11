@@ -167,6 +167,69 @@ pub fn generate(program: &Program) -> Result<String, Vec<CodegenError>> {
     }
 }
 
+/// AST-free C backend entry point. It accepts only verified target-independent IR
+/// and concrete Drop plans; it never receives or reconstructs the source AST.
+///
+/// During the backend migration this entry point deliberately accepts only the
+/// scalar Copy subset already represented completely in low-level SSA. Owned
+/// values, FFI layouts and containers fail closed until their operations and
+/// type declarations are represented in the common IR as well.
+pub fn generate_verified_ir(
+    module: &crate::verified_ir::Module,
+    plans: &std::collections::BTreeMap<
+        crate::verified_ir::LayoutType,
+        crate::drop_glue::DropGluePlan,
+    >,
+) -> Result<String, Vec<CodegenError>> {
+    let frontend = module.frontend.as_ref().ok_or_else(|| vec![CodegenError {
+        func: "<módulo>".into(),
+        msg: "backend C requiere IR frontend verificada".into(),
+    }])?;
+    crate::verified_ir::verify(module).map_err(|errors| errors.into_iter().map(|error| CodegenError {
+        func: error.function,
+        msg: format!("IR no verificada: {}", error.message),
+    }).collect::<Vec<_>>())?;
+
+    let layouts = crate::drop_glue::verify_type_layouts(&frontend.layouts)
+        .map_err(|errors| errors.into_iter().map(|message| CodegenError {
+            func: "<layouts>".into(),
+            msg: message,
+        }).collect::<Vec<_>>())?;
+    for (root, plan) in plans {
+        if plan.root != *root || !plan.is_fully_executable() {
+            return Err(vec![CodegenError {
+                func: "<Drop>".into(),
+                msg: format!("DropGluePlan inválido o diferido para {:?}", root),
+            }]);
+        }
+        if crate::drop_glue::layout_contains_rust_native_abi(&layouts, root) {
+            return Err(vec![CodegenError {
+                func: "<FFI Rust>".into(),
+                msg: format!("el plan {:?} requiere Drop Rust nativo", root),
+            }]);
+        }
+    }
+
+    if !plans.is_empty()
+        || !frontend.declarations.is_empty()
+        || !frontend.borrow_contracts.is_empty()
+        || !frontend.layouts.is_empty()
+    {
+        return Err(vec![CodegenError {
+            func: "<módulo>".into(),
+            msg: "el backend C AST-free todavía no admite propietarios, FFI, layouts ni contratos de préstamo; se rechaza en lugar de recurrir al AST".into(),
+        }]);
+    }
+
+    let low_level = crate::verified_ir::lower_scalar_frontend(module).map_err(|errors| {
+        errors.into_iter().map(|error| CodegenError {
+            func: error.function,
+            msg: format!("lowering SSA: {}", error.message),
+        }).collect::<Vec<_>>()
+    })?;
+    generate_low_level_verified(&low_level)
+}
+
 /// Generates C only after the target-independent frontend and concrete Drop
 /// plans have been verified. The C emitter remains AST-based during migration,
 /// so this gate checks that every verified Drop root has its matching emitted

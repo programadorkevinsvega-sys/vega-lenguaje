@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from oracle_resources import Oracle
+
 ROOT = Path(__file__).resolve().parents[2]
 COMPILER = ROOT / "target" / "debug" / "lenguaje"
 SEED = 0xC45A
@@ -274,6 +276,21 @@ def main() -> None:
         # operaciones reales de List/Map; no dependen del corpus escrito a mano.
         for index in range(12):
             name, detail = f"item-{index}", f"detail-{index}"
+            oracle = Oracle()
+            oracle.create_record("item", ("name", "detail"))
+            oracle.borrow_shared("item")
+            oracle.read_field("item", "name")
+            oracle.end_shared("item")
+            oracle.drop_record("item")
+            oracle.create_collection("items")
+            [oracle.push_element("items") for _ in range(2)]
+            oracle.drop_collection("items")
+            oracle.create_collection("entries")
+            removed = oracle.push_element("entries")
+            oracle.push_element("entries")
+            oracle.remove_element("entries", removed)
+            oracle.drop_collection("entries")
+            oracle.assert_no_live_resources()
             source = work / f"generated-struct-collections-{index}.lang"
             source.write_text(
                 "struct Item:\n    name: String\n    detail: String\n\n"

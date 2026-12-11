@@ -1304,52 +1304,17 @@ fn apply_action(
     temporary_values: &[(ValueId, LocalId)],
 ) -> Result<(), String> {
     match action {
-        OwnerAction::Init { place, owner } => {
-            let location = location_for_place(place);
-            let is_ssa_value = definitions.get(owner).is_some_and(|definition| {
-                matches!(&definition.origin, OwnerOrigin::SsaValue { .. })
-            });
-            let previous = state.locations.get(&location).copied().map(|previous| (previous, false))
-                .or_else(|| state.transit.get(&location).copied().map(|previous| (previous, true)));
-            if let Some((previous, was_in_transit)) = previous {
-                if previous == *owner {
-                    if is_ssa_value {
-                        state.transit.remove(&location);
-                        state.locations.insert(location, *owner);
-                        state.states.insert(*owner, OwnerState::Valid);
-                    } else {
-                        state.states.insert(*owner, OwnerState::Uninitialized);
-                    }
-                    return Ok(());
+        OwnerAction::Init { owner, .. } => {
+            // Init inicializa el almacenamiento local, no el valor SSA que
+            // puede estar materializado en la misma ubicación.
+            match state.states.get(owner) {
+                None | Some(OwnerState::Uninitialized) => {
+                    state.states.insert(*owner, OwnerState::Uninitialized);
                 }
-                let previous_state = state.states.get(&previous).copied().unwrap_or(OwnerState::Uninitialized);
-                if matches!(previous_state, OwnerState::Valid | OwnerState::BorrowedShared | OwnerState::BorrowedMutable) {
-                    let new_origin = definitions.get(owner).map(|definition| definition.origin.clone());
-                    return Err(format!(
-                        "Init sobrescribe propietario vivo {previous:?} en {location:?}; nuevo={owner:?} origen={new_origin:?}"
-                    ));
+                Some(OwnerState::Moved | OwnerState::Destroyed | OwnerState::Transferred | OwnerState::Returned | OwnerState::MaybeValid) => {
+                    state.states.insert(*owner, OwnerState::Uninitialized);
                 }
-                state.locations.remove(&location);
-                state.transit.remove(&location);
-                let terminal = if was_in_transit || previous_state == OwnerState::InTransit {
-                    OwnerState::Moved
-                } else {
-                    OwnerState::Destroyed
-                };
-                state.states.insert(previous, terminal);
-                transfer_descendants(state, &location, terminal);
-            }
-            if is_ssa_value {
-                state.locations.insert(location, *owner);
-                state.states.insert(*owner, OwnerState::Valid);
-            } else {
-                match state.states.get(owner) {
-                    None | Some(OwnerState::Uninitialized) => { state.states.insert(*owner, OwnerState::Uninitialized); }
-                    Some(OwnerState::Moved | OwnerState::Destroyed | OwnerState::Transferred | OwnerState::Returned | OwnerState::MaybeValid) => {
-                        state.states.insert(*owner, OwnerState::Uninitialized);
-                    }
-                    Some(other) => return Err(format!("Init reutiliza identidad de almacenamiento en estado {other:?}")),
-                }
+                Some(other) => return Err(format!("Init reutiliza identidad de almacenamiento en estado {other:?}")),
             }
         }
         OwnerAction::AcquireParameter { owner, local } => {

@@ -1477,6 +1477,7 @@ fn consume(value: own String):
 
 fn main():
     var greeting = "Vega"
+    var items = ["allocation"]
     consume(greeting)
 "#;
         let module = lower_and_verify_source(source)

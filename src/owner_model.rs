@@ -2155,7 +2155,11 @@ mod tests {
         let b = owner(0, 20);
         let mut identities = OwnerIdentityRegistry::default();
         identities.types.insert(a, Type::String);
-        identities.types.insert(b, Type::Vega { head: "List".into(), args: vec![Type::String] });
+        identities.types.insert(b, Type::Vega {
+            head: "List".into(),
+            args: vec![Type::String],
+            ownership: ValueOwnership::Owned,
+        });
         assert!(identities.phi(0, 9, &location, [Some(a), Some(b)]).is_err());
     }
 

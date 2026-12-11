@@ -93,9 +93,16 @@ static inline void lg_free(void *p) {
     }
 }
 
+/* Interfaz estable del asignador consumida por los destructores verificados
+ * y por el almacenamiento de List/Map. La implementación predeterminada
+ * conserva el contador de pruebas y delega en lg_alloc/lg_realloc/lg_free. */
+static inline void *lg_runtime_alloc(size_t n) { return lg_alloc(n); }
+static inline void *lg_runtime_realloc(void *p, size_t n) { return lg_realloc(p, n); }
+static inline void lg_runtime_free(void *p) { lg_free(p); }
+
 static inline void lg_drop_str(lg_str *s) {
     if (s->heap) {
-        lg_free((void *)s->ptr);
+        lg_runtime_free((void *)s->ptr);
     }
     /* Deja el valor inerte: el Drop recursivo puede ser invocado de nuevo
      * sobre una ruta ya consumida sin volver a liberar el buffer. */

@@ -169,3 +169,96 @@ El compilador acepta bloques `extern modulo:` que declaran tipos opacos, registr
 El backend C implementa ABI v2: handles opacos con destructor obligatorio, transferencia única de propiedad, receptor `own self`, y `read String` mediante `lg_str_view` (puntero constante y longitud, sin bandera de heap). Los préstamos `read/mut` de registros con recursos embebidos y `mut String` se rechazan mientras no exista una vista ABI recursiva segura. CI compila el adaptador C bajo ASan/UBSan y prueba el manifiesto derivado del AST contra una firma incompatible.
 
 La declaración externa sigue siendo una frontera de confianza: Vega verifica el lado llamador, pero no puede demostrar que cualquier biblioteca binaria obedezca el contrato ni que no retenga una vista. Rust y C++ continúan siendo diseño/documentación; el único backend FFI implementado aquí es C ABI v2. Los contratos externos asíncronos, callbacks y métodos externos genéricos aún no tienen codegen; `ejemplos/api.lang` verifica el frontend, no genera un ejecutable.
+
+## Reducer estructural y generación compleja
+
+`structural_reducer.py` se usa directamente por `fuzz_differential.py` cuando
+un oráculo detecta una divergencia o un crash. Reduce por unidades de nivel
+superior, sentencias/bloques y simplificaciones de literales. Cada candidato se
+acepta solo si el predicado original continúa reproduciéndose; el reducer no
+redefine la clase de fallo ni sustituye el oráculo. Sus invariantes básicos se
+prueban con `test_structural_reducer.py` antes del fuzzing.
+
+`generative_complex_ownership.py` deriva casos de fixtures de regresión ya
+revisados por humanos y aplica renombrados consistentes y deterministas. En cada
+ejecución compila 25 negativos y 9 positivos con el compilador real: structs y
+movimientos de campos, alias mutables, préstamos, iteración/mutación de List y
+casos positivos de reinicialización, lectura y colecciones. La semilla es
+`0xC011EC7`. Estos casos amplían combinaciones de programas conocidos; no
+pretenden sustituir una gramática generativa completa ni un oráculo semántico
+independiente para todas las construcciones.
+
+El runner obligatorio ejecuta primero las pruebas unitarias del reducer,
+después el fuzz diferencial y luego la generación compleja. Un timeout, un
+crash, una aceptación inesperada o un rechazo inesperado bloquean `quality`.
+Los fixtures fuente siguen siendo la autoridad de regresión y no se modifican
+automáticamente cuando el reducer encuentra un fallo.
+
+## Regresiones minimizadas permanentes
+
+Cuando el fuzzing detecta una divergencia, primero aplica el reducer con el
+mismo predicado y guarda el caso mínimo junto con metadatos de modo y resultado
+esperado en `tests/seguridad/regresiones/`. `regression_replay.py` reproduce
+todos los casos versionados en cada ejecución del gate.
+
+El workflow archiva también los casos nuevos como artefacto incluso cuando el
+job falla. Un caso descubierto debe revisarse y promoverse en pareja
+`.lang`/`.json` al directorio versionado, corregir el defecto y comprobar
+que el replay pasa. No se auto-aceptan fixtures no revisados ni se cambia el
+oráculo para hacer pasar CI.
+
+
+## Generación composicional y oráculos de destrucción
+
+El generador generative_complex_ownership.py conserva los fixtures existentes y
+añade una gramática composicional determinista:
+- árboles de structs con profundidad 1–3, movimientos de hojas y acceso posterior
+  al mismo campo movido o a un hermano disjunto;
+- List[String] como recurso real dentro de structs anidados, con movimiento del
+  campo propietario y uso posterior válido/inválido;
+- préstamos mutables sobre campos anidados, rechazando dos argumentos que
+  designan el mismo campo y aceptando campos hermanos disjuntos.
+
+Cada caso pasa por el compilador real. Los positivos deben compilar y los
+negativos deben ser rechazados; la semilla se fija para reproducibilidad. Esta
+gramática es deliberadamente pequeña y no pretende cubrir todavía todos los
+constructores del lenguaje ni sustituir un generador basado en AST tipado.
+
+El fixture destruccion_caminos.lang, ejecutado bajo ASan/UBSan y contabilidad
+de asignaciones/liberaciones, ejercita ambos resultados de Result, retornos
+tempranos y normales, structs con recursos anidados, List[Envelope] con dos
+iteraciones, clear de listas/mapas y liberación al salir de ámbito. El oráculo
+exige MEMORY_LIVE=0, además de salida exacta. Esto verifica las rutas ejercitadas
+en el fixture; no equivale a una prueba exhaustiva de todos los CFG posibles.
+
+
+## Oráculo independiente sensible a caminos
+
+`ownership_path_oracle.py` es un modelo de referencia separado del compilador.
+El generador lo invoca para cada familia de fixtures y cada caso anidado antes
+de comparar la aceptación real de Vega. El modelo sigue estados por identidad
+de propietario (`live`, `moved`, `dropped`), préstamos activos (`read`/`mut`)
+y número de destrucciones por propietario.
+
+El explorador enumera ambas alternativas de cada rama, y para cada bucle
+comprueba todos los conteos desde cero hasta el máximo configurado. Las salidas
+normales y los `return` ejecutan limpieza independiente: terminan préstamos
+locales y destruyen cada propietario que siga vivo exactamente una vez. Una
+operación inválida en cualquier camino hace fallar el oráculo, aunque otro
+camino sea válido.
+
+La matriz conectada al generador incluye: movimiento condicional y uso posterior,
+lecturas repetidas en varias iteraciones, ramas dentro de bucles, bucles anidados
+(con 13 combinaciones de iteración), movimiento seguido de uso después del bucle,
+retorno temprano con préstamos activos, préstamo que impide destruir, fin de
+préstamo seguido de destrucción, alias mutable y doble destrucción.
+Los modelos de cada familia de fixtures se contrastan con la decisión del
+compilador; no se usa el diagnóstico de Vega para decidir si el modelo es seguro.
+
+Este oráculo es una especificación ejecutable acotada: enumera ramas anidadas y
+bucles anidados dentro del límite indicado, pero no extrae todavía el CFG interno
+ni demuestra exhaustividad para ciclos sin cota. La contabilidad ASan/UBSan
+existente sigue siendo un oráculo de runtime complementario, no un sustituto del
+seguimiento por camino. El generador empareja 22 negativos y 15 positivos con
+modelos independientes; también ejecuta el fixture de destrucción con retornos,
+iteraciones y recursos anidados.

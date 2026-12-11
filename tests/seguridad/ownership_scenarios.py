@@ -1,0 +1,57 @@
+"""Independent event models paired with generated Vega fixtures."""
+
+def oracle_model(kind: str) -> list[tuple]:
+    return {
+        "field_move": [("init", "field"), ("move", "field", "destination"),
+                       ("read", "field")],
+        "partial_fields": [("init", "left"), ("init", "right"),
+                           ("move", "left", "taken"), ("read", "right"),
+                           ("read", "taken")],
+        "mutable_alias": [("init", "field"), ("borrow", "first", "field", "mut"),
+                          ("borrow", "second", "field", "mut")],
+        "shared_loans": [("init", "field"), ("borrow", "one", "field", "read"),
+                         ("borrow", "two", "field", "read"), ("read", "field"),
+                         ("end", "one"), ("end", "two")],
+        "move_while_borrowed": [("init", "field"),
+                                ("borrow", "view", "field", "read"),
+                                ("move", "field", "taken")],
+        "conditional_move": [("init", "field"),
+                             ("branch", [[("move", "field", "taken")], []]),
+                             ("read", "field")],
+        "loop_mutation": [("init", "collection"),
+                          ("loop", [("borrow", "iteration", "collection", "read"),
+                                    ("write", "collection")], 3)],
+        "collection_move": [("init", "collection"),
+                            ("move", "collection", "taken"),
+                            ("read", "collection")],
+        "collection_owner": [("init", "collection"),
+                             ("move", "collection", "taken"),
+                             ("read", "taken"), ("drop", "taken")],
+        "disjoint_mut": [("init", "left"), ("init", "right"),
+                         ("borrow", "a", "left", "mut"),
+                         ("borrow", "b", "right", "mut"),
+                         ("end", "a"), ("end", "b"),
+                         ("write", "left"), ("write", "right")],
+        "same_mut": [("init", "field"), ("borrow", "a", "field", "mut"),
+                     ("borrow", "b", "field", "mut")],
+        "destruction_paths": [("init", "item"), ("init", "items"),
+            ("borrow", "view", "item", "read"),
+            ("branch", [[("return",)], [("end", "view"), ("read", "item")]]),
+            ("loop", [("borrow", "iteration", "items", "read"),
+                      ("end", "iteration"), ("read", "items")], 2),
+            ("move", "items", "owned_items"), ("drop", "owned_items")],
+    }[kind]
+
+
+def fixture_model(name: str) -> str:
+    return {
+        "campo_movido.lang": "field_move",
+        "alias_mutable.lang": "mutable_alias",
+        "iteracion_mutacion_lista.lang": "loop_mutation",
+        "mover_prestamo.lang": "move_while_borrowed",
+        "movimiento_condicional.lang": "conditional_move",
+        "movimiento_parcial_campos.lang": "partial_fields",
+        "prestamos_lectura.lang": "shared_loans",
+        "colecciones_limites.lang": "collection_owner",
+        "destruccion_caminos.lang": "destruction_paths",
+    }[name]

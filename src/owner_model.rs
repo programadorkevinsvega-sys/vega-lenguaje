@@ -123,6 +123,7 @@ pub struct OwnerFunction {
     pub definitions: Vec<OwnerDefinition>,
     pub tracked_locations: Vec<OwnerLocation>,
     pub tracked_loans: Vec<LoanId>,
+    pub external_calls: Vec<String>,
     pub blocks: Vec<OwnerBlock>,
     pub entry: u32,
 }
@@ -377,7 +378,7 @@ fn projection_owner_id(parent: OwnerId, variant: &str, index: u32) -> OwnerId {
     OwnerId { function: parent.function, index: hash, kind: OwnerIdentityKind::Projection }
 }
 
-fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[FrontendTypeLayout]) -> Result<OwnerFunction, String> {
+fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[FrontendTypeLayout], external_calls: &[String]) -> Result<OwnerFunction, String> {
     let mut definitions = Vec::new();
     let mut definition_ids = BTreeSet::new();
 
@@ -908,7 +909,9 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         parameters: function.params.iter().filter_map(|parameter| function.locals.get(parameter.local.0 as usize).map(|local| (parameter.local, parameter.mode, local.ty.clone()))).collect(),
         temporary_values: function.temporary_values.clone(),
         definitions, tracked_locations: tracked_locations.into_iter().collect(),
-        tracked_loans: tracked_loans.into_iter().collect(), blocks, entry: function.ownership_cfg.entry,
+        tracked_loans: tracked_loans.into_iter().collect(),
+        external_calls: external_calls.to_vec(),
+        blocks, entry: function.ownership_cfg.entry,
     })
 }
 
@@ -917,7 +920,7 @@ pub fn lower(module: &FrontendModule) -> Result<OwnerModule, Vec<OwnerModelError
     let mut errors = Vec::new();
     for (index, function) in module.functions.iter().enumerate() {
         match u32::try_from(index).map_err(|_| "demasiadas funciones".to_string())
-            .and_then(|index| lower_function(function, index, &module.layouts)) {
+            .and_then(|index| lower_function(function, index, &module.layouts, &module.external_calls)) {
             Ok(function) => functions.push(function),
             Err(message) => errors.push(OwnerModelError { function: function.name.clone(), block: None, message }),
         }
@@ -1437,8 +1440,9 @@ pub fn lower_function_for_resource(
     function: &FrontendFunction,
     function_index: u32,
     layouts: &[FrontendTypeLayout],
+    external_calls: &[String],
 ) -> Result<OwnerFunction, String> {
-    lower_function(function, function_index, layouts)
+    lower_function(function, function_index, layouts, external_calls)
 }
 
 pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), String> {
@@ -1584,7 +1588,8 @@ pub fn verify_module(models: &[OwnerFunction]) -> Result<(), Vec<OwnerModelError
                                 }
                             }
                         }
-                    } else if !callee.starts_with("method::")
+                    } else if !function.external_calls.iter().any(|external| external == callee)
+                        && !callee.starts_with("method::")
                         && !callee.starts_with("List::") && !callee.starts_with("Map::")
                         && !callee.starts_with("Shared::") && !callee.starts_with("Weak::")
                         && !callee.chars().next().is_some_and(char::is_uppercase) {

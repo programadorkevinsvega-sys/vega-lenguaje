@@ -1344,9 +1344,27 @@ fn apply_action(
     temporary_values: &[(ValueId, LocalId)],
 ) -> Result<(), String> {
     match action {
-        OwnerAction::Init { owner, .. } => {
+        OwnerAction::Init { place, owner } => {
+            // El CFG verificado ya demostró que este slot está limpio. Un Phi
+            // MaybeValid puede ser el residuo de una generación anterior del
+            // mismo temporal en un bucle; no representa el nuevo valor.
+            let location = location_for_place(place);
+            if let Some(existing) = state.locations.get(&location)
+                .or_else(|| state.transit.get(&location)).copied()
+            {
+                if existing.kind == OwnerIdentityKind::Phi
+                    && state.states.get(&existing) == Some(&OwnerState::MaybeValid)
+                {
+                    state.locations.remove(&location);
+                    state.transit.remove(&location);
+                    state.states.insert(existing, OwnerState::Moved);
+                    transfer_descendants(state, &location, OwnerState::Moved);
+                } else {
+                    return Err(format!("Init sobrescribe propietario todavía vivo en {location:?}"));
+                }
+            }
             // Init inicializa el almacenamiento local, no el valor SSA que
-            // puede estar materializado en la misma ubicación.
+            // puede materializarse a continuación en la misma ubicación.
             match state.states.get(owner) {
                 None | Some(OwnerState::Uninitialized) => {
                     state.states.insert(*owner, OwnerState::Uninitialized);
@@ -1691,12 +1709,9 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
             continue;
         };
         let mut state = incoming.get(&block_id).cloned().unwrap_or_default();
-        for (action_index, action) in block.actions.iter().enumerate() {
+        for action in &block.actions {
             if let Err(message) = apply_action(owner_function, block_id, action, &mut state, &definitions, &tracked_locations, &tracked_loans, &owner_function.temporary_values) {
-                errors.push(format!(
-                    "bloque {block_id}, acción {action_index} {action:?}: {message}; acciones={:?}",
-                    block.actions,
-                ));
+                errors.push(format!("bloque {block_id}: {message}"));
             }
         }
         if matches!(block.terminator, OwnershipTerminator::Return(_) | OwnershipTerminator::Propagate { .. } | OwnershipTerminator::Unreachable) {

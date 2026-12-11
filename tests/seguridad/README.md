@@ -40,7 +40,7 @@ de compilar el compilador. El runner:
 | C generado / runtime | caminos ejecutados instrumentados | panic controlado, ASan/UBSan | runner |
 | FFI C ABI v2 | vistas `lg_str_view`, handles opacos, `read/mut/own`, destructores y manifiesto derivado del AST | préstamos de registros con recursos, `mut String`, manifiestos/firma incompatibles | adaptador C ASan/UBSan + CI |
 | Concurrencia | detector TSan en escenario C sincronizado | carrera C intencional detectada | solo valida herramienta TSan |
-| Equivalencia C/ASM | 32 programas escalares generados | divergencia contra oráculo Python o entre backends | solo subconjunto compartido |
+| Equivalencia C/ASM | 32 programas aritméticos + 16 programas CFG con llamadas, ramas y bucles | divergencia contra oráculo o entre backends | subconjunto escalar/CFG compartido |
 
 ## Fuzzing diferencial del frontend
 
@@ -76,6 +76,13 @@ el resultado del checker. La matriz genera 182 programas por ejecución. El núm
 Si una futura modificación cambia el contrato, se debe revisar la matriz y
 documentar la razón antes de actualizar los resultados esperados.
 
+El oráculo de recursos añade reinicialización de campos movidos, alias indirectos
+encadenados, 12 iteraciones con préstamo y destrucción por iteración, y
+comprobación de liberación en caminos alternativos. La auditoría genera además
+12 programas con structs propietarios, parámetros de lectura y operaciones
+reales de List/Map; C se ejecuta bajo ASan/UBSan y ASM debe ejecutarlos si los
+soporta o rechazarlos con un diagnóstico explícito.
+
 ## Validación diferencial y auditoría de programas admitidos
 
 La suite debe verificar los dos lados de la decisión del compilador. Rechazar fixtures inseguros es necesario, pero también se debe demostrar que los programas aceptados cumplen las reglas de propiedad, préstamos y destrucción.
@@ -92,6 +99,12 @@ Contrato obligatorio para ampliar la suite:
 8. Publicar en CI una matriz requisito → oráculo/generador → prueba → backend/sanitizer → resultado. Ningún punto se marca completo solo por tener documentación.
 
 La auditoría de aceptados es obligatoria: un positivo que compila no es automáticamente correcto. Si no hay oráculo independiente suficiente para una propiedad, debe figurar como pendiente y no puede contarse como certificada.
+
+La reducción de divergencias C/ASM conserva el fallo solo mientras ambos backends
+compilen y ejecuten y sus salidas sigan siendo distintas. Para fallos de
+compilación ASan/UBSan, el minimizador conserva la misma primera línea de
+diagnóstico del compilador C. Esta reducción actual minimiza literales enteros;
+no sustituye todavía un reducer estructural por gramática.
 
 ## Protocolo para añadir una regla
 
@@ -138,6 +151,12 @@ El workflow `.github/workflows/ci.yml` ejecuta esta suite dentro del job
 `quality` en cada PR hacia `main`. El ruleset de `main` debe exigir el check
 `Formato, Rust y ejemplos Vega`, sin bypass. Ningún resultado local o parcial
 sustituye el estado real de GitHub Actions.
+
+`test_regression_pipeline.py` inyecta una expectativa incorrecta controlada,
+comprueba que se detecta la divergencia y luego reproduce el fixture
+`promotion-control` ya versionado junto con todo el corpus. Las regresiones
+reducidas se suben como artefacto de CI; su promoción permanente se hace mediante
+un commit revisable en la rama/PR, no mediante pushes automáticos del bot.
 
 
 ## Interoperabilidad FFI C ABI v2

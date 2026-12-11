@@ -109,7 +109,6 @@ def reduce_structurally(source: str, predicate: Predicate,
         substitutions = [
             (r"\\b(?:-?\\d{2,})\\b", "0"),
             (r'"[^"\\n]{2,}"', '""'),
-            (r"\\b[A-Za-z_][A-Za-z0-9_]{2,}\\b", "x"),
         ]
         for pattern, replacement in substitutions:
             matches = list(re.finditer(pattern, current))

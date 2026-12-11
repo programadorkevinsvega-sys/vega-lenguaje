@@ -1551,6 +1551,47 @@ fn main():
     }
 
     #[test]
+    fn invalid_owner_identity_is_rejected_before_both_backends() {
+        let source = r#"
+fn consume(value: own String):
+    print(value)
+
+fn main():
+    consume("Vega")
+"#;
+        let tokens = Lexer::new(source).tokenize().expect("tokens");
+        let program = Parser::new(tokens).parse_program().expect("AST");
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+        let module = lower(&program, &type_facts, &ownership_facts)
+            .unwrap_or_else(|errors| panic!("lowering: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend");
+        let mut resources = crate::resource_ir::lower_and_verify(frontend)
+            .unwrap_or_else(|errors| panic!("Resource SSA: {errors:#?}"));
+        let owner_function = resources.functions.iter_mut()
+            .find(|function| function.name == "consume")
+            .expect("consume OwnerModel");
+        let duplicate = owner_function.owner_model.definitions.first()
+            .expect("own parameter identity")
+            .clone();
+        owner_function.owner_model.definitions.push(duplicate);
+
+        let verified = verified_ir::verify_with_resources(&module, &resources);
+        assert!(verified.is_err(), "el verificador aceptó un OwnerId duplicado");
+        let c = crate::codegen::generate_verified_with_resources(
+            &program, &module, &resources, &std::collections::BTreeMap::new(),
+        );
+        assert!(c.is_err(), "backend C aceptó un OwnerId inválido");
+        let asm = crate::asm_codegen::generate_verified_with_resources(
+            &module, &resources, &std::collections::BTreeMap::new(),
+        );
+        assert!(asm.is_err(), "backend ASM aceptó un OwnerId inválido");
+    }
+
+    #[test]
     fn lowers_the_repository_option_result_example_with_copy_receivers() {
         let source = include_str!("../tests/seguridad/positivos/option_result.lang");
         verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));

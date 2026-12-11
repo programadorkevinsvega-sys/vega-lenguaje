@@ -479,7 +479,7 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                             errors.push(ResourceIrError { function: function.name.clone(), message: "ID de inserción List inválido o duplicado".into() });
                         }
                     }
-                    ResourceInstruction::MapMutate { inserted_key_id, inserted_value_id, .. } => {
+                    ResourceInstruction::MapMutate { container, inserted_key_id, inserted_value_id, .. } => {
                         match (inserted_key_id, inserted_value_id) {
                             (Some(key), Some(value)) if key.container == *container && value.container == *container
                                 && key.ordinal == value.ordinal

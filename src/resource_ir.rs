@@ -414,7 +414,11 @@ fn lower_function(function: &FrontendFunction, function_index: usize, layouts: &
         }
         blocks.push(ResourceBlock { id: block.id, instructions, terminator: block.terminator.clone() });
     }
-    let owner_model = crate::owner_model::lower_function_for_resource(function, function_index as u32, layouts, external_calls)?;
+    let owner_function_index = u32::try_from(function_index)
+        .map_err(|_| "demasiadas funciones para el espacio de identidades de propietarios".to_string())?;
+    let owner_model = crate::owner_model::lower_function_for_resource(
+        function, owner_function_index, layouts, external_calls,
+    )?;
     Ok(ResourceSsaFunction {
         name: function.name.clone(),
         owner_model,

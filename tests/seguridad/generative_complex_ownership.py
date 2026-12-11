@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from ownership_path_oracle import matrix as oracle_matrix, verify as verify_path_model
+from ownership_scenarios import fixture_model, oracle_model
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPILER = ROOT / "target" / "debug" / "lenguaje"
@@ -19,7 +20,7 @@ NEGATIVE_TEMPLATES = (
 )
 POSITIVE_TEMPLATES = (
     "movimiento_parcial_campos.lang", "prestamos_lectura.lang",
-    "colecciones_limites.lang",
+    "colecciones_limites.lang", "destruccion_caminos.lang",
 )
 
 
@@ -118,57 +119,6 @@ def nested_loan(bad: bool) -> str:
     ]) + "\n"
 
 
-def oracle_model(kind: str, accepted: bool) -> list[tuple]:
-    """Independent ownership trace paired with each generated Vega family."""
-    models = {
-        "field_move": [("init", "field"), ("move", "field", "destination"),
-                       ("read", "field")],
-        "partial_fields": [("init", "left"), ("init", "right"),
-                           ("move", "left", "taken"), ("read", "right"),
-                           ("read", "taken")],
-        "mutable_alias": [("init", "field"), ("borrow", "first", "field", "mut"),
-                          ("borrow", "second", "field", "mut")],
-        "shared_loans": [("init", "field"), ("borrow", "one", "field", "read"),
-                         ("borrow", "two", "field", "read"), ("read", "field"),
-                         ("end", "one"), ("end", "two")],
-        "move_while_borrowed": [("init", "field"),
-                                ("borrow", "view", "field", "read"),
-                                ("move", "field", "taken")],
-        "conditional_move": [("init", "field"),
-                             ("branch", [[("move", "field", "taken")], []]),
-                             ("read", "field")],
-        "loop_mutation": [("init", "collection"),
-                          ("borrow", "iteration", "collection", "read"),
-                          ("write", "collection")],
-        "collection_move": [("init", "collection"),
-                            ("move", "collection", "taken"),
-                            ("read", "collection")],
-        "collection_owner": [("init", "collection"),
-                             ("move", "collection", "taken"),
-                             ("read", "taken"), ("drop", "taken")],
-        "disjoint_mut": [("init", "left"), ("init", "right"),
-                         ("borrow", "a", "left", "mut"),
-                         ("borrow", "b", "right", "mut"),
-                         ("end", "a"), ("end", "b"),
-                         ("write", "left"), ("write", "right")],
-        "same_mut": [("init", "field"), ("borrow", "a", "field", "mut"),
-                     ("borrow", "b", "field", "mut")],
-    }
-    return models[kind]
-
-
-def fixture_model(name: str) -> str:
-    return {
-        "campo_movido.lang": "field_move",
-        "alias_mutable.lang": "mutable_alias",
-        "iteracion_mutacion_lista.lang": "loop_mutation",
-        "mover_prestamo.lang": "move_while_borrowed",
-        "movimiento_condicional.lang": "conditional_move",
-        "movimiento_parcial_campos.lang": "partial_fields",
-        "prestamos_lectura.lang": "shared_loans",
-        "colecciones_limites.lang": "collection_owner",
-    }[name]
-
 def main() -> None:
     if not COMPILER.is_file():
         raise SystemExit(f"No existe el compilador: {COMPILER}")
@@ -194,7 +144,7 @@ def main() -> None:
                                                   "xs", "value", "a", "b"}
                                  else m.group(1), source)
                 check(renamed, False, f"fixture-neg-{index}-{variant}", work,
-                      model=oracle_model(fixture_model(name), False))
+                      model=oracle_model(fixture_model(name)))
                 counts["fixture_negative"] += 1
         for index, name in enumerate(POSITIVE_TEMPLATES):
             source = (ROOT / "tests/seguridad/positivos" / name).read_text(encoding="utf-8")
@@ -207,24 +157,24 @@ def main() -> None:
                                                   "left", "right", "xs", "second"}
                                  else m.group(1), source)
                 check(renamed, True, f"fixture-pos-{index}-{variant}", work,
-                      model=oracle_model(fixture_model(name), True))
+                      model=oracle_model(fixture_model(name)))
                 counts["fixture_positive"] += 1
         for bad in (False, True):
             check(nested_loan(bad), not bad,
                   f"nested-loan-{'bad' if bad else 'ok'}", work,
-                  model=oracle_model("same_mut" if bad else "disjoint_mut", not bad))
+                  model=oracle_model("same_mut" if bad else "disjoint_mut"))
             counts["nested_negative" if bad else "nested_positive"] += 1
         for depth in (1, 2, 3):
             for bad in (False, True):
                 check(nested_struct(depth, bad), not bad,
                       f"nested-struct-{depth}-{'bad' if bad else 'ok'}", work,
-                      model=oracle_model("field_move" if bad else "partial_fields", not bad))
+                      model=oracle_model("field_move" if bad else "partial_fields"))
                 counts["nested_negative" if bad else "nested_positive"] += 1
             # List ownership is nested inside successively wrapped structs.
             for bad in (False, True):
                 check(nested_collection(depth, bad), not bad,
                       f"nested-list-{depth}-{'bad' if bad else 'ok'}", work,
-                      model=oracle_model("collection_move" if bad else "collection_owner", not bad))
+                      model=oracle_model("collection_move" if bad else "collection_owner"))
                 counts["nested_negative" if bad else "nested_positive"] += 1
     total = sum(counts.values())
     print(f"Generación composicional ownership: {counts}; total={total}; seed={SEED}")

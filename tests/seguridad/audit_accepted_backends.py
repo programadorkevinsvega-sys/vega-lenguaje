@@ -54,7 +54,7 @@ def reduce_integer_literals(source: str, still_fails) -> str:
             value = int(match.group())
             candidates = [0, 1 if value >= 0 else -1, value // 2]
             for candidate in candidates:
-                if candidate == value:
+                if abs(candidate) >= abs(value):
                     continue
                 trial = current[:match.start()] + str(candidate) + current[match.end():]
                 if still_fails(trial):
@@ -84,8 +84,12 @@ def run_sanitized(source: Path, label: str, work: Path) -> None:
         cwd=ROOT, capture_output=True, text=True, timeout=30, check=False,
     )
     if compiled.returncode:
-        signature = next((line.strip() for line in compiled.stderr.splitlines()
-                          if line.strip()), "sanitizer-compile-failed")
+        def diagnostic_signature(stderr: str) -> str:
+            line = next((item.strip() for item in stderr.splitlines()
+                         if item.strip()), "sanitizer-compile-failed")
+            return re.sub(r"^.*?\\.c(?::\\d+(?::\\d+)?)?:",
+                          "<generated>.c:", line)
+        signature = diagnostic_signature(compiled.stderr)
         def sanitizer_compile_still_fails(candidate: str) -> bool:
             candidate_source = work / f"{label}.compile-reduced.lang"
             candidate_source.write_text(candidate, encoding="utf-8")
@@ -104,8 +108,7 @@ def run_sanitized(source: Path, label: str, work: Path) -> None:
                  str(candidate_c), "-o", str(candidate_bin)],
                 cwd=ROOT, capture_output=True, text=True, timeout=30, check=False,
             )
-            first_error = next((line.strip() for line in build.stderr.splitlines()
-                                if line.strip()), "sanitizer-compile-failed")
+            first_error = diagnostic_signature(build.stderr)
             return build.returncode != 0 and first_error == signature
         minimized = reduce_integer_literals(
             source.read_text(encoding="utf-8"), sanitizer_compile_still_fails

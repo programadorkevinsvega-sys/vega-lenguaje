@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from ownership_path_oracle import matrix as oracle_matrix, verify as verify_path_model
+
 ROOT = Path(__file__).resolve().parents[2]
 COMPILER = ROOT / "target" / "debug" / "lenguaje"
 SEED = 0x51A7E
@@ -34,7 +36,9 @@ def invoke(source: str, label: str, work: Path) -> subprocess.CompletedProcess[s
 
 
 def check(source: str, accepted: bool, label: str, work: Path,
-          expected_output: str | None = None) -> None:
+          expected_output: str | None = None, model: list[tuple] | None = None) -> None:
+    if model is not None:
+        verify_path_model(model, accepted, label)
     result = invoke(source, label, work)
     actual = result.returncode == 0
     if actual != accepted:
@@ -113,10 +117,66 @@ def nested_loan(bad: bool) -> str:
         "    print(pair.right.value)",
     ]) + "\n"
 
+
+def oracle_model(kind: str, accepted: bool) -> list[tuple]:
+    """Independent ownership trace paired with each generated Vega family."""
+    models = {
+        "field_move": [("init", "field"), ("move", "field", "destination"),
+                       ("read", "field")],
+        "partial_fields": [("init", "left"), ("init", "right"),
+                           ("move", "left", "taken"), ("read", "right"),
+                           ("read", "taken")],
+        "mutable_alias": [("init", "field"), ("borrow", "first", "field", "mut"),
+                          ("borrow", "second", "field", "mut")],
+        "shared_loans": [("init", "field"), ("borrow", "one", "field", "read"),
+                         ("borrow", "two", "field", "read"), ("read", "field"),
+                         ("end", "one"), ("end", "two")],
+        "move_while_borrowed": [("init", "field"),
+                                ("borrow", "view", "field", "read"),
+                                ("move", "field", "taken")],
+        "conditional_move": [("init", "field"),
+                             ("branch", [[("move", "field", "taken")], []]),
+                             ("read", "field")],
+        "loop_mutation": [("init", "collection"),
+                          ("borrow", "iteration", "collection", "read"),
+                          ("write", "collection")],
+        "collection_move": [("init", "collection"),
+                            ("move", "collection", "taken"),
+                            ("read", "collection")],
+        "collection_owner": [("init", "collection"),
+                             ("move", "collection", "taken"),
+                             ("read", "taken"), ("drop", "taken")],
+        "disjoint_mut": [("init", "left"), ("init", "right"),
+                         ("borrow", "a", "left", "mut"),
+                         ("borrow", "b", "right", "mut"),
+                         ("end", "a"), ("end", "b"),
+                         ("write", "left"), ("write", "right")],
+        "same_mut": [("init", "field"), ("borrow", "a", "field", "mut"),
+                     ("borrow", "b", "field", "mut")],
+    }
+    return models[kind]
+
+
+def fixture_model(name: str) -> str:
+    return {
+        "campo_movido.lang": "field_move",
+        "alias_mutable.lang": "mutable_alias",
+        "iteracion_mutacion_lista.lang": "loop_mutation",
+        "mover_prestamo.lang": "move_while_borrowed",
+        "movimiento_condicional.lang": "conditional_move",
+        "movimiento_parcial_campos.lang": "partial_fields",
+        "prestamos_lectura.lang": "shared_loans",
+        "colecciones_limites.lang": "collection_owner",
+    }[name]
+
 def main() -> None:
     if not COMPILER.is_file():
         raise SystemExit(f"No existe el compilador: {COMPILER}")
     rng = random.Random(SEED)
+    path_counts = oracle_matrix()
+    if path_counts["loop_repeated_read"] < 4 or path_counts["early_return_cleanup"] < 2:
+        raise SystemExit(f"Oráculo no exploró suficientes caminos: {path_counts}")
+    print(f"Oráculo independiente de caminos: {path_counts}")
     counts = {"fixture_negative": 0, "fixture_positive": 0,
               "nested_negative": 0, "nested_positive": 0}
     with tempfile.TemporaryDirectory(prefix="vega-complex-ownership-") as temp:
@@ -133,7 +193,8 @@ def main() -> None:
                                                   "texto", "pair", "left", "right",
                                                   "xs", "value", "a", "b"}
                                  else m.group(1), source)
-                check(renamed, False, f"fixture-neg-{index}-{variant}", work)
+                check(renamed, False, f"fixture-neg-{index}-{variant}", work,
+                      model=oracle_model(fixture_model(name), False))
                 counts["fixture_negative"] += 1
         for index, name in enumerate(POSITIVE_TEMPLATES):
             source = (ROOT / "tests/seguridad/positivos" / name).read_text(encoding="utf-8")
@@ -145,7 +206,8 @@ def main() -> None:
                                  if m.group(1) in {"Buffer", "Pair", "take", "texto",
                                                   "left", "right", "xs", "second"}
                                  else m.group(1), source)
-                check(renamed, True, f"fixture-pos-{index}-{variant}", work)
+                check(renamed, True, f"fixture-pos-{index}-{variant}", work,
+                      model=oracle_model(fixture_model(name), True))
                 counts["fixture_positive"] += 1
         for bad in (False, True):
             check(nested_loan(bad), not bad,

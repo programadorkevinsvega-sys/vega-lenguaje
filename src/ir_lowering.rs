@@ -1476,6 +1476,7 @@ fn consume(value: own String):
     print(value)
 
 fn main():
+    print(1)
     var greeting = "Vega"
     var items = ["allocation"]
     consume(greeting)
@@ -1488,6 +1489,7 @@ fn main():
 
         let mut identities = std::collections::BTreeSet::new();
         let mut kinds = std::collections::BTreeSet::new();
+        let mut saw_ssa_identity_independent_of_value_id = false;
         for function in &resource.functions {
             for definition in &function.owner_model.definitions {
                 assert_eq!(definition.id.function, function.owner_model.function_index);
@@ -1500,14 +1502,16 @@ fn main():
                     }
                     crate::owner_model::OwnerOrigin::SsaValue { value } => {
                         assert_eq!(definition.id.kind, crate::owner_model::OwnerIdentityKind::SsaValue);
+                        saw_ssa_identity_independent_of_value_id |= definition.id.index != value.0;
                         assert!(frontend.functions.iter().any(|candidate| {
                             candidate.expressions.iter().any(|expression| expression.id == *value)
                         }));
                     }
-                    crate::owner_model::OwnerOrigin::Field { parent, .. } => {
+                    crate::owner_model::OwnerOrigin::Field { value, parent, .. } => {
                         assert_eq!(definition.id.kind, crate::owner_model::OwnerIdentityKind::SsaValue);
+                        saw_ssa_identity_independent_of_value_id |= definition.id.index != value.0;
                         assert!(frontend.functions.iter().any(|candidate| {
-                            candidate.expressions.iter().any(|expression| expression.id == *parent)
+                            candidate.expressions.iter().any(|expression| expression.id == *value || expression.id == *parent)
                         }));
                     }
                     crate::owner_model::OwnerOrigin::LocalStorage { .. } => {
@@ -1520,6 +1524,7 @@ fn main():
         assert!(kinds.contains(&crate::owner_model::OwnerIdentityKind::Parameter));
         assert!(kinds.contains(&crate::owner_model::OwnerIdentityKind::SsaValue));
         assert!(kinds.contains(&crate::owner_model::OwnerIdentityKind::LocalStorage));
+        assert!(saw_ssa_identity_independent_of_value_id, "OwnerId no debe reutilizar el índice de ValueId");
         assert!(resource.functions.iter().flat_map(|function| &function.blocks)
             .flat_map(|block| &block.instructions)
             .any(|instruction| matches!(instruction, crate::resource_ir::ResourceInstruction::Allocate { .. })));

@@ -929,7 +929,8 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                             });
                             let is_try_operand = matches!(
                                 &block.terminator,
-                                OwnershipTerminator::Try { operand, .. } if *operand == *value
+                                OwnershipTerminator::Try { operand, .. }
+                                    if location_for_value(function, *operand).ok().as_ref() == Some(&location)
                             );
                             if !has_cfg_drop && !is_try_operand {
                                 actions.push(OwnerAction::DropLocation { location, conditional: false });

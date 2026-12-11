@@ -1254,7 +1254,24 @@ fn apply_action(
     temporary_values: &[(ValueId, LocalId)],
 ) -> Result<(), String> {
     match action {
-        OwnerAction::Init { owner, .. } => {
+        OwnerAction::Init { place, owner } => {
+            let location = location_for_place(place);
+            let previous = state.locations.remove(&location)
+                .map(|previous| (previous, false))
+                .or_else(|| state.transit.remove(&location).map(|previous| (previous, true)));
+            if let Some((previous, was_in_transit)) = previous {
+                let previous_state = state.states.get(&previous).copied().unwrap_or(OwnerState::Uninitialized);
+                if matches!(previous_state, OwnerState::Valid | OwnerState::BorrowedShared | OwnerState::BorrowedMutable) {
+                    return Err(format!("Init sobrescribe propietario vivo {previous:?} en {location:?}"));
+                }
+                let terminal = if was_in_transit || previous_state == OwnerState::InTransit {
+                    OwnerState::Moved
+                } else {
+                    OwnerState::Destroyed
+                };
+                state.states.insert(previous, terminal);
+                transfer_descendants(state, &location, terminal);
+            }
             match state.states.get(owner) {
                 None | Some(OwnerState::Uninitialized) => { state.states.insert(*owner, OwnerState::Uninitialized); }
                 Some(OwnerState::Moved | OwnerState::Destroyed | OwnerState::Transferred | OwnerState::Returned | OwnerState::MaybeValid) => {
@@ -1513,10 +1530,10 @@ fn apply_action(
                     .or_else(|| state.transit.get(source).copied()) == Some(existing);
                 let same_transfer = definitions.get(&existing)
                     .is_some_and(|definition| definition.location == *source);
-                if same_transfer && !source_still_owns {
+                if !source_still_owns && (same_transfer || existing.kind == OwnerIdentityKind::Phi) {
                     // El worklist puede volver a evaluar el mismo bloque con
-                    // el estado de una iteración anterior. Reaplicar la misma
-                    // transferencia al mismo slot es idempotente, no un replace.
+                    // el estado de una iteración anterior. Un Phi en el mismo
+                    // slot representa la transferencia ya fusionada.
                     return Ok(());
                 }
                 return Err(format!("almacenamiento en campo sobrescribe propietario vivo {destination:?}"));

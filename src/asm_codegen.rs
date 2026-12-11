@@ -32,6 +32,24 @@ pub fn generate_verified_with_drop_plans(
         crate::drop_glue::DropGluePlan,
     >,
 ) -> Result<String, Vec<String>> {
+    let frontend = module.frontend.as_ref().ok_or_else(|| vec![
+        "backend ASM requiere la IR frontend verificada".into()
+    ])?;
+    let resources = crate::resource_ir::lower_and_verify(frontend)
+        .map_err(|errors| errors.into_iter().map(|error| error.message).collect::<Vec<_>>())?;
+    generate_verified_with_resources(module, &resources, drop_plans)
+}
+
+/// ASM consumes the same canonical Resource SSA and rejects owner identities
+/// until its native owner/Drop lowering is implemented.
+pub fn generate_verified_with_resources(
+    module: &crate::verified_ir::Module,
+    resources: &crate::resource_ir::ResourceSsaModule,
+    drop_plans: &std::collections::BTreeMap<
+        crate::verified_ir::LayoutType,
+        crate::drop_glue::DropGluePlan,
+    >,
+) -> Result<String, Vec<String>> {
     if let Some(frontend) = module.frontend.as_ref() {
         if frontend.declarations.iter().any(|declaration| {
             declaration.kind == crate::verified_ir::FrontendDeclarationKind::Extern
@@ -54,11 +72,16 @@ pub fn generate_verified_with_drop_plans(
             ]);
         }
     }
-    crate::verified_ir::verify(module).map_err(|errors| {
+    crate::verified_ir::verify_with_resources(module, resources).map_err(|errors| {
         errors.into_iter().map(|error| {
-            format!("backend ASM: IR frontend no verificada en '{}': {}", error.function, error.message)
+            format!("backend ASM: IR/OwnerId no verificada en '{}': {}", error.function, error.message)
         }).collect::<Vec<_>>()
     })?;
+    if resources.functions.iter().any(|function| !function.owner_model.definitions.is_empty()) {
+        return Err(vec![
+            "backend ASM: Resource SSA contiene OwnerId que aún no tienen lowering nativo; se rechaza sin reconstruir identidades".into()
+        ]);
+    }
     if !drop_plans.is_empty() {
         let roots = drop_plans.keys().map(|root| format!("{root:?}"))
             .collect::<Vec<_>>()

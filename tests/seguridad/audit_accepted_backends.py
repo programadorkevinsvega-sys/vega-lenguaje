@@ -2,7 +2,9 @@
 """Audita programas escalares aceptados y compara C, ASM y un oráculo Python."""
 from __future__ import annotations
 
+import json
 import random
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -24,21 +26,44 @@ def run(command: list[str], cwd: Path) -> str:
     return result.stdout
 
 
-def preserve_failure(label: str, source: Path, reason: str, seed: int) -> None:
+def preserve_failure(label: str, source: Path, reason: str, seed: int, minimized: str | None = None) -> None:
     corpus = ROOT / "tests" / "seguridad" / "regresiones"
     corpus.mkdir(parents=True, exist_ok=True)
     safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in label)
     target = corpus / f"backend-{safe}.lang"
-    target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    target.write_text(minimized if minimized is not None else source.read_text(encoding="utf-8"), encoding="utf-8")
     (corpus / f"backend-{safe}.json").write_text(
-        __import__("json").dumps(
+        json.dumps(
             {"label": label, "mode": "backend-audit", "seed": seed,
              "reason": reason, "expected_accept": True},
             ensure_ascii=False, indent=2,
-        ) + "\\n",
+        ) + "\n",
         encoding="utf-8",
     )
 
+
+
+
+def reduce_integer_literals(source: str, still_fails) -> str:
+    current = source
+    pattern = re.compile(r"(?<![A-Za-z_])[-]?\\d+")
+    changed = True
+    while changed:
+        changed = False
+        for match in list(pattern.finditer(current)):
+            value = int(match.group())
+            candidates = [0, 1 if value >= 0 else -1, value // 2]
+            for candidate in candidates:
+                if candidate == value:
+                    continue
+                trial = current[:match.start()] + str(candidate) + current[match.end():]
+                if still_fails(trial):
+                    current = trial
+                    changed = True
+                    break
+            if changed:
+                break
+    return current
 
 
 def run_sanitized(source: Path, label: str, work: Path) -> None:
@@ -66,8 +91,36 @@ def run_sanitized(source: Path, label: str, work: Path) -> None:
         timeout=20, check=False,
     )
     if executed.returncode:
+        def sanitizer_still_fails(candidate: str) -> bool:
+            candidate_source = work / f"{label}.reduced.lang"
+            candidate_source.write_text(candidate, encoding="utf-8")
+            candidate_c = subprocess.run(
+                [str(COMPILER), "--emit-c", str(candidate_source)],
+                cwd=ROOT, capture_output=True, text=True, timeout=15, check=False,
+            )
+            if candidate_c.returncode:
+                return True
+            candidate_file = work / f"{label}.reduced.c"
+            candidate_binary = work / f"{label}.reduced"
+            candidate_file.write_text(candidate_c.stdout, encoding="utf-8")
+            build = subprocess.run(
+                ["cc", "-std=gnu11", "-fsanitize=address,undefined",
+                 "-fno-omit-frame-pointer", str(candidate_file), "-o",
+                 str(candidate_binary)], cwd=ROOT, capture_output=True,
+                text=True, timeout=30, check=False,
+            )
+            if build.returncode:
+                return True
+            result = subprocess.run(
+                [str(candidate_binary)], cwd=ROOT, capture_output=True,
+                text=True, timeout=20, check=False,
+            )
+            return result.returncode != 0
+        minimized = reduce_integer_literals(
+            source.read_text(encoding="utf-8"), sanitizer_still_fails
+        )
         preserve_failure(label + "-sanitizer-run", source,
-                         executed.stderr or executed.stdout, SEED)
+                         executed.stderr or executed.stdout, SEED, minimized)
         raise SystemExit(f"Falló ejecución ASan/UBSan: {label}")
 
 def main() -> None:

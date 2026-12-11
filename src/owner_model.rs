@@ -369,13 +369,105 @@ fn variant_payload_types(
     }).collect()
 }
 
-fn projection_owner_id(parent: OwnerId, variant: &str, index: u32) -> OwnerId {
-    let mut hash = 2_166_136_261u32 ^ parent.index ^ parent.function.rotate_left(13) ^ index;
-    for byte in variant.bytes() {
-        hash ^= u32::from(byte);
-        hash = hash.wrapping_mul(16_777_619);
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum DynamicOwnerKey {
+    Phi { function: u32, block: u32, location: OwnerLocation },
+    Projection { parent: OwnerId, variant: String, index: u32 },
+}
+
+#[derive(Clone, Debug, Default)]
+struct OwnerIdentityRegistry {
+    identities: BTreeMap<DynamicOwnerKey, OwnerId>,
+    types: BTreeMap<OwnerId, Type>,
+    next_phi: u32,
+    next_projection: u32,
+}
+
+impl OwnerIdentityRegistry {
+    fn from_definitions(definitions: &[OwnerDefinition]) -> Result<Self, String> {
+        let mut registry = Self::default();
+        for definition in definitions {
+            if registry.types.insert(definition.id, definition.ty.clone()).is_some() {
+                return Err(format!("identidad duplicada en el registro: {:?}", definition.id));
+            }
+        }
+        Ok(registry)
     }
-    OwnerId { function: parent.function, index: hash, kind: OwnerIdentityKind::Projection }
+
+    fn allocate(&mut self, function: u32, kind: OwnerIdentityKind) -> Result<OwnerId, String> {
+        let next = match kind {
+            OwnerIdentityKind::Phi => &mut self.next_phi,
+            OwnerIdentityKind::Projection => &mut self.next_projection,
+            _ => return Err("el registro dinámico no puede asignar identidades estáticas".into()),
+        };
+        loop {
+            let index = *next;
+            *next = next.checked_add(1)
+                .ok_or_else(|| format!("se agotaron las identidades {:?} de la función {function}", kind))?;
+            let id = owner_id(function, index, kind);
+            if !self.types.contains_key(&id) { return Ok(id); }
+        }
+    }
+
+    fn phi(
+        &mut self,
+        function: u32,
+        block: u32,
+        location: &OwnerLocation,
+        incoming: [Option<OwnerId>; 2],
+    ) -> Result<OwnerId, String> {
+        let key = DynamicOwnerKey::Phi { function, block, location: location.clone() };
+        let ty = incoming.into_iter().flatten().try_fold(None, |known, owner| {
+            let candidate = self.types.get(&owner)
+                .ok_or_else(|| format!("la identidad entrante {owner:?} no tiene tipo registrado"))?;
+            if known.as_ref().is_some_and(|previous| previous != candidate) {
+                return Err(format!("Phi mezcla tipos propietarios incompatibles en {location:?}"));
+            }
+            Ok::<_, String>(Some(candidate.clone()))
+        })?.ok_or_else(|| format!("Phi sin propietarios entrantes en {location:?}"))?;
+        if let Some(id) = self.identities.get(&key).copied() {
+            if self.types.get(&id) != Some(&ty) {
+                return Err(format!("Phi reutilizado con tipo incompatible en {location:?}"));
+            }
+            return Ok(id);
+        }
+        let id = self.allocate(function, OwnerIdentityKind::Phi)?;
+        self.types.insert(id, ty);
+        self.identities.insert(key, id);
+        Ok(id)
+    }
+
+    fn projection(
+        &mut self,
+        parent: OwnerId,
+        variant: &str,
+        index: u32,
+        ty: &Type,
+    ) -> Result<OwnerId, String> {
+        let key = DynamicOwnerKey::Projection { parent, variant: variant.to_string(), index };
+        if let Some(id) = self.identities.get(&key).copied() {
+            if self.types.get(&id) != Some(ty) {
+                return Err(format!("proyección {variant}[{index}] reutilizada con tipo incompatible"));
+            }
+            return Ok(id);
+        }
+        if !ty.is_resource() {
+            return Err(format!("proyección propietaria {variant}[{index}] tiene tipo no propietario {ty:?}"));
+        }
+        let id = self.allocate(parent.function, OwnerIdentityKind::Projection)?;
+        self.types.insert(id, ty.clone());
+        self.identities.insert(key, id);
+        Ok(id)
+    }
+
+    fn verify_known_types(&self, state: &FlowState) -> Result<(), String> {
+        for owner in state.states.keys().chain(state.locations.values()).chain(state.transit.values()) {
+            if !self.types.contains_key(owner) {
+                return Err(format!("identidad activa sin definición tipada: {owner:?}"));
+            }
+        }
+        Ok(())
+    }
 }
 
 fn collect_aggregate_child_locations(
@@ -1113,20 +1205,12 @@ fn successors(terminator: &OwnershipTerminator) -> Vec<u32> {
     }
 }
 
-fn phi_owner_id(function: u32, block: u32, location: &OwnerLocation) -> OwnerId {
-    let mut hash = 2_166_136_261u32 ^ function.rotate_left(7) ^ block;
-    for byte in format!("{location:?}").bytes() {
-        hash ^= u32::from(byte);
-        hash = hash.wrapping_mul(16_777_619);
-    }
-    OwnerId { function, index: hash, kind: OwnerIdentityKind::Phi }
-}
-
 fn join_states(
     left: &FlowState,
     right: &FlowState,
     function: u32,
     block: u32,
+    identities: &mut OwnerIdentityRegistry,
 ) -> Result<FlowState, String> {
     if left == right { return Ok(left.clone()); }
     let mut joined = FlowState::default();
@@ -1156,7 +1240,7 @@ fn join_states(
                 joined.states.insert(a, merged);
             }
             (Some(a), Some(b)) => {
-                let phi = phi_owner_id(function, block, &location);
+                let phi = identities.phi(function, block, &location, [Some(a), Some(b)])?;
                 if phi == a || phi == b {
                     let merged = OwnerState::Valid;
                     joined.locations.insert(location, phi);
@@ -1183,7 +1267,7 @@ fn join_states(
                 joined.states.insert(b, OwnerState::Moved);
             }
             (Some(owner), None) | (None, Some(owner)) => {
-                let phi = phi_owner_id(function, block, &location);
+                let phi = identities.phi(function, block, &location, [Some(owner), None])?;
                 joined.locations.insert(location, phi);
                 joined.states.insert(phi, OwnerState::MaybeValid);
                 remap.insert(owner, phi);
@@ -1378,6 +1462,7 @@ fn apply_action(
     tracked_locations: &BTreeSet<OwnerLocation>,
     tracked_loans: &BTreeSet<LoanId>,
     temporary_values: &[(ValueId, LocalId)],
+    identities: &mut OwnerIdentityRegistry,
 ) -> Result<(), String> {
     match action {
         OwnerAction::Init { place, owner } => {
@@ -1545,7 +1630,7 @@ fn apply_action(
                     base: Box::new(base.clone()), variant: variant.clone(), index: *index,
                 };
                 if state.locations.contains_key(&location) { continue; }
-                let owner = projection_owner_id(parent, variant, *index);
+                let owner = identities.projection(parent, variant, *index, ty)?;
                 if state.states.contains_key(&owner) {
                     continue;
                 }
@@ -1645,7 +1730,10 @@ fn apply_action(
             let payload_owner = state.locations.remove(&payload_location)
                 .or_else(|| state.transit.remove(&payload_location));
             if payload_type.is_resource() {
-                let payload_owner = payload_owner.unwrap_or_else(|| projection_owner_id(parent, "Ok", 0));
+                let payload_owner = match payload_owner {
+                    Some(owner) => owner,
+                    None => identities.projection(parent, "Ok", 0, payload_type)?,
+                };
                 if state.locations.contains_key(result) {
                     return Err(format!("UnwrapTry sobrescribe propietario en {result:?}"));
                 }
@@ -1731,6 +1819,7 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
             return Err("bloques del modelo de propietarios fuera de orden".into());
         }
     }
+    let mut identities = OwnerIdentityRegistry::from_definitions(&owner_function.definitions)?;
     let tracked_locations: BTreeSet<_> = owner_function.tracked_locations.iter().cloned().collect();
     let tracked_loans: BTreeSet<_> = owner_function.tracked_loans.iter().copied().collect();
     let mut incoming: BTreeMap<u32, FlowState> = BTreeMap::new();
@@ -1752,7 +1841,7 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
         };
         let mut state = incoming.get(&block_id).cloned().unwrap_or_default();
         for action in &block.actions {
-            if let Err(message) = apply_action(owner_function, block_id, action, &mut state, &definitions, &tracked_locations, &tracked_loans, &owner_function.temporary_values) {
+            if let Err(message) = apply_action(owner_function, block_id, action, &mut state, &definitions, &tracked_locations, &tracked_loans, &owner_function.temporary_values, &mut identities) {
                 errors.push(format!("bloque {block_id}: {message}"));
             }
         }
@@ -1778,7 +1867,7 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
             }
             match incoming.get(&successor) {
                 None => { incoming.insert(successor, state.clone()); queue.push_back(successor); }
-                Some(previous) => match join_states(previous, &state, owner_function.function_index, successor) {
+                Some(previous) => match join_states(previous, &state, owner_function.function_index, successor, &mut identities) {
                     Ok(joined) if &joined != previous => { incoming.insert(successor, joined); queue.push_back(successor); }
                     Ok(_) => {}
                     Err(message) => {
@@ -1807,6 +1896,9 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
                 }
             }
         }
+    }
+    for state in incoming.values() {
+        if let Err(message) = identities.verify_known_types(state) { errors.push(message); }
     }
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }
@@ -1951,11 +2043,17 @@ mod tests {
         right.locations.insert(location.clone(), b);
         right.states.insert(b, OwnerState::Valid);
 
-        let joined = join_states(&left, &right, 0, 7).expect("valid owner phi");
+        let mut identities = OwnerIdentityRegistry::default();
+        identities.types.insert(a, Type::String);
+        identities.types.insert(b, Type::String);
+        let joined = join_states(&left, &right, 0, 7, &mut identities).expect("valid owner phi");
         let phi = *joined.locations.get(&location).expect("phi location");
         assert_eq!(phi.kind, OwnerIdentityKind::Phi);
         assert_eq!(joined.states.get(&phi), Some(&OwnerState::Valid));
-        assert_eq!(joined, join_states(&right, &left, 0, 7).expect("deterministic phi"));
+        let mut reversed = OwnerIdentityRegistry::default();
+        reversed.types.insert(a, Type::String);
+        reversed.types.insert(b, Type::String);
+        assert_eq!(joined, join_states(&right, &left, 0, 7, &mut reversed).expect("deterministic phi"));
     }
 
     #[test]

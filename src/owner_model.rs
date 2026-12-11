@@ -410,15 +410,22 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         }
     }
 
-    let mut moved_locals = BTreeSet::new();
+    let mut owner_local_refs = BTreeSet::new();
     for cfg_block in &function.ownership_cfg.blocks {
         for instruction in &cfg_block.instructions {
             if let OwnershipInstruction::Event(OwnershipEvent::Move { place }) = instruction {
-                moved_locals.insert(place.local);
+                owner_local_refs.insert(place.local);
             }
         }
     }
-    for local_id in moved_locals {
+    for item in &function.expressions {
+        if let FrontendExpressionKind::Local(local_id) = item.kind {
+            if is_owned_value(function, item.id) {
+                owner_local_refs.insert(local_id);
+            }
+        }
+    }
+    for local_id in owner_local_refs {
         let location = OwnerLocation::Local(local_id);
         let has_definition = definitions.iter().any(|definition| definition.location == location);
         let is_parameter = function.params.iter().any(|parameter| parameter.local == local_id);

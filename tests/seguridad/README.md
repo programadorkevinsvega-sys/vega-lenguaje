@@ -16,8 +16,11 @@ de compilar el compilador. El runner:
 4. ejecuta pruebas generativas deterministas de ownership;
 5. instrumenta el runtime C y comprueba que TSan detecta una carrera intencional;
 6. compila/ejecuta los ejemplos Vega clasificados explícitamente.
-7. audita 32 programas escalares generados y compara C/ASM contra un oráculo Python;
-8. reduce divergencias de fuzzing, guarda fuentes/metadatos y reejecuta el corpus versionado.
+7. audita 32 programas escalares generados y todos los fixtures positivos históricos contra oráculo Python y backend C;
+8. ejecuta el corpus positivo también bajo ASan/UBSan y compara ASM cuando el fixture está soportado;
+9. reduce y conserva fallos de backend, compilación sanitizer y ejecución sanitizer;
+10. reejecuta el corpus versionado de regresiones.
+
 
 ## Matriz de reglas y evidencia
 

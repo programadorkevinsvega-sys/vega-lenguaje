@@ -543,7 +543,7 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                             actions.push(OwnerAction::Materialize {
                                 owner: definition.id, value, location: definition.location.clone(),
                             });
-                            append_aggregate_payload_actions(function, value, &mut actions)?;
+                            append_aggregate_payload_actions(function, function_index, value, &mut actions)?;
                         }
                         actions.push(OwnerAction::Move { place: place.clone() });
                         match &block.terminator {

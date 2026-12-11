@@ -571,6 +571,54 @@ fn is_descendant(candidate: &OwnerLocation, parent: &OwnerLocation) -> bool {
     }
 }
 
+fn rebase_location(
+    candidate: &OwnerLocation,
+    from: &OwnerLocation,
+    to: &OwnerLocation,
+) -> Option<OwnerLocation> {
+    if candidate == from { return Some(to.clone()); }
+    match candidate {
+        OwnerLocation::Field { base, name } =>
+            rebase_location(base, from, to).map(|base| OwnerLocation::Field { base: Box::new(base), name: name.clone() }),
+        OwnerLocation::VariantField { base, variant, index } =>
+            rebase_location(base, from, to).map(|base| OwnerLocation::VariantField { base: Box::new(base), variant: variant.clone(), index: *index }),
+        OwnerLocation::GenericPayload { base, index } =>
+            rebase_location(base, from, to).map(|base| OwnerLocation::GenericPayload { base: Box::new(base), index: *index }),
+        OwnerLocation::Local(_) | OwnerLocation::Temporary(_) => None,
+    }
+}
+
+fn rebase_descendants(state: &mut FlowState, from: &OwnerLocation, to: &OwnerLocation) -> Result<(), String> {
+    let descendants: Vec<_> = state.locations.keys()
+        .filter(|candidate| is_descendant(candidate, from)).cloned().collect();
+    let mut rebased = Vec::new();
+    for old in descendants {
+        let new = rebase_location(&old, from, to)
+            .ok_or_else(|| format!("no se pudo reubicar el propietario anidado {old:?}"))?;
+        let owner = state.locations.remove(&old).expect("descendant was present");
+        rebased.push((new, owner));
+    }
+    for (location, owner) in rebased {
+        if state.locations.insert(location.clone(), owner).is_some() {
+            return Err(format!("colisión al transferir propietario anidado a {location:?}"));
+        }
+        if matches!(state.states.get(&owner), Some(OwnerState::PartiallyMoved)) {
+            state.states.insert(owner, OwnerState::Valid);
+        }
+    }
+    Ok(())
+}
+
+fn transfer_descendants(state: &mut FlowState, parent: &OwnerLocation, terminal: OwnerState) {
+    let descendants: Vec<_> = state.locations.keys()
+        .filter(|candidate| is_descendant(candidate, parent)).cloned().collect();
+    for location in descendants {
+        if let Some(owner) = state.locations.remove(&location) {
+            state.states.insert(owner, terminal);
+        }
+    }
+}
+
 fn apply_action(
     function: &OwnerFunction,
     block: u32,
@@ -696,6 +744,7 @@ fn apply_action(
             if state.locations.contains_key(destination) {
                 return Err(format!("asignación sin retirar propietario anterior de {destination:?}"));
             }
+            rebase_descendants(state, source, destination)?;
             state.locations.insert(destination.clone(), owner);
             state.states.insert(owner, OwnerState::Valid);
         }
@@ -704,29 +753,26 @@ fn apply_action(
             if state.locations.contains_key(destination) {
                 return Err(format!("reemplazo sin destruir explícitamente el propietario anterior de {destination:?}"));
             }
+            rebase_descendants(state, source, destination)?;
             state.locations.insert(destination.clone(), owner);
             state.states.insert(owner, OwnerState::Valid);
         }
         OwnerAction::TransferCall { source, .. } => {
             let owner = take_owner(state, source).map_err(|error| format!("TransferCall {source:?}: {error}"))?;
+            transfer_descendants(state, source, OwnerState::Transferred);
             state.states.insert(owner, OwnerState::Transferred);
         }
         OwnerAction::Return { source, .. } | OwnerAction::Propagate { source, .. } => {
             let owner = take_owner(state, source).map_err(|error| format!("Return/Propagate {source:?}: {error}"))?;
+            transfer_descendants(state, source, OwnerState::Returned);
             state.states.insert(owner, OwnerState::Returned);
-            let descendants: Vec<_> = state.locations.keys()
-                .filter(|candidate| is_descendant(candidate, source)).cloned().collect();
-            for location in descendants {
-                if let Some(child) = state.locations.remove(&location) {
-                    state.states.insert(child, OwnerState::Returned);
-                }
-            }
         }
         OwnerAction::StoreField { source, destination } => {
             let owner = take_owner(state, source).map_err(|error| format!("StoreField {source:?} -> {destination:?}: {error}"))?;
             if state.locations.contains_key(destination) {
                 return Err(format!("almacenamiento en campo sobrescribe propietario vivo {destination:?}"));
             }
+            rebase_descendants(state, source, destination)?;
             state.locations.insert(destination.clone(), owner);
             state.states.insert(owner, OwnerState::Valid);
         }
@@ -742,6 +788,7 @@ fn apply_action(
             if state.locations.contains_key(&destination) {
                 return Err(format!("payload de variante ya contiene propietario en {destination:?}"));
             }
+            rebase_descendants(state, source, &destination)?;
             state.locations.insert(destination, owner);
             state.states.insert(owner, OwnerState::Valid);
         }

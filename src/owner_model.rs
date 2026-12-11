@@ -411,6 +411,31 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         }
     }
 
+    let mut moved_locals = BTreeSet::new();
+    for cfg_block in &function.ownership_cfg.blocks {
+        for instruction in &cfg_block.instructions {
+            if let OwnershipInstruction::Event(OwnershipEvent::Move { place }) = instruction {
+                moved_locals.insert(place.local);
+            }
+        }
+    }
+    for local_id in moved_locals {
+        let location = OwnerLocation::Local(local_id);
+        let has_definition = definitions.iter().any(|definition| definition.location == location);
+        let is_parameter = function.params.iter().any(|parameter| parameter.local == local_id);
+        if !has_definition && !is_parameter {
+            if let Some(local) = function.locals.get(local_id.0 as usize).filter(|local| local.ty.is_resource()) {
+                let owner = owner_id(function_index, next_owner_index, OwnerIdentityKind::LocalStorage);
+                next_owner_index = next_owner_index.saturating_add(1);
+                definitions.push(OwnerDefinition {
+                    id: owner, ty: local.ty.clone(),
+                    origin: OwnerOrigin::LocalStorage { local: local_id, site: u32::MAX },
+                    location,
+                });
+            }
+        }
+    }
+
     let definition_by_location: BTreeMap<_, _> = definitions.iter()
         .map(|definition| (definition.location.clone(), definition.clone())).collect();
     let mut tracked_locations: BTreeSet<OwnerLocation> = definitions.iter().map(|definition| definition.location.clone()).collect();

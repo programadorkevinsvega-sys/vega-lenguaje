@@ -117,6 +117,21 @@ def main() -> None:
                 compile_case(indirect, oracle_mutable_alias(), f"alias-mut-indirect-{arity}-{left}-{right}", work)
                 generated += 1
 
+        # La llamada indirecta con raíces independientes debe ser válida;
+        # así se demuestra que los casos negativos anteriores alcanzan ownership.
+        params = ["p0: mut Buffer", "p1: mut Buffer"]
+        indirect_safe = (
+            function(params)
+            + "fn main():\n"
+            + "    var v0 = Buffer(1)\n"
+            + "    var v1 = Buffer(2)\n"
+            + "    g = target\n"
+            + "    g(v0, v1)\n"
+        )
+        compile_case(indirect_safe, oracle_distinct_mutable(2),
+                     "alias-mut-indirect-distinct", work)
+        generated += 1
+
         # Los préstamos de lectura simultáneos no crean alias mutable.
         for arity in range(2, 9):
             params = [f"p{i}: Buffer" for i in range(arity)]

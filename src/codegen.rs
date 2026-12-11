@@ -245,10 +245,33 @@ pub fn generate_verified(
         func: "<módulo>".into(),
         msg: "backend C requiere la IR frontend verificada".into(),
     }])?;
-    if let Err(errors) = crate::verified_ir::verify(module) {
+    let resources = crate::resource_ir::lower_and_verify(frontend).map_err(|errors| {
+        errors.into_iter().map(|error| CodegenError {
+            func: error.function,
+            msg: format!("Resource SSA inválida: {}", error.message),
+        }).collect::<Vec<_>>()
+    })?;
+    generate_verified_with_resources(program, module, &resources, plans)
+}
+
+/// C consumes the same canonical Resource SSA and OwnerIds verified by the frontend.
+pub fn generate_verified_with_resources(
+    program: &Program,
+    module: &crate::verified_ir::Module,
+    resources: &crate::resource_ir::ResourceSsaModule,
+    plans: &std::collections::BTreeMap<
+        crate::verified_ir::LayoutType,
+        crate::drop_glue::DropGluePlan,
+    >,
+) -> Result<String, Vec<CodegenError>> {
+    let frontend = module.frontend.as_ref().ok_or_else(|| vec![CodegenError {
+        func: "<módulo>".into(),
+        msg: "backend C requiere la IR frontend verificada".into(),
+    }])?;
+    if let Err(errors) = crate::verified_ir::verify_with_resources(module, resources) {
         return Err(errors.into_iter().map(|error| CodegenError {
             func: error.function,
-            msg: format!("IR no verificada: {}", error.message),
+            msg: format!("IR/OwnerId no verificada: {}", error.message),
         }).collect());
     }
 
@@ -310,7 +333,33 @@ pub fn generate_verified(
         }
     }
     let generated = generate(program)?;
-    apply_verified_drop_plans(generated, plans)
+    let mut generated = apply_verified_drop_plans(generated, plans)?;
+    generated.push_str(&owner_identity_manifest(resources));
+    Ok(generated)
+}
+
+fn owner_identity_manifest(resources: &crate::resource_ir::ResourceSsaModule) -> String {
+    let entries: Vec<_> = resources.functions.iter().flat_map(|function| {
+        function.owner_model.definitions.iter().map(move |definition| {
+            let kind = match definition.id.kind {
+                crate::owner_model::OwnerIdentityKind::Parameter => 0,
+                crate::owner_model::OwnerIdentityKind::SsaValue => 1,
+                crate::owner_model::OwnerIdentityKind::Projection => 2,
+                crate::owner_model::OwnerIdentityKind::Phi => 3,
+                crate::owner_model::OwnerIdentityKind::LocalStorage => 4,
+            };
+            (definition.id.function, definition.id.index, kind)
+        })
+    }).collect();
+    if entries.is_empty() { return String::new(); }
+    let mut output = String::from(
+        "\n/* Canonical verified Vega OwnerId manifest; generated from Resource SSA. */\nstruct vega_owner_identity { unsigned int function; unsigned int index; unsigned int kind; };\nconst struct vega_owner_identity vega_owner_identity_manifest[] = {\n"
+    );
+    for (function, index, kind) in entries {
+        output.push_str(&format!("    {{{function}u, {index}u, {kind}u}},\n"));
+    }
+    output.push_str("};\n");
+    output
 }
 
 /// C emitter for the common low-level scalar SSA module. This path is

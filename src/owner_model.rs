@@ -419,9 +419,9 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         }
     }
     for item in &function.expressions {
-        if let FrontendExpressionKind::Local(local_id) = item.kind {
+        if let FrontendExpressionKind::Local(local_id) = &item.kind {
             if is_owned_value(function, item.id) {
-                owner_local_refs.insert(local_id);
+                owner_local_refs.insert(*local_id);
             }
         }
     }

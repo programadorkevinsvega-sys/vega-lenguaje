@@ -873,7 +873,7 @@ impl<'a> Builder<'a> {
                 // El operador ? consume el Result en cada borde: UnwrapTry
                 // mueve el payload Ok y Propagate transfiere Err. No se debe
                 // mover ni destruir el temporal antes de conocer la rama.
-                self.eval_expression_inner(*operand, temporary_loans, temporary_drops, Some(*operand));
+                self.eval_expression_inner(*operand, temporary_loans, temporary_drops, None);
                 if let Some(local) = self.temporary_values.get(operand).copied() {
                     temporary_drops.retain(|(candidate, _)| *candidate != local);
                 }
@@ -927,7 +927,7 @@ impl<'a> Builder<'a> {
                 // agregado. Se conservan hasta que Resource/Owner SSA los
                 // transfiere a sus slots dinámicos; no son temporales sueltos.
                 for item in items {
-                    self.eval_expression_inner(*item, temporary_loans, temporary_drops, Some(*item));
+                    self.eval_expression_inner(*item, temporary_loans, temporary_drops, None);
                     if let Some(local) = self.temporary_values.get(item).copied() {
                         temporary_drops.retain(|(candidate, _)| *candidate != local);
                     }
@@ -938,11 +938,11 @@ impl<'a> Builder<'a> {
                 // construido. Su destrucción la gobierna el Drop glue del
                 // contenedor, no la limpieza temporal del bloque.
                 for (key, value) in items {
-                    self.eval_expression_inner(*key, temporary_loans, temporary_drops, Some(*key));
+                    self.eval_expression_inner(*key, temporary_loans, temporary_drops, None);
                     if let Some(local) = self.temporary_values.get(key).copied() {
                         temporary_drops.retain(|(candidate, _)| *candidate != local);
                     }
-                    self.eval_expression_inner(*value, temporary_loans, temporary_drops, Some(*value));
+                    self.eval_expression_inner(*value, temporary_loans, temporary_drops, None);
                     if let Some(local) = self.temporary_values.get(value).copied() {
                         temporary_drops.retain(|(candidate, _)| *candidate != local);
                     }

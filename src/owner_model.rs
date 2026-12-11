@@ -601,7 +601,9 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         let local = function.locals.get(parameter.local.0 as usize)
             .ok_or_else(|| format!("parámetro con LocalId {} inexistente", parameter.local.0))?;
         if parameter.mode == ParamMode::Own && local.ty.is_resource() {
-            let id = owner_id(function_index, parameter_index as u32, OwnerIdentityKind::Parameter);
+            let parameter_index = u32::try_from(parameter_index)
+                .map_err(|_| "demasiados parámetros para identificar propietarios".to_string())?;
+            let id = owner_id(function_index, parameter_index, OwnerIdentityKind::Parameter);
             if !definition_ids.insert(id) { return Err("identidad de parámetro duplicada".into()); }
             definitions.push(OwnerDefinition {
                 id, ty: local.ty.clone(), origin: OwnerOrigin::OwnParameter { local: parameter.local },
@@ -622,7 +624,11 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
 
     let mut init_owners = BTreeMap::new();
     let mut init_sites: BTreeMap<LocalId, u32> = BTreeMap::new();
-    let mut next_owner_index = definitions.iter().map(|definition| definition.id.index).max().unwrap_or(0).saturating_add(1);
+    let mut next_owner_index = match definitions.iter().map(|definition| definition.id.index).max() {
+        Some(index) => index.checked_add(1)
+            .ok_or_else(|| "se agotaron los índices de identidad de propietarios".to_string())?,
+        None => 0,
+    };
     for cfg_block in &function.ownership_cfg.blocks {
         for (instruction_index, instruction) in cfg_block.instructions.iter().enumerate() {
             if let OwnershipInstruction::Event(OwnershipEvent::Init { place }) = instruction {
@@ -630,15 +636,18 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                     if local.ty.is_resource() {
                         let site = init_sites.entry(place.local).or_default();
                         let owner = owner_id(function_index, next_owner_index, OwnerIdentityKind::LocalStorage);
-                        next_owner_index = next_owner_index.saturating_add(1);
+                        next_owner_index = next_owner_index.checked_add(1)
+                            .ok_or_else(|| "se agotaron los índices de identidad de almacenamiento local".to_string())?;
+                        let current_site = *site;
+                        *site = site.checked_add(1)
+                            .ok_or_else(|| "se agotaron los sitios de inicialización de propietario".to_string())?;
                         definitions.push(OwnerDefinition {
                             id: owner,
                             ty: local.ty.clone(),
-                            origin: OwnerOrigin::LocalStorage { local: place.local, site: *site },
+                            origin: OwnerOrigin::LocalStorage { local: place.local, site: current_site },
                             location: OwnerLocation::Local(place.local),
                         });
                         init_owners.insert((cfg_block.id, instruction_index), owner);
-                        *site = site.saturating_add(1);
                     }
                 }
             }
@@ -672,7 +681,8 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         if !has_definition && !is_parameter {
             if let Some(local) = function.locals.get(local_id.0 as usize).filter(|local| local.ty.is_resource()) {
                 let owner = owner_id(function_index, next_owner_index, OwnerIdentityKind::LocalStorage);
-                next_owner_index = next_owner_index.saturating_add(1);
+                next_owner_index = next_owner_index.checked_add(1)
+                    .ok_or_else(|| "se agotaron los índices de identidad de almacenamiento local".to_string())?;
                 definitions.push(OwnerDefinition {
                     id: owner, ty: local.ty.clone(),
                     origin: OwnerOrigin::LocalStorage { local: local_id, site: u32::MAX },
@@ -1644,7 +1654,10 @@ fn apply_action(
                 let location = OwnerLocation::VariantField {
                     base: Box::new(base.clone()), variant: variant.clone(), index: *index,
                 };
-                if state.locations.contains_key(&location) { continue; }
+                if let Some(existing) = state.locations.get(&location).copied() {
+                    identities.verify_type(existing, ty)?;
+                    continue;
+                }
                 let owner = identities.projection(parent, variant, *index, ty)?;
                 if state.states.contains_key(&owner) {
                     continue;
@@ -1927,7 +1940,14 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
 pub fn verify_module(models: &[OwnerFunction]) -> Result<(), Vec<OwnerModelError>> {
     let mut errors = Vec::new();
     let by_name: BTreeMap<_, _> = models.iter().map(|function| (function.name.as_str(), function)).collect();
+    let mut function_indices = BTreeSet::new();
     for function in models {
+        if !function_indices.insert(function.function_index) {
+            errors.push(OwnerModelError {
+                function: function.name.clone(), block: None,
+                message: format!("índice de función duplicado en el espacio de identidades: {}", function.function_index),
+            });
+        }
         if let Err(message) = verify_function_model(function) {
             errors.push(OwnerModelError { function: function.name.clone(), block: None, message });
         }

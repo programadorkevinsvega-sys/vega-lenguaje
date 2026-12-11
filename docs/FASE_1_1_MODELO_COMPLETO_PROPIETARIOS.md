@@ -20,17 +20,17 @@ Toda asignación de un valor propietario debe dejar explícito:
 
 Si cualquiera de estos puntos no puede demostrarse, el programa debe rechazarse antes de codegen. No se permite resolver ambigüedades suponiendo que el recurso sigue vivo, copiando identidades ni omitiendo destrucciones.
 
-**Punto activo:** 1 — Identidad única de propietarios. El punto 2 y todos los posteriores permanecen bloqueados hasta que el punto 1 esté `COMPLETA` y certificado.
+**Punto 1:** `COMPLETA` y certificado en el commit `70831de`. **Punto 2:** habilitado por dependencia, pero todavía no iniciado; no se avanzó dentro de este trabajo.
 
 ## 2. Checklist de implementación y certificación
 
 ### Identidad y alcance
 
-- [ ] Definir identidad única de cada propietario, independiente de `LocalId`.
-- [ ] Representar propietarios temporales y permanentes.
-- [ ] Asociar cada valor SSA con su propietario.
-- [ ] Garantizar unicidad determinista y detectar colisiones/duplicados, incluidos propietarios Phi.
-- [ ] Separar identidad lógica, ubicación, valor SSA y asignación física; no reutilizar un ID de una categoría como si fuera otra.
+- [x] Definir identidad única de cada propietario, independiente de `LocalId`.
+- [x] Representar propietarios temporales y permanentes.
+- [x] Asociar cada valor SSA con su propietario.
+- [x] Garantizar unicidad determinista y detectar colisiones/duplicados, incluidos propietarios Phi.
+- [x] Separar identidad lógica, ubicación, valor SSA y asignación física; no reutilizar un ID de una categoría como si fuera otra.
 
 ### Adquisición y transferencia
 
@@ -63,8 +63,8 @@ La rama integrada por el PR #8 ya contiene `src/owner_model.rs`, con `OwnerId`, 
 
 La auditoría de esa implementación identificó estas deudas que este PR debe cerrar:
 
-1. **Integración obligatoria:** conectar `owner_model::lower()` y `owner_model::verify()` al pipeline real de frontend/Resource SSA/verified IR. La presencia del módulo y sus pruebas no prueba que todos los programas pasen por él. El codegen debe quedar bloqueado ante error.
-2. **Identidad Phi:** reemplazar la dependencia de un hash de 32 bits como garantía de unicidad por un esquema determinista con registro/validación de identidades y colisiones.
+1. **Integración obligatoria — RESUELTA PARA EL PUNTO 1:** `owner_model::lower_function_for_resource` y `owner_model::verify_module` se ejecutan desde `resource_ir::lower_and_verify`, llamado por `verified_ir::verify`. La presencia del módulo ya no depende de una llamada manual o de tests aislados.
+2. **Identidad Phi — RESUELTA:** Phi y proyecciones usan un registro tipado, claves estructurales y asignación monotónica sin hashes; se rechazan duplicados, tipos incompatibles, espacios de función cruzados y agotamiento de índices.
 3. **Transferencia interprocedimental:** comprobar llamador → parámetro `own` del callee y retorno callee → resultado del caller, incluyendo identidad, tipo, estado y transferencia única.
 4. **Reemplazos:** modelar explícitamente la destrucción del propietario anterior antes de instalar el nuevo; validar alias/propietario idéntico, fallos y caminos de control.
 5. **Agregados:** completar movimientos/re inicialización de campos, structs, enums y payloads anidados de `Option`/`Result`/genéricos.
@@ -75,10 +75,10 @@ Estos hallazgos son una lista de trabajo, no una afirmación de que cada comport
 
 ## 4. Integración obligatoria
 
-- [ ] Auditar el camino real desde AST/frontend hasta Resource SSA y verified IR.
-- [ ] Ejecutar el lowering del modelo de propietarios para todas las funciones admitidas.
-- [ ] Ejecutar el verificador de propietarios en el pipeline obligatorio, no solo desde tests o herramientas auxiliares.
-- [ ] Hacer que cualquier error de lowering/verificación impida generar C y ASM.
+- [x] Auditar el camino real desde AST/frontend hasta Resource SSA y verified IR.
+- [x] Ejecutar el lowering del modelo de propietarios para todas las funciones admitidas.
+- [x] Ejecutar el verificador de propietarios en el pipeline obligatorio, no solo desde tests o herramientas auxiliares.
+- [x] Hacer que cualquier error de lowering/verificación impida generar C y ASM.
 - [ ] Preservar IDs y contratos de propietarios en las conversiones entre IR; no reconstruir ownership por separado en cada backend.
 - [ ] Verificar que las llamadas internas y externas tengan contratos explícitos; rechazar contratos desconocidos.
 - [ ] Mantener una sola autoridad semántica para C y ASM: el frontend/IR verificada.
@@ -91,9 +91,19 @@ El camino de producción comprobado es:
 
 La verificación Resource SSA forma parte de `verified_ir::verify`, que se ejecuta antes de las rutas de emisión C y ASM. Un error en el modelo de propietarios se propaga como diagnóstico de IR no verificada y bloquea la generación.
 
-El punto 1 está en implementación: `OwnerId` tiene un espacio lógico separado por función y clase; los índices SSA se asignan independientemente de `ValueId`; `OwnerValueBinding` asocia cada expresión propietaria con un `OwnerId` directo o con la ubicación cuya identidad resuelve el CFG; Phi y proyecciones usan un registro tipado con asignación monotónica y fallo ante agotamiento. `AllocationId` y los IDs dinámicos de elementos permanecen en sus dominios de Resource SSA, separados de `OwnerId`.
+El punto 1 está cerrado: `OwnerId` tiene espacios separados por función y clase; los índices SSA son independientes de `ValueId`; `OwnerValueBinding` vincula cada expresión propietaria a una identidad directa o a la ubicación cuya identidad resuelve el CFG; Phi y proyecciones usan claves estructurales y un registro tipado sin hashes. Los índices de ubicaciones de listas, mapas, llamadas y variantes se convierten de forma comprobada y fallan ante desbordamientos; los accesos dinámicos tienen variantes de ubicación propias. `AllocationId` y los IDs dinámicos de elementos permanecen en sus dominios de Resource SSA, separados de `OwnerId`.
 
-Esta descripción registra la integración existente, no certifica el cierre. Los checkboxes del punto 1 permanecen abiertos hasta que todas sus pruebas y el gate `quality` pasen sobre el commit final.
+El cierre del punto 1 está respaldado por pruebas de identidades estáticas y dinámicas, bindings SSA directos y por ubicación, colisiones, duplicados, namespaces de función, tipos incompatibles y desbordamientos. Los workflows push y pull_request del commit `70831de` finalizaron correctamente (runs `48846836596` y `48846829980`). El resto de la Fase 1.1 permanece abierto y no se ha iniciado el punto 2.
+
+## Evidencia de certificación del punto 1
+
+- [x] Identidades `Parameter`, `SsaValue` y `LocalStorage` independientes de `LocalId` y `ValueId`.
+- [x] Binding explícito de valores SSA a `OwnerId` o a una ubicación propietaria validada.
+- [x] Phi y proyecciones deterministas, tipados y sin colisiones por hash.
+- [x] Rechazo de IDs duplicados, categorías incorrectas, índices no deterministas y mezcla de namespaces de función.
+- [x] Rechazo de tipos incompatibles y agotamiento/desbordamiento de índices.
+- [x] Integración obligatoria en Resource SSA/verified IR y bloqueo de C/ASM ante error.
+- [x] Gate `quality` verde en ambos eventos sobre el commit `70831de`.
 
 ## 5. Pruebas obligatorias
 
@@ -173,7 +183,7 @@ Esta regla es obligatoria para todo el trabajo de este PR y prevalece sobre cual
 
 ### Orden obligatorio de ejecución
 
-1. **Punto 1 — Identidad única de propietarios:** identidad sin colisiones e independiente de `LocalId`; propietarios temporales y permanentes; asociación explícita con valores SSA; identidad Phi determinista y sin hashes como garantía de unicidad; separación de identidad lógica, ubicación, valor SSA y asignación física; registro y verificación globales; integración obligatoria en el pipeline antes de codegen. No iniciar el punto 2 hasta cerrar y certificar todo lo anterior.
-2. Punto 2 — Adquisición y transferencia. Bloqueado hasta que el punto 1 esté `COMPLETA`.
+1. **Punto 1 — Identidad única de propietarios:** `COMPLETA` en `70831de`, con todos los requisitos anteriores implementados, integrados, verificados y certificados.
+2. Punto 2 — Adquisición y transferencia. Siguiente punto disponible, pero no iniciado en este trabajo.
 
 El mismo criterio de bloqueo secuencial se aplica a todos los puntos restantes de la sección 2: se ejecutan en orden y ninguno puede quedar parcialmente implementado o conectado.

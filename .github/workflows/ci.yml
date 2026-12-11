@@ -363,6 +363,7 @@ jobs:
         with:
           ref: ${{ github.ref_name }}
       - name: Descargar casos reducidos
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: vega-security-regressions

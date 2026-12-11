@@ -40,6 +40,36 @@ def preserve_failure(label: str, source: Path, reason: str, seed: int) -> None:
     )
 
 
+
+def run_sanitized(source: Path, label: str, work: Path) -> None:
+    generated = work / f"{label}.sanitized.c"
+    binary = work / f"{label}.sanitized"
+    emitted = subprocess.run(
+        [str(COMPILER), "--emit-c", str(source)], cwd=ROOT,
+        capture_output=True, text=True, timeout=15, check=False,
+    )
+    if emitted.returncode:
+        preserve_failure(label + "-emit-c", source, emitted.stderr, SEED)
+        raise SystemExit(f"Fallo al generar C para sanitizer: {label}")
+    generated.write_text(emitted.stdout, encoding="utf-8")
+    compiled = subprocess.run(
+        ["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+         "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
+         str(generated), "-o", str(binary)],
+        cwd=ROOT, capture_output=True, text=True, timeout=30, check=False,
+    )
+    if compiled.returncode:
+        preserve_failure(label + "-sanitizer-compile", source, compiled.stderr, SEED)
+        raise SystemExit(f"Falló compilación ASan/UBSan: {label}")
+    executed = subprocess.run(
+        [str(binary)], cwd=ROOT, capture_output=True, text=True,
+        timeout=20, check=False,
+    )
+    if executed.returncode:
+        preserve_failure(label + "-sanitizer-run", source,
+                         executed.stderr or executed.stdout, SEED)
+        raise SystemExit(f"Falló ejecución ASan/UBSan: {label}")
+
 def main() -> None:
     rng = random.Random(SEED)
     checked = 0
@@ -97,6 +127,7 @@ def main() -> None:
                 preserve_failure(f"fixture-{fixture.stem}-c", fixture,
                                  f"expected={expected!r}; actual={actual!r}", SEED)
                 raise SystemExit(f"Backend C diverge del oráculo: {fixture.name}")
+            run_sanitized(fixture, f"fixture-{fixture.stem}", work)
             c_checked += 1
             asm_binary = work / f"fixture-{fixture.stem}-asm"
             asm = subprocess.run(

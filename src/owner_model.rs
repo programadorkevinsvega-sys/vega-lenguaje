@@ -168,9 +168,8 @@ fn location_for_place(place: &PlacePath) -> OwnerLocation {
 }
 
 fn location_for_consumed_value(function: &FrontendFunction, id: ValueId) -> Result<OwnerLocation, String> {
-    if let Some((_, local)) = function.temporary_values.iter().find(|(value, _)| *value == id) {
-        return Ok(OwnerLocation::Local(*local));
-    }
+    // Must mirror OwnershipCfgBuilder::place_of: Local/Field remain their
+    // original places; only computed expressions use temporary_values.
     location_for_value(function, id)
 }
 

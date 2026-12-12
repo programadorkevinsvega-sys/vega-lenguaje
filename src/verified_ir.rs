@@ -303,10 +303,17 @@ pub enum FrontendDeclarationKind {
     Extern,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrontendAbi {
+    C,
+    Rust,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrontendDeclaration {
     pub kind: FrontendDeclarationKind,
     pub name: String,
+    pub abi: Option<FrontendAbi>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

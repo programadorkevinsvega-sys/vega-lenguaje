@@ -306,7 +306,9 @@ impl<'a> FunctionEmitter<'a> {
                         let source = if let Some(pending) = self.pending_moves.get_mut(&local).and_then(|moves| moves.pop()) {
                             pending
                         } else {
-                            *self.completed_moves.entry(local).or_default() += 1;
+                            if self.remaining_move_events.get(&local).copied().unwrap_or(0) > 0 {
+                                *self.completed_moves.entry(local).or_default() += 1;
+                            }
                             local_name(local)
                         };
                         self.output.push_str(&format!(

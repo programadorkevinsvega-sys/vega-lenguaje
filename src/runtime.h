@@ -124,12 +124,39 @@ static inline void lg_runtime_drop_external(void **handle, void (*drop)(void *))
     }
 }
 
+/* Valida la forma física antes de cualquier lectura, copia o liberación.
+ * No puede probar la validez de una dirección arbitraria, pero evita que una
+ * longitud negativa, un puntero nulo o un flag de ownership corrupto lleguen
+ * a memcpy/free. */
+static inline void lg_str_validate(lg_str s) {
+    if (s.len < 0 || s.heap > 1 || (s.len > 0 && s.ptr == NULL)) {
+        lg_panic("representacion lg_str invalida");
+    }
+    if ((uint64_t)s.len >= (uint64_t)SIZE_MAX) {
+        lg_panic("longitud lg_str fuera de rango");
+    }
+}
+
+/* Transferencia física de ownership: el origen queda inerte y nunca vuelve
+ * a liberar el buffer transferido. */
+static inline lg_str lg_move_str(lg_str *source) {
+    if (source == NULL) lg_panic("origen lg_str nulo");
+    lg_str_validate(*source);
+    lg_str moved = *source;
+    source->ptr = NULL;
+    source->len = 0;
+    source->heap = 0;
+    return moved;
+}
+
 static inline void lg_drop_str(lg_str *s) {
+    if (s == NULL) lg_panic("destino lg_str nulo");
+    lg_str_validate(*s);
     if (s->heap) {
+        if (s->ptr == NULL) lg_panic("String propietario sin buffer");
         lg_runtime_free((void *)s->ptr);
     }
-    /* Deja el valor inerte: el Drop recursivo puede ser invocado de nuevo
-     * sobre una ruta ya consumida sin volver a liberar el buffer. */
+    /* Drop idempotente sobre el slot ya consumido. */
     s->ptr = NULL;
     s->len = 0;
     s->heap = 0;
@@ -137,7 +164,11 @@ static inline void lg_drop_str(lg_str *s) {
 
 /* Copia profunda: una vista estática se comparte; un buffer propio se duplica. */
 static inline lg_str lg_clone_str(lg_str s) {
+    lg_str_validate(s);
     if (!s.heap) return s;
+    if ((uint64_t)s.len + 1u > (uint64_t)SIZE_MAX) {
+        lg_panic("String demasiado grande para clonar");
+    }
     char *p = (char *)lg_alloc((size_t)s.len + 1);
     if (s.len) memcpy(p, s.ptr, (size_t)s.len);
     p[s.len] = 0;
@@ -146,11 +177,18 @@ static inline lg_str lg_clone_str(lg_str s) {
 }
 
 static inline lg_str lg_str_concat(lg_str a, lg_str b) {
-    char *p = (char *)lg_alloc((size_t)(a.len + b.len) + 1);
+    lg_str_validate(a);
+    lg_str_validate(b);
+    if (a.len > INT64_MAX - b.len ||
+        (uint64_t)a.len + (uint64_t)b.len + 1u > (uint64_t)SIZE_MAX) {
+        lg_panic("String demasiado grande para concatenar");
+    }
+    int64_t len = a.len + b.len;
+    char *p = (char *)lg_alloc((size_t)len + 1);
     if (a.len) memcpy(p, a.ptr, (size_t)a.len);
     if (b.len) memcpy(p + a.len, b.ptr, (size_t)b.len);
-    p[a.len + b.len] = 0;
-    lg_str s = { p, a.len + b.len, 1 };
+    p[len] = 0;
+    lg_str s = { p, len, 1 };
     return s;
 }
 

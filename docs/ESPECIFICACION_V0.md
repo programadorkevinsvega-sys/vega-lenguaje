@@ -53,6 +53,20 @@ El self-hosting no forma parte del alcance actual: el compilador continúa imple
 
 ### 3.1 Tipos
 
+### Dos niveles de utilización de tipos
+
+Vega ofrece tipos habituales para escribir la mayoría de los programas con una API sencilla y tipos explícitos para los casos que requieren control preciso de representación, memoria, interoperabilidad o concurrencia. Esta distinción describe la experiencia de uso; no establece una proporción obligatoria de código ni implica que todos los tipos estén ya implementados.
+
+**Tipos habituales:** `Int`, `UInt`, `Float`, `Bool`, `Char`, `String`, `str`, `List[T]`, `Map[K, V]`, `Set[T]`, `Option[T]` y `Result[T, E]`. `Int`, `UInt` y `Float` tienen las representaciones fijas definidas en esta sección. `String` es propietario y `str` es una vista prestada; no son nombres intercambiables.
+
+**Tipos explícitos:** `Int8`…`Int128`, `UInt8`…`UInt128`, `IntPtr`, `UIntPtr`, `Float32`, `Float64`, `Box[T]`, `Shared[T]`, `Weak[T]` y `Mutex[T]`. Se utilizan cuando el programa necesita anchuras exactas, interoperabilidad ABI, almacenamiento indirecto, propiedad compartida explícita o sincronización.
+
+El compilador puede inferir tipos locales y analiza/verifica las reglas de propiedad, movimientos y préstamos. Esa inferencia no introduce silenciosamente `Box`, compartición, conteo de referencias, locks ni asignaciones que cambien la semántica, el coste observable, la identidad, la destrucción o el ABI. `Box[T]` se expresa explícitamente; compartir requiere `Shared[T]`/`Weak[T]`; el acceso sincronizado requiere `Mutex[T]`.
+
+Vega no adopta automáticamente tipos ni semánticas de otros lenguajes por similitud de nombres. En particular, `Rc`, `Arc`, `RefCell` y `RwLock` no forman parte del conjunto aprobado por esta especificación. `Unit` y `Never` son tipos especiales con funciones distintas, documentados junto a los tipos primitivos.
+
+La presencia de un tipo en esta clasificación significa que forma parte del diseño del lenguaje, no que esté soportado en todos los backends. Su soporte solo se declara completo cuando está integrado en typeck, layout, Verified IR/Resource SSA, ownership, Drop, backend y certificación según corresponda.
+
 #### Tipos numéricos y primitivos
 
 La API ordinaria de Vega debe ser sencilla y predecible, sin eliminar el acceso a anchuras exactas ni a detalles de plataforma:

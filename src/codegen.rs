@@ -5915,7 +5915,7 @@ fn main():
             "fixture debe contener AllocateString canónico"
         );
         assert!(
-            !crate::resource_c_codegen::supports(frontend, &resources),
+            crate::resource_c_codegen::support_error(frontend, &resources).is_some(),
             "la declaración struct debe permanecer fuera del subconjunto implementado"
         );
         let direct_error = crate::resource_c_codegen::generate(frontend, &resources)

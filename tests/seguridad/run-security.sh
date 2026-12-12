@@ -185,6 +185,11 @@ cc -std=gnu11 -Wall -Wextra -Werror \
   tests/seguridad/runtime.c -o "$work/runtime-security"
 "$work/runtime-security"
 echo "Pruebas del runtime C superadas."
+cc -std=gnu11 -Wall -Wextra -Werror \
+  -fsanitize=address,undefined -fno-omit-frame-pointer -g \
+  tests/seguridad/runtime_owned_string.c -o "$work/runtime-owned-string"
+"$work/runtime-owned-string"
+echo "Transferencia lg_owned_str/OwnerId correcta bajo ASan y UBSan."
 echo "::endgroup::"
 
 echo "::group::Frontera FFI C: ABI, movimientos y destructores externos"

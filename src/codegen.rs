@@ -373,6 +373,7 @@ pub fn generate_verified_with_resources(
         }
     }
     let generated = generate(program)?;
+    verify_resource_string_literals(resources, &generated)?;
     let mut generated = apply_verified_drop_plans(generated, plans)?;
     generated.push_str(&owner_identity_manifest(resources));
     Ok(generated)
@@ -400,6 +401,66 @@ fn owner_identity_manifest(resources: &crate::resource_ir::ResourceSsaModule) ->
     }
     output.push_str("};\n");
     output
+}
+
+/// Cross-checks that every canonical String allocation lowered into
+/// Resource SSA is represented by the exact UTF-8 literal in the emitted C.
+/// This is a migration guard: C still emits its function bodies from the AST,
+/// so a mismatch must stop code generation rather than silently discard the
+/// verified String payload or OwnerId-associated allocation.
+fn verify_resource_string_literals(
+    resources: &crate::resource_ir::ResourceSsaModule,
+    generated: &str,
+) -> Result<(), Vec<CodegenError>> {
+    let mut expected = std::collections::BTreeMap::<String, (usize, String)>::new();
+
+    for function in &resources.functions {
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                let crate::resource_ir::ResourceInstruction::AllocateString {
+                    owner, bytes, byte_len, capacity, ..
+                } = instruction else {
+                    continue;
+                };
+
+                if usize::try_from(*byte_len).ok() != Some(bytes.len())
+                    || *capacity < *byte_len
+                {
+                    return Err(vec![CodegenError {
+                        func: function.name.clone(),
+                        msg: format!(
+                            "AllocateString inconsistente antes de emitir C para OwnerId {:?}",
+                            owner
+                        ),
+                    }]);
+                }
+                let value = std::str::from_utf8(bytes).map_err(|_| vec![CodegenError {
+                    func: function.name.clone(),
+                    msg: format!(
+                        "AllocateString contiene UTF-8 inválido antes de emitir C para OwnerId {:?}",
+                        owner
+                    ),
+                }])?;
+                let literal = c_str(value);
+                let entry = expected.entry(literal).or_insert((0, function.name.clone()));
+                entry.0 += 1;
+            }
+        }
+    }
+
+    for (literal, (required, function)) in expected {
+        let emitted = generated.matches(&literal).count();
+        if emitted < required {
+            return Err(vec![CodegenError {
+                func: function,
+                msg: format!(
+                    "el C generado no conserva todos los literales String verificados por Resource SSA: requiere {}, emitió {}",
+                    required, emitted
+                ),
+            }]);
+        }
+    }
+    Ok(())
 }
 
 /// C emitter for the common low-level scalar SSA module. This path is

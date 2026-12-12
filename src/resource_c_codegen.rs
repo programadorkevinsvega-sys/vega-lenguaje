@@ -490,11 +490,21 @@ impl<'a> FunctionEmitter<'a> {
         for index in 0..move_count {
             self.output.push_str(&format!("    lg_owned_str move_{} = {{0}};\n", index));
         }
+        let move_count = self.resource.blocks.iter()
+            .flat_map(|block| &block.instructions)
+            .filter(|instruction| matches!(instruction, ResourceInstruction::MoveOwner { .. }))
+            .count();
+        for index in 0..move_count {
+            self.output.push_str(&format!("    lg_owned_str move_{} = {{0}};\n", index));
+        }
         self.output.push_str(&format!("    goto vega_block_{};\n", self.resource.entry));
         for block in &self.resource.blocks {
             self.output.push_str(&format!("vega_block_{}: ;\n", block.id));
             for instruction in &block.instructions { self.emit_instruction(instruction)?; }
             self.emit_terminator(&block.terminator)?;
+        }
+        if self.pending_moves.values().any(|moves| !moves.is_empty()) {
+            return Err(err(&self.source.name, "MoveOwner sin consumidor propietario en Resource SSA C"));
         }
         self.output.push_str("}\n\n");
         Ok(self.output)

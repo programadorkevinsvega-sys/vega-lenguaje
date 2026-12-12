@@ -5583,7 +5583,7 @@ __attribute__((destructor)) static void verify_ffi_drop_count(void) {
         let emitted = format!("static lg_str text = {};", c_str(value));
         assert!(verify_resource_string_literals(&resources, &emitted).is_ok());
 
-        let missing = "static lg_str text = lg_lit(\\"Vega\\", 4);";
+        let missing = r#"static lg_str text = lg_lit("Vega", 4);"#;
         let errors = verify_resource_string_literals(&resources, missing)
             .expect_err("el backend C no debe omitir ni sustituir el payload UTF-8 verificado");
         assert!(errors[0].msg.contains("no conserva todos los literales String"));

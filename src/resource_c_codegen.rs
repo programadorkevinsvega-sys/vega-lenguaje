@@ -443,7 +443,19 @@ impl<'a> FunctionEmitter<'a> {
                 return Err(err(&self.source.name, format!("ValueId propietario {} se consume más de una vez", id.0)));
             }
             self.emit_expression(id)?;
-            return Ok(format!("{}(&{})", move_symbol, ssa_name(id)));
+            let source = if let Some(slot) = self.value_slots.get(&id).copied() {
+                if let Some(pending) = self.pending_moves.get_mut(&slot).and_then(|moves| moves.pop()) {
+                    pending
+                } else {
+                    if self.remaining_move_events.get(&slot).copied().unwrap_or(0) > 0 {
+                        *self.completed_moves.entry(slot).or_default() += 1;
+                    }
+                    local_name(slot)
+                }
+            } else {
+                ssa_name(id)
+            };
+            return Ok(format!("{}(&{})", move_symbol, source));
         }
         if !self.consumed_owned_values.insert(id) {
             return Err(err(&self.source.name, format!("ValueId String {} se consume más de una vez", id.0)));
@@ -685,7 +697,9 @@ impl<'a> FunctionEmitter<'a> {
                     if expression.ty == Type::Unit {
                         self.output.push_str(&format!("    {};\n", invocation));
                     } else {
-                        self.output.push_str(&format!("    {} = {};\n", ssa_name(id), invocation));
+                        let destination = self.value_slots.get(&id).copied()
+                            .map(local_name).unwrap_or_else(|| ssa_name(id));
+                        self.output.push_str(&format!("    {} = {};\n", destination, invocation));
                     }
                 } else {
                     let callee = self.functions.get(&name)

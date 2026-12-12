@@ -7,6 +7,11 @@ on:
     branches: [main, feature/c-asm-backends]
   workflow_dispatch:
 
+# Evita acumular ejecuciones obsoletas cuando se actualiza la misma rama.
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

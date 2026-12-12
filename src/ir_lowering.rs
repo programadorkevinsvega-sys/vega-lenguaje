@@ -1627,8 +1627,6 @@ fn main():
     #[test]
     fn resource_ssa_c_backend_transfers_string_own_parameters_and_returns() {
         let source = include_str!("../tests/seguridad/positivos/resource_ssa_string_transfer.lang");
-        let tokens = Lexer::new(source).tokenize().expect("tokens");
-        let program = Parser::new(tokens).parse_program().expect("AST");
         let module = lower_and_verify_source(source)
             .unwrap_or_else(|errors| panic!("lowering String own/return: {errors:#?}"));
         let frontend = module.frontend.as_ref().expect("frontend verificado");

@@ -81,6 +81,8 @@ struct FunctionEmitter<'a> {
     symbols: &'a HashMap<String, String>,
     expressions: BTreeMap<ValueId, &'a FrontendExpression>,
     emitted: BTreeSet<ValueId>,
+    pending_moves: HashMap<crate::verified_ir::LocalId, Vec<String>>,
+    next_move: usize,
     output: String,
 }
 
@@ -98,6 +100,8 @@ impl<'a> FunctionEmitter<'a> {
             symbols,
             expressions: source.expressions.iter().map(|expr| (expr.id, expr)).collect(),
             emitted: BTreeSet::new(),
+            pending_moves: HashMap::new(),
+            next_move: 0,
             output: String::new(),
         }
     }
@@ -195,9 +199,12 @@ impl<'a> FunctionEmitter<'a> {
                         if mode == Some(ParamMode::Read) {
                             return Err(err(&self.source.name, "no se puede mover un parámetro String read"));
                         }
+                        let source = self.pending_moves.get_mut(&local)
+                            .and_then(|moves| moves.pop())
+                            .unwrap_or_else(|| local_name(local));
                         self.output.push_str(&format!(
                             "    lg_owned_str {} = lg_owned_str_move(&{});\n",
-                            ssa_name(id), local_name(local)
+                            ssa_name(id), source
                         ));
                     }
                     Type::String => {
@@ -341,9 +348,25 @@ impl<'a> FunctionEmitter<'a> {
         match instruction {
             ResourceInstruction::InitializeOwner { .. }
             | ResourceInstruction::ReadOwner { .. }
-            | ResourceInstruction::MoveOwner { .. }
             | ResourceInstruction::BorrowOwner { .. }
             | ResourceInstruction::EndBorrow { .. } => Ok(()),
+            ResourceInstruction::MoveOwner { place } => {
+                if !place.projections.is_empty() {
+                    return Err(err(&self.source.name, "MoveOwner proyectado String no tiene lowering"));
+                }
+                let (ty, mode) = self.local_type(place.local)?;
+                if *ty != Type::String || mode == Some(ParamMode::Read) {
+                    return Err(err(&self.source.name, "MoveOwner requiere un slot String propietario"));
+                }
+                let slot = format!("move_{}", self.next_move);
+                self.next_move += 1;
+                self.pending_moves.entry(place.local).or_default().push(slot.clone());
+                self.output.push_str(&format!(
+                    "    {} = lg_owned_str_move(&{});\n",
+                    slot, local_name(place.local)
+                ));
+                Ok(())
+            },
             ResourceInstruction::DropOwner { place, ty, .. } => {
                 if !place.projections.is_empty() || *ty != Type::String {
                     return Err(err(&self.source.name, "DropOwner requiere un slot String raíz en este lowering"));
@@ -452,6 +475,13 @@ impl<'a> FunctionEmitter<'a> {
         for (value, cty) in values {
             let name = if cty == "lg_str" { view_name(value) } else { ssa_name(value) };
             self.output.push_str(&format!("    {} {} = {{0}};\n", cty, name));
+        }
+        let move_count = self.resource.blocks.iter()
+            .flat_map(|block| &block.instructions)
+            .filter(|instruction| matches!(instruction, ResourceInstruction::MoveOwner { .. }))
+            .count();
+        for index in 0..move_count {
+            self.output.push_str(&format!("    lg_owned_str move_{} = {{0}};\n", index));
         }
         self.output.push_str(&format!("    goto vega_block_{};\n", self.resource.entry));
         for block in &self.resource.blocks {

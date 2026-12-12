@@ -440,12 +440,19 @@ impl<'a> FunctionEmitter<'a> {
                 let returned = self.owned_expression(*value)?;
                 self.output.push_str(&format!("    return {};\n", returned));
             }
+            Term::Return(Some(value)) if self.resource.owner_model.return_type == Type::Unit => {
+                self.emit_expression(*value)?;
+                self.output.push_str("    return 0;\n");
+            }
             Term::Return(Some(value)) => {
                 self.emit_expression(*value)?;
                 self.output.push_str(&format!("    return ssa_{};\n", value.0));
             }
-            Term::Return(None) => {
+            Term::Return(None) if self.resource.owner_model.return_type == Type::Unit => {
                 self.output.push_str("    return 0;\n");
+            }
+            Term::Return(None) => {
+                return Err(err(&self.source.name, "retorno vacío en función con tipo de retorno no Unit"));
             }
             Term::Unreachable => self.output.push_str("    __builtin_unreachable();\n"),
             other => return Err(err(&self.source.name, format!("terminador sin lowering C Resource SSA: {:?}", other))),

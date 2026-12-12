@@ -1632,11 +1632,6 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
 /// Selects the AST-free emitter only when every declaration, expression,
 /// terminator and Resource SSA instruction belongs to the implemented subset.
 /// This is a capability predicate, not permission to fall back to AST codegen.
-#[cfg(test)]
-pub fn supports(frontend: &FrontendModule, resources: &ResourceSsaModule) -> bool {
-    support_error(frontend, resources).is_none()
-}
-
 pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Option<String> {
     use crate::ownership_cfg::OwnershipTerminator as Term;
     use crate::verified_ir::{

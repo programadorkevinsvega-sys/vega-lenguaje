@@ -197,6 +197,44 @@ fn verify_string_owner(
     Ok(())
 }
 
+fn verify_container_owner(
+    function: &ResourceSsaFunction,
+    value: ValueId,
+    owner_slot: Option<LocalId>,
+    kind: ContainerKind,
+) -> Result<(), String> {
+    let expected_head = match kind {
+        ContainerKind::List => "List",
+        ContainerKind::Map => "Map",
+    };
+    let binding = function.owner_model.value_bindings.iter()
+        .find(|binding| binding.value == value)
+        .ok_or_else(|| format!("{expected_head} ValueId {} no tiene binding de propietario", value.0))?;
+    if type_head(&binding.ty) != Some(expected_head) || !resource_owner(&binding.ty) {
+        return Err(format!("{expected_head} ValueId {} tiene tipo o clasificación de propiedad incompatible", value.0));
+    }
+    let owner = binding.owner.ok_or_else(|| {
+        format!("{expected_head} ValueId {} no tiene OwnerId; una colección propietaria no puede ser una vista", value.0)
+    })?;
+    let definition = function.owner_model.definitions.iter()
+        .find(|definition| definition.id == owner)
+        .ok_or_else(|| format!("{expected_head} ValueId {} referencia OwnerId inexistente", value.0))?;
+    let expected = owner_slot
+        .map(crate::owner_model::OwnerLocation::Local)
+        .unwrap_or(crate::owner_model::OwnerLocation::Temporary(value));
+    if definition.ty != binding.ty
+        || definition.origin != (crate::owner_model::OwnerOrigin::SsaValue { value })
+        || binding.location != expected
+        || definition.location != expected
+    {
+        return Err(format!(
+            "{expected_head} ValueId {} no conserva su definición, ubicación y OwnerId canónicos",
+            value.0
+        ));
+    }
+    Ok(())
+}
+
 fn mutation_element_id(container: ValueId, call: ValueId, role: ElementRole) -> DynamicElementId {
     DynamicElementId { container, ordinal: call.0, role }
 }
@@ -518,8 +556,8 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                         if owner_slot.is_some_and(|slot| slot.0 as usize >= local_count) {
                             errors.push(ResourceIrError { function: function.name.clone(), message: "slot propietario inexistente".into() });
                         }
-                        if *kind != ContainerKind::List && *kind != ContainerKind::Map {
-                            errors.push(ResourceIrError { function: function.name.clone(), message: "tipo de contenedor inválido".into() });
+                        if let Err(message) = verify_container_owner(function, *value, *owner_slot, *kind) {
+                            errors.push(ResourceIrError { function: function.name.clone(), message });
                         }
                     }
                     ResourceInstruction::AllocateString { allocation, value, owner_slot, owner, bytes, byte_len, capacity } => {

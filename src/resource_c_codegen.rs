@@ -677,7 +677,7 @@ pub fn supports(frontend: &FrontendModule, resources: &ResourceSsaModule) -> boo
                     _ => {}
                 }
                 if !matches!(instruction,
-                    ResourceInstruction::AllocateString { ..
+                    ResourceInstruction::AllocateString { .. }
                     | ResourceInstruction::InitializeOwner { .. }
                     | ResourceInstruction::ReadOwner { .. }
                     | ResourceInstruction::MoveOwner { .. }

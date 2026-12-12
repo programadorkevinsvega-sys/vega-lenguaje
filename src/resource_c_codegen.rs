@@ -226,7 +226,7 @@ impl<'a> FunctionEmitter<'a> {
                     let left_view = self.view_expression(left)?;
                     let right_view = self.view_expression(right)?;
                     let owner = self.owner_for(id)?;
-                    let mut joined = format!("joined_{}", id.0);
+                    let joined = format!("joined_{}", id.0);
                     self.output.push_str(&format!("    lg_str {} = {{ NULL, 0, 0 }};\n", joined));
                     self.output.push_str(&format!(
                         "    if (!lg_try_str_concat({}, {}, &{})) lg_panic(\"fallo al concatenar String\");\n",
@@ -268,7 +268,7 @@ impl<'a> FunctionEmitter<'a> {
                     return Err(err(&self.source.name, "operación Binary no soportada en Resource SSA C"));
                 }
             }
-            FrontendExpressionKind::Call { callee, arguments, argument_modes, .. } => {
+            FrontendExpressionKind::Call { callee, arguments, argument_modes: _, .. } => {
                 let FrontendCallable::Named(name) = callee else {
                     return Err(err(&self.source.name, "solo se admiten llamadas directas verificadas en Resource SSA C"));
                 };
@@ -415,8 +415,7 @@ impl<'a> FunctionEmitter<'a> {
                 self.output.push_str(&format!("    return ssa_{};\n", value.0));
             }
             Term::Return(None) => {
-                if self.source.name == "main" { self.output.push_str("    return 0;\n"); }
-                else { self.output.push_str("    return 0;\n"); }
+                self.output.push_str("    return 0;\n");
             }
             Term::Unreachable => self.output.push_str("    __builtin_unreachable();\n"),
             other => return Err(err(&self.source.name, format!("terminador sin lowering C Resource SSA: {:?}", other))),
@@ -432,7 +431,7 @@ impl<'a> FunctionEmitter<'a> {
         let c_return = if self.source.name == "main" { "int" } else { return_type };
         let mut parameters = Vec::new();
         for parameter in &self.source.params {
-            let (ty, mode) = self.local_type(parameter.local)?;
+            let (ty, _mode) = self.local_type(parameter.local)?;
             let cty = c_type(ty, Some(parameter.mode))
                 .ok_or_else(|| err(&self.source.name, "tipo de parámetro fuera del subconjunto Resource SSA C"))?;
             if parameter.mode == ParamMode::Mut {

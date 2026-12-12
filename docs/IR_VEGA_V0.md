@@ -1,6 +1,6 @@
 # IR intermedia verificada de Vega — especificación v0
 
-> > Estado: el modelo y verificador low-level CFG/SSA están implementados en `src/verified_ir.rs`; el lowering fuente produce además `Module.frontend` con un CFG de ownership que incluye operaciones ejecutables y eventos verificables. ASM consume este CFG para su subconjunto escalar. C continúa desde AST y Rust usa su ruta Cargo/rustc. La IR low-level SSA todavía no recibe el lowering de programas fuente.
+> > Estado: el modelo y verificador low-level CFG/SSA están implementados en `src/verified_ir.rs`; el lowering fuente produce además `Module.frontend` con un CFG de ownership que incluye operaciones ejecutables y eventos verificables. C consume la `ResourceSsaModule` canónica para su subconjunto implementado y rechaza lo demás sin fallback AST; ASM consume el CFG frontend para su subconjunto escalar; Rust usa su ruta Cargo/rustc. La IR low-level SSA todavía no recibe el lowering de programas fuente.
 
 ## 1. Objetivo y reglas
 

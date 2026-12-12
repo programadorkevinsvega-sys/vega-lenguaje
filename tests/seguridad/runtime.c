@@ -24,6 +24,7 @@ int main(void) {
     assert(lg_str_eq(copied, joined));
 
     lg_drop_str(&joined);
+    lg_drop_str(&joined); /* Drop repetido no vuelve a liberar. */
     lg_drop_str(&copied);
     assert(joined.heap == 0);
     assert(copied.heap == 0);
@@ -36,7 +37,9 @@ int main(void) {
     assert(moved.ptr == moved_buffer && moved.heap == 1 && moved.len == 10);
     assert(lg_str_eq(moved, lg_lit("Vega UTF-8", 10)));
     lg_drop_str(&movable); /* No libera el buffer transferido. */
+    lg_drop_str(&movable); /* El origen movido sigue inerte. */
     lg_drop_str(&moved);
+    lg_drop_str(&moved); /* El destino solo libera una vez. */
 
     /* La longitud es de bytes UTF-8, no de caracteres Unicode. */
     lg_str utf8 = lg_str_concat(lg_lit("A", 1), lg_lit("\xC3\xA9\xF0\x9F\x99\x82", 6));

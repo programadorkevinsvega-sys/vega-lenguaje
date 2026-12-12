@@ -694,7 +694,7 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
 /// resources remain on the existing certified path until their lowering lands.
 pub fn supports(frontend: &FrontendModule, resources: &ResourceSsaModule) -> bool {
     use crate::ownership_cfg::OwnershipTerminator as Term;
-    if !frontend.declarations.is_empty() || !frontend.borrow_contracts.is_empty()
+    if !frontend.declarations.is_empty()
         || frontend.functions.len() != resources.functions.len()
     {
         return false;

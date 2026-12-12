@@ -644,6 +644,16 @@ impl<'a> FunctionEmitter<'a> {
 }
 
 pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Result<String> {
+    // Keep the public emitter fail-closed as well: callers must not be able to
+    // bypass the capability check and obtain partially emitted C. This is an
+    // AST-free backend; unsupported declarations/instructions are never
+    // reconstructed from the source tree.
+    if !supports(frontend, resources) {
+        return Err(err(
+            "<Resource SSA C>",
+            "el módulo contiene declaraciones, tipos o instrucciones sin lowering C completo desde Resource SSA",
+        ));
+    }
     crate::resource_ir::verify(resources).map_err(|errors| {
         err("<Resource SSA>", errors.into_iter().map(|e| format!("{}: {}", e.function, e.message)).collect::<Vec<_>>().join("; "))
     })?;
@@ -689,9 +699,9 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
 }
 
 
-/// Conservatively selects the AST-free emitter only when every operation in
-/// the function graph has a concrete implementation below. Unsupported
-/// resources remain on the existing certified path until their lowering lands.
+/// Selects the AST-free emitter only when every declaration, expression,
+/// terminator and Resource SSA instruction belongs to the implemented subset.
+/// This is a capability predicate, not permission to fall back to AST codegen.
 pub fn supports(frontend: &FrontendModule, resources: &ResourceSsaModule) -> bool {
     use crate::ownership_cfg::OwnershipTerminator as Term;
     if !frontend.declarations.is_empty()

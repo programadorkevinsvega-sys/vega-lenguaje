@@ -1225,7 +1225,7 @@ impl<'a> FunctionEmitter<'a> {
             }
             ResourceInstruction::AssignLocal { local, value } => {
                 let (ty, mode) = self.local_type(*local)?;
-                if mode == Some(ParamMode::Read) || resource_owner(ty) {
+                if mode == Some(ParamMode::Read) || ty.is_resource() {
                     return Err(err(
                         &self.source.name,
                         "AssignLocal requiere un slot escalar mutable; los propietarios usan AssignOwner",

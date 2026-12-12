@@ -67,9 +67,11 @@ pub enum ResourceInstruction {
         allocation: AllocationId,
         value: ValueId,
         owner_slot: Option<LocalId>,
+        owner: crate::owner_model::OwnerId,
         /// Exact UTF-8 payload; length is measured in bytes, never chars.
         bytes: Vec<u8>,
         byte_len: u32,
+        capacity: u32,
     },
     ListInsert {
         container: ValueId,
@@ -208,6 +210,7 @@ fn expression(function: &FrontendFunction, id: ValueId) -> Result<&crate::verifi
 fn emit_value(
     function: &FrontendFunction,
     function_index: usize,
+    owner_model: &crate::owner_model::OwnerFunction,
     id: ValueId,
     emitted: &mut BTreeSet<ValueId>,
     output: &mut Vec<ResourceInstruction>,
@@ -238,7 +241,7 @@ fn emit_value(
         _ => {}
     }
     for child in children {
-        emit_value(function, function_index, child, emitted, output)?;
+        emit_value(function, function_index, owner_model, child, emitted, output)?;
     }
 
     let owner_slot = function.temporary_values.iter()
@@ -250,12 +253,18 @@ fn emit_value(
                 return Err(format!("literal String con tipo de recurso incompatible en ValueId {}", id.0));
             }
             let (bytes, byte_len) = string_payload(value)?;
+            let owner = owner_model.value_bindings.iter()
+                .find(|binding| binding.value == id && binding.ty == Type::String)
+                .and_then(|binding| binding.owner)
+                .ok_or_else(|| format!("String ValueId {} sin OwnerId canónico al bajar Resource SSA", id.0))?;
             output.push(ResourceInstruction::AllocateString {
                 allocation: allocation_id(function_index, id),
                 value: id,
                 owner_slot,
+                owner,
                 bytes,
                 byte_len,
+                capacity: byte_len,
             });
         }
         FrontendExpressionKind::List(items) => {
@@ -385,6 +394,11 @@ fn emit_value(
 }
 
 fn lower_function(function: &FrontendFunction, function_index: usize, layouts: &[FrontendTypeLayout], external_calls: &[String]) -> Result<ResourceSsaFunction, String> {
+    let owner_function_index = u32::try_from(function_index)
+        .map_err(|_| "demasiadas funciones para el espacio de identidades de propietarios".to_string())?;
+    let owner_model = crate::owner_model::lower_function_for_resource(
+        function, owner_function_index, layouts, external_calls,
+    )?;
     let mut blocks = Vec::with_capacity(function.ownership_cfg.blocks.len());
     // A frontend ValueId is one SSA definition even when several CFG blocks
     // consume it (notably loop conditions and branch joins).
@@ -405,7 +419,7 @@ fn lower_function(function: &FrontendFunction, function_index: usize, layouts: &
                 },
                 OwnershipInstruction::Operation(operation) => match operation {
                     OwnershipOperation::Declare { local, value } => {
-                        emit_value(function, function_index, *value, &mut emitted, &mut instructions)?;
+                        emit_value(function, function_index, &owner_model, *value, &mut emitted, &mut instructions)?;
                         let local_ty = &function.locals.get(local.0 as usize)
                             .ok_or_else(|| format!("LocalId {} inexistente en Declare", local.0))?.ty;
                         let value_ty = &expression(function, *value)?.ty;
@@ -426,7 +440,7 @@ fn lower_function(function: &FrontendFunction, function_index: usize, layouts: &
                         instructions.push(ResourceInstruction::BindPattern { source: source.clone(), local: *local });
                     }
                     OwnershipOperation::AssignPlace { target, value } => {
-                        emit_value(function, function_index, *target, &mut emitted, &mut instructions)?;
+                        emit_value(function, function_index, &owner_model, *target, &mut emitted, &mut instructions)?;
                         emit_value(function, function_index, *value, &mut emitted, &mut instructions)?;
                         instructions.push(ResourceInstruction::AssignPlace { target: *target, value: *value });
                     }
@@ -443,27 +457,22 @@ fn lower_function(function: &FrontendFunction, function_index: usize, layouts: &
         }
         match &block.terminator {
             crate::ownership_cfg::OwnershipTerminator::Branch { condition, .. } => {
-                emit_value(function, function_index, *condition, &mut emitted, &mut instructions)?;
+                emit_value(function, function_index, &owner_model, *condition, &mut emitted, &mut instructions)?;
             }
             crate::ownership_cfg::OwnershipTerminator::Match { scrutinee, .. } => {
-                emit_value(function, function_index, *scrutinee, &mut emitted, &mut instructions)?;
+                emit_value(function, function_index, &owner_model, *scrutinee, &mut emitted, &mut instructions)?;
             }
             crate::ownership_cfg::OwnershipTerminator::ForNext { iterable, .. } => {
-                emit_value(function, function_index, *iterable, &mut emitted, &mut instructions)?;
+                emit_value(function, function_index, &owner_model, *iterable, &mut emitted, &mut instructions)?;
             }
             crate::ownership_cfg::OwnershipTerminator::Try { operand, .. }
             | crate::ownership_cfg::OwnershipTerminator::Propagate { operand } => {
-                emit_value(function, function_index, *operand, &mut emitted, &mut instructions)?;
+                emit_value(function, function_index, &owner_model, *operand, &mut emitted, &mut instructions)?;
             }
             _ => {}
         }
         blocks.push(ResourceBlock { id: block.id, instructions, terminator: block.terminator.clone() });
     }
-    let owner_function_index = u32::try_from(function_index)
-        .map_err(|_| "demasiadas funciones para el espacio de identidades de propietarios".to_string())?;
-    let owner_model = crate::owner_model::lower_function_for_resource(
-        function, owner_function_index, layouts, external_calls,
-    )?;
     Ok(ResourceSsaFunction {
         name: function.name.clone(),
         owner_model,
@@ -513,11 +522,12 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                             errors.push(ResourceIrError { function: function.name.clone(), message: "tipo de contenedor inválido".into() });
                         }
                     }
-                    ResourceInstruction::AllocateString { allocation, value, owner_slot, bytes, byte_len } => {
+                    ResourceInstruction::AllocateString { allocation, value, owner_slot, owner, bytes, byte_len, capacity } => {
                         if !allocation_ids.insert(*allocation) || !value_ids.insert(*value) {
                             errors.push(ResourceIrError { function: function.name.clone(), message: "allocation o ValueId duplicado".into() });
                         }
                         if usize::try_from(*byte_len).ok() != Some(bytes.len())
+                            || usize::try_from(*capacity).ok().is_none_or(|capacity| capacity < bytes.len())
                             || std::str::from_utf8(bytes).is_err()
                         {
                             errors.push(ResourceIrError { function: function.name.clone(), message: "payload String no conserva una secuencia UTF-8 válida con longitud exacta".into() });
@@ -527,6 +537,14 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                         }
                         if let Err(message) = verify_string_owner(function, *value, *owner_slot) {
                             errors.push(ResourceIrError { function: function.name.clone(), message });
+                        }
+                        if function.owner_model.value_bindings.iter()
+                            .find(|binding| binding.value == *value)
+                            .and_then(|binding| binding.owner) != Some(*owner)
+                        {
+                            errors.push(ResourceIrError { function: function.name.clone(), message: format!(
+                                "String ValueId {} no conserva el OwnerId asociado a su asignación", value.0
+                            )});
                         }
                     }
                     ResourceInstruction::ListInsert { container, id, .. } => {

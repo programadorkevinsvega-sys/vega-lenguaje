@@ -303,7 +303,11 @@ pub fn generate_verified_with_resources(
             matches!(instruction, crate::resource_ir::ResourceInstruction::AllocateString { .. })
         }))
     });
-    if has_string_allocations {
+    let has_string_resources = has_string_allocations || resources.functions.iter().any(|function| {
+        function.owner_model.return_type == crate::verified_ir::Type::String
+            || function.locals.iter().any(|(_, ty, _)| *ty == crate::verified_ir::Type::String)
+    });
+    if has_string_resources {
         let string_root = crate::verified_ir::LayoutType::String;
         if !plans.contains_key(&string_root) {
             return Err(vec![CodegenError {
@@ -372,8 +376,16 @@ pub fn generate_verified_with_resources(
             }]);
         }
     }
+    if has_string_resources {
+        let body = crate::resource_c_codegen::generate(frontend, resources)
+            .map_err(|error| vec![CodegenError { func: error.function, msg: error.message }])?;
+        let mut generated = String::from(RUNTIME);
+        generated.push_str("\\n/* C generado directamente desde Resource SSA verificada. */\\n");
+        generated.push_str(&body);
+        generated.push_str(&owner_identity_manifest(resources));
+        return Ok(generated);
+    }
     let generated = generate(program)?;
-    verify_resource_string_literals(resources, &generated)?;
     let mut generated = apply_verified_drop_plans(generated, plans)?;
     generated.push_str(&owner_identity_manifest(resources));
     Ok(generated)

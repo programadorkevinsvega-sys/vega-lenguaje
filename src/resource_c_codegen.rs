@@ -94,6 +94,14 @@ impl<'a> FunctionEmitter<'a> {
         functions: &'a HashMap<String, &'a FrontendFunction>,
         symbols: &'a HashMap<String, String>,
     ) -> Self {
+        let mut value_slots = resource.owner_model.temporary_values.iter().copied().collect::<HashMap<_, _>>();
+        for block in &resource.blocks {
+            for instruction in &block.instructions {
+                if let ResourceInstruction::AllocateString { value, owner_slot: Some(slot), .. } = instruction {
+                    value_slots.insert(*value, *slot);
+                }
+            }
+        }
         Self {
             source,
             resource,
@@ -101,7 +109,7 @@ impl<'a> FunctionEmitter<'a> {
             symbols,
             expressions: source.expressions.iter().map(|expr| (expr.id, expr)).collect(),
             emitted: BTreeSet::new(),
-            value_slots: resource.owner_model.temporary_values.iter().copied().collect(),
+            value_slots,
             pending_moves: HashMap::new(),
             completed_moves: HashMap::new(),
             output: String::new(),
@@ -233,16 +241,7 @@ impl<'a> FunctionEmitter<'a> {
                             ssa_name(id), source
                         ));
                     }
-                    Type::String => {
-                        if mode == Some(ParamMode::Read) {
-                            self.output.push_str(&format!("    {} = {};\n", view_name(id), local_name(local)));
-                        } else {
-                            self.output.push_str(&format!(
-                                "    {} = lg_owned_str_borrow(&{});\n",
-                                view_name(id), local_name(local)
-                            ));
-                        }
-                    }
+                    Type::String => {}
                     Type::Bool => self.output.push_str(&format!("    {} = {};\n", ssa_name(id), local_name(local))),
                     Type::I64 => self.output.push_str(&format!("    {} = {};\n", ssa_name(id), local_name(local))),
                     _ => return Err(err(&self.source.name, format!("lectura de local no soportada: {:?}", ty))),
@@ -498,12 +497,13 @@ impl<'a> FunctionEmitter<'a> {
         for expression in &self.source.expressions {
             match &expression.ty {
                 Type::String => {
-                    if matches!(&expression.kind, FrontendExpressionKind::Local(_))
-                        && expression.access == FrontendAccess::Read
-                    {
-                        self.output.push_str(&format!("    lg_str {} = {{0}};\n", view_name(expression.id)));
+                    let needs_owned_temp = match &expression.kind {
+                        FrontendExpressionKind::Local(_) => expression.access == FrontendAccess::Own,
+                        _ => !self.value_slots.contains_key(&expression.id),
+                    };
+                    if needs_owned_temp {
+                        self.output.push_str(&format!("    lg_owned_str {} = {{0}};\n", ssa_name(expression.id)));
                     }
-                    self.output.push_str(&format!("    lg_owned_str {} = {{0}};\n", ssa_name(expression.id)));
                 }
                 Type::Bool => self.output.push_str(&format!("    bool {} = false;\n", ssa_name(expression.id))),
                 Type::I64 => self.output.push_str(&format!("    int64_t {} = 0;\n", ssa_name(expression.id))),

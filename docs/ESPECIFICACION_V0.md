@@ -53,9 +53,70 @@ El self-hosting no forma parte del alcance actual: el compilador continúa imple
 
 ### 3.1 Tipos
 
-Tipos previstos: Int, Float, Bool, String, str (vista), List[T], Map[K, V], Option[T], Result[T, E] y enteros de tamaño fijo como Int32 y UInt8.
+#### Tipos numéricos y primitivos
 
-Las firmas de funciones y los campos de structs llevan tipos explícitos. Los tipos locales pueden inferirse.
+La API ordinaria de Vega debe ser sencilla y predecible, sin eliminar el acceso a anchuras exactas ni a detalles de plataforma:
+
+| Tipo Vega | Representación semántica | Regla |
+|---|---:|---|
+| `Int` | entero con signo de 64 bits | Entero general predeterminado; no cambia entre plataformas. |
+| `Int8`, `Int16`, `Int32`, `Int64`, `Int128` | anchura indicada | Enteros con signo explícitos. |
+| `UInt` | entero sin signo de 64 bits | Entero sin signo general. |
+| `UInt8`, `UInt16`, `UInt32`, `UInt64`, `UInt128` | anchura indicada | Enteros sin signo explícitos. |
+| `IntPtr`, `UIntPtr` | anchura del puntero del target | Tipos dependientes de la plataforma para tamaños, offsets y ABI; equivalentes conceptuales a `isize`/`usize`, no sustitutos de `Int`/`UInt`. |
+| `Float` | IEEE-754 binary64 | Flotante general predeterminado. |
+| `Float32` | IEEE-754 binary32 | Flotante de 32 bits explícito. |
+| `Float64` | IEEE-754 binary64 | Nombre explícito equivalente a `Float`. |
+| `Bool` | booleano lógico | Representación física definida por el ABI, no asumir que ocupa un byte en todos los ABI. |
+| `Char` | valor escalar Unicode | No es un byte UTF-8; debe rechazar valores que no sean escalares Unicode válidos. |
+| `Unit` | ausencia de valor útil | Tipo de retorno/valor unitario. |
+
+`Int` siempre es de 64 bits y `Float` siempre es binary64, incluso en targets de 32 bits. Los tipos `IntPtr`/`UIntPtr` sí dependen del target. Los protocolos binarios, formatos persistentes y contratos FFI deben usar anchuras explícitas cuando el formato las requiera; nunca depender del tamaño de un puntero ni del tipo general por accidente.
+
+#### Conversiones numéricas
+
+- No hay conversiones numéricas implícitas que puedan cambiar signo, truncar, desbordar o perder precisión.
+- `as` se permite únicamente cuando el compilador demuestra que la conversión es total y segura para el dominio de origen y destino. La validez debe comprobarse semánticamente; no basta con que el destino sea más ancho en bits (por ejemplo, enteros con distinto signo y conversiones entero/flotante requieren reglas propias).
+- Las conversiones que pueden fallar usan una operación comprobada, por ejemplo `.try_into()?`, cuyo error debe formar parte del tipo de retorno `Result` y propagarse mediante las reglas de `?`/`From`.
+- Las conversiones flotantes deben documentar y verificar pérdida de precisión, valores no finitos y límites. No convertir silenciosamente entre entero y flotante.
+- Los backends deben implementar las mismas reglas y resultados observables.
+
+#### Texto, propiedad y vistas
+
+- `String` es texto propietario, dueño de su buffer y responsable de su destrucción exactamente una vez.
+- `str` es una vista prestada e inmutable sobre texto existente; no posee ni libera el buffer.
+- Una vista `str` conserva su préstamo hasta el último uso comprobable y no puede escapar de su origen salvo mediante la regla explícita `from`.
+- No usar `Str` como nombre alternativo de `String`: se mantienen diferenciados el propietario `String` y la vista `str`.
+
+#### Tipos compuestos y colecciones previstos
+
+- `List[T]`: colección dinámica secuencial, equivalente conceptual a un vector.
+- `Map[K, V]`: mapa hash sin orden garantizado.
+- `Set[T]`: conjunto hash sin orden garantizado.
+- `SortedMap[K, V]` y `SortedSet[T]`: variantes con orden definido.
+- `Deque[T]`: cola doble.
+- No se incorpora `LinkedList` a la biblioteca estándar inicial; solo se reconsiderará con un caso de uso y evidencia de que aporta ventajas.
+- `Option[T]` y `Result[T, E]` son los mecanismos explícitos de ausencia y error.
+- Arrays, slices, structs, enums, tuplas y genéricos conservan sus reglas de tipo, layout, préstamo y propiedad; su presencia en esta lista de diseño no declara que todos estén implementados.
+
+#### Memoria, compartición y concurrencia
+
+- Los valores no-`Copy` tienen un único propietario y se transfieren mediante movimientos; duplicar un valor requiere `.clone()` cuando el tipo implementa esa operación.
+- `Box[T]` expresa propiedad única con almacenamiento indirecto. El compilador puede elegir almacenamiento físico cuando la semántica observable no cambia, pero no puede introducir heap allocation o boxing silencioso que altere coste, identidad, destrucción o ABI.
+- `Shared[T]` y `Weak[T]` son los mecanismos explícitos de propiedad compartida ya elegidos para Vega. Crear un segundo dueño mediante una asignación/movimiento ordinario es error; compartir requiere construir/obtener un `Shared[T]` explícito y clonar el handle conforme a sus reglas.
+- No inferir `Rc`/`Arc` ni introducir conteo de referencias silenciosamente. El programador debe poder ver dónde cambia la semántica de propiedad.
+- `Mutex[T]` proporciona acceso mutable sincronizado mediante guards con duración verificada. Cualquier otro mecanismo de interior mutability o sincronización requiere una decisión explícita de diseño; no importar automáticamente la semántica de `Cell`, `RefCell` o `RwLock` de Rust.
+- Las abstracciones de concurrencia deben satisfacer las reglas Vega de transferencia segura, aliasing, exclusividad y ausencia de data races.
+
+#### Tipos de las APIs estándar y FFI
+
+- Las APIs estándar usan tipos generales solo cuando el dominio también es general. No forzar `Int` para todos los tamaños, longitudes, índices o códigos externos.
+- Longitudes, capacidades e índices de colecciones usan `UIntPtr`; tamaños de archivo usan `UInt64` cuando el contrato del sistema los define así; códigos de protocolo usan la anchura especificada por ese protocolo (por ejemplo, un status HTTP puede exponerse como `UInt16` si esa es la firma elegida).
+- Los contadores y cantidades ordinarias pueden usar `Int` cuando el dominio sea realmente un entero general.
+- FFI debe mapear cada tipo C según el target y ABI seleccionados. Tipos como `c_long` no tienen una anchura universal: el compilador resuelve el mapeo del perfil ABI concreto y lo registra/verifica en el manifiesto. No hacer que el usuario dependa de una suposición Linux/Windows.
+- Los contratos FFI nunca debilitan ownership, préstamos, exclusividad ni destrucción; los tipos o perfiles no demostrados se rechazan.
+
+Las firmas de funciones y los campos de structs llevan tipos explícitos. Los tipos locales pueden inferirse. La especificación describe el diseño previsto; cada capacidad debe marcarse por separado como especificada, implementada, conectada a producción y certificada.
 
 ### 3.2 Structs, enums y match
 

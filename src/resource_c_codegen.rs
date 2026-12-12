@@ -495,20 +495,28 @@ impl<'a> FunctionEmitter<'a> {
             };
             self.output.push_str(&format!("    {} {} = {};\n", cty, local_name(*local), initializer));
         }
-        let mut values = BTreeMap::<ValueId, &'static str>::new();
         for expression in &self.source.expressions {
-            let cty = match expression.ty {
-                Type::String => if matches!(expression.kind, FrontendExpressionKind::Local(_)) && expression.access == FrontendAccess::Read { "lg_str" } else { "lg_owned_str" },
-                Type::Bool => "bool",
-                Type::I64 => "int64_t",
-                Type::Unit => continue,
-                _ => return Err(err(&self.source.name, format!("ValueId {} con tipo fuera del subconjunto String C: {:?}", expression.id.0, expression.ty))),
-            };
-            values.insert(expression.id, cty);
-        }
-        for (value, cty) in values {
-            let name = if cty == "lg_str" { view_name(value) } else { ssa_name(value) };
-            self.output.push_str(&format!("    {} {} = {{0}};\n", cty, name));
+            match &expression.ty {
+                Type::String => {
+                    if matches!(&expression.kind, FrontendExpressionKind::Local(_))
+                        && expression.access == FrontendAccess::Read
+                    {
+                        self.output.push_str(&format!("    lg_str {} = {{0}};\n", view_name(expression.id)));
+                    }
+                    self.output.push_str(&format!("    lg_owned_str {} = {{0}};\n", ssa_name(expression.id)));
+                }
+                Type::Bool => self.output.push_str(&format!("    bool {} = false;\n", ssa_name(expression.id))),
+                Type::I64 => self.output.push_str(&format!("    int64_t {} = 0;\n", ssa_name(expression.id))),
+                Type::Unit => {}
+                other => return Err(err(&self.source.name, format!(
+                    "ValueId {} con tipo fuera del subconjunto String C: {:?}", expression.id.0, other
+                ))),
+            }
+            if expression.ty == Type::String
+                && matches!(&expression.kind, FrontendExpressionKind::Binary { op: FrontendBinaryOp::Add, .. })
+            {
+                self.output.push_str(&format!("    lg_str joined_{} = {{0}};\n", expression.id.0));
+            }
         }
         self.output.push_str(&format!("    goto vega_block_{};\n", self.resource.entry));
         for block in &self.resource.blocks {

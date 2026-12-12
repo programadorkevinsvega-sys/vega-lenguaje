@@ -5531,6 +5531,12 @@ fn main():
             !crate::resource_c_codegen::supports(frontend, &resources),
             "la declaración struct debe permanecer fuera del subconjunto implementado"
         );
+        let direct_error = crate::resource_c_codegen::generate(frontend, &resources)
+            .expect_err("el emisor directo también debe rechazar módulos no soportados");
+        assert!(
+            direct_error.message.contains("sin lowering C completo"),
+            "el emisor directo no debe permitir saltarse supports: {direct_error:#?}"
+        );
 
         let errors = generate_verified_with_resources(&program, &module, &resources, &plans)
             .expect_err("un módulo no soportado debe rechazarse, nunca compilarse desde AST");

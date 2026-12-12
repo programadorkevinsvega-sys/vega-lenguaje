@@ -414,6 +414,7 @@ fn owner_identity_manifest(resources: &crate::resource_ir::ResourceSsaModule) ->
 /// C emitter for the common low-level scalar SSA module. This path is
 /// intentionally independent of the source AST and shares its instruction
 /// and terminator semantics with the x86-64 ASM backend.
+#[cfg(test)]
 fn generate_low_level_verified(
     module: &crate::verified_ir::Module,
 ) -> Result<String, Vec<CodegenError>> {
@@ -728,6 +729,7 @@ fn generate_low_level_verified(
     Ok(output)
 }
 
+#[cfg(test)]
 fn c_scalar_type(ty: &crate::verified_ir::Type) -> Option<&'static str> {
     match ty {
         crate::verified_ir::Type::I64 => Some("int64_t"),

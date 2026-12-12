@@ -911,24 +911,27 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
 /// Selects the AST-free emitter only when every declaration, expression,
 /// terminator and Resource SSA instruction belongs to the implemented subset.
 /// This is a capability predicate, not permission to fall back to AST codegen.
-pub fn supports(frontend: &FrontendModule, resources: &ResourceSsaModule) -> bool {
+pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Option<String> {
     use crate::ownership_cfg::OwnershipTerminator as Term;
     use crate::verified_ir::{DestructorContract, FrontendDeclarationKind, FrontendTypeLayoutKind, ValueOwnership};
-    if frontend.functions.len() != resources.functions.len()
-        || frontend.declarations.iter().any(|declaration| {
-            !matches!(declaration.kind, FrontendDeclarationKind::Import | FrontendDeclarationKind::Extern)
-        })
-        || frontend.layouts.iter().any(|layout| {
-            !layout.generic_params.is_empty()
-                || !matches!(
-                    &layout.kind,
-                    FrontendTypeLayoutKind::Opaque {
-                        destructor: DestructorContract::C { .. }
-                    }
-                )
-        })
-    {
-        return false;
+    if frontend.functions.len() != resources.functions.len() {
+        return Some("cantidad de funciones frontend/Resource SSA distinta".into());
+    }
+    if let Some(declaration) = frontend.declarations.iter().find(|declaration| {
+        !matches!(declaration.kind, FrontendDeclarationKind::Import | FrontendDeclarationKind::Extern)
+    }) {
+        return Some(format!("declaración {:?} '{}' sin lowering C Resource SSA", declaration.kind, declaration.name));
+    }
+    if let Some(layout) = frontend.layouts.iter().find(|layout| {
+        !layout.generic_params.is_empty()
+            || !matches!(
+                &layout.kind,
+                FrontendTypeLayoutKind::Opaque {
+                    destructor: DestructorContract::C { .. }
+                }
+            )
+    }) {
+        return Some(format!("layout '{}' no es un handle opaco C no genérico", layout.name));
     }
     let opaque_names = frontend.layouts.iter().map(|layout| layout.name.as_str())
         .collect::<BTreeSet<_>>();
@@ -943,26 +946,35 @@ pub fn supports(frontend: &FrontendModule, resources: &ResourceSsaModule) -> boo
         .collect::<BTreeSet<_>>();
     for source in &frontend.functions {
         let Some(resource) = resources.functions.iter().find(|candidate| candidate.name == source.name) else {
-            return false;
+            return Some(format!("función '{}' ausente en Resource SSA", source.name));
         };
-        if !allowed_type(&resource.owner_model.return_type)
-            || resource.locals.iter().any(|(_, ty, _)| !allowed_type(ty))
-        {
-            return false;
+        if !allowed_type(&resource.owner_model.return_type) {
+            return Some(format!("retorno no soportado en '{}': {:?}", source.name, resource.owner_model.return_type));
+        }
+        if let Some((local, ty, _)) = resource.locals.iter().find(|(_, ty, _)| !allowed_type(ty)) {
+            return Some(format!("local {} de '{}' tiene tipo no soportado: {:?}", local.0, source.name, ty));
         }
         for expression in &source.expressions {
-            if !allowed_type(&expression.ty) { return false; }
+            if !allowed_type(&expression.ty) {
+                return Some(format!("ValueId {} de '{}' tiene tipo no soportado: {:?}", expression.id.0, source.name, expression.ty));
+            }
             match &expression.kind {
                 FrontendExpressionKind::Bool(_)
                 | FrontendExpressionKind::I64(_)
                 | FrontendExpressionKind::String(_)
                 | FrontendExpressionKind::Local(_) => {}
                 FrontendExpressionKind::Unary { .. } => {
-                    if !matches!(expression.ty, Type::Bool | Type::I64) { return false; }
+                    if !matches!(expression.ty, Type::Bool | Type::I64) {
+                        return Some(format!("Unary ValueId {} no soportado", expression.id.0));
+                    }
                 }
                 FrontendExpressionKind::Binary { op, left, right } => {
-                    let Some(left) = source.expressions.get(left.0 as usize) else { return false; };
-                    let Some(right) = source.expressions.get(right.0 as usize) else { return false; };
+                    let Some(left) = source.expressions.get(left.0 as usize) else {
+                        return Some(format!("Binary ValueId {} referencia operando izquierdo inexistente", expression.id.0));
+                    };
+                    let Some(right) = source.expressions.get(right.0 as usize) else {
+                        return Some(format!("Binary ValueId {} referencia operando derecho inexistente", expression.id.0));
+                    };
                     let string_binary = left.ty == Type::String && right.ty == Type::String
                         && matches!(op, FrontendBinaryOp::Add | FrontendBinaryOp::Eq | FrontendBinaryOp::Ne)
                         && (expression.ty == Type::String || expression.ty == Type::Bool);
@@ -971,21 +983,23 @@ pub fn supports(frontend: &FrontendModule, resources: &ResourceSsaModule) -> boo
                             | FrontendBinaryOp::Div | FrontendBinaryOp::Rem | FrontendBinaryOp::Eq
                             | FrontendBinaryOp::Ne | FrontendBinaryOp::Lt | FrontendBinaryOp::Le
                             | FrontendBinaryOp::Gt | FrontendBinaryOp::Ge);
-                    if !string_binary && !integer_binary { return false; }
+                    if !string_binary && !integer_binary {
+                        return Some(format!("Binary ValueId {} no soportado: {:?} {:?} {:?}", expression.id.0, left.ty, op, right.ty));
+                    }
                 }
                 FrontendExpressionKind::Call { callee: FrontendCallable::Named(name), .. } => {
                     if name != "print" && !known_functions.contains(name.as_str())
                         && !frontend.external_calls.contains(name)
                     {
-                        return false;
+                        return Some(format!("llamada '{}' sin cuerpo Vega ni contrato externo", name));
                     }
                 }
-                _ => return false,
+                other => return Some(format!("expresión {:?} sin lowering C Resource SSA", other)),
             }
         }
         for block in &resource.blocks {
             if !matches!(block.terminator, Term::Jump(_) | Term::Branch { .. } | Term::Return(_) | Term::Unreachable) {
-                return false;
+                return Some(format!("terminador {:?} sin lowering en '{}'", block.terminator, source.name));
             }
             for instruction in &block.instructions {
                 if !matches!(instruction,
@@ -1000,10 +1014,14 @@ pub fn supports(frontend: &FrontendModule, resources: &ResourceSsaModule) -> boo
                     | ResourceInstruction::Invoke { .. }
                     | ResourceInstruction::Evaluate(_)
                 ) {
-                    return false;
+                    return Some(format!("instrucción {:?} sin lowering en '{}'", instruction, source.name));
                 }
             }
         }
     }
-    true
+    None
+}
+
+pub fn supports(frontend: &FrontendModule, resources: &ResourceSsaModule) -> bool {
+    support_error(frontend, resources).is_none()
 }

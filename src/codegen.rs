@@ -370,10 +370,10 @@ pub fn generate_verified_with_resources(
     // Resource SSA. Si falta lowering para cualquier operación, se rechaza
     // antes de producir C: nunca se reconstruyen moves, OwnerId ni Drop desde
     // el árbol sintáctico.
-    if !crate::resource_c_codegen::supports(frontend, resources) {
+    if let Some(reason) = crate::resource_c_codegen::support_error(frontend, resources) {
         return Err(vec![CodegenError {
             func: "<Resource SSA C>".into(),
-            msg: "el programa contiene operaciones o declaraciones sin lowering completo en Resource SSA C; se rechaza sin fallback al AST".into(),
+            msg: format!("{}; no existe fallback al AST", reason),
         }]);
     }
 

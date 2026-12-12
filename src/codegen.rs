@@ -1,4 +1,5 @@
-//! Backend C: genera un programa C a partir del AST ya verificado.
+//! Backend C: emite desde IR verificada (Resource SSA o low-level scalar SSA).
+//! La generación de producción nunca reconstruye semántica desde el AST.
 //!
 //! Subconjunto soportado:
 //! - Tipos: Int (int64_t), Float (double), Bool, String/str, Unit, Error,
@@ -229,10 +230,8 @@ pub fn generate_verified_ir(
     generate_low_level_verified(&low_level)
 }
 
-/// Generates C only after the target-independent frontend and concrete Drop
-/// plans have been verified. The C emitter remains AST-based during migration,
-/// so this gate checks that every verified Drop root has its matching emitted
-/// destructor symbol and that every ownership Drop event has a plan.
+/// Test-only compatibility entry point. Production C generation consumes the
+/// canonical verified Resource SSA; it never reconstructs ownership from AST.
 #[cfg(test)]
 pub fn generate_verified(
     program: &Program,
@@ -282,9 +281,8 @@ pub fn generate_verified_with_resources(
             msg: message,
         }).collect::<Vec<_>>())?;
 
-    // The scalar Copy subset is emitted by C from the same low-level SSA
-    // module consumed by ASM. Owner/FFI/container modules continue through the
-    // existing C resource backend until their full Drop operations are in SSA.
+    // The scalar Copy subset is emitted from the same low-level SSA module
+    // consumed by ASM. Every other module must pass the Resource SSA backend.
     if plans.is_empty()
         && frontend.declarations.is_empty()
         && frontend.borrow_contracts.is_empty()

@@ -1679,6 +1679,9 @@ fn apply_action(
             state.states.insert(owner, OwnerState::Valid);
         }
         OwnerAction::Replace { source, destination } => {
+            if source == destination {
+                return Ok(());
+            }
             if state.locations.contains_key(destination) || state.transit.contains_key(destination) {
                 drop_location(state, destination, false)
                     .map_err(|error| format!("Replace no pudo destruir el propietario anterior de {destination:?}: {error}"))?;

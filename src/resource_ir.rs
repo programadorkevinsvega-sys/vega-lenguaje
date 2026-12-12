@@ -714,10 +714,12 @@ mod tests {
             entry: 0,
         };
 
+        assert!(verify_container_identity(&function, value, ContainerKind::List).is_ok());
         assert!(verify_container_owner(&function, value, None, ContainerKind::List).is_ok());
         assert!(verify_container_owner(&function, value, None, ContainerKind::Map).is_err());
 
         function.owner_model.value_bindings[0].owner = None;
+        assert!(verify_container_identity(&function, value, ContainerKind::List).is_err());
         assert!(verify_container_owner(&function, value, None, ContainerKind::List).is_err());
     }
 

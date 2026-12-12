@@ -361,8 +361,9 @@ impl<'a> FunctionEmitter<'a> {
                     crate::verified_ir::UnaryOp::Negate => "-",
                     crate::verified_ir::UnaryOp::Not => "!",
                 };
-                let cty = c_type(&expression.ty, None)
-                    .ok_or_else(|| err(&self.source.name, "tipo Unary no soportado"))?;
+                if c_type(&expression.ty, None).is_none() {
+                    return Err(err(&self.source.name, "tipo Unary no soportado"));
+                }
                 self.output.push_str(&format!("    {} = {}ssa_{};\n", ssa_name(id), operator, operand.0));
             }
             _ => return Err(err(&self.source.name, format!("expresión no soportada en Resource SSA C: {:?}", expression.kind))),

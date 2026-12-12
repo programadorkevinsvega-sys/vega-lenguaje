@@ -1,0 +1,509 @@
+//! Backend C directo para el subconjunto String de Resource SSA.
+//! No recibe AST ni reconstruye decisiones de ownership.
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use crate::resource_ir::{ResourceInstruction, ResourceSsaFunction, ResourceSsaModule};
+use crate::verified_ir::{
+    FrontendAccess, FrontendCallable, FrontendExpression, FrontendExpressionKind,
+    FrontendFunction, FrontendModule, FrontendBinaryOp, ParamMode, Type, ValueId,
+};
+
+#[derive(Debug, Clone)]
+pub struct Error {
+    pub function: String,
+    pub message: String,
+}
+
+type Result<T> = std::result::Result<T, Error>;
+
+fn err(function: &str, message: impl Into<String>) -> Error {
+    Error { function: function.into(), message: message.into() }
+}
+
+fn ident(value: &str) -> String {
+    let mut output = String::new();
+    for (index, ch) in value.chars().enumerate() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            if index == 0 && ch.is_ascii_digit() { output.push('_'); }
+            output.push(ch);
+        } else {
+            output.push('_');
+        }
+    }
+    if output.is_empty() { "_vega".into() } else { output }
+}
+
+fn c_bytes(bytes: &[u8]) -> String {
+    let mut output = String::from("\"");
+    for byte in bytes {
+        output.push_str(&format!("\\{:03o}", byte));
+    }
+    output.push('"');
+    output
+}
+
+fn owner_kind(kind: crate::owner_model::OwnerIdentityKind) -> u32 {
+    match kind {
+        crate::owner_model::OwnerIdentityKind::Parameter => 0,
+        crate::owner_model::OwnerIdentityKind::SsaValue => 1,
+        crate::owner_model::OwnerIdentityKind::Projection => 2,
+        crate::owner_model::OwnerIdentityKind::Phi => 3,
+        crate::owner_model::OwnerIdentityKind::LocalStorage => 4,
+    }
+}
+
+fn c_type(ty: &Type, mode: Option<ParamMode>) -> Option<&'static str> {
+    match ty {
+        Type::String => Some(if mode == Some(ParamMode::Read) { "lg_str" } else { "lg_owned_str" }),
+        Type::Bool => Some("bool"),
+        Type::I64 => Some("int64_t"),
+        Type::Unit => Some("lg_unit"),
+        _ => None,
+    }
+}
+
+fn local_name(local: crate::verified_ir::LocalId) -> String {
+    format!("local_{}", local.0)
+}
+
+fn ssa_name(value: ValueId) -> String {
+    format!("ssa_{}", value.0)
+}
+
+fn view_name(value: ValueId) -> String {
+    format!("view_{}", value.0)
+}
+
+struct FunctionEmitter<'a> {
+    source: &'a FrontendFunction,
+    resource: &'a ResourceSsaFunction,
+    functions: &'a HashMap<String, &'a FrontendFunction>,
+    symbols: &'a HashMap<String, String>,
+    expressions: BTreeMap<ValueId, &'a FrontendExpression>,
+    emitted: BTreeSet<ValueId>,
+    output: String,
+}
+
+impl<'a> FunctionEmitter<'a> {
+    fn new(
+        source: &'a FrontendFunction,
+        resource: &'a ResourceSsaFunction,
+        functions: &'a HashMap<String, &'a FrontendFunction>,
+        symbols: &'a HashMap<String, String>,
+    ) -> Self {
+        Self {
+            source,
+            resource,
+            functions,
+            symbols,
+            expressions: source.expressions.iter().map(|expr| (expr.id, expr)).collect(),
+            emitted: BTreeSet::new(),
+            output: String::new(),
+        }
+    }
+
+    fn expression(&self, id: ValueId) -> Result<&'a FrontendExpression> {
+        self.expressions.get(&id).copied()
+            .ok_or_else(|| err(&self.source.name, format!("ValueId {} inexistente", id.0)))
+    }
+
+    fn local_type(&self, local: crate::verified_ir::LocalId) -> Result<(&'a Type, Option<ParamMode>)> {
+        self.resource.locals.get(local.0 as usize)
+            .filter(|entry| entry.0 == local)
+            .map(|entry| (&entry.1, entry.2))
+            .ok_or_else(|| err(&self.source.name, format!("LocalId {} inexistente", local.0)))
+    }
+
+    fn owner_for(&self, value: ValueId) -> Result<crate::owner_model::OwnerId> {
+        self.resource.owner_model.value_bindings.iter()
+            .find(|binding| binding.value == value && binding.ty == Type::String)
+            .and_then(|binding| binding.owner)
+            .ok_or_else(|| err(&self.source.name, format!("ValueId {} no conserva OwnerId String", value.0)))
+    }
+
+    fn emit_allocation(&mut self, instruction: &ResourceInstruction) -> Result<bool> {
+        let ResourceInstruction::AllocateString {
+            value, owner, bytes, byte_len, capacity, ..
+        } = instruction else { return Ok(false); };
+        if usize::try_from(*byte_len).ok() != Some(bytes.len())
+            || *capacity < *byte_len
+            || std::str::from_utf8(bytes).is_err()
+        {
+            return Err(err(&self.source.name, format!("AllocateString inválido para OwnerId {:?}", owner)));
+        }
+        if !self.emitted.insert(*value) {
+            return Err(err(&self.source.name, format!("ValueId {} asignado más de una vez", value.0)));
+        }
+        let kind = owner_kind(owner.kind);
+        self.output.push_str(&format!(
+            "    {} = lg_owned_str_init(lg_lit({}, {}), {}u, {}u, {}u);\n",
+            ssa_name(*value), c_bytes(bytes), byte_len, owner.function, owner.index, kind
+        ));
+        Ok(true)
+    }
+
+    fn view_expression(&mut self, id: ValueId) -> Result<String> {
+        let expression = self.expression(id)?;
+        if expression.ty != Type::String {
+            return Err(err(&self.source.name, format!("ValueId {} no es String", id.0)));
+        }
+        if let FrontendExpressionKind::Local(local) = expression.kind {
+            let (_, mode) = self.local_type(local)?;
+            if mode == Some(ParamMode::Read) {
+                return Ok(local_name(local));
+            }
+            return Ok(format!("lg_owned_str_borrow(&{})", local_name(local)));
+        }
+        self.emit_expression(id)?;
+        if expression.access == FrontendAccess::Read {
+            return Ok(view_name(id));
+        }
+        Ok(format!("lg_owned_str_borrow(&{})", ssa_name(id)))
+    }
+
+    fn owned_expression(&mut self, id: ValueId) -> Result<String> {
+        let expression = self.expression(id)?;
+        if expression.ty != Type::String {
+            return Err(err(&self.source.name, format!("ValueId {} no es String propietario", id.0)));
+        }
+        self.emit_expression(id)?;
+        if let FrontendExpressionKind::Local(_) = expression.kind {
+            return Ok(format!("lg_owned_str_move(&{})", ssa_name(id)));
+        }
+        Ok(format!("lg_owned_str_move(&{})", ssa_name(id)))
+    }
+
+    fn emit_expression(&mut self, id: ValueId) -> Result<()> {
+        if self.emitted.contains(&id) { return Ok(()); }
+        let expression = self.expression(id)?.clone();
+        match expression.kind {
+            FrontendExpressionKind::String(_) => {
+                return Err(err(&self.source.name, format!(
+                    "literal String ValueId {} no tiene AllocateString previo en Resource SSA", id.0
+                )));
+            }
+            FrontendExpressionKind::Bool(value) => {
+                self.output.push_str(&format!("    bool {} = {};\n", ssa_name(id), if value { "true" } else { "false" }));
+            }
+            FrontendExpressionKind::I64(value) => {
+                self.output.push_str(&format!("    int64_t {} = INT64_C({});\n", ssa_name(id), value));
+            }
+            FrontendExpressionKind::Local(local) => {
+                let (ty, mode) = self.local_type(local)?;
+                match ty {
+                    Type::String if expression.access == FrontendAccess::Own => {
+                        if mode == Some(ParamMode::Read) {
+                            return Err(err(&self.source.name, "no se puede mover un parámetro String read"));
+                        }
+                        self.output.push_str(&format!(
+                            "    lg_owned_str {} = lg_owned_str_move(&{});\n",
+                            ssa_name(id), local_name(local)
+                        ));
+                    }
+                    Type::String => {
+                        if mode == Some(ParamMode::Read) {
+                            self.output.push_str(&format!("    lg_str {} = {};\n", view_name(id), local_name(local)));
+                        } else {
+                            self.output.push_str(&format!(
+                                "    lg_str {} = lg_owned_str_borrow(&{});\n",
+                                view_name(id), local_name(local)
+                            ));
+                        }
+                    }
+                    Type::Bool => self.output.push_str(&format!("    bool {} = {};\n", ssa_name(id), local_name(local))),
+                    Type::I64 => self.output.push_str(&format!("    int64_t {} = {};\n", ssa_name(id), local_name(local))),
+                    _ => return Err(err(&self.source.name, format!("lectura de local no soportada: {:?}", ty))),
+                }
+            }
+            FrontendExpressionKind::Binary { op, left, right } => {
+                let left_expr = self.expression(left)?.clone();
+                let right_expr = self.expression(right)?.clone();
+                if expression.ty == Type::String && op == FrontendBinaryOp::Add {
+                    let left_view = self.view_expression(left)?;
+                    let right_view = self.view_expression(right)?;
+                    let owner = self.owner_for(id)?;
+                    let mut joined = format!("joined_{}", id.0);
+                    self.output.push_str(&format!("    lg_str {} = {{ NULL, 0, 0 }};\n", joined));
+                    self.output.push_str(&format!(
+                        "    if (!lg_try_str_concat({}, {}, &{})) lg_panic(\"fallo al concatenar String\");\n",
+                        left_view, right_view, joined
+                    ));
+                    self.output.push_str(&format!(
+                        "    lg_owned_str {} = lg_owned_str_init({}, {}u, {}u, {}u);\n",
+                        ssa_name(id), joined, owner.function, owner.index, owner_kind(owner.kind)
+                    ));
+                } else if left_expr.ty == Type::String && right_expr.ty == Type::String
+                    && matches!(op, FrontendBinaryOp::Eq | FrontendBinaryOp::Ne)
+                {
+                    let left_view = self.view_expression(left)?;
+                    let right_view = self.view_expression(right)?;
+                    let comparator = format!("lg_str_eq({}, {})", left_view, right_view);
+                    self.output.push_str(&format!(
+                        "    bool {} = {};\n",
+                        ssa_name(id),
+                        if op == FrontendBinaryOp::Eq { comparator } else { format!("!{}", comparator) }
+                    ));
+                } else if left_expr.ty == Type::I64 && right_expr.ty == Type::I64 {
+                    self.emit_expression(left)?;
+                    self.emit_expression(right)?;
+                    let operator = match op {
+                        FrontendBinaryOp::Add => "+", FrontendBinaryOp::Sub => "-",
+                        FrontendBinaryOp::Mul => "*", FrontendBinaryOp::Div => "/",
+                        FrontendBinaryOp::Rem => "%",
+                        FrontendBinaryOp::Eq => "==", FrontendBinaryOp::Ne => "!=",
+                        FrontendBinaryOp::Lt => "<", FrontendBinaryOp::Le => "<=",
+                        FrontendBinaryOp::Gt => ">", FrontendBinaryOp::Ge => ">=",
+                        _ => return Err(err(&self.source.name, "operador Int no soportado en Resource SSA C")),
+                    };
+                    let result_ty = if expression.ty == Type::Bool { "bool" } else { "int64_t" };
+                    self.output.push_str(&format!(
+                        "    {} {} = ssa_{} {} ssa_{};\n",
+                        result_ty, ssa_name(id), left.0, operator, right.0
+                    ));
+                } else {
+                    return Err(err(&self.source.name, "operación Binary no soportada en Resource SSA C"));
+                }
+            }
+            FrontendExpressionKind::Call { callee, arguments, argument_modes, .. } => {
+                let FrontendCallable::Named(name) = callee else {
+                    return Err(err(&self.source.name, "solo se admiten llamadas directas verificadas en Resource SSA C"));
+                };
+                if name == "print" {
+                    if arguments.len() != 1 {
+                        return Err(err(&self.source.name, "print requiere exactamente un argumento"));
+                    }
+                    let argument = arguments[0];
+                    let argument_type = &self.expression(argument)?.ty;
+                    let call = match argument_type {
+                        Type::String => format!("lg_print_str({})", self.view_expression(argument)?),
+                        Type::Bool => {
+                            self.emit_expression(argument)?;
+                            format!("lg_print_bool(ssa_{})", argument.0)
+                        }
+                        Type::I64 => {
+                            self.emit_expression(argument)?;
+                            format!("lg_print_int(ssa_{})", argument.0)
+                        }
+                        _ => return Err(err(&self.source.name, "tipo de print no soportado en Resource SSA C")),
+                    };
+                    self.output.push_str(&format!("    {};\n", call));
+                } else {
+                    let callee = self.functions.get(&name)
+                        .ok_or_else(|| err(&self.source.name, format!("llamada sin cuerpo Vega verificable: {}", name)))?;
+                    let symbol = self.symbols.get(&name)
+                        .ok_or_else(|| err(&self.source.name, format!("símbolo ausente para {}", name)))?;
+                    if arguments.len() != callee.params.len() {
+                        return Err(err(&self.source.name, format!("aridad no coincide para {}", name)));
+                    }
+                    let mut args = Vec::new();
+                    for (index, argument) in arguments.iter().enumerate() {
+                        let mode = callee.params[index].mode;
+                        let arg_ty = &self.expression(*argument)?.ty;
+                        if *arg_ty == Type::String {
+                            args.push(match mode {
+                                ParamMode::Own => self.owned_expression(*argument)?,
+                                ParamMode::Read => self.view_expression(*argument)?,
+                                ParamMode::Mut => return Err(err(&self.source.name, "parámetro String mut no soportado")),
+                            });
+                        } else {
+                            self.emit_expression(*argument)?;
+                            args.push(ssa_name(*argument));
+                        }
+                    }
+                    let invocation = format!("{}({})", symbol, args.join(", "));
+                    match &expression.ty {
+                        Type::String => self.output.push_str(&format!("    lg_owned_str {} = {};\n", ssa_name(id), invocation)),
+                        Type::Unit => self.output.push_str(&format!("    {};\n", invocation)),
+                        Type::Bool => self.output.push_str(&format!("    bool {} = {};\n", ssa_name(id), invocation)),
+                        Type::I64 => self.output.push_str(&format!("    int64_t {} = {};\n", ssa_name(id), invocation)),
+                        other => return Err(err(&self.source.name, format!("retorno de llamada no soportado: {:?}", other))),
+                    }
+                }
+            }
+            FrontendExpressionKind::Unary { op, operand } => {
+                self.emit_expression(operand)?;
+                let operator = match op {
+                    crate::verified_ir::UnaryOp::Negate => "-",
+                    crate::verified_ir::UnaryOp::Not => "!",
+                };
+                let cty = c_type(&expression.ty, None)
+                    .ok_or_else(|| err(&self.source.name, "tipo Unary no soportado"))?;
+                self.output.push_str(&format!("    {} {} = {}ssa_{};\n", cty, ssa_name(id), operator, operand.0));
+            }
+            _ => return Err(err(&self.source.name, format!("expresión no soportada en Resource SSA C: {:?}", expression.kind))),
+        }
+        self.emitted.insert(id);
+        Ok(())
+    }
+
+    fn emit_instruction(&mut self, instruction: &ResourceInstruction) -> Result<()> {
+        if self.emit_allocation(instruction)? { return Ok(()); }
+        match instruction {
+            ResourceInstruction::InitializeOwner { .. }
+            | ResourceInstruction::ReadOwner { .. }
+            | ResourceInstruction::MoveOwner { .. }
+            | ResourceInstruction::BorrowOwner { .. }
+            | ResourceInstruction::EndBorrow { .. } => Ok(()),
+            ResourceInstruction::DropOwner { place, ty, .. } => {
+                if !place.projections.is_empty() || *ty != Type::String {
+                    return Err(err(&self.source.name, "DropOwner requiere un slot String raíz en este lowering"));
+                }
+                let (local_ty, mode) = self.local_type(place.local)?;
+                if *local_ty != Type::String || mode == Some(ParamMode::Read) {
+                    return Err(err(&self.source.name, "DropOwner apunta a un local que no posee String"));
+                }
+                self.output.push_str(&format!("    lg_owned_str_drop(&{});\n", local_name(place.local)));
+                Ok(())
+            }
+            ResourceInstruction::AssignOwner { local, value, replaces_owner } => {
+                let (ty, mode) = self.local_type(*local)?;
+                if *ty != Type::String || mode == Some(ParamMode::Read) {
+                    return Err(err(&self.source.name, "AssignOwner destino no es un slot String propietario"));
+                }
+                self.emit_expression(*value)?;
+                if *replaces_owner {
+                    self.output.push_str(&format!("    lg_owned_str_drop(&{});\n", local_name(*local)));
+                }
+                self.output.push_str(&format!(
+                    "    {} = lg_owned_str_move(&{});\n",
+                    local_name(*local), ssa_name(*value)
+                ));
+                Ok(())
+            }
+            ResourceInstruction::Invoke { call } | ResourceInstruction::Evaluate(call) => self.emit_expression(*call),
+            _ => Err(err(&self.source.name, format!("instrucción Resource SSA sin lowering C: {:?}", instruction))),
+        }
+    }
+
+    fn emit_terminator(&mut self, terminator: &crate::ownership_cfg::OwnershipTerminator) -> Result<()> {
+        use crate::ownership_cfg::OwnershipTerminator as Term;
+        match terminator {
+            Term::Jump(target) => self.output.push_str(&format!("    goto vega_block_{};\n", target)),
+            Term::Branch { condition, then_block, else_block } => {
+                self.emit_expression(*condition)?;
+                self.output.push_str(&format!(
+                    "    if (ssa_{}) goto vega_block_{}; else goto vega_block_{};\n",
+                    condition.0, then_block, else_block
+                ));
+            }
+            Term::Return(Some(value)) if self.resource.owner_model.return_type == Type::String => {
+                self.output.push_str(&format!("    return {};\n", self.owned_expression(*value)?));
+            }
+            Term::Return(Some(value)) => {
+                self.emit_expression(*value)?;
+                self.output.push_str(&format!("    return ssa_{};\n", value.0));
+            }
+            Term::Return(None) => {
+                if self.source.name == "main" { self.output.push_str("    return 0;\n"); }
+                else { self.output.push_str("    return 0;\n"); }
+            }
+            Term::Unreachable => self.output.push_str("    __builtin_unreachable();\n"),
+            other => return Err(err(&self.source.name, format!("terminador sin lowering C Resource SSA: {:?}", other))),
+        }
+        Ok(())
+    }
+
+    fn emit(mut self) -> Result<String> {
+        let mut parameter_locals = BTreeSet::new();
+        for parameter in &self.source.params { parameter_locals.insert(parameter.local); }
+        let return_type = c_type(&self.resource.owner_model.return_type, None)
+            .ok_or_else(|| err(&self.source.name, "tipo de retorno fuera del subconjunto Resource SSA C"))?;
+        let c_return = if self.source.name == "main" { "int" } else { return_type };
+        let mut parameters = Vec::new();
+        for parameter in &self.source.params {
+            let (ty, mode) = self.local_type(parameter.local)?;
+            let cty = c_type(ty, Some(parameter.mode))
+                .ok_or_else(|| err(&self.source.name, "tipo de parámetro fuera del subconjunto Resource SSA C"))?;
+            if parameter.mode == ParamMode::Mut {
+                return Err(err(&self.source.name, "parámetro mut String/scalar no soportado por Resource SSA C"));
+            }
+            parameters.push(format!("{} {}", cty, local_name(parameter.local)));
+        }
+        if self.source.name == "main" && !parameters.is_empty() {
+            return Err(err(&self.source.name, "main no puede recibir parámetros"));
+        }
+        let symbol = if self.source.name == "main" { "main".into() } else { format!("vega_{}", ident(&self.source.name)) };
+        self.output.push_str(&format!("{} {}({}) {{\n", c_return, symbol, if parameters.is_empty() { "void".into() } else { parameters.join(", ") }));
+        for (local, ty, mode) in &self.resource.locals {
+            if parameter_locals.contains(local) { continue; }
+            let cty = c_type(ty, *mode)
+                .ok_or_else(|| err(&self.source.name, format!("local {} no soportado: {:?}", local.0, ty)))?;
+            let initializer = match ty {
+                Type::String => "{0}",
+                Type::Bool => "false",
+                Type::I64 => "0",
+                Type::Unit => "0",
+                _ => "0",
+            };
+            self.output.push_str(&format!("    {} {} = {};\n", cty, local_name(*local), initializer));
+        }
+        let mut values = BTreeMap::<ValueId, &'static str>::new();
+        for expression in &self.source.expressions {
+            let cty = match expression.ty {
+                Type::String => if matches!(expression.kind, FrontendExpressionKind::Local(_)) && expression.access == FrontendAccess::Read { "lg_str" } else { "lg_owned_str" },
+                Type::Bool => "bool",
+                Type::I64 => "int64_t",
+                Type::Unit => continue,
+                _ => return Err(err(&self.source.name, format!("ValueId {} con tipo fuera del subconjunto String C: {:?}", expression.id.0, expression.ty))),
+            };
+            values.insert(expression.id, cty);
+        }
+        for (value, cty) in values {
+            let name = if cty == "lg_str" { view_name(value) } else { ssa_name(value) };
+            self.output.push_str(&format!("    {} {} = {{0}};\n", cty, name));
+        }
+        self.output.push_str(&format!("    goto vega_block_{};\n", self.resource.entry));
+        for block in &self.resource.blocks {
+            self.output.push_str(&format!("vega_block_{}:\n", block.id));
+            for instruction in &block.instructions { self.emit_instruction(instruction)?; }
+            self.emit_terminator(&block.terminator)?;
+        }
+        self.output.push_str("}\n\n");
+        Ok(self.output)
+    }
+}
+
+pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Result<String> {
+    crate::resource_ir::verify(resources).map_err(|errors| {
+        err("<Resource SSA>", errors.into_iter().map(|e| format!("{}: {}", e.function, e.message)).collect::<Vec<_>>().join("; "))
+    })?;
+    if frontend.functions.len() != resources.functions.len() {
+        return Err(err("<módulo>", "Resource SSA no contiene exactamente las funciones frontend"));
+    }
+    let functions = frontend.functions.iter().map(|f| (f.name.clone(), f)).collect::<HashMap<_, _>>();
+    let mut symbols = HashMap::new();
+    let mut used = BTreeSet::new();
+    for function in &frontend.functions {
+        let symbol = if function.name == "main" { "main".into() } else { format!("vega_{}", ident(&function.name)) };
+        if !used.insert(symbol.clone()) {
+            return Err(err(&function.name, format!("colisión de símbolo C {}", symbol)));
+        }
+        symbols.insert(function.name.clone(), symbol);
+    }
+
+    let mut output = String::new();
+    for function in &frontend.functions {
+        let resource = resources.functions.iter().find(|candidate| candidate.name == function.name)
+            .ok_or_else(|| err(&function.name, "función ausente en Resource SSA"))?;
+        let return_type = c_type(&resource.owner_model.return_type, None)
+            .ok_or_else(|| err(&function.name, "tipo de retorno no soportado por Resource SSA C"))?;
+        let c_return = if function.name == "main" { "int" } else { return_type };
+        let mut params = Vec::new();
+        for parameter in &function.params {
+            let local = resource.locals.get(parameter.local.0 as usize)
+                .ok_or_else(|| err(&function.name, "parámetro con LocalId inexistente"))?;
+            let ty = c_type(&local.1, Some(parameter.mode))
+                .ok_or_else(|| err(&function.name, "tipo de parámetro no soportado por Resource SSA C"))?;
+            params.push(format!("{} {}", ty, local_name(parameter.local)));
+        }
+        output.push_str(&format!("{} {}({});\n", c_return, symbols[&function.name],
+            if params.is_empty() { "void".into() } else { params.join(", ") }));
+    }
+    output.push('\n');
+    for function in &frontend.functions {
+        let resource = resources.functions.iter().find(|candidate| candidate.name == function.name)
+            .ok_or_else(|| err(&function.name, "función ausente en Resource SSA"))?;
+        output.push_str(&FunctionEmitter::new(function, resource, &functions, &symbols).emit()?);
+    }
+    Ok(output)
+}

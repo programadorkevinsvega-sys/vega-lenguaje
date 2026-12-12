@@ -158,11 +158,17 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
         if !layout.generic_params.is_empty() {
             return Err(err("<layouts>", format!("layout genérico sin especialización C: {}", layout.name)));
         }
+        if matches!(layout.name.as_str(), "Error" | "Listener" | "Conn" | "String") {
+            continue;
+        }
         let name = ident(&layout.name);
         let cty = format!("lg_{}", name);
         output.push_str(&format!("typedef struct {} {};\n", cty, cty));
     }
     for layout in &frontend.layouts {
+        if matches!(layout.name.as_str(), "Error" | "Listener" | "Conn" | "String") {
+            continue;
+        }
         let name = ident(&layout.name);
         let cty = format!("lg_{}", name);
         match &layout.kind {

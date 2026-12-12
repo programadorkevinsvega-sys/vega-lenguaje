@@ -391,6 +391,7 @@ pub fn generate_verified_with_resources(
     let mut generated = String::from(RUNTIME);
     generated.push_str("\n/* C generado directamente desde Resource SSA verificada. */\n");
     generated.push_str(&body);
+    let mut generated = apply_verified_drop_plans(generated, plans)?;
     generated.push_str(&owner_identity_manifest(resources));
     Ok(generated)
 }
@@ -2326,6 +2327,7 @@ impl Gen {
         Ok(())
     }
 
+    #[cfg(test)]
     fn finish(&mut self) -> String {
         let main_def = self.fns.get("main").cloned();
         let mut main_c = String::new();

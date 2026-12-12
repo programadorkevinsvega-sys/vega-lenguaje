@@ -79,6 +79,7 @@ struct FunctionEmitter<'a> {
     expressions: BTreeMap<ValueId, &'a FrontendExpression>,
     emitted: BTreeSet<ValueId>,
     value_slots: HashMap<ValueId, crate::verified_ir::LocalId>,
+    owned_values: BTreeSet<ValueId>,
     pending_moves: HashMap<crate::verified_ir::LocalId, Vec<String>>,
     completed_moves: HashMap<crate::verified_ir::LocalId, usize>,
     output: String,
@@ -99,6 +100,40 @@ impl<'a> FunctionEmitter<'a> {
                 }
             }
         }
+        let mut owned_values = source.expressions.iter()
+            .filter(|expression| expression.ty == Type::String && expression.access == FrontendAccess::Own)
+            .map(|expression| expression.id)
+            .collect::<BTreeSet<_>>();
+        for block in &resource.blocks {
+            for instruction in &block.instructions {
+                match instruction {
+                    ResourceInstruction::AssignOwner { value, .. } => {
+                        if source.expressions.iter().any(|expression| expression.id == *value && expression.ty == Type::String) {
+                            owned_values.insert(*value);
+                        }
+                    }
+                    ResourceInstruction::Invoke { call } | ResourceInstruction::Evaluate(call) => {
+                        if let Some(FrontendExpression { kind: FrontendExpressionKind::Call { arguments, argument_modes, .. }, .. }) =
+                            source.expressions.iter().find(|expression| expression.id == *call)
+                        {
+                            for (argument, mode) in arguments.iter().zip(argument_modes) {
+                                if *mode == ParamMode::Own
+                                    && source.expressions.iter().any(|expression| expression.id == *argument && expression.ty == Type::String)
+                                {
+                                    owned_values.insert(*argument);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let crate::ownership_cfg::OwnershipTerminator::Return(Some(value)) = &block.terminator {
+                if resource.owner_model.return_type == Type::String {
+                    owned_values.insert(*value);
+                }
+            }
+        }
         Self {
             source,
             resource,
@@ -107,6 +142,7 @@ impl<'a> FunctionEmitter<'a> {
             expressions: source.expressions.iter().map(|expr| (expr.id, expr)).collect(),
             emitted: BTreeSet::new(),
             value_slots,
+            owned_values,
             pending_moves: HashMap::new(),
             completed_moves: HashMap::new(),
             output: String::new(),
@@ -495,7 +531,7 @@ impl<'a> FunctionEmitter<'a> {
             match &expression.ty {
                 Type::String => {
                     let needs_owned_temp = match &expression.kind {
-                        FrontendExpressionKind::Local(_) => expression.access == FrontendAccess::Own,
+                        FrontendExpressionKind::Local(_) => self.owned_values.contains(&expression.id),
                         _ => !self.value_slots.contains_key(&expression.id),
                     };
                     if needs_owned_temp {
@@ -633,49 +669,7 @@ pub fn supports(frontend: &FrontendModule, resources: &ResourceSsaModule) -> boo
             if !matches!(block.terminator, Term::Jump(_) | Term::Branch { .. } | Term::Return(_) | Term::Unreachable) {
                 return false;
             }
-            if let Term::Return(Some(value)) = &block.terminator {
-                if resource.owner_model.return_type == Type::String {
-                    if let Some(expression) = source.expressions.iter().find(|expression| expression.id == *value) {
-                        if matches!(&expression.kind, FrontendExpressionKind::Local(_))
-                            && expression.access != FrontendAccess::Own
-                        {
-                            return false;
-                        }
-                    }
-                }
-            }
             for instruction in &block.instructions {
-                match instruction {
-                    ResourceInstruction::AssignOwner { value, .. } => {
-                        if let Some(expression) = source.expressions.iter().find(|expression| expression.id == *value) {
-                            if expression.ty == Type::String
-                                && matches!(&expression.kind, FrontendExpressionKind::Local(_))
-                                && expression.access != FrontendAccess::Own
-                            {
-                                return false;
-                            }
-                        }
-                    }
-                    ResourceInstruction::Invoke { call } | ResourceInstruction::Evaluate(call) => {
-                        if let Some(FrontendExpression { kind: FrontendExpressionKind::Call { arguments, argument_modes, .. }, .. }) =
-                            source.expressions.iter().find(|expression| expression.id == *call)
-                        {
-                            for (argument, mode) in arguments.iter().zip(argument_modes) {
-                                if *mode == ParamMode::Own {
-                                    if let Some(expression) = source.expressions.iter().find(|expression| expression.id == *argument) {
-                                        if expression.ty == Type::String
-                                            && matches!(&expression.kind, FrontendExpressionKind::Local(_))
-                                            && expression.access != FrontendAccess::Own
-                                        {
-                                            return false;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
                 if !matches!(instruction,
                     ResourceInstruction::AllocateString { .. }
                     | ResourceInstruction::InitializeOwner { .. }

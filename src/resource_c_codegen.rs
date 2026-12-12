@@ -193,8 +193,14 @@ impl<'a> FunctionEmitter<'a> {
             return Ok(format!("lg_owned_str_move(&{})", ssa_name(id)));
         }
         self.emit_expression(id)?;
-        if let Some(Some(slot)) = self.allocated_slots.get(&id) {
-            return Ok(format!("lg_owned_str_move(&{})", local_name(*slot)));
+        if let Some(Some(slot)) = self.allocated_slots.get(&id).copied() {
+            let source = if let Some(pending) = self.pending_moves.get_mut(&slot).and_then(|moves| moves.pop()) {
+                pending
+            } else {
+                *self.completed_moves.entry(slot).or_default() += 1;
+                local_name(slot)
+            };
+            return Ok(format!("lg_owned_str_move(&{})", source));
         }
         Ok(format!("lg_owned_str_move(&{})", ssa_name(id)))
     }

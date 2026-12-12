@@ -45,8 +45,8 @@ Apply this criterion to the Map scope only. Do not claim the entire Phase 6 is c
 
 - T1 — Extend Map Resource SSA operations and verifier for lookup, update, removal, clear, and distinct key/value identity; route: inline; status: done; commit: 734d347.
 - T2 — Implement Map runtime and direct C lowering from verified Resource SSA, including recursive ownership and destruction; route: inline; status: in_progress; current tested instances: Map[Int, Int] and Map[String, Int]; commit: 734d347.
-- T3 — Implement native ASM Map lowering from the same verified semantics and add differential execution coverage; route: inline; status: in_progress; current tested instance: Map[Int, Int]; commit: TBD.
-- T4 — Update directly related implementation-status documentation and run the required Map verification corpus; route: inline; status: in_progress; commit: TBD.
+- T3 — Implement native ASM Map lowering from the same verified semantics and add differential execution coverage; route: inline; status: in_progress; current tested instance: Map[Int, Int]; commit: 8ac97d8.
+- T4 — Update directly related implementation-status documentation and run the required Map verification corpus; route: inline; status: in_progress; commit: 8ac97d8.
 - T5 — Extend C Map key/value support to owned, nested, and generic instances with recursive Drop coverage; route: inline; status: pending; commit: TBD.
 - T6 — Extend native ASM Map support to `keys`/`values` and additional verified key/value instances without fallback; route: inline; status: pending; commit: TBD.
 - T7 — Complete Map-only certification, document remaining unsupported combinations, and run required quality gates; route: inline; status: pending; commit: TBD.
@@ -96,4 +96,5 @@ T1 is complete. Started T2: native C Map runtime/lowering directly from the cano
 
 ### L9 — Local work-unit commit
 - Committed the Resource SSA and C Map unit as `734d347` (`feat(map): lower verified Map operations to C`). It contains T1 and the currently supported C instances; T2 remains open for owned/nested/generic Map support.
+- Committed the native ASM subset, its explicit unsupported-type regression, and backend status documentation as `8ac97d8` (`feat(map): add native ASM Map runtime`). T3 and T4 remain open.
 - No remote operation was performed.

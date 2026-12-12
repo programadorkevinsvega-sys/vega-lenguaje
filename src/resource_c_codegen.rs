@@ -964,7 +964,7 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
     // AST-free backend; unsupported declarations/instructions are never
     // reconstructed from the source tree.
     if let Some(reason) = support_error(frontend, resources) {
-        return Err(err("<Resource SSA C>", reason));
+        return Err(err("<Resource SSA C>", format!("sin lowering C completo: {}", reason)));
     }
     crate::resource_ir::verify(resources).map_err(|errors| {
         err("<Resource SSA>", errors.into_iter().map(|e| format!("{}: {}", e.function, e.message)).collect::<Vec<_>>().join("; "))

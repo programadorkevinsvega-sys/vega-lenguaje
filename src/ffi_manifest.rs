@@ -296,7 +296,9 @@ impl FfiManifest {
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         {
-            return Err("fingerprint inválido: se requiere SHA-256 hexadecimal en minúsculas".into());
+            return Err(
+                "fingerprint inválido: se requiere SHA-256 hexadecimal en minúsculas".into(),
+            );
         }
         let expected = self.calculate_fingerprint()?;
         if self.fingerprint != expected {
@@ -326,10 +328,7 @@ impl FfiManifest {
         Ok(())
     }
 
-    pub fn verify_compatibility(
-        &self,
-        expected: CompatibilityRequest<'_>,
-    ) -> Result<(), String> {
+    pub fn verify_compatibility(&self, expected: CompatibilityRequest<'_>) -> Result<(), String> {
         self.validate()?;
         let mut mismatches = Vec::new();
 
@@ -443,15 +442,13 @@ fn validate_interface(interface: &InterfaceDescriptor) -> Result<(), String> {
                 ));
             }
             SymbolKind::Method if symbol.receiver.is_none() => {
-                return Err(format!(
-                    "el método {} requiere receiver",
-                    symbol.name
-                ));
+                return Err(format!("el método {} requiere receiver", symbol.name));
             }
             SymbolKind::Destructor => {
-                let receiver = symbol.receiver.as_ref().ok_or_else(|| {
-                    format!("el destructor {} requiere receiver", symbol.name)
-                })?;
+                let receiver = symbol
+                    .receiver
+                    .as_ref()
+                    .ok_or_else(|| format!("el destructor {} requiere receiver", symbol.name))?;
                 if receiver.mode != ParameterMode::Own
                     || symbol.return_type.is_some()
                     || symbol.return_ownership != ReturnOwnership::Trivial
@@ -466,9 +463,7 @@ fn validate_interface(interface: &InterfaceDescriptor) -> Result<(), String> {
             _ => {}
         }
 
-        if symbol.return_ownership != ReturnOwnership::Trivial
-            && symbol.return_type.is_none()
-        {
+        if symbol.return_ownership != ReturnOwnership::Trivial && symbol.return_type.is_none() {
             return Err(format!(
                 "el símbolo {} declara retorno propietario/prestado sin return_type",
                 symbol.name
@@ -499,10 +494,7 @@ fn validate_interface(interface: &InterfaceDescriptor) -> Result<(), String> {
             ));
         }
         if ty.representation == TypeRepresentation::View && ty.destructor.is_some() {
-            return Err(format!(
-                "la vista {} no puede declarar destructor",
-                ty.name
-            ));
+            return Err(format!("la vista {} no puede declarar destructor", ty.name));
         }
         if ty.representation == TypeRepresentation::Opaque
             && ty.ownership == ResourceOwnership::Owned
@@ -565,7 +557,6 @@ fn validate_link(link: &LinkDescriptor) -> Result<(), String> {
     Ok(())
 }
 
-
 /// Deriva la interfaz C verificable a partir del AST, sin duplicar firmas en
 /// un segundo archivo JSON. La biblioteca se asocia a un único módulo extern.
 pub fn interface_from_program(
@@ -586,9 +577,11 @@ pub fn interface_from_program(
             externs.len()
         ));
     }
-    if !program.items.iter().any(|item| {
-        matches!(item, Item::Import(path) if path.join(".") == module)
-    }) {
+    if !program
+        .items
+        .iter()
+        .any(|item| matches!(item, Item::Import(path) if path.join(".") == module))
+    {
         return Err(format!(
             "el programa declara extern {module}, pero no contiene import {module}"
         ));
@@ -633,16 +626,16 @@ pub fn interface_from_program(
                     ty: type_ref_name(&field.ty),
                 });
             }
-            let ownership = if external_type.fields.iter().try_fold(
-                false,
-                |owned, field| {
+            let ownership = if external_type
+                .fields
+                .iter()
+                .try_fold(false, |owned, field| {
                     if owned {
                         Ok(true)
                     } else {
                         type_has_resources(program, external, &field.ty, &mut Vec::new())
                     }
-                },
-            )? {
+                })? {
                 ResourceOwnership::Owned
             } else {
                 ResourceOwnership::Trivial
@@ -670,13 +663,20 @@ pub fn interface_from_program(
                 function.name
             ));
         }
-        let receiver = function.params.iter().find(|parameter| parameter.name == "self");
+        let receiver = function
+            .params
+            .iter()
+            .find(|parameter| parameter.name == "self");
         let receiver_descriptor = match receiver {
             Some(parameter) => Some(parameter_descriptor(parameter)?),
             None => None,
         };
         let mut parameters = Vec::new();
-        for parameter in function.params.iter().filter(|parameter| parameter.name != "self") {
+        for parameter in function
+            .params
+            .iter()
+            .filter(|parameter| parameter.name != "self")
+        {
             parameters.push(parameter_descriptor(parameter)?);
         }
         let receiver_type = receiver.and_then(|parameter| parameter.ty.as_ref());
@@ -685,13 +685,19 @@ pub fn interface_from_program(
             receiver_type.map(|ty| ty.name.as_str()),
             &function.name,
         );
-        let return_type = function
-            .ret
-            .as_ref()
-            .ok_or_else(|| format!("la función externa {}.{} no declara retorno", module, function.name))?;
+        let return_type = function.ret.as_ref().ok_or_else(|| {
+            format!(
+                "la función externa {}.{} no declara retorno",
+                module, function.name
+            )
+        })?;
         let return_ownership = if function.from.is_some() {
             let from = function.from.as_deref().unwrap_or_default();
-            if !function.params.iter().any(|parameter| parameter.name == from) {
+            if !function
+                .params
+                .iter()
+                .any(|parameter| parameter.name == from)
+            {
                 return Err(format!(
                     "el retorno prestado de {}.{} depende del parámetro inexistente {from}",
                     module, function.name
@@ -725,9 +731,10 @@ pub fn interface_from_program(
 }
 
 fn parameter_descriptor(parameter: &crate::ast::Param) -> Result<ParameterDescriptor, String> {
-    let ty = parameter.ty.as_ref().ok_or_else(|| {
-        format!("el parámetro externo {} no declara tipo", parameter.name)
-    })?;
+    let ty = parameter
+        .ty
+        .as_ref()
+        .ok_or_else(|| format!("el parámetro externo {} no declara tipo", parameter.name))?;
     Ok(ParameterDescriptor {
         name: parameter.name.clone(),
         ty: type_ref_name(ty),
@@ -743,7 +750,12 @@ fn type_ref_name(ty: &TypeRef) -> String {
     if ty.args.is_empty() {
         ty.name.clone()
     } else {
-        let arguments = ty.args.iter().map(type_ref_name).collect::<Vec<_>>().join(",");
+        let arguments = ty
+            .args
+            .iter()
+            .map(type_ref_name)
+            .collect::<Vec<_>>()
+            .join(",");
         format!("{}[{}]", ty.name, arguments)
     }
 }
@@ -771,7 +783,12 @@ fn ffi_symbol(module: &str, receiver: Option<&str>, name: &str) -> String {
     match receiver {
         Some(receiver) => {
             let simple = receiver.rsplit('.').next().unwrap_or(receiver);
-            format!("vega_{}_{}_{}", c_ident(module), c_ident(simple), c_ident(name))
+            format!(
+                "vega_{}_{}_{}",
+                c_ident(module),
+                c_ident(simple),
+                c_ident(name)
+            )
         }
         None => format!("vega_{}_{}", c_ident(module), c_ident(name)),
     }
@@ -795,21 +812,20 @@ fn type_has_resources(
         ("String" | "str" | "Error", 0) => Ok(true),
         ("List", 1) | ("Map", 2) => Ok(true),
         ("Option", 1) => type_has_resources(program, external, &ty.args[0], stack),
-        ("Result", 2) => Ok(
-            type_has_resources(program, external, &ty.args[0], stack)?
-                || type_has_resources(program, external, &ty.args[1], stack)?,
-        ),
+        ("Result", 2) => Ok(type_has_resources(program, external, &ty.args[0], stack)?
+            || type_has_resources(program, external, &ty.args[1], stack)?),
         (name, _) if ty.args.is_empty() => {
             let key = name.to_string();
             if stack.contains(&key) {
-                return Err(format!("tipo recursivo no verificable en manifiesto FFI: {key}"));
+                return Err(format!(
+                    "tipo recursivo no verificable en manifiesto FFI: {key}"
+                ));
             }
             stack.push(key.clone());
 
-            let external_type = external
-                .types
-                .iter()
-                .find(|candidate| candidate.name == name || format!("{}.{}", external.module, candidate.name) == name);
+            let external_type = external.types.iter().find(|candidate| {
+                candidate.name == name || format!("{}.{}", external.module, candidate.name) == name
+            });
             let result = if let Some(external_type) = external_type {
                 if external_type.fields.is_empty() {
                     Ok(true)
@@ -950,14 +966,20 @@ mod tests {
         let mut manifest = c_manifest();
         manifest.abi.version = Some(1);
         manifest.refresh_fingerprint().unwrap();
-        assert!(manifest.validate().unwrap_err().contains("ABI C incompatible"));
+        assert!(manifest
+            .validate()
+            .unwrap_err()
+            .contains("ABI C incompatible"));
     }
 
     #[test]
     fn rechaza_fingerprint_modificado() {
         let mut manifest = c_manifest();
         manifest.library.version = "1.4.1".into();
-        assert!(manifest.validate().unwrap_err().contains("fingerprint FFI no coincide"));
+        assert!(manifest
+            .validate()
+            .unwrap_err()
+            .contains("fingerprint FFI no coincide"));
     }
 
     #[test]
@@ -1068,7 +1090,10 @@ mod tests {
             fields: vec![],
         });
         manifest.refresh_fingerprint().unwrap();
-        assert!(manifest.validate().unwrap_err().contains("ownership borrowed"));
+        assert!(manifest
+            .validate()
+            .unwrap_err()
+            .contains("ownership borrowed"));
     }
 
     #[test]
@@ -1076,7 +1101,10 @@ mod tests {
         let mut manifest = c_manifest();
         manifest.target.triple = "linux".into();
         manifest.refresh_fingerprint().unwrap();
-        assert!(manifest.validate().unwrap_err().contains("target triple inválido"));
+        assert!(manifest
+            .validate()
+            .unwrap_err()
+            .contains("target triple inválido"));
     }
 
     #[test]
@@ -1120,10 +1148,7 @@ mod tests {
             manifest.interface.symbols[0].return_type = None;
             manifest.interface.symbols[0].return_ownership = ownership;
             manifest.refresh_fingerprint().unwrap();
-            assert!(manifest
-                .validate()
-                .unwrap_err()
-                .contains("sin return_type"));
+            assert!(manifest.validate().unwrap_err().contains("sin return_type"));
         }
     }
 
@@ -1143,7 +1168,8 @@ mod tests {
 
     #[test]
     fn manifiesto_c_rechaza_bloque_extern_rust() {
-        let source = "import mathkit\n\nextern \"Rust\" mathkit:\n    fn add(a: Int, b: Int) -> Int\n";
+        let source =
+            "import mathkit\n\nextern \"Rust\" mathkit:\n    fn add(a: Int, b: Int) -> Int\n";
         let tokens = crate::lexer::Lexer::new(source).tokenize().unwrap();
         let program = crate::parser::Parser::new(tokens).parse_program().unwrap();
         let error = interface_from_program(&program, "mathkit").unwrap_err();
@@ -1170,11 +1196,18 @@ extern mathkit:
         let tokens = crate::lexer::Lexer::new(source).tokenize().unwrap();
         let program = crate::parser::Parser::new(tokens).parse_program().unwrap();
         let interface = interface_from_program(&program, "mathkit").unwrap();
-        assert!(interface.symbols.iter().any(|symbol| symbol.name == "vega_mathkit_add"));
-        assert!(interface.symbols.iter().any(|symbol| symbol.name == "vega_mathkit_Counter_drop"));
-        assert!(interface.types.iter().any(|ty| {
-            ty.name == "mathkit.Point" && ty.ownership == ResourceOwnership::Owned
-        }));
+        assert!(interface
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "vega_mathkit_add"));
+        assert!(interface
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "vega_mathkit_Counter_drop"));
+        assert!(interface
+            .types
+            .iter()
+            .any(|ty| { ty.name == "mathkit.Point" && ty.ownership == ResourceOwnership::Owned }));
     }
 
     #[test]

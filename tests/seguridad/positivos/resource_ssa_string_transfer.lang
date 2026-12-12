@@ -5,6 +5,7 @@ fn consume(value: own String):
     print(value)
 
 fn main():
-    var original = "" + "Vega — ñ 🦀"
+    var original = "" + "discarded"
+    original = "Vega — ñ 🦀" + ""
     var transferred = identity(original)
     consume(transferred)

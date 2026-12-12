@@ -44,7 +44,7 @@ Añadir pruebas Vega positivas y negativas por la interfaz pública; ejecutar C 
 
 ## Tasks
 
-- T1 — S1-S3: Completar String Resource SSA C/ASM, ABI, runtime nativo, pruebas de regresión y documentación; route: inline; status: done; risk: item 2 (ownership, préstamos y destrucción de memoria); commit: pendiente.
+- T1 — S1-S3: Completar String Resource SSA C/ASM, ABI, runtime nativo, pruebas de regresión y documentación; route: inline; status: done; risk: item 2 (ownership, préstamos y destrucción de memoria); commit: `d350615`.
 
 ## Log
 
@@ -58,3 +58,4 @@ Añadir pruebas Vega positivas y negativas por la interfaz pública; ejecutar C 
 - L8 (2026-12-12): La revisión independiente detectó que un retorno directo de concatenación (`fn make() -> String: "A" + "B"`) no emitía sus `AllocateString` en Resource SSA y fallaba en C y ASM. El lowering ahora emite el valor String del terminador Return desde Resource SSA; el fixture público diferencial confirma `AB` y el balance actualizado de 6 asignaciones/liberaciones, 0 vivas. `cargo fmt --all`, `cargo fmt --all -- --check`, `cargo check --all-targets`, `cargo clippy --all-targets --all-features -- -D warnings` y `cargo build --verbose` pasaron. `cargo test --all-targets`: 339 pasaron y continúa el único fallo preexistente por `Struct Record` sin lowering C Resource SSA. El runner de seguridad pasó String, List y rechazo explícito de Map; se detuvo luego en `colecciones_limites.lang` por `Map[String, Int]`, fuera de Fase 1. Revisión independiente del caso directo pendiente.
 - L9 (2026-12-12): El revisor independiente no pudo ejecutar la revalidación por `Disk quota exceeded` al escribir C/ASM en el directorio temporal; no emitió veredicto. Se limpiaron únicamente sus dos directorios temporales identificados (1,1 GB y 150 MB). La comprobación pública directa posterior de ambos backends pasó y sus salidas coincidieron exactamente con el fixture esperado. T1 sigue `in_progress`: la ejecución directa del padre no reemplaza la revisión independiente requerida para este cambio de ownership.
 - L10 (2026-12-12): Tras recuperar espacio temporal, una revisión independiente acotada ejecutó ambos backends mediante la CLI pública. C y ASM compilaron y ejecutaron con código 0; ambas salidas coincidieron byte por byte con el resultado esperado (45 bytes) y entre sí. Veredictos de esta brecha: S1, S2 y S3 superados; el scratch de revisión se limpió. T1 queda `done`. Se mantienen documentados el fallo ajeno de `Struct Record` en `cargo test --all-targets` y el rechazo explícito del fixture `Map[String, Int]` fuera de Fase 1.
+- L11 (2026-12-12): La unidad de trabajo se guardó en el commit `d350615` de la rama de fase.

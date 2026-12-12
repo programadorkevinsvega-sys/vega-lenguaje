@@ -428,7 +428,7 @@ fn lower_function(function: &FrontendFunction, function_index: usize, layouts: &
                         }
                     }
                     OwnershipOperation::AssignLocal { local, value } => {
-                        emit_value(function, function_index, *value, &mut emitted, &mut instructions)?;
+                        emit_value(function, function_index, &owner_model, *value, &mut emitted, &mut instructions)?;
                         let local_ty = &function.locals.get(local.0 as usize)
                             .ok_or_else(|| format!("LocalId {} inexistente en AssignLocal", local.0))?.ty;
                         let value_ty = &expression(function, *value)?.ty;
@@ -441,15 +441,15 @@ fn lower_function(function: &FrontendFunction, function_index: usize, layouts: &
                     }
                     OwnershipOperation::AssignPlace { target, value } => {
                         emit_value(function, function_index, &owner_model, *target, &mut emitted, &mut instructions)?;
-                        emit_value(function, function_index, *value, &mut emitted, &mut instructions)?;
+                        emit_value(function, function_index, &owner_model, *value, &mut emitted, &mut instructions)?;
                         instructions.push(ResourceInstruction::AssignPlace { target: *target, value: *value });
                     }
                     OwnershipOperation::Invoke { call } => {
-                        emit_value(function, function_index, *call, &mut emitted, &mut instructions)?;
+                        emit_value(function, function_index, &owner_model, *call, &mut emitted, &mut instructions)?;
                         instructions.push(ResourceInstruction::Invoke { call: *call });
                     }
                     OwnershipOperation::Evaluate(value) => {
-                        emit_value(function, function_index, *value, &mut emitted, &mut instructions)?;
+                        emit_value(function, function_index, &owner_model, *value, &mut emitted, &mut instructions)?;
                         instructions.push(ResourceInstruction::Evaluate(*value));
                     }
                 },

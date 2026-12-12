@@ -147,21 +147,18 @@ impl<'a> FunctionEmitter<'a> {
     }
 
     fn view_expression(&mut self, id: ValueId) -> Result<String> {
-        let expression = self.expression(id)?;
+        let expression = self.expression(id)?.clone();
         if expression.ty != Type::String {
             return Err(err(&self.source.name, format!("ValueId {} no es String", id.0)));
         }
-        if let FrontendExpressionKind::Local(local) = expression.kind {
-            let (_, mode) = self.local_type(local)?;
+        if let FrontendExpressionKind::Local(local) = &expression.kind {
+            let (_, mode) = self.local_type(*local)?;
             if mode == Some(ParamMode::Read) {
-                return Ok(local_name(local));
+                return Ok(local_name(*local));
             }
-            return Ok(format!("lg_owned_str_borrow(&{})", local_name(local)));
+            return Ok(format!("lg_owned_str_borrow(&{})", local_name(*local)));
         }
         self.emit_expression(id)?;
-        if expression.access == FrontendAccess::Read {
-            return Ok(view_name(id));
-        }
         Ok(format!("lg_owned_str_borrow(&{})", ssa_name(id)))
     }
 

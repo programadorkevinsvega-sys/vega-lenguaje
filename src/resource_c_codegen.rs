@@ -1641,6 +1641,15 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
         return Some("cantidad de funciones frontend/Resource SSA distinta".into());
     }
     if let Some(declaration) = frontend.declarations.iter().find(|declaration| {
+        declaration.kind == FrontendDeclarationKind::Extern
+            && declaration.abi == Some(crate::verified_ir::FrontendAbi::Rust)
+    }) {
+        return Some(format!(
+            "ABI Rust para el módulo `{}` no puede emitirse como C; usa --build para compilar llamadas Rust nativas mediante Cargo",
+            declaration.name
+        ));
+    }
+    if let Some(declaration) = frontend.declarations.iter().find(|declaration| {
         !matches!(
             declaration.kind,
             FrontendDeclarationKind::Import | FrontendDeclarationKind::Extern

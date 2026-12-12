@@ -5538,6 +5538,58 @@ __attribute__((destructor)) static void verify_ffi_drop_count(void) {
     }
 
     #[test]
+    fn c_rechaza_si_se_pierde_un_literal_string_de_resource_ssa() {
+        let value = "Vega — 🦀";
+        let owner = crate::owner_model::OwnerId {
+            function: 0,
+            index: 0,
+            kind: crate::owner_model::OwnerIdentityKind::SsaValue,
+        };
+        let resources = crate::resource_ir::ResourceSsaModule {
+            functions: vec![crate::resource_ir::ResourceSsaFunction {
+                name: "main".into(),
+                owner_model: crate::owner_model::OwnerFunction {
+                    name: "main".into(),
+                    function_index: 0,
+                    return_type: crate::verified_ir::Type::Unit,
+                    parameters: Vec::new(),
+                    temporary_values: Vec::new(),
+                    value_bindings: Vec::new(),
+                    definitions: Vec::new(),
+                    tracked_locations: Vec::new(),
+                    tracked_loans: Vec::new(),
+                    external_calls: Vec::new(),
+                    blocks: Vec::new(),
+                    entry: 0,
+                },
+                locals: Vec::new(),
+                blocks: vec![crate::resource_ir::ResourceBlock {
+                    id: 0,
+                    instructions: vec![crate::resource_ir::ResourceInstruction::AllocateString {
+                        allocation: crate::resource_ir::AllocationId(0),
+                        value: crate::verified_ir::ValueId(0),
+                        owner_slot: None,
+                        owner,
+                        bytes: value.as_bytes().to_vec(),
+                        byte_len: value.len() as u32,
+                        capacity: value.len() as u32,
+                    }],
+                    terminator: crate::ownership_cfg::OwnershipTerminator::Return(None),
+                }],
+                entry: 0,
+            }],
+        };
+
+        let emitted = format!("static lg_str text = {};", c_str(value));
+        assert!(verify_resource_string_literals(&resources, &emitted).is_ok());
+
+        let missing = "static lg_str text = lg_lit(\\"Vega\\", 4);";
+        let errors = verify_resource_string_literals(&resources, missing)
+            .expect_err("el backend C no debe omitir ni sustituir el payload UTF-8 verificado");
+        assert!(errors[0].msg.contains("no conserva todos los literales String"));
+    }
+
+    #[test]
     fn memoria_mueve_clona_y_libera_sin_fugas() {
         let src = include_str!("../ejemplos/memoria.lang");
         if let Some((stdout, stderr, ok)) = construye_y_ejecuta(src, "memoria", true) {

@@ -387,7 +387,8 @@ impl<'a> FunctionEmitter<'a> {
                 ));
             }
             Term::Return(Some(value)) if self.resource.owner_model.return_type == Type::String => {
-                self.output.push_str(&format!("    return {};\n", self.owned_expression(*value)?));
+                let returned = self.owned_expression(*value)?;
+                self.output.push_str(&format!("    return {};\n", returned));
             }
             Term::Return(Some(value)) => {
                 self.emit_expression(*value)?;

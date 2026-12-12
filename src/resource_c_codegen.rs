@@ -174,6 +174,19 @@ impl<'a> FunctionEmitter<'a> {
         if expression.ty != Type::String {
             return Err(err(&self.source.name, format!("ValueId {} no es String propietario", id.0)));
         }
+        if let FrontendExpressionKind::Local(local) = expression.kind {
+            if !self.emitted.insert(id) {
+                return Ok(format!("lg_owned_str_move(&{})", ssa_name(id)));
+            }
+            let source = self.pending_moves.get_mut(&local)
+                .and_then(|moves| moves.pop())
+                .unwrap_or_else(|| local_name(local));
+            self.output.push_str(&format!(
+                "    lg_owned_str {} = lg_owned_str_move(&{});\n",
+                ssa_name(id), source
+            ));
+            return Ok(format!("lg_owned_str_move(&{})", ssa_name(id)));
+        }
         self.emit_expression(id)?;
         if let Some(Some(slot)) = self.allocated_slots.get(&id) {
             return Ok(format!("lg_owned_str_move(&{})", local_name(*slot)));
@@ -387,16 +400,12 @@ impl<'a> FunctionEmitter<'a> {
                 if *ty != Type::String || mode == Some(ParamMode::Read) {
                     return Err(err(&self.source.name, "AssignOwner destino no es un slot String propietario"));
                 }
-                self.emit_expression(*value)?;
+                let source = self.owned_expression(*value)?;
                 if *replaces_owner {
                     self.output.push_str(&format!("    lg_owned_str_drop(&{});\n", local_name(*local)));
                 }
-                let source = self.allocated_slots.get(value)
-                    .and_then(|slot| *slot)
-                    .map(local_name)
-                    .unwrap_or_else(|| ssa_name(*value));
                 self.output.push_str(&format!(
-                    "    {} = lg_owned_str_move(&{});\n",
+                    "    {} = {};\n",
                     local_name(*local), source
                 ));
                 Ok(())

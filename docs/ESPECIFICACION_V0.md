@@ -36,7 +36,9 @@ El self-hosting no forma parte del alcance actual: el compilador continúa imple
 | Parámetros | Préstamo de solo lectura por defecto |
 | Préstamo mutable | Marcador mut |
 | Transferencia de propiedad | Marcador own |
-| Ownership | Un dueño por valor no-Copy; transferirlo lo mueve |
+| Sistema de tipos | Sistema propio de Vega, con inferencia local, tipos explícitos y reglas de conversión verificadas. La inspiración de otros lenguajes no sustituye la definición normativa de Vega. |
+| Ownership | Modelo de propietario único para valores no-Copy y movimientos explícitos; está inspirado en Rust, pero sus reglas, contratos y límites los define Vega. No se afirma equivalencia completa con el compilador ni con todas las reglas de Rust. |
+| Préstamos y vidas útiles | Análisis estático de préstamos y vidas útiles definido por Vega, con inferencia de duración/último uso y verificación de flujo de control. No se exige reproducir la sintaxis ni todos los mecanismos de Rust. |
 | Tipos Copy | Se copian en lugar de moverse |
 | Clone | Copia explícita mediante .clone() |
 | Ausencia | Option[T], sin null |
@@ -97,6 +99,8 @@ La API ordinaria de Vega debe ser sencilla y predecible, sin eliminar el acceso 
 
 #### Texto, propiedad y vistas
 
+- Un literal de texto escrito como `"Hola"` es la forma directa de expresar texto en el código. Cuando se materializa como valor `String`, produce un valor propietario con buffer y ciclo de vida propios; el contexto de préstamo puede exponerlo como `str` sin transferir la propiedad.
+- `String("Hola")` no se define como constructor especial ni como conversión implícita del lenguaje: la sintaxis de llamada ordinaria no debe confundirse con una operación de construcción de `String`. No se prescribe una API `String::from`/`String::new` hasta que sus firmas y soporte estén definidos explícitamente en la biblioteca estándar.
 - `String` es texto propietario, dueño de su buffer y responsable de su destrucción exactamente una vez.
 - `str` es una vista prestada e inmutable sobre texto existente; no posee ni libera el buffer.
 - Una vista `str` conserva su préstamo hasta el último uso comprobable y no puede escapar de su origen salvo mediante la regla explícita `from`.
@@ -408,9 +412,18 @@ NEWLINE, INDENT y DEDENT los genera el lexer.
 - Literales: enteros (incluido 1_000), flotantes, strings con comillas dobles y true/false.
 - Reservadas: fn struct enum trait impl import if elif else while for in match return break continue async await mut own self from and or not true false.
 
+## Política de operaciones inseguras y frontera FFI en v0
+
+- Vega v0 no incluye bloques ni expresiones `unsafe`. El compilador no ofrece una vía para omitir el análisis de tipos, propiedad, préstamos, vidas útiles, aliasing, layout o destrucción.
+- Una declaración `extern`, un manifiesto o un contrato FFI describe la frontera y las obligaciones esperadas; no demuestra por sí mismo que la biblioteca binaria las cumpla ni convierte automáticamente la llamada en segura.
+- No se admiten marcadores `trusted` o `extern_verified` como sustitutos de auditoría, pruebas de conformidad o verificación del contrato real. Ninguna anotación puede elevar por sí sola una implementación externa a código verificado.
+- Un posible diseño futuro de `unsafe` deberá ser explícito y acotado: solo podrá autorizar operaciones inseguras enumeradas, manteniendo activos el chequeo de tipos y las reglas de propiedad donde sean aplicables. Deberá definir obligaciones verificables para punteros, validez, alineamiento, aliasing, duración, inicialización, allocator/deallocator, concurrencia y destrucción.
+- Las abstracciones seguras deberán encapsular esas operaciones y demostrar sus invariantes mediante contratos, pruebas positivas y negativas y revisión del adaptador. La presencia futura de `unsafe` no eliminará la frontera de confianza FFI ni permitirá asumir que una biblioteca externa cumple su contrato.
+- Este diseño futuro no habilita sintaxis ni capacidades en v0. Cualquier incorporación requiere una decisión de diseño y una fase de implementación/certificación aprobadas por separado.
+
 ## 9. Fuera de alcance de v0
 
-Se dejan fuera deliberadamente: closures con bloques, unsafe, ABI FFI asíncrono/futures, métodos externos genéricos, callbacks C con valores función, módulos anidados y visibilidad pub. El ABI C v2 síncrono para funciones y métodos externos declarados, tipos opacos, registros externos, transferencia `own` y destructores está implementado y se especifica en [FFI_C_ABI.md](FFI_C_ABI.md).
+Se dejan fuera deliberadamente: closures con bloques, bloques/expresiones `unsafe`, ABI FFI asíncrono/futures, métodos externos genéricos, callbacks C con valores función, módulos anidados y visibilidad pub. El ABI C v2 síncrono para funciones y métodos externos declarados, tipos opacos, registros externos, transferencia `own` y destructores está implementado y se especifica en [FFI_C_ABI.md](FFI_C_ABI.md).
 
 ## 10. Obligaciones del compilador y runtime
 

@@ -81,7 +81,7 @@ struct FunctionEmitter<'a> {
     symbols: &'a HashMap<String, String>,
     expressions: BTreeMap<ValueId, &'a FrontendExpression>,
     emitted: BTreeSet<ValueId>,
-    allocated_slots: HashMap<ValueId, Option<crate::verified_ir::LocalId>>,
+    value_slots: HashMap<ValueId, crate::verified_ir::LocalId>,
     pending_moves: HashMap<crate::verified_ir::LocalId, Vec<String>>,
     completed_moves: HashMap<crate::verified_ir::LocalId, usize>,
     next_move: usize,
@@ -102,7 +102,7 @@ impl<'a> FunctionEmitter<'a> {
             symbols,
             expressions: source.expressions.iter().map(|expr| (expr.id, expr)).collect(),
             emitted: BTreeSet::new(),
-            allocated_slots: HashMap::new(),
+            value_slots: resource.owner_model.temporary_values.iter().copied().collect(),
             pending_moves: HashMap::new(),
             completed_moves: HashMap::new(),
             next_move: 0,
@@ -143,13 +143,13 @@ impl<'a> FunctionEmitter<'a> {
             return Err(err(&self.source.name, format!("ValueId {} asignado más de una vez", value.0)));
         }
         let kind = owner_kind(owner.kind);
-        let destination = owner_slot.map(local_name).unwrap_or_else(|| ssa_name(*value));
+        if let Some(slot) = owner_slot { self.value_slots.insert(*value, *slot); }
+        let destination = self.value_slots.get(value).copied().map(local_name).unwrap_or_else(|| ssa_name(*value));
         self.output.push_str(&format!(
             "    {} = lg_owned_str_init(lg_lit({}, {}), {}u, {}u, {}u);\n",
             destination, c_bytes(bytes), byte_len, owner.function, owner.index, kind
         ));
-        self.allocated_slots.insert(*value, *owner_slot);
-        Ok(true)
+         Ok(true)
     }
 
     fn view_expression(&mut self, id: ValueId) -> Result<String> {
@@ -165,7 +165,7 @@ impl<'a> FunctionEmitter<'a> {
             return Ok(format!("lg_owned_str_borrow(&{})", local_name(*local)));
         }
         self.emit_expression(id)?;
-        if let Some(Some(slot)) = self.allocated_slots.get(&id) {
+        if let Some(slot) = self.value_slots.get(&id) {
             return Ok(format!("lg_owned_str_borrow(&{})", local_name(*slot)));
         }
         Ok(format!("lg_owned_str_borrow(&{})", ssa_name(id)))
@@ -193,7 +193,7 @@ impl<'a> FunctionEmitter<'a> {
             return Ok(format!("lg_owned_str_move(&{})", ssa_name(id)));
         }
         self.emit_expression(id)?;
-        if let Some(Some(slot)) = self.allocated_slots.get(&id).copied() {
+        if let Some(slot) = self.value_slots.get(&id).copied() {
             let source = if let Some(pending) = self.pending_moves.get_mut(&slot).and_then(|moves| moves.pop()) {
                 pending
             } else {

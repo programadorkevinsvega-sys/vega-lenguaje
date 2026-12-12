@@ -1577,6 +1577,38 @@ fn main():
     }
 
     #[test]
+    fn resource_ssa_preserves_scalar_local_assignments_across_loop_backedges() {
+        let source = r#"
+fn main():
+    var i = 0
+    while i < 2:
+        i = i + 1
+    print(i)
+"#;
+        let module = lower_and_verify_source(source)
+            .unwrap_or_else(|errors| panic!("lowering escalar: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificada");
+        let resource = crate::resource_ir::lower_and_verify(frontend)
+            .unwrap_or_else(|errors| panic!("Resource SSA: {errors:#?}"));
+        let assignments = resource
+            .functions
+            .iter()
+            .flat_map(|function| &function.blocks)
+            .flat_map(|block| &block.instructions)
+            .filter(|instruction| {
+                matches!(
+                    instruction,
+                    crate::resource_ir::ResourceInstruction::AssignLocal { .. }
+                )
+            })
+            .count();
+        assert!(
+            assignments >= 2,
+            "Resource SSA debe conservar inicialización y actualización del local; obtuvo {assignments}"
+        );
+    }
+
+    #[test]
     fn lowers_own_parameter_of_copy_type_as_copy_not_move() {
         let source = r#"
 fn consume(value: own Int) -> Int:

@@ -263,9 +263,10 @@ impl<'a> FunctionEmitter<'a> {
                         "    if (!lg_try_str_concat({}, {}, &{})) lg_panic(\"fallo al concatenar String\");\n",
                         left_view, right_view, joined
                     ));
+                    let destination = self.value_slots.get(&id).copied().map(local_name).unwrap_or_else(|| ssa_name(id));
                     self.output.push_str(&format!(
-                        "    lg_owned_str {} = lg_owned_str_init({}, {}u, {}u, {}u);\n",
-                        ssa_name(id), joined, owner.function, owner.index, owner_kind(owner.kind)
+                        "    {} = lg_owned_str_init({}, {}u, {}u, {}u);\n",
+                        destination, joined, owner.function, owner.index, owner_kind(owner.kind)
                     ));
                 } else if left_expr.ty == Type::String && right_expr.ty == Type::String
                     && matches!(op, FrontendBinaryOp::Eq | FrontendBinaryOp::Ne)
@@ -347,7 +348,10 @@ impl<'a> FunctionEmitter<'a> {
                     }
                     let invocation = format!("{}({})", symbol, args.join(", "));
                     match &expression.ty {
-                        Type::String => self.output.push_str(&format!("    lg_owned_str {} = {};\n", ssa_name(id), invocation)),
+                        Type::String => {
+                            let destination = self.value_slots.get(&id).copied().map(local_name).unwrap_or_else(|| ssa_name(id));
+                            self.output.push_str(&format!("    {} = {};\n", destination, invocation));
+                        },
                         Type::Unit => self.output.push_str(&format!("    {};\n", invocation)),
                         Type::Bool => self.output.push_str(&format!("    bool {} = {};\n", ssa_name(id), invocation)),
                         Type::I64 => self.output.push_str(&format!("    int64_t {} = {};\n", ssa_name(id), invocation)),

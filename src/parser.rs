@@ -20,7 +20,11 @@ pub struct ParseError {
 
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "error de sintaxis en {}:{}: {}", self.line, self.col, self.msg)
+        write!(
+            f,
+            "error de sintaxis en {}:{}: {}",
+            self.line, self.col, self.msg
+        )
     }
 }
 
@@ -108,7 +112,10 @@ impl Parser {
                 self.advance();
                 Ok(s)
             }
-            other => self.error(format!("se esperaba un identificador, pero llegó {:?}", other)),
+            other => self.error(format!(
+                "se esperaba un identificador, pero llegó {:?}",
+                other
+            )),
         }
     }
 
@@ -294,10 +301,7 @@ impl Parser {
     fn params(&mut self, allow_typed_self: bool) -> PResult<Vec<Param>> {
         let mut params = Vec::new();
         while !self.check(&K::RParen) {
-            if allow_typed_self
-                && self.check(&K::SelfKw)
-                && self.peek_at(1) == &K::Colon
-            {
+            if allow_typed_self && self.check(&K::SelfKw) && self.peek_at(1) == &K::Colon {
                 self.advance(); // self
                 self.advance(); // :
                 let mode = self.param_mode();
@@ -321,10 +325,10 @@ impl Parser {
                         ty: None,
                     });
                 } else {
-                let name = self.expect_ident()?;
-                self.expect(&K::Colon, "':' después del nombre del parámetro")?;
-                let mode = self.param_mode();
-                let ty = Some(self.type_ref()?);
+                    let name = self.expect_ident()?;
+                    self.expect(&K::Colon, "':' después del nombre del parámetro")?;
+                    let mode = self.param_mode();
+                    let ty = Some(self.type_ref()?);
                     params.push(Param { name, mode, ty });
                 }
             }
@@ -356,10 +360,12 @@ impl Parser {
                 match name.as_str() {
                     "C" => ExternAbi::C,
                     "Rust" => ExternAbi::Rust,
-                    other => return self.error(format!(
+                    other => {
+                        return self.error(format!(
                         "ABI externo no soportado `{}`; los valores admitidos son \"C\" y \"Rust\"",
                         other
-                    )),
+                    ))
+                    }
                 }
             }
             _ => ExternAbi::C,
@@ -398,7 +404,8 @@ impl Parser {
                     self.expect(&K::Newline, "salto de línea después del tipo externo")?;
                 }
                 if types.iter().any(|t: &ExternType| t.name == name) {
-                    return self.error(format!("tipo externo duplicado `{}` en `{}`", name, module));
+                    return self
+                        .error(format!("tipo externo duplicado `{}` en `{}`", name, module));
                 }
                 types.push(ExternType { name, fields });
                 continue;
@@ -406,9 +413,8 @@ impl Parser {
 
             let attrs = self.attrs(true)?;
             if !self.check(&K::Fn) && !self.check(&K::Async) {
-                return self.error(
-                    "un bloque extern solo admite declaraciones `type` y firmas `fn`",
-                );
+                return self
+                    .error("un bloque extern solo admite declaraciones `type` y firmas `fn`");
             }
             let f = self.fn_decl(attrs, false, true)?;
             if f.ret.is_none() {
@@ -423,9 +429,7 @@ impl Parser {
                 .enumerate()
                 .filter_map(|(i, p)| (p.name == "self").then_some(i))
                 .collect();
-            if self_positions.len() > 1
-                || self_positions.first().is_some_and(|i| *i != 0)
-            {
+            if self_positions.len() > 1 || self_positions.first().is_some_and(|i| *i != 0) {
                 return self.error(format!(
                     "el receptor `self` del contrato externo `{}` debe aparecer una sola vez y como primer parámetro",
                     f.name
@@ -447,7 +451,10 @@ impl Parser {
                     ));
                 }
             }
-            if functions.iter().any(|existing: &FnDecl| existing.name == f.name) {
+            if functions
+                .iter()
+                .any(|existing: &FnDecl| existing.name == f.name)
+            {
                 // La sobrecarga externa por nombre no se admite: impedir que
                 // una llamada ambigua herede el contrato equivocado.
                 return self.error(format!(
@@ -459,7 +466,10 @@ impl Parser {
         }
         self.expect(&K::Dedent, "fin del bloque de contratos externos")?;
         if types.is_empty() && functions.is_empty() {
-            return self.error(format!("el módulo externo `{}` no declara contratos", module));
+            return self.error(format!(
+                "el módulo externo `{}` no declara contratos",
+                module
+            ));
         }
         Ok(Item::Extern(ExternDecl {
             abi,
@@ -507,8 +517,8 @@ impl Parser {
             let mut fields = Vec::new();
             if self.eat(&K::LParen) {
                 while !self.check(&K::RParen) {
-                    let named = matches!(self.peek(), K::Ident(_))
-                        && matches!(self.peek_at(1), K::Colon);
+                    let named =
+                        matches!(self.peek(), K::Ident(_)) && matches!(self.peek_at(1), K::Colon);
                     let fname = if named {
                         let n = self.expect_ident()?;
                         self.advance(); // ':'
@@ -553,7 +563,11 @@ impl Parser {
             fns.push(self.fn_decl(attrs, false, false)?);
         }
         self.expect(&K::Dedent, "fin del bloque")?;
-        Ok(Item::Trait(TraitDecl { name, generics, fns }))
+        Ok(Item::Trait(TraitDecl {
+            name,
+            generics,
+            fns,
+        }))
     }
 
     fn impl_decl(&mut self) -> PResult<Item> {
@@ -1265,7 +1279,9 @@ mod tests {
         let src = "import db\n\nextern db:\n    type Conn\n    type Row:\n        name: String\n    fn connect(url: String) -> db.Conn\n    fn query(self: mut db.Conn, sql: String) -> db.Row\n";
         let tokens = Lexer::new(src).tokenize().expect("lexer");
         let program = Parser::new(tokens).parse_program().expect("extern parse");
-        assert!(matches!(program.items.last(), Some(Item::Extern(ex)) if ex.module == "db" && ex.types.len() == 2 && ex.functions.len() == 2));
+        assert!(
+            matches!(program.items.last(), Some(Item::Extern(ex)) if ex.module == "db" && ex.types.len() == 2 && ex.functions.len() == 2)
+        );
     }
 
     #[test]
@@ -1291,17 +1307,14 @@ mod tests {
             Some(Item::Extern(ex)) if ex.abi == ExternAbi::Rust && ex.module == "mathkit"
         ));
 
-        let c = parse(
-            "import mathkit\n\nextern mathkit:\n    fn add(a: Int, b: Int) -> Int\n",
-        );
+        let c = parse("import mathkit\n\nextern mathkit:\n    fn add(a: Int, b: Int) -> Int\n");
         assert!(matches!(
             c.items.last(),
             Some(Item::Extern(ex)) if ex.abi == ExternAbi::C && ex.module == "mathkit"
         ));
 
-        let explicit_c = parse(
-            "import mathkit\n\nextern \"C\" mathkit:\n    fn add(a: Int, b: Int) -> Int\n",
-        );
+        let explicit_c =
+            parse("import mathkit\n\nextern \"C\" mathkit:\n    fn add(a: Int, b: Int) -> Int\n");
         assert!(matches!(
             explicit_c.items.last(),
             Some(Item::Extern(ex)) if ex.abi == ExternAbi::C && ex.module == "mathkit"
@@ -1310,8 +1323,12 @@ mod tests {
 
     #[test]
     fn rechaza_abis_externos_desconocidos() {
-        assert!(falla("import mathkit\n\nextern \"C++\" mathkit:\n    fn add(a: Int) -> Int\n"));
-        assert!(falla("import mathkit\n\nextern \"Rust2024\" mathkit:\n    fn add(a: Int) -> Int\n"));
+        assert!(falla(
+            "import mathkit\n\nextern \"C++\" mathkit:\n    fn add(a: Int) -> Int\n"
+        ));
+        assert!(falla(
+            "import mathkit\n\nextern \"Rust2024\" mathkit:\n    fn add(a: Int) -> Int\n"
+        ));
     }
 
     #[test]

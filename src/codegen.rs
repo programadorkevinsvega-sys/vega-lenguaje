@@ -234,7 +234,6 @@ pub fn generate_verified_ir(
 /// canonical verified Resource SSA; it never reconstructs ownership from AST.
 #[cfg(test)]
 pub fn generate_verified(
-    program: &Program,
     module: &crate::verified_ir::Module,
     plans: &std::collections::BTreeMap<
         crate::verified_ir::LayoutType,
@@ -4925,7 +4924,7 @@ mod tests {
 
         let low_level = crate::verified_ir::lower_scalar_frontend(&module)
             .unwrap_or_else(|errors| panic!("lowering SSA compartido: {errors:#?}"));
-        let c = generate_verified(&program, &module, &plans)
+        let c = generate_verified(&module, &plans)
             .unwrap_or_else(|errors| panic!("backend C SSA: {errors:#?}"));
         let assembly = crate::asm_codegen::generate_verified_with_drop_plans(&module, &plans)
             .unwrap_or_else(|errors| panic!("backend ASM SSA: {errors:#?}"));
@@ -5330,7 +5329,7 @@ fn main():
         assert!(generated.contains("static inline void lg_drop_store_Buffer("), "{}", generated);
         assert!(generated.contains("lg_runtime_drop_external(&v->ptr, vega_store_Buffer_drop)"), "{}", generated);
 
-        let error = generate_verified(&program, &module, &std::collections::BTreeMap::new())
+        let error = generate_verified(&module, &std::collections::BTreeMap::new())
             .expect_err("el backend C no debe emitir un recurso FFI sin su plan Drop");
         assert!(
             error.iter().any(|diagnostic| diagnostic.msg.contains("falta DropGluePlan concreto")),

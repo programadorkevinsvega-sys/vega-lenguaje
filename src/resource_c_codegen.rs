@@ -82,6 +82,7 @@ struct FunctionEmitter<'a> {
     owned_values: BTreeSet<ValueId>,
     pending_moves: HashMap<crate::verified_ir::LocalId, Vec<String>>,
     completed_moves: HashMap<crate::verified_ir::LocalId, usize>,
+    next_transfer: usize,
     output: String,
 }
 
@@ -145,6 +146,7 @@ impl<'a> FunctionEmitter<'a> {
             owned_values,
             pending_moves: HashMap::new(),
             completed_moves: HashMap::new(),
+            next_transfer: 0,
             output: String::new(),
         }
     }
@@ -226,6 +228,10 @@ impl<'a> FunctionEmitter<'a> {
                 local_name(local)
             };
             self.output.push_str(&format!(
+                "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner: local {} inactivo\");\n",
+                source, source
+            ));
+            self.output.push_str(&format!(
                 "    {} = lg_owned_str_move(&{});\n",
                 ssa_name(id), source
             ));
@@ -239,6 +245,10 @@ impl<'a> FunctionEmitter<'a> {
                 *self.completed_moves.entry(slot).or_default() += 1;
                 local_name(slot)
             };
+            self.output.push_str(&format!(
+                "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner: slot local {} inactivo\");\n",
+                source, source
+            ));
             return Ok(format!("lg_owned_str_move(&{})", source));
         }
         Ok(format!("lg_owned_str_move(&{})", ssa_name(id)))
@@ -444,12 +454,15 @@ impl<'a> FunctionEmitter<'a> {
                     return Err(err(&self.source.name, "AssignOwner destino no es un slot String propietario"));
                 }
                 let source = self.owned_expression(*value)?;
+                let transfer = format!("transfer_{}", self.next_transfer);
+                self.next_transfer += 1;
+                self.output.push_str(&format!("    lg_owned_str {} = {};\n", transfer, source));
                 if *replaces_owner {
                     self.output.push_str(&format!("    lg_owned_str_drop(&{});\n", local_name(*local)));
                 }
                 self.output.push_str(&format!(
-                    "    {} = {};\n",
-                    local_name(*local), source
+                    "    {} = lg_owned_str_move(&{});\n",
+                    local_name(*local), transfer
                 ));
                 Ok(())
             }

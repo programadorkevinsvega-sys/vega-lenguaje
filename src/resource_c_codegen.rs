@@ -235,8 +235,8 @@ impl<'a> FunctionEmitter<'a> {
         if let FrontendExpressionKind::Local(local) = expression.kind {
             if !self.emitted.insert(id) {
                 self.output.push_str(&format!(
-                    "    if (!{}.active) lg_panic(\"Resource SSA: ValueId {} ya consumido\");\n",
-                    ssa_name(id), id.0
+                    "    if (!{}.active) lg_panic(\"Resource SSA {}: ValueId {} ya consumido\");\n",
+                    ssa_name(id), self.source.name, id.0
                 ));
                 return Ok(format!("lg_owned_str_move(&{})", ssa_name(id)));
             }
@@ -249,8 +249,8 @@ impl<'a> FunctionEmitter<'a> {
                 local_name(local)
             };
             self.output.push_str(&format!(
-                "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner: slot {} inactivo\");\n",
-                source, source
+                "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner en {}: slot {} inactivo\");\n",
+                source, self.source.name, source
             ));
             self.output.push_str(&format!(
                 "    {} = lg_owned_str_move(&{});\n",
@@ -275,8 +275,8 @@ impl<'a> FunctionEmitter<'a> {
             return Ok(format!("lg_owned_str_move(&{})", source));
         }
         self.output.push_str(&format!(
-            "    if (!{}.active) lg_panic(\"Resource SSA: ValueId {} inactivo\");\n",
-            ssa_name(id), id.0
+            "    if (!{}.active) lg_panic(\"Resource SSA {}: ValueId {} inactivo\");\n",
+            ssa_name(id), self.source.name, id.0
         ));
         Ok(format!("lg_owned_str_move(&{})", ssa_name(id)))
     }
@@ -312,8 +312,8 @@ impl<'a> FunctionEmitter<'a> {
                             local_name(local)
                         };
                         self.output.push_str(&format!(
-                            "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner: slot {} inactivo\");\n",
-                            source, source
+                            "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner en {}: slot {} inactivo\");\n",
+                            source, self.source.name, source
                         ));
                         self.output.push_str(&format!(
                             "    {} = lg_owned_str_move(&{});\n",

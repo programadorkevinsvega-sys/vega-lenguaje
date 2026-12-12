@@ -17,6 +17,9 @@ const STRING_OWNER_FUNCTION: usize = 3;
 const STRING_OWNER_INDEX: usize = 4;
 const STRING_OWNER_KIND: usize = 5;
 const STRING_ACTIVE: usize = 6;
+const MAP_I64_WORDS: usize = 8;
+const MAP_I64_LEN: usize = 1;
+const MAP_I64_ACTIVE: usize = 7;
 
 #[derive(Clone)]
 struct Literal {
@@ -24,11 +27,508 @@ struct Literal {
     bytes: Vec<u8>,
 }
 
+fn is_map_i64_i64(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Vega {
+            head,
+            args,
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        } if head == "Map" && args.as_slice() == [Type::I64, Type::I64]
+    )
+}
+
+fn is_option_i64(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Vega {
+            head,
+            args,
+            ..
+        } if head == "Option" && args.as_slice() == [Type::I64]
+    )
+}
+
+fn frame_width(ty: &Type, mode: Option<ParamMode>) -> usize {
+    if ty == &Type::String {
+        if mode == Some(ParamMode::Read) {
+            2
+        } else {
+            STRING_WORDS
+        }
+    } else if is_map_i64_i64(ty) {
+        MAP_I64_WORDS
+    } else if is_option_i64(ty) {
+        2
+    } else {
+        1
+    }
+}
+
+fn map_i64_runtime() -> &'static str {
+    r#"
+.pushsection .data
+.balign 8
+.Lvega_map_next_id:
+    .quad 1
+.popsection
+.pushsection .bss
+.balign 8
+.Lvega_map_ids_created:
+    .quad 0
+.Lvega_map_ids_retired:
+    .quad 0
+.popsection
+
+.type lg_map_i64_next_id, @function
+lg_map_i64_next_id:
+    movq $1, %rax
+    lock xaddq %rax, .Lvega_map_next_id(%rip)
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    lock incq .Lvega_map_ids_created(%rip)
+    ret
+.size lg_map_i64_next_id, .-lg_map_i64_next_id
+
+.type lg_map_i64_retire_id, @function
+lg_map_i64_retire_id:
+    movq (%rdi), %rax
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq $0, (%rdi)
+    lock incq .Lvega_map_ids_retired(%rip)
+    ret
+.size lg_map_i64_retire_id, .-lg_map_i64_retire_id
+
+.type lg_map_i64_verify_ids, @function
+lg_map_i64_verify_ids:
+    movq .Lvega_map_ids_created(%rip), %rax
+    cmpq .Lvega_map_ids_retired(%rip), %rax
+    jne .Lvega_map_ids_mismatch
+    ret
+.size lg_map_i64_verify_ids, .-lg_map_i64_verify_ids
+
+.type lg_map_i64_init, @function
+lg_map_i64_init:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $64, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    movq %rdx, -24(%rbp)
+    movq %rcx, -32(%rbp)
+    movq %r8, -40(%rbp)
+    cmpq $0, 56(%rdi)
+    jne .Lvega_map_runtime_failure
+    movq $8, %rax
+.Lvega_map_init_capacity:
+    cmpq -16(%rbp), %rax
+    jae .Lvega_map_init_allocate
+    shlq $1, %rax
+    jo .Lvega_map_runtime_failure
+    jmp .Lvega_map_init_capacity
+.Lvega_map_init_allocate:
+    movabsq $0x0666666666666666, %rcx
+    cmpq %rcx, %rax
+    ja .Lvega_map_runtime_failure
+    movq %rax, -48(%rbp)
+    movq %rax, %rdi
+    movq $40, %rsi
+    call calloc@PLT
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq %rax, -56(%rbp)
+    movq -8(%rbp), %r10
+    movq %rax, 0(%r10)
+    movq $0, 8(%r10)
+    movq -48(%rbp), %rax
+    movq %rax, 16(%r10)
+    movq -24(%rbp), %rax
+    movq %rax, 32(%r10)
+    movq -32(%rbp), %rax
+    movq %rax, 40(%r10)
+    movq -40(%rbp), %rax
+    movq %rax, 48(%r10)
+    leaq 24(%r10), %rdi
+    movq $8, %rsi
+    xorl %edx, %edx
+    call getrandom@PLT
+    cmpq $8, %rax
+    jne .Lvega_map_init_random_failure
+    movq -8(%rbp), %r10
+    movq $1, 56(%r10)
+    leave
+    ret
+.Lvega_map_init_random_failure:
+    movq -56(%rbp), %rdi
+    call free@PLT
+    jmp .Lvega_map_runtime_failure
+.size lg_map_i64_init, .-lg_map_i64_init
+
+.type lg_map_i64_find, @function
+lg_map_i64_find:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $64, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    cmpq $1, 56(%rdi)
+    jne .Lvega_map_runtime_failure
+    movq 0(%rdi), %rax
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq 16(%rdi), %rax
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq %rax, -24(%rbp)
+    movq 24(%rdi), %rax
+    xorq -16(%rbp), %rax
+    movq %rax, %rdx
+    shrq $30, %rdx
+    xorq %rdx, %rax
+    movabsq $0xbf58476d1ce4e5b9, %rcx
+    imulq %rcx, %rax
+    movq %rax, %rdx
+    shrq $27, %rdx
+    xorq %rdx, %rax
+    movabsq $0x94d049bb133111eb, %rcx
+    imulq %rcx, %rax
+    movq %rax, %rdx
+    shrq $31, %rdx
+    xorq %rdx, %rax
+    movq -24(%rbp), %rcx
+    decq %rcx
+    andq %rcx, %rax
+    movq %rax, -32(%rbp)
+    movq $0, -40(%rbp)
+    movq $0, -48(%rbp)
+    movq $0, -56(%rbp)
+.Lvega_map_find_loop:
+    movq -32(%rbp), %rax
+    leaq (%rax,%rax,4), %rcx
+    shlq $3, %rcx
+    addq 0(%rdi), %rcx
+    movq %rcx, -56(%rbp)
+    movq 0(%rcx), %rdx
+    cmpq $0, %rdx
+    je .Lvega_map_find_empty
+    cmpq $2, %rdx
+    je .Lvega_map_find_tombstone
+    cmpq $1, %rdx
+    jne .Lvega_map_runtime_failure
+    movq 8(%rcx), %rdx
+    cmpq -16(%rbp), %rdx
+    je .Lvega_map_find_found
+    jmp .Lvega_map_find_next
+.Lvega_map_find_empty:
+    movq -48(%rbp), %rax
+    testq %rax, %rax
+    cmovneq %rax, %rcx
+    movq %rcx, %rax
+    xorl %edx, %edx
+    leave
+    ret
+.Lvega_map_find_tombstone:
+    cmpq $0, -48(%rbp)
+    jne .Lvega_map_find_next
+    movq -56(%rbp), %rax
+    movq %rax, -48(%rbp)
+.Lvega_map_find_next:
+    incq -40(%rbp)
+    movq -40(%rbp), %rax
+    cmpq -24(%rbp), %rax
+    jae .Lvega_map_find_exhausted
+    incq -32(%rbp)
+    movq -24(%rbp), %rax
+    decq %rax
+    andq %rax, -32(%rbp)
+    movq -8(%rbp), %rdi
+    jmp .Lvega_map_find_loop
+.Lvega_map_find_found:
+    movq -56(%rbp), %rax
+    movq $1, %rdx
+    leave
+    ret
+.Lvega_map_find_exhausted:
+    movq -48(%rbp), %rax
+    xorl %edx, %edx
+    leave
+    ret
+.size lg_map_i64_find, .-lg_map_i64_find
+
+.type lg_map_i64_set, @function
+lg_map_i64_set:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $64, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    movq %rdx, -24(%rbp)
+.Lvega_map_set_find:
+    movq -8(%rbp), %rdi
+    movq -16(%rbp), %rsi
+    call lg_map_i64_find
+    testq %rax, %rax
+    je .Lvega_map_set_grow
+    movq %rax, -32(%rbp)
+    cmpq $1, %rdx
+    je .Lvega_map_set_update
+    movq -32(%rbp), %rax
+    movq $1, 0(%rax)
+    movq -16(%rbp), %rcx
+    movq %rcx, 8(%rax)
+    movq -24(%rbp), %rcx
+    movq %rcx, 16(%rax)
+    call lg_map_i64_next_id
+    movq -32(%rbp), %rcx
+    movq %rax, 24(%rcx)
+    call lg_map_i64_next_id
+    movq -32(%rbp), %rcx
+    movq %rax, 32(%rcx)
+    movq -8(%rbp), %rcx
+    incq 8(%rcx)
+    leave
+    ret
+.Lvega_map_set_update:
+    leaq 32(%rax), %rdi
+    call lg_map_i64_retire_id
+    call lg_map_i64_next_id
+    movq -32(%rbp), %rcx
+    movq %rax, 32(%rcx)
+    movq -32(%rbp), %rdx
+    movq -24(%rbp), %rcx
+    movq %rcx, 16(%rdx)
+    leave
+    ret
+.Lvega_map_set_grow:
+    movq -8(%rbp), %rdi
+    call lg_map_i64_resize
+    jmp .Lvega_map_set_find
+.size lg_map_i64_set, .-lg_map_i64_set
+
+.type lg_map_i64_resize, @function
+lg_map_i64_resize:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $96, %rsp
+    movq %rdi, -8(%rbp)
+    movq 0(%rdi), %rax
+    movq %rax, -16(%rbp)
+    movq 16(%rdi), %rax
+    movabsq $0x0333333333333333, %rcx
+    cmpq %rcx, %rax
+    ja .Lvega_map_runtime_failure
+    movq %rax, -40(%rbp)
+    shlq $1, %rax
+    movq %rax, -24(%rbp)
+    movq %rax, %rdi
+    movq $40, %rsi
+    call calloc@PLT
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq %rax, -32(%rbp)
+    movq -8(%rbp), %r10
+    movq %rax, 0(%r10)
+    movq -24(%rbp), %rax
+    movq %rax, 16(%r10)
+    movq $0, 8(%r10)
+    movq $0, -48(%rbp)
+.Lvega_map_resize_loop:
+    movq -48(%rbp), %rax
+    cmpq -40(%rbp), %rax
+    jge .Lvega_map_resize_done
+    movq -48(%rbp), %rax
+    leaq (%rax,%rax,4), %rcx
+    shlq $3, %rcx
+    addq -16(%rbp), %rcx
+    movq %rcx, -56(%rbp)
+    cmpq $1, 0(%rcx)
+    jne .Lvega_map_resize_next
+    movq 8(%rcx), %rsi
+    movq -8(%rbp), %rdi
+    call lg_map_i64_find
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq %rax, -64(%rbp)
+    movq -56(%rbp), %rcx
+    movq -64(%rbp), %rdx
+    movq 0(%rcx), %rax
+    movq %rax, 0(%rdx)
+    movq 8(%rcx), %rax
+    movq %rax, 8(%rdx)
+    movq 16(%rcx), %rax
+    movq %rax, 16(%rdx)
+    movq 24(%rcx), %rax
+    movq %rax, 24(%rdx)
+    movq 32(%rcx), %rax
+    movq %rax, 32(%rdx)
+    movq -8(%rbp), %rax
+    incq 8(%rax)
+.Lvega_map_resize_next:
+    incq -48(%rbp)
+    jmp .Lvega_map_resize_loop
+.Lvega_map_resize_done:
+    movq -16(%rbp), %rdi
+    call free@PLT
+    leave
+    ret
+.size lg_map_i64_resize, .-lg_map_i64_resize
+
+.type lg_map_i64_get, @function
+lg_map_i64_get:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $32, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    movq %rdx, -24(%rbp)
+    movq $0, 0(%rdx)
+    movq $0, 8(%rdx)
+    call lg_map_i64_find
+    cmpq $1, %rdx
+    jne .Lvega_map_get_done
+    movq -24(%rbp), %rcx
+    movq $1, 0(%rcx)
+    movq 16(%rax), %rdx
+    movq %rdx, 8(%rcx)
+.Lvega_map_get_done:
+    leave
+    ret
+.size lg_map_i64_get, .-lg_map_i64_get
+
+.type lg_map_i64_contains, @function
+lg_map_i64_contains:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $16, %rsp
+    call lg_map_i64_find
+    movq %rdx, %rax
+    leave
+    ret
+.size lg_map_i64_contains, .-lg_map_i64_contains
+
+.type lg_map_i64_remove, @function
+lg_map_i64_remove:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $32, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    movq %rdx, -24(%rbp)
+    movq $0, 0(%rdx)
+    movq $0, 8(%rdx)
+    call lg_map_i64_find
+    cmpq $1, %rdx
+    jne .Lvega_map_remove_done
+    movq %rax, -32(%rbp)
+    movq -24(%rbp), %rcx
+    movq $1, 0(%rcx)
+    movq -32(%rbp), %rax
+    movq 16(%rax), %rdx
+    movq %rdx, 8(%rcx)
+    leaq 24(%rax), %rdi
+    call lg_map_i64_retire_id
+    movq -32(%rbp), %rax
+    leaq 32(%rax), %rdi
+    call lg_map_i64_retire_id
+    movq -32(%rbp), %rax
+    movq $2, 0(%rax)
+    movq $0, 8(%rax)
+    movq $0, 16(%rax)
+    movq $0, 24(%rax)
+    movq $0, 32(%rax)
+    movq -8(%rbp), %rcx
+    decq 8(%rcx)
+.Lvega_map_remove_done:
+    leave
+    ret
+.size lg_map_i64_remove, .-lg_map_i64_remove
+
+.type lg_map_i64_clear, @function
+lg_map_i64_clear:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $32, %rsp
+    movq %rdi, -8(%rbp)
+    cmpq $1, 56(%rdi)
+    jne .Lvega_map_runtime_failure
+    movq $0, -16(%rbp)
+.Lvega_map_clear_loop:
+    movq -16(%rbp), %rax
+    movq -8(%rbp), %rcx
+    cmpq 16(%rcx), %rax
+    jae .Lvega_map_clear_done
+    leaq (%rax,%rax,4), %rdx
+    shlq $3, %rdx
+    movq -8(%rbp), %rcx
+    addq 0(%rcx), %rdx
+    movq %rdx, -24(%rbp)
+    cmpq $1, 0(%rdx)
+    je .Lvega_map_clear_live
+    cmpq $0, 0(%rdx)
+    je .Lvega_map_clear_reset
+    cmpq $2, 0(%rdx)
+    jne .Lvega_map_runtime_failure
+    jmp .Lvega_map_clear_reset
+.Lvega_map_clear_live:
+    movq -24(%rbp), %rax
+    leaq 24(%rax), %rdi
+    call lg_map_i64_retire_id
+    movq -24(%rbp), %rax
+    leaq 32(%rax), %rdi
+    call lg_map_i64_retire_id
+.Lvega_map_clear_reset:
+    movq -24(%rbp), %rcx
+    movq $0, 0(%rcx)
+    movq $0, 8(%rcx)
+    movq $0, 16(%rcx)
+    movq $0, 24(%rcx)
+    movq $0, 32(%rcx)
+    incq -16(%rbp)
+    movq -8(%rbp), %rdi
+    jmp .Lvega_map_clear_loop
+.Lvega_map_clear_done:
+    movq $0, 8(%rdi)
+    leave
+    ret
+.size lg_map_i64_clear, .-lg_map_i64_clear
+
+.type lg_map_i64_drop, @function
+lg_map_i64_drop:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $16, %rsp
+    movq %rdi, -8(%rbp)
+    cmpq $1, 56(%rdi)
+    jne .Lvega_map_runtime_failure
+    call lg_map_i64_clear
+    movq -8(%rbp), %rax
+    movq 0(%rax), %rdi
+    testq %rdi, %rdi
+    je .Lvega_map_drop_clear
+    call free@PLT
+.Lvega_map_drop_clear:
+    movq -8(%rbp), %rdi
+    movq $0, 0(%rdi)
+    movq $0, 8(%rdi)
+    movq $0, 16(%rdi)
+    movq $0, 24(%rdi)
+    movq $0, 32(%rdi)
+    movq $0, 40(%rdi)
+    movq $0, 48(%rdi)
+    movq $0, 56(%rdi)
+    leave
+    ret
+.size lg_map_i64_drop, .-lg_map_i64_drop
+"#
+}
+
 #[derive(Clone)]
 struct Frame {
     locals: Vec<isize>,
     values: Vec<isize>,
     string_return_pointer: Option<isize>,
+    map_return_pointer: Option<isize>,
     frame_bytes: usize,
 }
 
@@ -46,27 +546,18 @@ impl Frame {
         };
         let mut locals = Vec::with_capacity(function.locals.len());
         for local in &function.locals {
-            let width = if local.ty == Type::String {
-                if local.parameter == Some(ParamMode::Read) {
-                    2
-                } else {
-                    STRING_WORDS
-                }
-            } else {
-                1
-            };
-            locals.push(allocate(width)?);
+            locals.push(allocate(frame_width(&local.ty, local.parameter))?);
         }
         let mut values = Vec::with_capacity(function.expressions.len());
         for expression in &function.expressions {
-            let width = if expression.ty == Type::String {
-                STRING_WORDS
-            } else {
-                1
-            };
-            values.push(allocate(width)?);
+            values.push(allocate(frame_width(&expression.ty, None))?);
         }
         let string_return_pointer = if function.return_type == Type::String {
+            Some(allocate(1)?)
+        } else {
+            None
+        };
+        let map_return_pointer = if is_map_i64_i64(&function.return_type) {
             Some(allocate(1)?)
         } else {
             None
@@ -79,6 +570,7 @@ impl Frame {
             locals,
             values,
             string_return_pointer,
+            map_return_pointer,
             frame_bytes,
         })
     }
@@ -135,22 +627,11 @@ pub(crate) fn generate(
             "backend ASM String recibió módulos frontend y Resource SSA incompatibles".into(),
         ]);
     }
-    if drop_plans
-        .keys()
-        .any(|layout| *layout != LayoutType::String)
-        || drop_plans
-            .values()
-            .any(|plan| plan.root != LayoutType::String)
-    {
-        return Err(vec![
-            "backend ASM String no tiene Drop glue para tipos distintos de String".into(),
-        ]);
-    }
-
     let mut symbols = HashMap::new();
     let mut used_symbols = BTreeSet::new();
     let mut literals = HashMap::<AllocationId, Literal>::new();
     let mut contains_string = false;
+    let mut contains_map = false;
     for (index, function) in frontend.functions.iter().enumerate() {
         if function.name != resources.functions[index].name {
             return Err(vec![fail(
@@ -174,7 +655,7 @@ pub(crate) fn generate(
             || !matches!(
                 function.return_type,
                 Type::Unit | Type::Bool | Type::I64 | Type::String
-            )
+            ) && !is_map_i64_i64(&function.return_type)
         {
             return Err(vec![fail(
                 function,
@@ -182,11 +663,19 @@ pub(crate) fn generate(
             )]);
         }
         for local in &function.locals {
-            if !matches!(local.ty, Type::Unit | Type::Bool | Type::I64 | Type::String) {
-                return Err(vec![fail(
-                    function,
-                    format!("tipo local no soportado: {:?}", local.ty),
-                )]);
+            if !matches!(local.ty, Type::Unit | Type::Bool | Type::I64 | Type::String)
+                && !is_map_i64_i64(&local.ty)
+                && !is_option_i64(&local.ty)
+            {
+                let message = if matches!(
+                    &local.ty,
+                    Type::Vega { head, .. } if head == "Map"
+                ) {
+                    format!("ASM solo admite Map[Int, Int], recibió {:?}", local.ty)
+                } else {
+                    format!("tipo local no soportado: {:?}", local.ty)
+                };
+                return Err(vec![fail(function, message)]);
             }
             if local.parameter == Some(ParamMode::Mut) {
                 return Err(vec![fail(
@@ -194,18 +683,27 @@ pub(crate) fn generate(
                     "parámetros mut no tienen ABI String nativo",
                 )]);
             }
+            if is_map_i64_i64(&local.ty) && local.parameter == Some(ParamMode::Mut) {
+                return Err(vec![fail(function, "parámetro Map mut no soportado")]);
+            }
             contains_string |= local.ty == Type::String;
+            contains_map |= is_map_i64_i64(&local.ty);
         }
         contains_string |= function.return_type == Type::String;
+        contains_map |= is_map_i64_i64(&function.return_type);
         contains_string |= function
             .expressions
             .iter()
             .any(|expression| expression.ty == Type::String);
+        contains_map |= function
+            .expressions
+            .iter()
+            .any(|expression| is_map_i64_i64(&expression.ty));
         if resources.functions[index]
             .owner_model
             .definitions
             .iter()
-            .any(|definition| definition.ty != Type::String)
+            .any(|definition| definition.ty != Type::String && !is_map_i64_i64(&definition.ty))
         {
             return Err(vec![fail(
                 function,
@@ -235,9 +733,21 @@ pub(crate) fn generate(
             }
         }
     }
-    if !contains_string {
+    if drop_plans.values().any(|plan| {
+        plan.root != LayoutType::String
+            && plan.root
+                != (LayoutType::Named {
+                    name: "Map".into(),
+                    args: vec![LayoutType::I64, LayoutType::I64],
+                })
+    }) {
         return Err(vec![
-            "backend ASM String se invocó sin valores String en el frontend".into(),
+            "backend ASM Resource no tiene Drop glue para el tipo propietario solicitado".into(),
+        ]);
+    }
+    if !contains_string && !contains_map {
+        return Err(vec![
+            "backend ASM Resource se invocó sin recursos String o Map compatibles".into(),
         ]);
     }
     if !symbols.contains_key("main") {
@@ -255,7 +765,7 @@ pub(crate) fn generate(
     }
 
     let mut output = String::from(
-        ".section .rodata\n.Lvega_fmt_int:\n    .string \"%ld\\n\"\n.Lvega_true:\n    .string \"true\"\n.Lvega_false:\n    .string \"false\"\n.Lvega_alloc_error:\n    .ascii \"panic: fallo al concatenar String\\n\"\n.Lvega_overflow_error:\n    .ascii \"panic: String demasiado grande para concatenar\\n\"\n.Lvega_owner_error:\n    .ascii \"panic: estado de String propietario invalido\\n\"\n",
+        "        .section .rodata\n.Lvega_fmt_int:\n    .string \"%ld\\n\"\n.Lvega_true:\n    .string \"true\"\n.Lvega_false:\n    .string \"false\"\n.Lvega_alloc_error:\n    .ascii \"panic: fallo al concatenar String\\n\"\n.Lvega_overflow_error:\n    .ascii \"panic: String demasiado grande para concatenar\\n\"\n.Lvega_owner_error:\n    .ascii \"panic: estado de String propietario invalido\\n\"\n.Lvega_map_error:\n            .ascii \"panic: estado o asignacion de Map invalido\\n\"\n.Lvega_map_ids_error:\n    .ascii \"panic: Map element identity leak\\n\"\n.Lvega_option_error:\n    .ascii \"panic: unwrap de Option[Int] sin valor\\n\"\n",
     );
     for literal in literals.values() {
         output.push_str(&format!("{}:\n", literal.label));
@@ -288,6 +798,9 @@ pub(crate) fn generate(
                 .map_err(|error| vec![error])?;
         output.push_str(&emitter.emit().map_err(|error| vec![error])?);
     }
+    if contains_map {
+        output.push_str(map_i64_runtime());
+    }
     output.push_str(
         r#"
 .Lvega_string_alloc_failure:
@@ -304,6 +817,21 @@ pub(crate) fn generate(
     movq $2, %rdi
     leaq .Lvega_owner_error(%rip), %rsi
     movq $44, %rdx
+    jmp .Lvega_string_exit
+.Lvega_map_runtime_failure:
+    movq $2, %rdi
+    leaq .Lvega_map_error(%rip), %rsi
+    movq $43, %rdx
+    jmp .Lvega_string_exit
+.Lvega_map_ids_mismatch:
+    movq $2, %rdi
+    leaq .Lvega_map_ids_error(%rip), %rsi
+    movq $33, %rdx
+    jmp .Lvega_string_exit
+.Lvega_option_unwrap_failure:
+    movq $2, %rdi
+    leaq .Lvega_option_error(%rip), %rsi
+    movq $39, %rdx
 .Lvega_string_exit:
     call write@PLT
     movq $101, %rdi
@@ -327,6 +855,7 @@ struct FunctionEmitter<'a> {
     function_index: usize,
     emitted: BTreeSet<ValueId>,
     allocated_literals: BTreeSet<ValueId>,
+    allocated_maps: BTreeSet<ValueId>,
     body: String,
     next_label: usize,
 }
@@ -358,6 +887,14 @@ impl<'a> FunctionEmitter<'a> {
                 } = instruction
                 {
                     value_slots.insert(*value, *local);
+                } else if let ResourceInstruction::Allocate {
+                    value,
+                    owner_slot: Some(local),
+                    kind: crate::resource_ir::ContainerKind::Map,
+                    ..
+                } = instruction
+                {
+                    value_slots.insert(*value, *local);
                 }
             }
         }
@@ -372,6 +909,7 @@ impl<'a> FunctionEmitter<'a> {
             function_index,
             emitted: BTreeSet::new(),
             allocated_literals: BTreeSet::new(),
+            allocated_maps: BTreeSet::new(),
             body: String::new(),
             next_label: 0,
         })
@@ -418,6 +956,39 @@ impl<'a> FunctionEmitter<'a> {
             return self.frame.local(*local);
         }
         self.frame.value(id)
+    }
+
+    fn map_storage(&self, id: ValueId) -> Result<isize, String> {
+        let expression = self.expression(id)?;
+        if !is_map_i64_i64(&expression.ty) {
+            return Err(fail(
+                self.function,
+                format!("Map no soportado: {:?}", expression.ty),
+            ));
+        }
+        if let FrontendExpressionKind::Local(local) = &expression.kind {
+            if !is_map_i64_i64(&self.local_type(*local)?.ty) {
+                return Err(fail(self.function, "local Map con tipo incoherente"));
+            }
+            return self.frame.local(*local);
+        }
+        self.value_storage(id)
+    }
+
+    fn owner_for(&self, value: ValueId) -> Result<crate::owner_model::OwnerId, String> {
+        let ty = &self.expression(value)?.ty;
+        self.resources
+            .owner_model
+            .value_bindings
+            .iter()
+            .find(|binding| binding.value == value && &binding.ty == ty)
+            .and_then(|binding| binding.owner)
+            .ok_or_else(|| {
+                fail(
+                    self.function,
+                    format!("ValueId {} sin OwnerId verificado", value.0),
+                )
+            })
     }
 
     fn block_label(&self, id: u32) -> String {
@@ -470,12 +1041,22 @@ impl<'a> FunctionEmitter<'a> {
                 for field_index in 0..width {
                     self.line(format!("movq $0, {}", field(base, field_index)));
                 }
+            } else if is_map_i64_i64(&local.ty) || is_option_i64(&local.ty) {
+                let base = self.frame.locals[index];
+                for field_index in 0..frame_width(&local.ty, local.parameter) {
+                    self.line(format!("movq $0, {}", field(base, field_index)));
+                }
             }
         }
         for expression in &self.function.expressions {
             if expression.ty == Type::String {
                 let base = self.frame.value(expression.id)?;
                 for field_index in 0..STRING_WORDS {
+                    self.line(format!("movq $0, {}", field(base, field_index)));
+                }
+            } else if is_map_i64_i64(&expression.ty) || is_option_i64(&expression.ty) {
+                let base = self.frame.value(expression.id)?;
+                for field_index in 0..frame_width(&expression.ty, None) {
                     self.line(format!("movq $0, {}", field(base, field_index)));
                 }
             }
@@ -486,6 +1067,13 @@ impl<'a> FunctionEmitter<'a> {
                 .frame
                 .string_return_pointer
                 .ok_or_else(|| fail(self.function, "falta slot de retorno String"))?;
+            self.line(format!("movq %rdi, {}", field(return_slot, 0)));
+            register = 1;
+        } else if is_map_i64_i64(&self.function.return_type) {
+            let return_slot = self
+                .frame
+                .map_return_pointer
+                .ok_or_else(|| fail(self.function, "falta slot de retorno Map"))?;
             self.line(format!("movq %rdi, {}", field(return_slot, 0)));
             register = 1;
         }
@@ -521,6 +1109,23 @@ impl<'a> FunctionEmitter<'a> {
                         return Err(fail(self.function, "parámetro String mut no soportado"))
                     }
                 }
+            } else if is_map_i64_i64(&local.ty) {
+                if register >= 6 {
+                    return Err(fail(self.function, "ABI Map excede seis registros"));
+                }
+                let source_register = crate::asm_codegen::ARG_REGS[register];
+                match parameter.mode {
+                    ParamMode::Read => {
+                        self.copy_map_from_pointer(source_register, base);
+                    }
+                    ParamMode::Own => {
+                        self.move_map_from_pointer(source_register, base);
+                    }
+                    ParamMode::Mut => {
+                        return Err(fail(self.function, "parámetro Map mut no soportado"));
+                    }
+                }
+                register += 1;
             } else {
                 if register >= 6 {
                     return Err(fail(self.function, "ABI scalar excede seis registros"));
@@ -620,6 +1225,79 @@ impl<'a> FunctionEmitter<'a> {
         self.label(done);
     }
 
+    fn move_map_record(&mut self, source: isize, destination: isize) {
+        if source == destination {
+            return;
+        }
+        self.line(format!("cmpq $1, {}", field(source, MAP_I64_ACTIVE)));
+        self.line("jne .Lvega_string_invalid_owner");
+        for index in 0..MAP_I64_WORDS {
+            self.line(format!("movq {}, %rax", field(source, index)));
+            self.line(format!("movq %rax, {}", field(destination, index)));
+        }
+        for index in 0..MAP_I64_WORDS {
+            self.line(format!("movq $0, {}", field(source, index)));
+        }
+    }
+
+    fn copy_map_from_pointer(&mut self, source_register: &str, destination: isize) {
+        self.line(format!("movq {}, %r10", source_register));
+        self.line("testq %r10, %r10");
+        self.line("je .Lvega_string_invalid_owner");
+        self.line(format!("cmpq $1, {}(%r10)", MAP_I64_ACTIVE * 8));
+        self.line("jne .Lvega_string_invalid_owner");
+        for index in 0..MAP_I64_WORDS {
+            self.line(format!("movq {}(%r10), %rax", index * 8));
+            self.line(format!("movq %rax, {}", field(destination, index)));
+        }
+    }
+
+    fn move_map_from_pointer(&mut self, source_register: &str, destination: isize) {
+        self.copy_map_from_pointer(source_register, destination);
+        self.line(format!("movq {}, %r10", source_register));
+        for index in 0..MAP_I64_WORDS {
+            self.line(format!("movq $0, {}(%r10)", index * 8));
+        }
+    }
+
+    fn move_map_record_to_pointer(&mut self, source: isize, pointer_slot: isize) {
+        self.line(format!("cmpq $1, {}", field(source, MAP_I64_ACTIVE)));
+        self.line("jne .Lvega_string_invalid_owner");
+        self.line(format!("movq {}, %r10", field(pointer_slot, 0)));
+        self.line("testq %r10, %r10");
+        self.line("je .Lvega_string_invalid_owner");
+        for index in 0..MAP_I64_WORDS {
+            self.line(format!("movq {}, %rax", field(source, index)));
+            self.line(format!("movq %rax, {}(%r10)", index * 8));
+        }
+        for index in 0..MAP_I64_WORDS {
+            self.line(format!("movq $0, {}", field(source, index)));
+        }
+    }
+
+    fn emit_map_drop(&mut self, base: isize, block: u32, instruction: usize, conditional: bool) {
+        let done = format!(
+            ".Lvega_{}_map_drop_{}_{}_done",
+            self.function_index, block, instruction
+        );
+        let active = format!(
+            ".Lvega_{}_map_drop_{}_{}_active",
+            self.function_index, block, instruction
+        );
+        self.line(format!("cmpq $1, {}", field(base, MAP_I64_ACTIVE)));
+        self.line(format!("je {active}"));
+        self.line(format!("cmpq $0, {}", field(base, MAP_I64_ACTIVE)));
+        self.line("jne .Lvega_string_invalid_owner");
+        if !conditional {
+            self.line("jmp .Lvega_string_invalid_owner");
+        }
+        self.line(format!("jmp {done}"));
+        self.label(active);
+        self.line(format!("leaq {}(%rbp), %rdi", base));
+        self.line("call lg_map_i64_drop");
+        self.label(done);
+    }
+
     fn returns_from_local(&self, value: ValueId, local: LocalId) -> bool {
         if self.value_slots.get(&value) == Some(&local) {
             return true;
@@ -681,12 +1359,66 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!("movq $1, {}", field(destination, STRING_ACTIVE)));
                 self.allocated_literals.insert(*value);
             }
-            ResourceInstruction::MoveOwner { place } => {
-                if !place.projections.is_empty() || self.local_type(place.local)?.ty != Type::String
-                {
+            ResourceInstruction::Allocate {
+                value,
+                owner_slot,
+                kind: crate::resource_ir::ContainerKind::Map,
+                capacity,
+                ..
+            } => {
+                if !is_map_i64_i64(&self.expression(*value)?.ty) {
                     return Err(fail(
                         self.function,
-                        "MoveOwner ASM solo admite slots String raíz",
+                        "ASM solo admite Allocate para Map[Int, Int]",
+                    ));
+                }
+                let owner = self.owner_for(*value)?;
+                let destination = owner_slot
+                    .map(|local| self.frame.local(local))
+                    .transpose()?
+                    .unwrap_or(self.value_storage(*value)?);
+                self.line(format!("leaq {}(%rbp), %rdi", destination));
+                self.line(format!("movq ${capacity}, %rsi"));
+                self.line(format!("movq ${}, %rdx", owner.function));
+                self.line(format!("movq ${}, %rcx", owner.index));
+                self.line(format!("movq ${}, %r8", owner_kind(owner.kind)));
+                self.line("call lg_map_i64_init");
+                self.allocated_maps.insert(*value);
+            }
+            ResourceInstruction::MapInsert {
+                container,
+                key,
+                value,
+                key_id,
+                value_id,
+            } => self.emit_map_insert(*container, *key, *value, *key_id, *value_id)?,
+            ResourceInstruction::MapRead {
+                call,
+                container,
+                operation,
+                arguments,
+            } => self.emit_map_read(*call, *container, *operation, arguments)?,
+            ResourceInstruction::MapMutate {
+                call,
+                container,
+                operation,
+                arguments,
+                inserted_key_id,
+                inserted_value_id,
+            } => self.emit_map_mutate(
+                *call,
+                *container,
+                *operation,
+                arguments,
+                *inserted_key_id,
+                *inserted_value_id,
+            )?,
+            ResourceInstruction::MoveOwner { place } => {
+                let ty = &self.local_type(place.local)?.ty;
+                if !place.projections.is_empty() || (ty != &Type::String && !is_map_i64_i64(ty)) {
+                    return Err(fail(
+                        self.function,
+                        "MoveOwner ASM solo admite slots String o Map[Int, Int] raíz",
                     ));
                 }
                 if self.local_type(place.local)?.parameter == Some(ParamMode::Read) {
@@ -699,36 +1431,75 @@ impl<'a> FunctionEmitter<'a> {
                 ty,
                 conditional,
             } => {
-                if *ty != Type::String || !place.projections.is_empty() {
+                if !place.projections.is_empty() || (*ty != Type::String && !is_map_i64_i64(ty)) {
                     return Err(fail(
                         self.function,
-                        "DropOwner ASM solo admite slots String raíz",
+                        "DropOwner ASM solo admite slots String o Map[Int, Int] raíz",
                     ));
                 }
                 if matches!(terminator, OwnershipTerminator::Return(Some(value)) if self.returns_from_local(*value, place.local))
                 {
                     return Ok(());
                 }
-                self.emit_drop(
-                    self.frame.local(place.local)?,
-                    block,
-                    instruction_index,
-                    *conditional,
-                );
+                let base = self.frame.local(place.local)?;
+                if *ty == Type::String {
+                    self.emit_drop(base, block, instruction_index, *conditional);
+                } else {
+                    self.emit_map_drop(base, block, instruction_index, *conditional);
+                }
             }
             ResourceInstruction::AssignOwner {
                 local,
                 value,
                 replaces_owner,
             } => {
-                if self.local_type(*local)?.ty != Type::String
+                let local_ty = self.local_type(*local)?.ty.clone();
+                let value_ty = &self.expression(*value)?.ty;
+                if &local_ty != value_ty
                     || self.local_type(*local)?.parameter == Some(ParamMode::Read)
-                    || self.expression(*value)?.ty != Type::String
+                    || (!local_ty.is_resource()
+                        && !matches!(&local_ty, Type::I64 | Type::Bool)
+                        && !is_option_i64(&local_ty))
+                    || (local_ty.is_resource()
+                        && local_ty != Type::String
+                        && !is_map_i64_i64(&local_ty))
                 {
                     return Err(fail(
                         self.function,
-                        "AssignOwner no String o destino no propio",
+                        format!(
+                            "AssignOwner no soportado o incompatible, obtuvo local {local_ty:?} y valor {value_ty:?}"
+                        ),
                     ));
+                }
+                if !local_ty.is_resource() {
+                    self.emit_expression(*value, pending_moves)?;
+                    for index in 0..frame_width(&local_ty, None) {
+                        self.line(format!(
+                            "movq {}, %rax",
+                            field(self.value_storage(*value)?, index)
+                        ));
+                        self.line(format!(
+                            "movq %rax, {}",
+                            field(self.frame.local(*local)?, index)
+                        ));
+                    }
+                    return Ok(());
+                }
+                if is_map_i64_i64(&local_ty) {
+                    let destination = self.frame.local(*local)?;
+                    let source = self.map_storage(*value)?;
+                    if source == destination {
+                        return Ok(());
+                    }
+                    self.emit_owned_expression(*value, pending_moves)?;
+                    if *replaces_owner {
+                        self.emit_map_drop(destination, block, instruction_index, true);
+                    } else {
+                        self.line(format!("cmpq $0, {}", field(destination, MAP_I64_ACTIVE)));
+                        self.line("jne .Lvega_string_invalid_owner");
+                    }
+                    self.move_map_record(source, destination);
+                    return Ok(());
                 }
                 self.emit_owned_expression(*value, pending_moves)?;
                 let destination = self.frame.local(*local)?;
@@ -742,21 +1513,27 @@ impl<'a> FunctionEmitter<'a> {
                 self.move_record(source, destination);
             }
             ResourceInstruction::AssignLocal { local, value } => {
-                let local_info = self.local_type(*local)?;
-                if !matches!(local_info.ty, Type::I64 | Type::Bool)
-                    || self.expression(*value)?.ty != local_info.ty
+                let local_ty = self.local_type(*local)?.ty.clone();
+                if (!matches!(local_ty, Type::I64 | Type::Bool) && !is_option_i64(&local_ty))
+                    || self.expression(*value)?.ty != local_ty
                 {
-                    return Err(fail(self.function, "AssignLocal solo admite Int y Bool"));
+                    return Err(fail(
+                        self.function,
+                        "AssignLocal solo admite Int, Bool y Option[Int]",
+                    ));
                 }
                 self.emit_expression(*value, pending_moves)?;
-                self.line(format!(
-                    "movq {}, %rax",
-                    field(self.value_storage(*value)?, 0)
-                ));
-                self.line(format!(
-                    "movq %rax, {}",
-                    field(self.frame.local(*local)?, 0)
-                ));
+                let width = frame_width(&local_ty, None);
+                for index in 0..width {
+                    self.line(format!(
+                        "movq {}, %rax",
+                        field(self.value_storage(*value)?, index)
+                    ));
+                    self.line(format!(
+                        "movq %rax, {}",
+                        field(self.frame.local(*local)?, index)
+                    ));
+                }
             }
             ResourceInstruction::Invoke { call } | ResourceInstruction::Evaluate(call) => {
                 self.emit_expression(*call, pending_moves)?;
@@ -772,6 +1549,236 @@ impl<'a> FunctionEmitter<'a> {
                 ))
             }
         }
+        Ok(())
+    }
+
+    fn emit_map_insert(
+        &mut self,
+        container: ValueId,
+        key: ValueId,
+        value: ValueId,
+        key_id: crate::resource_ir::DynamicElementId,
+        value_id: crate::resource_ir::DynamicElementId,
+    ) -> Result<(), String> {
+        if !is_map_i64_i64(&self.expression(container)?.ty)
+            || self.expression(key)?.ty != Type::I64
+            || self.expression(value)?.ty != Type::I64
+            || key_id.container != container
+            || key_id.role != crate::resource_ir::ElementRole::MapKey
+            || value_id.container != container
+            || value_id.role != crate::resource_ir::ElementRole::MapValue
+            || key_id == value_id
+        {
+            return Err(fail(
+                self.function,
+                "MapInsert no conserva tipos o identidades independientes",
+            ));
+        }
+        self.emit_expression(key, &mut BTreeSet::new())?;
+        self.emit_expression(value, &mut BTreeSet::new())?;
+        let map = self.map_storage(container)?;
+        self.line(format!("leaq {}(%rbp), %rdi", map));
+        self.line(format!("movq {}, %rsi", field(self.value_storage(key)?, 0)));
+        self.line(format!(
+            "movq {}, %rdx",
+            field(self.value_storage(value)?, 0)
+        ));
+        self.line("call lg_map_i64_set");
+        Ok(())
+    }
+
+    fn emit_map_read(
+        &mut self,
+        call: ValueId,
+        container: ValueId,
+        operation: crate::resource_ir::MapReadOperation,
+        arguments: &[ValueId],
+    ) -> Result<(), String> {
+        let expression = self.expression(call)?.clone();
+        let FrontendExpressionKind::Call {
+            callee: FrontendCallable::Method { receiver, name },
+            arguments: call_arguments,
+            ..
+        } = expression.kind
+        else {
+            return Err(fail(
+                self.function,
+                format!("MapRead ValueId {} no referencia una llamada", call.0),
+            ));
+        };
+        if receiver != container
+            || call_arguments != arguments
+            || !is_map_i64_i64(&self.expression(container)?.ty)
+        {
+            return Err(fail(
+                self.function,
+                "MapRead no coincide con su receptor, tipo o argumentos",
+            ));
+        }
+        let map = self.map_storage(container)?;
+        match operation {
+            crate::resource_ir::MapReadOperation::Get
+                if name == "get"
+                    && arguments.len() == 1
+                    && self.expression(arguments[0])?.ty == Type::I64
+                    && is_option_i64(&expression.ty) =>
+            {
+                let key = arguments[0];
+                self.emit_expression(key, &mut BTreeSet::new())?;
+                self.line(format!("leaq {}(%rbp), %rdi", map));
+                self.line(format!("movq {}, %rsi", field(self.value_storage(key)?, 0)));
+                self.line(format!("leaq {}(%rbp), %rdx", self.value_storage(call)?));
+                self.line("call lg_map_i64_get");
+            }
+            crate::resource_ir::MapReadOperation::ContainsKey
+                if name == "contains_key"
+                    && arguments.len() == 1
+                    && self.expression(arguments[0])?.ty == Type::I64
+                    && expression.ty == Type::Bool =>
+            {
+                let key = arguments[0];
+                self.emit_expression(key, &mut BTreeSet::new())?;
+                self.line(format!("leaq {}(%rbp), %rdi", map));
+                self.line(format!("movq {}, %rsi", field(self.value_storage(key)?, 0)));
+                self.line("call lg_map_i64_contains");
+                self.line(format!(
+                    "movq %rax, {}",
+                    field(self.value_storage(call)?, 0)
+                ));
+            }
+            crate::resource_ir::MapReadOperation::Len
+                if name == "len" && arguments.is_empty() && expression.ty == Type::I64 =>
+            {
+                self.line(format!("movq {}, %rax", field(map, MAP_I64_LEN)));
+                self.line(format!(
+                    "movq %rax, {}",
+                    field(self.value_storage(call)?, 0)
+                ));
+            }
+            crate::resource_ir::MapReadOperation::IsEmpty
+                if name == "is_empty" && arguments.is_empty() && expression.ty == Type::Bool =>
+            {
+                self.line(format!("cmpq $0, {}", field(map, MAP_I64_LEN)));
+                self.line("sete %al");
+                self.line("movzbq %al, %rax");
+                self.line(format!(
+                    "movq %rax, {}",
+                    field(self.value_storage(call)?, 0)
+                ));
+            }
+            crate::resource_ir::MapReadOperation::Keys
+            | crate::resource_ir::MapReadOperation::Values => {
+                return Err(fail(
+                    self.function,
+                    format!("Map.{name} requiere List[Int] ASM, todavía no soportado"),
+                ));
+            }
+            _ => {
+                return Err(fail(
+                    self.function,
+                    format!("MapRead {operation:?} no soportado o incoherente para `{name}`"),
+                ));
+            }
+        }
+        self.emitted.insert(call);
+        Ok(())
+    }
+
+    fn emit_map_mutate(
+        &mut self,
+        call: ValueId,
+        container: ValueId,
+        operation: crate::resource_ir::MapOperation,
+        arguments: &[ValueId],
+        inserted_key_id: Option<crate::resource_ir::DynamicElementId>,
+        inserted_value_id: Option<crate::resource_ir::DynamicElementId>,
+    ) -> Result<(), String> {
+        let expression = self.expression(call)?.clone();
+        let FrontendExpressionKind::Call {
+            callee: FrontendCallable::Method { receiver, name },
+            arguments: call_arguments,
+            argument_modes,
+            ..
+        } = expression.kind
+        else {
+            return Err(fail(
+                self.function,
+                format!("MapMutate ValueId {} no referencia una llamada", call.0),
+            ));
+        };
+        if receiver != container
+            || call_arguments != arguments
+            || !is_map_i64_i64(&self.expression(container)?.ty)
+        {
+            return Err(fail(
+                self.function,
+                "MapMutate no coincide con su receptor, tipo o argumentos",
+            ));
+        }
+        let map = self.map_storage(container)?;
+        match operation {
+            crate::resource_ir::MapOperation::Insert
+                if name == "insert"
+                    && arguments.len() == 2
+                    && self.expression(arguments[0])?.ty == Type::I64
+                    && self.expression(arguments[1])?.ty == Type::I64
+                    && expression.ty == Type::Unit
+                    && argument_modes.as_slice() == [ParamMode::Own, ParamMode::Own]
+                    && inserted_key_id.is_some_and(|id| {
+                        id.container == container
+                            && id.role == crate::resource_ir::ElementRole::MapKey
+                    })
+                    && inserted_value_id.is_some_and(|id| {
+                        id.container == container
+                            && id.role == crate::resource_ir::ElementRole::MapValue
+                    })
+                    && inserted_key_id != inserted_value_id =>
+            {
+                let key = arguments[0];
+                let value = arguments[1];
+                self.emit_expression(key, &mut BTreeSet::new())?;
+                self.emit_expression(value, &mut BTreeSet::new())?;
+                self.line(format!("leaq {}(%rbp), %rdi", map));
+                self.line(format!("movq {}, %rsi", field(self.value_storage(key)?, 0)));
+                self.line(format!(
+                    "movq {}, %rdx",
+                    field(self.value_storage(value)?, 0)
+                ));
+                self.line("call lg_map_i64_set");
+            }
+            crate::resource_ir::MapOperation::Remove
+                if name == "remove"
+                    && arguments.len() == 1
+                    && self.expression(arguments[0])?.ty == Type::I64
+                    && is_option_i64(&expression.ty)
+                    && inserted_key_id.is_none()
+                    && inserted_value_id.is_none() =>
+            {
+                let key = arguments[0];
+                self.emit_expression(key, &mut BTreeSet::new())?;
+                self.line(format!("leaq {}(%rbp), %rdi", map));
+                self.line(format!("movq {}, %rsi", field(self.value_storage(key)?, 0)));
+                self.line(format!("leaq {}(%rbp), %rdx", self.value_storage(call)?));
+                self.line("call lg_map_i64_remove");
+            }
+            crate::resource_ir::MapOperation::Clear
+                if name == "clear"
+                    && arguments.is_empty()
+                    && expression.ty == Type::Unit
+                    && inserted_key_id.is_none()
+                    && inserted_value_id.is_none() =>
+            {
+                self.line(format!("leaq {}(%rbp), %rdi", map));
+                self.line("call lg_map_i64_clear");
+            }
+            _ => {
+                return Err(fail(
+                    self.function,
+                    format!("MapMutate {operation:?} no soportado o incoherente para `{name}`"),
+                ));
+            }
+        }
+        self.emitted.insert(call);
         Ok(())
     }
 
@@ -791,6 +1798,14 @@ impl<'a> FunctionEmitter<'a> {
                     return Err(fail(
                         self.function,
                         format!("String ValueId {} carece de AllocateString", id.0),
+                    ));
+                }
+            }
+            FrontendExpressionKind::Map(_) => {
+                if !self.allocated_maps.contains(&id) {
+                    return Err(fail(
+                        self.function,
+                        format!("Map ValueId {} carece de Allocate verificado", id.0),
                     ));
                 }
             }
@@ -817,6 +1832,12 @@ impl<'a> FunctionEmitter<'a> {
                     Type::I64 | Type::Bool => {
                         self.line(format!("movq {}, %rax", field(source, 0)));
                         self.line(format!("movq %rax, {}", field(destination, 0)));
+                    }
+                    ty if is_option_i64(&ty) => {
+                        for index in 0..2 {
+                            self.line(format!("movq {}, %rax", field(source, index)));
+                            self.line(format!("movq %rax, {}", field(destination, index)));
+                        }
                     }
                     _ => return Err(fail(self.function, "lectura local no soportada")),
                 }
@@ -875,8 +1896,7 @@ impl<'a> FunctionEmitter<'a> {
             | FrontendExpressionKind::Try(_)
             | FrontendExpressionKind::Await(_)
             | FrontendExpressionKind::Lambda { .. }
-            | FrontendExpressionKind::List(_)
-            | FrontendExpressionKind::Map(_) => {
+            | FrontendExpressionKind::List(_) => {
                 return Err(fail(
                     self.function,
                     format!("expresión ASM String no soportada: {:?}", expression.kind),
@@ -892,6 +1912,17 @@ impl<'a> FunctionEmitter<'a> {
         pending_moves: &mut BTreeSet<LocalId>,
     ) -> Result<(), String> {
         let expression = self.expression(id)?.clone();
+        if is_map_i64_i64(&expression.ty) {
+            if let FrontendExpressionKind::Local(local) = expression.kind {
+                let source = self.frame.local(local)?;
+                let destination = self.value_storage(id)?;
+                self.move_map_record(source, destination);
+                pending_moves.remove(&local);
+                self.emitted.insert(id);
+                return Ok(());
+            }
+            return self.emit_expression(id, pending_moves);
+        }
         if expression.ty != Type::String {
             return self.emit_expression(id, pending_moves);
         }
@@ -1117,11 +2148,31 @@ impl<'a> FunctionEmitter<'a> {
         pending_moves: &mut BTreeSet<LocalId>,
     ) -> Result<(), String> {
         let expression = self.expression(call)?.clone();
-        let FrontendCallable::Named(name) = callee else {
-            return Err(fail(
-                self.function,
-                "llamada de método sin lowering ASM String",
-            ));
+        let name = match callee {
+            FrontendCallable::Method { receiver, name }
+                if name == "unwrap"
+                    && arguments.is_empty()
+                    && is_option_i64(&self.expression(receiver)?.ty)
+                    && expression.ty == Type::I64 =>
+            {
+                self.emit_expression(receiver, pending_moves)?;
+                let source = self.value_storage(receiver)?;
+                self.line(format!("cmpq $1, {}", field(source, 0)));
+                self.line("jne .Lvega_option_unwrap_failure");
+                self.line(format!("movq {}, %rax", field(source, 1)));
+                self.line(format!(
+                    "movq %rax, {}",
+                    field(self.value_storage(call)?, 0)
+                ));
+                return Ok(());
+            }
+            FrontendCallable::Named(name) => name,
+            _ => {
+                return Err(fail(
+                    self.function,
+                    "llamada de método sin lowering ASM Resource",
+                ))
+            }
         };
         if name == "print" {
             if arguments.len() != 1 {
@@ -1195,6 +2246,8 @@ impl<'a> FunctionEmitter<'a> {
         for (argument, parameter) in arguments.iter().zip(&callee_function.params) {
             if parameter.mode == ParamMode::Own {
                 self.emit_owned_expression(*argument, pending_moves)?;
+            } else if is_map_i64_i64(&self.expression(*argument)?.ty) {
+                self.map_storage(*argument)?;
             } else {
                 self.emit_expression(*argument, pending_moves)?;
             }
@@ -1203,6 +2256,12 @@ impl<'a> FunctionEmitter<'a> {
         if callee_function.return_type == Type::String {
             if expression.ty != Type::String {
                 return Err(fail(self.function, "tipo de retorno String incoherente"));
+            }
+            self.line(format!("leaq {}(%rbp), %rdi", self.value_storage(call)?));
+            register = 1;
+        } else if is_map_i64_i64(&callee_function.return_type) {
+            if !is_map_i64_i64(&expression.ty) {
+                return Err(fail(self.function, "tipo de retorno Map incoherente"));
             }
             self.line(format!("leaq {}(%rbp), %rdi", self.value_storage(call)?));
             register = 1;
@@ -1275,6 +2334,32 @@ impl<'a> FunctionEmitter<'a> {
                         return Err(fail(self.function, "parámetro String mut no soportado"))
                     }
                 }
+            } else if is_map_i64_i64(&local.ty) {
+                if register >= 6 || self.expression(*argument)?.ty != local.ty {
+                    return Err(fail(
+                        self.function,
+                        "argumento Map incompatible o ABI excedido",
+                    ));
+                }
+                if parameter.mode == ParamMode::Own
+                    && self.expression(*argument)?.access != FrontendAccess::Own
+                {
+                    return Err(fail(
+                        self.function,
+                        "argumento Map own no tiene transferencia verificada",
+                    ));
+                }
+                let source = if parameter.mode == ParamMode::Own {
+                    self.value_storage(*argument)?
+                } else {
+                    self.map_storage(*argument)?
+                };
+                self.line(format!(
+                    "leaq {}(%rbp), {}",
+                    source,
+                    crate::asm_codegen::ARG_REGS[register]
+                ));
+                register += 1;
             } else {
                 if register >= 6 {
                     return Err(fail(self.function, "llamada excede registros ABI"));
@@ -1295,6 +2380,10 @@ impl<'a> FunctionEmitter<'a> {
         if expression.ty == Type::String {
             if callee_function.return_type != Type::String {
                 return Err(fail(self.function, "retorno String incompatible"));
+            }
+        } else if is_map_i64_i64(&expression.ty) {
+            if !is_map_i64_i64(&callee_function.return_type) {
+                return Err(fail(self.function, "retorno Map incompatible"));
             }
         } else if expression.ty != Type::Unit {
             self.line(format!(
@@ -1329,7 +2418,7 @@ impl<'a> FunctionEmitter<'a> {
             }
             OwnershipTerminator::Return(value) => {
                 if let Some(value) = value {
-                    match self.function.return_type {
+                    match &self.function.return_type {
                         Type::String => {
                             self.emit_owned_expression(*value, pending_moves)?;
                             self.move_record_to_pointer(
@@ -1337,6 +2426,15 @@ impl<'a> FunctionEmitter<'a> {
                                 self.frame
                                     .string_return_pointer
                                     .ok_or_else(|| fail(self.function, "falta slot sret"))?,
+                            );
+                        }
+                        ty if is_map_i64_i64(ty) => {
+                            self.emit_owned_expression(*value, pending_moves)?;
+                            self.move_map_record_to_pointer(
+                                self.value_storage(*value)?,
+                                self.frame.map_return_pointer.ok_or_else(|| {
+                                    fail(self.function, "falta slot de retorno Map")
+                                })?,
                             );
                         }
                         Type::I64 | Type::Bool => {
@@ -1355,6 +2453,21 @@ impl<'a> FunctionEmitter<'a> {
                     }
                 } else {
                     self.line("xorl %eax, %eax");
+                }
+                if self.function.name == "main"
+                    && self.resources.blocks.iter().any(|block| {
+                        block.instructions.iter().any(|instruction| {
+                            matches!(
+                                instruction,
+                                ResourceInstruction::Allocate {
+                                    kind: crate::resource_ir::ContainerKind::Map,
+                                    ..
+                                }
+                            )
+                        })
+                    })
+                {
+                    self.line("call lg_map_i64_verify_ids");
                 }
                 self.line(format!("jmp .Lvega_{}_return", self.function_index));
             }

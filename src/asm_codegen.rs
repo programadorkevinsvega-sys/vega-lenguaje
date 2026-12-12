@@ -111,7 +111,18 @@ pub fn generate_verified_with_resources(
                     .any(|expression| expression.ty == crate::verified_ir::Type::String)
         })
     });
-    if has_string {
+    let has_map = module.frontend.as_ref().is_some_and(|frontend| {
+        frontend.functions.iter().any(|function| {
+            function
+                .locals
+                .iter()
+                .any(|local| matches!(&local.ty, crate::verified_ir::Type::Vega { head, .. } if head == "Map"))
+                || function.expressions.iter().any(|expression| {
+                    matches!(&expression.ty, crate::verified_ir::Type::Vega { head, .. } if head == "Map")
+                })
+        })
+    });
+    if has_string || has_map {
         return crate::asm_string_codegen::generate(module, resources, drop_plans);
     }
     if resources
@@ -550,6 +561,7 @@ fn generate_low_level_verified(module: &crate::verified_ir::Module) -> Result<St
 mod tests {
     use super::*;
     use crate::{lexer::Lexer, parser::Parser};
+    use std::process::Command;
 
     fn lower_verified_source(source: &str) -> Result<crate::verified_ir::Module, Vec<String>> {
         let tokens = Lexer::new(source)
@@ -646,6 +658,164 @@ mod tests {
         assert!(
             assembly.contains("call fwrite@PLT"),
             "ASM debe imprimir String desde su representación nativa"
+        );
+    }
+
+    #[test]
+    fn emits_and_runs_map_operations_from_verified_resource_ssa() {
+        let source = r#"
+fn build() -> Map[Int, Int]:
+    var values: Map[Int, Int] = {}
+    values.insert(1, 10)
+    values.insert(2, 20)
+    values.insert(3, 30)
+    values.insert(4, 40)
+    values.insert(5, 50)
+    values.insert(6, 60)
+    values.insert(7, 70)
+    values.insert(8, 80)
+    values.insert(9, 90)
+    return values
+
+fn size(values: Map[Int, Int]) -> Int:
+    return values.len()
+
+fn consume(values: own Map[Int, Int]) -> Int:
+    return values.len()
+
+fn main():
+    var values: Map[Int, Int] = build()
+    print(size(values))
+    values.insert(1, 11)
+    found = values.get(1)
+    print(values.len())
+    print(values.contains_key(2))
+    print(found.unwrap())
+    removed = values.remove(2)
+    print(removed.unwrap())
+    print(values.contains_key(2))
+    values.clear()
+    print(values.is_empty())
+    print(consume(values))
+"#;
+        let module = lower_verified_source(source).unwrap();
+        let resources = crate::resource_ir::lower_and_verify(
+            module.frontend.as_ref().expect("verified frontend"),
+        )
+        .unwrap();
+        let drop_plans = crate::drop_glue::build_module_drop_plans(
+            module.frontend.as_ref().expect("verified frontend"),
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        )
+        .unwrap();
+        let assembly = generate_verified_with_resources(&module, &resources, &drop_plans).unwrap();
+        let c_source = crate::codegen::generate_verified(&module, &drop_plans).unwrap();
+        static NEXT_TEMP_ID: std::sync::atomic::AtomicUsize =
+            std::sync::atomic::AtomicUsize::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "vega_asm_map_{}_{}",
+            std::process::id(),
+            NEXT_TEMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        let result = (|| -> Result<(), String> {
+            let assembly_path = directory.join("generated.s");
+            let c_path = directory.join("generated.c");
+            let asm_executable = directory.join("generated_asm");
+            let c_executable = directory.join("generated_c");
+            std::fs::write(&assembly_path, assembly).map_err(|error| error.to_string())?;
+            std::fs::write(&c_path, c_source).map_err(|error| error.to_string())?;
+            let compile_asm = Command::new("cc")
+                .args(["-fsanitize=address,undefined"])
+                .arg("-o")
+                .arg(&asm_executable)
+                .arg(&assembly_path)
+                .output()
+                .map_err(|error| error.to_string())?;
+            if !compile_asm.status.success() {
+                return Err(format!(
+                    "ASM Map no compiló:\n{}",
+                    String::from_utf8_lossy(&compile_asm.stderr)
+                ));
+            }
+            let compile_c = Command::new("cc")
+                .args(["-std=gnu11", "-fsanitize=address,undefined", "-o"])
+                .arg(&c_executable)
+                .arg(&c_path)
+                .output()
+                .map_err(|error| error.to_string())?;
+            if !compile_c.status.success() {
+                return Err(format!(
+                    "C Map no compiló:\n{}",
+                    String::from_utf8_lossy(&compile_c.stderr)
+                ));
+            }
+            let run_asm = Command::new(&asm_executable)
+                .env("ASAN_OPTIONS", "detect_leaks=1")
+                .env("UBSAN_OPTIONS", "halt_on_error=1")
+                .output()
+                .map_err(|error| error.to_string())?;
+            if !run_asm.status.success() {
+                return Err(format!(
+                    "ASM Map falló (stdout {:?}):\n{}",
+                    String::from_utf8_lossy(&run_asm.stdout),
+                    String::from_utf8_lossy(&run_asm.stderr)
+                ));
+            }
+            let run_c = Command::new(&c_executable)
+                .env("ASAN_OPTIONS", "detect_leaks=1")
+                .env("UBSAN_OPTIONS", "halt_on_error=1")
+                .output()
+                .map_err(|error| error.to_string())?;
+            if !run_c.status.success() {
+                return Err(format!(
+                    "C Map falló (stdout {:?}):\n{}",
+                    String::from_utf8_lossy(&run_c.stdout),
+                    String::from_utf8_lossy(&run_c.stderr)
+                ));
+            }
+            if run_asm.stdout != run_c.stdout {
+                return Err(format!(
+                    "salidas C/ASM Map distintas: C={:?}, ASM={:?}",
+                    run_c.stdout, run_asm.stdout
+                ));
+            }
+            if run_asm.stdout != b"9\n9\ntrue\n11\n20\nfalse\ntrue\n0\n" {
+                return Err(format!("salida ASM Map inesperada: {:?}", run_asm.stdout));
+            }
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_dir_all(&directory).map_err(|error| error.to_string());
+        match (result, cleanup) {
+            (Ok(()), Ok(())) => {}
+            (Err(error), Ok(())) => panic!("{error}"),
+            (Ok(()), Err(error)) => panic!("no se pudo limpiar {}: {error}", directory.display()),
+            (Err(error), Err(cleanup_error)) => {
+                panic!(
+                    "{error}; además, no se pudo limpiar {}: {cleanup_error}",
+                    directory.display()
+                )
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_map_string_keys_without_falling_back_to_c() {
+        let source = r#"
+fn main():
+    var values: Map[String, Int] = {}
+    values.insert("key", 1)
+"#;
+        let module = lower_verified_source(source).unwrap();
+        let drop_plans = crate::drop_glue::build_module_drop_plans(
+            module.frontend.as_ref().expect("verified frontend"),
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        )
+        .unwrap();
+        let errors = generate_verified_with_drop_plans(&module, &drop_plans).unwrap_err();
+        assert!(
+            errors.join("\n").contains("ASM solo admite Map[Int, Int]"),
+            "ASM debe rechazar explícitamente Map[String, Int] sin fallback: {errors:?}"
         );
     }
 

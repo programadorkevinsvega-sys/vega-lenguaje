@@ -251,12 +251,11 @@ pub fn generate_verified(
             msg: format!("Resource SSA inválida: {}", error.message),
         }).collect::<Vec<_>>()
     })?;
-    generate_verified_with_resources(program, module, &resources, plans)
+    generate_verified_with_resources(module, &resources, plans)
 }
 
 /// C consumes the same canonical Resource SSA and OwnerIds verified by the frontend.
 pub fn generate_verified_with_resources(
-    _program: &Program,
     module: &crate::verified_ir::Module,
     resources: &crate::resource_ir::ResourceSsaModule,
     plans: &std::collections::BTreeMap<
@@ -5538,7 +5537,7 @@ fn main():
             "el emisor directo no debe permitir saltarse supports: {direct_error:#?}"
         );
 
-        let errors = generate_verified_with_resources(&program, &module, &resources, &plans)
+        let errors = generate_verified_with_resources(&module, &resources, &plans)
             .expect_err("un módulo no soportado debe rechazarse, nunca compilarse desde AST");
         assert!(
             errors.iter().any(|error| error.msg.contains("sin fallback al AST")),

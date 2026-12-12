@@ -274,7 +274,7 @@ impl<'a> FunctionEmitter<'a> {
                             ssa_name(id), source
                         ));
                     }
-                    Type::String => {}
+                    Type::String => return Ok(()),
                     Type::Bool => self.output.push_str(&format!("    {} = {};\n", ssa_name(id), local_name(local))),
                     Type::I64 => self.output.push_str(&format!("    {} = {};\n", ssa_name(id), local_name(local))),
                     _ => return Err(err(&self.source.name, format!("lectura de local no soportada: {:?}", ty))),

@@ -1625,6 +1625,26 @@ fn main():
     }
 
     #[test]
+    fn resource_ssa_c_backend_transfers_string_own_parameters_and_returns() {
+        let module = lower_and_verify_source(include_str!(
+            "../tests/seguridad/positivos/resource_ssa_string_transfer.lang"
+        )).unwrap_or_else(|errors| panic!("lowering String own/return: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificado");
+        let resources = crate::resource_ir::lower_and_verify(frontend)
+            .unwrap_or_else(|errors| panic!("Resource SSA String: {errors:#?}"));
+        let plans = crate::drop_glue::build_module_drop_plans(
+            frontend, &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        ).unwrap_or_else(|errors| panic!("Drop plans String: {errors:#?}"));
+        let generated = crate::codegen::generate_verified_with_resources(
+            &module.program, &module, &resources, &plans,
+        ).unwrap_or_else(|errors| panic!("C Resource SSA String: {errors:#?}"));
+        assert!(generated.contains("C generado directamente desde Resource SSA verificada"));
+        assert!(generated.contains("lg_owned_str_init"));
+        assert!(generated.contains("lg_owned_str_move"));
+        assert!(generated.contains("lg_owned_str_drop"));
+    }
+
+    #[test]
     fn lowers_the_repository_option_result_example_with_copy_receivers() {
         let source = include_str!("../tests/seguridad/positivos/option_result.lang");
         verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));

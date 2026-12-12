@@ -142,8 +142,7 @@ int main(void) {
     return status ? status : (live == 0 ? 0 : 92);
 }
 EOF
-cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \\
-  -fno-omit-frame-pointer -g "$string_wrapper" -o "$string_binary"
+cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -g "$string_wrapper" -o "$string_binary"
 timeout 30s "$string_binary" > "$work/resource-ssa-string.out"
 if ! grep -Fxq "MEMORY_LIVE=0" "$work/resource-ssa-string.out"; then
   echo "::error::Resource SSA String dejó buffers sin liberar o liberó más de una vez"

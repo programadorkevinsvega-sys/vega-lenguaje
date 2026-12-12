@@ -603,6 +603,81 @@ mod tests {
     use super::*;
 
     #[test]
+    fn string_allocation_requires_its_canonical_owner_identity() {
+        let value = ValueId(4);
+        let owner = crate::owner_model::OwnerId {
+            function: 0,
+            index: 0,
+            kind: crate::owner_model::OwnerIdentityKind::SsaValue,
+        };
+        let location = crate::owner_model::OwnerLocation::Temporary(value);
+        let function = ResourceSsaFunction {
+            name: "main".into(),
+            owner_model: crate::owner_model::OwnerFunction {
+                name: "main".into(),
+                function_index: 0,
+                return_type: Type::Unit,
+                parameters: Vec::new(),
+                temporary_values: Vec::new(),
+                value_bindings: vec![crate::owner_model::OwnerValueBinding {
+                    value,
+                    ty: Type::String,
+                    location: location.clone(),
+                    owner: Some(owner),
+                }],
+                definitions: vec![crate::owner_model::OwnerDefinition {
+                    id: owner,
+                    ty: Type::String,
+                    origin: crate::owner_model::OwnerOrigin::SsaValue { value },
+                    location,
+                }],
+                tracked_locations: Vec::new(),
+                tracked_loans: Vec::new(),
+                external_calls: Vec::new(),
+                blocks: Vec::new(),
+                entry: 0,
+            },
+            locals: Vec::new(),
+            blocks: Vec::new(),
+            entry: 0,
+        };
+        assert!(verify_string_owner(&function, value, None).is_ok());
+    }
+
+    #[test]
+    fn string_allocation_rejects_missing_or_mismatched_owner_identity() {
+        let value = ValueId(4);
+        let mut function = ResourceSsaFunction {
+            name: "main".into(),
+            owner_model: crate::owner_model::OwnerFunction {
+                name: "main".into(),
+                function_index: 0,
+                return_type: Type::Unit,
+                parameters: Vec::new(),
+                temporary_values: Vec::new(),
+                value_bindings: Vec::new(),
+                definitions: Vec::new(),
+                tracked_locations: Vec::new(),
+                tracked_loans: Vec::new(),
+                external_calls: Vec::new(),
+                blocks: Vec::new(),
+                entry: 0,
+            },
+            locals: Vec::new(),
+            blocks: Vec::new(),
+            entry: 0,
+        };
+        assert!(verify_string_owner(&function, value, None).is_err());
+        function.owner_model.value_bindings.push(crate::owner_model::OwnerValueBinding {
+            value,
+            ty: Type::String,
+            location: crate::owner_model::OwnerLocation::Temporary(value),
+            owner: None,
+        });
+        assert!(verify_string_owner(&function, value, None).is_err());
+    }
+
+    #[test]
     fn string_payload_preserves_empty_and_multibyte_utf8_bytes() {
         let (empty, empty_len) = string_payload("").unwrap();
         assert!(empty.is_empty());

@@ -455,7 +455,7 @@ impl<'a> FunctionEmitter<'a> {
         }
         self.output.push_str(&format!("    goto vega_block_{};\n", self.resource.entry));
         for block in &self.resource.blocks {
-            self.output.push_str(&format!("vega_block_{}:\n", block.id));
+            self.output.push_str(&format!("vega_block_{}: ;\n", block.id));
             for instruction in &block.instructions { self.emit_instruction(instruction)?; }
             self.emit_terminator(&block.terminator)?;
         }

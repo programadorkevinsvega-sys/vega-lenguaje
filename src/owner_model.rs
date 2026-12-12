@@ -1679,10 +1679,14 @@ fn apply_action(
             state.states.insert(owner, OwnerState::Valid);
         }
         OwnerAction::Replace { source, destination } => {
+            if state.locations.contains_key(destination) || state.transit.contains_key(destination) {
+                drop_location(state, destination, false)
+                    .map_err(|error| format!("Replace no pudo destruir el propietario anterior de {destination:?}: {error}"))?;
+            }
             let owner = take_owner_with_definitions(state, source, definitions, temporary_values)
                 .map_err(|error| format!("Replace {source:?} -> {destination:?}: {error}"))?;
-            if state.locations.contains_key(destination) {
-                return Err(format!("Replace no destruyó el propietario anterior de {destination:?}"));
+            if state.locations.contains_key(destination) || state.transit.contains_key(destination) {
+                return Err(format!("Replace dejó vivo el propietario anterior de {destination:?}"));
             }
             rebase_descendants(state, source, destination)?;
             state.locations.insert(destination.clone(), owner);

@@ -7,9 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::verified_ir::{
-    FrontendCallable, FrontendExpressionKind, FrontendFunction, Type,
-};
+use crate::verified_ir::{FrontendCallable, FrontendExpressionKind, FrontendFunction, Type};
 
 type TypeSubstitutions = BTreeMap<String, Type>;
 type ConcreteTypeArguments = Vec<Type>;
@@ -85,7 +83,9 @@ pub fn specialize_functions_with_metadata(
             let Some((template_name, arguments, expected_types, return_type)) = call else {
                 continue;
             };
-            let template = templates.get(&template_name).expect("template was checked above");
+            let template = templates
+                .get(&template_name)
+                .expect("template was checked above");
             let caller = &output[caller_index];
             let (substitutions, concrete_arguments) =
                 infer_substitution(template, caller, &arguments, &expected_types, &return_type)?;
@@ -127,7 +127,10 @@ pub fn specialize_functions_with_metadata(
         }
     }
 
-    Ok(SpecializationOutput { functions: output, instances })
+    Ok(SpecializationOutput {
+        functions: output,
+        instances,
+    })
 }
 
 fn infer_substitution(
@@ -144,23 +147,33 @@ fn infer_substitution(
         )]);
     }
 
-    let generic_names = template.generic_params.iter().cloned().collect::<BTreeSet<_>>();
+    let generic_names = template
+        .generic_params
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>();
     let mut substitutions = BTreeMap::new();
     for (index, parameter) in template.params.iter().enumerate() {
-        let Some(declaration) = template.locals.get(parameter.local.0 as usize)
-            .filter(|local| local.id == parameter.local) else {
-                return Err(vec![format!(
-                    "plantilla genérica '{}' referencia LocalId inválido",
-                    template.name
-                )]);
-            };
-        let Some(argument) = caller.expressions.get(arguments[index].0 as usize)
-            .filter(|expression| expression.id == arguments[index]) else {
-                return Err(vec![format!(
-                    "llamada a '{}' referencia ValueId de argumento inexistente",
-                    template.name
-                )]);
-            };
+        let Some(declaration) = template
+            .locals
+            .get(parameter.local.0 as usize)
+            .filter(|local| local.id == parameter.local)
+        else {
+            return Err(vec![format!(
+                "plantilla genérica '{}' referencia LocalId inválido",
+                template.name
+            )]);
+        };
+        let Some(argument) = caller
+            .expressions
+            .get(arguments[index].0 as usize)
+            .filter(|expression| expression.id == arguments[index])
+        else {
+            return Err(vec![format!(
+                "llamada a '{}' referencia ValueId de argumento inexistente",
+                template.name
+            )]);
+        };
         let concrete = if expected_types[index] == Type::AnyRead {
             &argument.ty
         } else {
@@ -171,10 +184,13 @@ fn infer_substitution(
             concrete,
             &generic_names,
             &mut substitutions,
-        ).map_err(|message| vec![format!(
-            "no se pudo especializar '{}', argumento {}: {}",
-            template.name, index, message
-        )])?;
+        )
+        .map_err(|message| {
+            vec![format!(
+                "no se pudo especializar '{}', argumento {}: {}",
+                template.name, index, message
+            )]
+        })?;
     }
 
     unify_type(
@@ -182,10 +198,13 @@ fn infer_substitution(
         return_type,
         &generic_names,
         &mut substitutions,
-    ).map_err(|message| vec![format!(
-        "no se pudo inferir el retorno genérico de '{}': {}",
-        template.name, message
-    )])?;
+    )
+    .map_err(|message| {
+        vec![format!(
+            "no se pudo inferir el retorno genérico de '{}': {}",
+            template.name, message
+        )]
+    })?;
 
     for generic in &template.generic_params {
         let Some(concrete) = substitutions.get(generic) else {
@@ -203,7 +222,9 @@ fn infer_substitution(
     }
 
     for (generic, bounds) in &template.generic_bounds {
-        let Some(concrete) = substitutions.get(generic) else { continue };
+        let Some(concrete) = substitutions.get(generic) else {
+            continue;
+        };
         for bound in bounds {
             if bound == "Copy" && !concrete.is_copy() {
                 return Err(vec![format!(
@@ -214,7 +235,9 @@ fn infer_substitution(
         }
     }
 
-    let concrete_arguments = template.generic_params.iter()
+    let concrete_arguments = template
+        .generic_params
+        .iter()
         .map(|generic| substitutions[generic].clone())
         .collect::<Vec<_>>();
     Ok((substitutions, concrete_arguments))
@@ -244,8 +267,16 @@ fn unify_type(
 
     match (pattern, concrete) {
         (
-            Type::Vega { head: left, args: left_args, .. },
-            Type::Vega { head: right, args: right_args, .. },
+            Type::Vega {
+                head: left,
+                args: left_args,
+                ..
+            },
+            Type::Vega {
+                head: right,
+                args: right_args,
+                ..
+            },
         ) if left == right && left_args.len() == right_args.len() => {
             for (left, right) in left_args.iter().zip(right_args) {
                 unify_type(left, right, generic_names, substitutions)?;
@@ -253,14 +284,24 @@ fn unify_type(
             Ok(())
         }
         (
-            Type::Ref { kind: left_kind, pointee: left },
-            Type::Ref { kind: right_kind, pointee: right },
-        ) if left_kind == right_kind => {
-            unify_type(left, right, generic_names, substitutions)
-        }
+            Type::Ref {
+                kind: left_kind,
+                pointee: left,
+            },
+            Type::Ref {
+                kind: right_kind,
+                pointee: right,
+            },
+        ) if left_kind == right_kind => unify_type(left, right, generic_names, substitutions),
         (
-            Type::Function { params: left_params, result: left_result },
-            Type::Function { params: right_params, result: right_result },
+            Type::Function {
+                params: left_params,
+                result: left_result,
+            },
+            Type::Function {
+                params: right_params,
+                result: right_result,
+            },
         ) if left_params.len() == right_params.len() => {
             for (left, right) in left_params.iter().zip(right_params) {
                 unify_type(left, right, generic_names, substitutions)?;
@@ -268,7 +309,10 @@ fn unify_type(
             unify_type(left_result, right_result, generic_names, substitutions)
         }
         _ if pattern == concrete => Ok(()),
-        _ => Err(format!("tipo esperado {:?}, recibido {:?}", pattern, concrete)),
+        _ => Err(format!(
+            "tipo esperado {:?}, recibido {:?}",
+            pattern, concrete
+        )),
     }
 }
 
@@ -288,7 +332,11 @@ fn specialize_template(
     }
     for expression in &mut function.expressions {
         expression.ty = substitute_type(&expression.ty, substitutions)?;
-        if let FrontendExpressionKind::Call { expected_argument_types, .. } = &mut expression.kind {
+        if let FrontendExpressionKind::Call {
+            expected_argument_types,
+            ..
+        } = &mut expression.kind
+        {
             for expected in expected_argument_types {
                 *expected = substitute_type(expected, substitutions)?;
             }
@@ -326,23 +374,26 @@ fn specialize_template(
     Ok(function)
 }
 
-fn substitute_type(
-    ty: &Type,
-    substitutions: &TypeSubstitutions,
-) -> Result<Type, Vec<String>> {
+fn substitute_type(ty: &Type, substitutions: &TypeSubstitutions) -> Result<Type, Vec<String>> {
     match ty {
         Type::Vega { head, args, .. } if args.is_empty() && substitutions.contains_key(head) => {
             Ok(substitutions[head].clone())
         }
-        Type::Vega { head, args, ownership } => Ok(Type::Vega {
+        Type::Vega {
+            head,
+            args,
+            ownership,
+        } => Ok(Type::Vega {
             head: head.clone(),
-            args: args.iter()
+            args: args
+                .iter()
                 .map(|argument| substitute_type(argument, substitutions))
                 .collect::<Result<Vec<_>, _>>()?,
             ownership: *ownership,
         }),
         Type::Function { params, result } => Ok(Type::Function {
-            params: params.iter()
+            params: params
+                .iter()
                 .map(|parameter| substitute_type(parameter, substitutions))
                 .collect::<Result<Vec<_>, _>>()?,
             result: Box::new(substitute_type(result, substitutions)?),
@@ -371,10 +422,14 @@ fn contains_generic_parameter(ty: &Type, parameters: &BTreeSet<String>) -> bool 
     match ty {
         Type::Vega { head, args, .. } => {
             (args.is_empty() && parameters.contains(head))
-                || args.iter().any(|argument| contains_generic_parameter(argument, parameters))
+                || args
+                    .iter()
+                    .any(|argument| contains_generic_parameter(argument, parameters))
         }
         Type::Function { params, result } => {
-            params.iter().any(|parameter| contains_generic_parameter(parameter, parameters))
+            params
+                .iter()
+                .any(|parameter| contains_generic_parameter(parameter, parameters))
                 || contains_generic_parameter(result, parameters)
         }
         Type::Ref { pointee, .. } => contains_generic_parameter(pointee, parameters),
@@ -383,7 +438,8 @@ fn contains_generic_parameter(ty: &Type, parameters: &BTreeSet<String>) -> bool 
 }
 
 fn specialization_name(function: &str, arguments: &[Type]) -> Result<String, Vec<String>> {
-    let suffixes = arguments.iter()
+    let suffixes = arguments
+        .iter()
         .map(mangle_concrete_type)
         .collect::<Result<Vec<_>, _>>()?;
     Ok(format!("{}__{}", function, suffixes.join("_")))
@@ -395,10 +451,7 @@ fn specialization_name(function: &str, arguments: &[Type]) -> Result<String, Vec
 pub fn build_runtime_instances(
     specializations: &[SpecializationInfo],
     module: &crate::verified_ir::FrontendModule,
-    drop_plans: &BTreeMap<
-        crate::verified_ir::LayoutType,
-        crate::drop_glue::DropGluePlan,
-    >,
+    drop_plans: &BTreeMap<crate::verified_ir::LayoutType, crate::drop_glue::DropGluePlan>,
     target: &crate::drop_glue::TargetDataLayout,
 ) -> Result<Vec<crate::runtime_semantics::MonomorphizedInstance>, Vec<String>> {
     let verified_layouts = crate::drop_glue::verify_type_layouts(&module.layouts)?;
@@ -407,14 +460,17 @@ pub fn build_runtime_instances(
     let mut errors = Vec::new();
 
     for specialization in specializations {
-        let Some(function) = module.functions.iter()
-            .find(|function| function.name == specialization.function) else {
-                errors.push(format!(
-                    "la especialización '{}' no existe en el frontend concreto",
-                    specialization.function
-                ));
-                continue;
-            };
+        let Some(function) = module
+            .functions
+            .iter()
+            .find(|function| function.name == specialization.function)
+        else {
+            errors.push(format!(
+                "la especialización '{}' no existe en el frontend concreto",
+                specialization.function
+            ));
+            continue;
+        };
         if !function.generic_params.is_empty() {
             errors.push(format!(
                 "la función '{}' conserva parámetros genéricos tras especializar",
@@ -423,15 +479,18 @@ pub fn build_runtime_instances(
             continue;
         }
 
-        let type_args = match specialization.type_args.iter()
+        let type_args = match specialization
+            .type_args
+            .iter()
             .map(runtime_concrete_type)
-            .collect::<Result<Vec<_>, _>>() {
-                Ok(args) => args,
-                Err(error) => {
-                    errors.push(format!("instancia '{}': {error}", function.name));
-                    continue;
-                }
-            };
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(args) => args,
+            Err(error) => {
+                errors.push(format!("instancia '{}': {error}", function.name));
+                continue;
+            }
+        };
 
         let mut roots = BTreeSet::new();
         let types = std::iter::once(&function.return_type)
@@ -440,7 +499,9 @@ pub fn build_runtime_instances(
         for ty in types {
             match crate::drop_glue::layout_type_from_ir_type(ty) {
                 Ok(crate::verified_ir::LayoutType::View) => {}
-                Ok(root) => { roots.insert(root); }
+                Ok(root) => {
+                    roots.insert(root);
+                }
                 Err(message) => errors.push(format!(
                     "layout de '{}' no materializable para fingerprint: {}",
                     function.name, message
@@ -530,9 +591,7 @@ pub fn build_runtime_instances(
     }
 }
 
-fn runtime_concrete_type(
-    ty: &Type,
-) -> Result<crate::runtime_semantics::ConcreteType, String> {
+fn runtime_concrete_type(ty: &Type) -> Result<crate::runtime_semantics::ConcreteType, String> {
     use crate::runtime_semantics::ConcreteType;
     use crate::verified_ir::BorrowKind;
 
@@ -548,7 +607,10 @@ fn runtime_concrete_type(
         }),
         Type::Vega { head, args, .. } => Ok(ConcreteType::Named {
             path: head.clone(),
-            args: args.iter().map(runtime_concrete_type).collect::<Result<Vec<_>, _>>()?,
+            args: args
+                .iter()
+                .map(runtime_concrete_type)
+                .collect::<Result<Vec<_>, _>>()?,
         }),
         Type::Ref { kind, pointee } => Ok(ConcreteType::Ref {
             mutable: *kind == BorrowKind::Mutable,
@@ -575,9 +637,15 @@ fn stable_fingerprint<T: std::fmt::Debug>(value: &T) -> String {
 
 fn mangle_concrete_type(ty: &Type) -> Result<String, Vec<String>> {
     let clean = |name: &str| {
-        name.chars().map(|character| {
-            if character.is_ascii_alphanumeric() || character == '_' { character } else { '_' }
-        }).collect::<String>()
+        name.chars()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() || character == '_' {
+                    character
+                } else {
+                    '_'
+                }
+            })
+            .collect::<String>()
     };
     match ty {
         Type::Unit => Ok("Unit".into()),
@@ -591,17 +659,16 @@ fn mangle_concrete_type(ty: &Type) -> Result<String, Vec<String>> {
             if args.is_empty() {
                 Ok(head)
             } else {
-                let args = args.iter()
+                let args = args
+                    .iter()
                     .map(mangle_concrete_type)
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(format!("{}_{}", head, args.join("_")))
             }
         }
-        Type::Ref { kind, pointee } => Ok(format!(
-            "Ref_{:?}_{}",
-            kind,
-            mangle_concrete_type(pointee)?
-        )),
+        Type::Ref { kind, pointee } => {
+            Ok(format!("Ref_{:?}_{}", kind, mangle_concrete_type(pointee)?))
+        }
         Type::Function { .. } | Type::Unknown(_) | Type::AnyRead => Err(vec![format!(
             "el tipo {:?} no puede formar parte de un nombre de especialización",
             ty
@@ -631,7 +698,10 @@ mod tests {
     fn specializes_generic_function_for_distinct_concrete_types() {
         let mut template = FrontendFunction {
             name: "identity".into(),
-            params: vec![FrontendParameter { local: LocalId(0), mode: ParamMode::Own }],
+            params: vec![FrontendParameter {
+                local: LocalId(0),
+                mode: ParamMode::Own,
+            }],
             generic_params: vec!["T".into()],
             generic_bounds: vec![("T".into(), vec![])],
             attributes: vec![],
@@ -642,17 +712,26 @@ mod tests {
                 ownership: ValueOwnership::Owned,
             },
             return_origin: None,
-            locals: vec![local(0, "value", Type::Vega {
-                head: "T".into(), args: vec![], ownership: ValueOwnership::Owned,
-            }, Some(ParamMode::Own))],
-            expressions: vec![
-                FrontendExpression {
-                    id: ValueId(0),
-                    ty: Type::Vega { head: "T".into(), args: vec![], ownership: ValueOwnership::Owned },
-                    access: FrontendAccess::Own,
-                    kind: FrontendExpressionKind::Local(LocalId(0)),
+            locals: vec![local(
+                0,
+                "value",
+                Type::Vega {
+                    head: "T".into(),
+                    args: vec![],
+                    ownership: ValueOwnership::Owned,
                 },
-            ],
+                Some(ParamMode::Own),
+            )],
+            expressions: vec![FrontendExpression {
+                id: ValueId(0),
+                ty: Type::Vega {
+                    head: "T".into(),
+                    args: vec![],
+                    ownership: ValueOwnership::Owned,
+                },
+                access: FrontendAccess::Own,
+                kind: FrontendExpressionKind::Local(LocalId(0)),
+            }],
             temporary_values: vec![],
             body: vec![crate::verified_ir::FrontendStatement {
                 kind: FrontendStatementKind::Return(Some(ValueId(0))),
@@ -687,12 +766,16 @@ mod tests {
             ],
             expressions: vec![
                 FrontendExpression {
-                    id: ValueId(0), ty: Type::I64, access: FrontendAccess::Read,
+                    id: ValueId(0),
+                    ty: Type::I64,
+                    access: FrontendAccess::Read,
                     kind: FrontendExpressionKind::Local(LocalId(0)),
                 },
                 call(1, Type::I64),
                 FrontendExpression {
-                    id: ValueId(2), ty: Type::String, access: FrontendAccess::Read,
+                    id: ValueId(2),
+                    ty: Type::String,
+                    access: FrontendAccess::Read,
                     kind: FrontendExpressionKind::Local(LocalId(1)),
                 },
                 call(3, Type::String),
@@ -707,11 +790,21 @@ mod tests {
         template.expressions[0].id = ValueId(0);
         let specialized = specialize_functions(vec![template, caller.clone()]).unwrap();
         assert_eq!(specialized.len(), 3);
-        assert!(specialized.iter().any(|function| function.name == "identity__Int"
-            && function.return_type == Type::I64 && function.generic_params.is_empty()));
-        assert!(specialized.iter().any(|function| function.name == "identity__Str"
-            && function.return_type == Type::String && function.generic_params.is_empty()));
-        caller = specialized.iter().find(|function| function.name == "main").unwrap().clone();
+        assert!(specialized
+            .iter()
+            .any(|function| function.name == "identity__Int"
+                && function.return_type == Type::I64
+                && function.generic_params.is_empty()));
+        assert!(specialized
+            .iter()
+            .any(|function| function.name == "identity__Str"
+                && function.return_type == Type::String
+                && function.generic_params.is_empty()));
+        caller = specialized
+            .iter()
+            .find(|function| function.name == "main")
+            .unwrap()
+            .clone();
         assert!(matches!(
             &caller.expressions[1].kind,
             FrontendExpressionKind::Call { callee: FrontendCallable::Named(name), .. }
@@ -728,16 +821,26 @@ mod tests {
     fn rejects_copy_bound_violation_at_specialization() {
         let template = FrontendFunction {
             name: "copy_only".into(),
-            params: vec![FrontendParameter { local: LocalId(0), mode: ParamMode::Read }],
+            params: vec![FrontendParameter {
+                local: LocalId(0),
+                mode: ParamMode::Read,
+            }],
             generic_params: vec!["T".into()],
             generic_bounds: vec![("T".into(), vec!["Copy".into()])],
             attributes: vec![],
             is_async: false,
             return_type: Type::Unit,
             return_origin: None,
-            locals: vec![local(0, "value", Type::Vega {
-                head: "T".into(), args: vec![], ownership: ValueOwnership::Copy,
-            }, Some(ParamMode::Read))],
+            locals: vec![local(
+                0,
+                "value",
+                Type::Vega {
+                    head: "T".into(),
+                    args: vec![],
+                    ownership: ValueOwnership::Copy,
+                },
+                Some(ParamMode::Read),
+            )],
             expressions: vec![],
             temporary_values: vec![],
             body: vec![],
@@ -756,11 +859,15 @@ mod tests {
             locals: vec![local(0, "text", Type::String, None)],
             expressions: vec![
                 FrontendExpression {
-                    id: ValueId(0), ty: Type::String, access: FrontendAccess::Read,
+                    id: ValueId(0),
+                    ty: Type::String,
+                    access: FrontendAccess::Read,
                     kind: FrontendExpressionKind::Local(LocalId(0)),
                 },
                 FrontendExpression {
-                    id: ValueId(1), ty: Type::Unit, access: FrontendAccess::Read,
+                    id: ValueId(1),
+                    ty: Type::Unit,
+                    access: FrontendAccess::Read,
                     kind: FrontendExpressionKind::Call {
                         callee: FrontendCallable::Named("copy_only".into()),
                         arguments: vec![ValueId(0)],

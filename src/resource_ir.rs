@@ -67,6 +67,8 @@ pub enum ResourceInstruction {
         allocation: AllocationId,
         value: ValueId,
         owner_slot: Option<LocalId>,
+        /// Exact UTF-8 payload; length is measured in bytes, never chars.
+        bytes: Vec<u8>,
         byte_len: u32,
     },
     ListInsert {
@@ -210,6 +212,7 @@ fn emit_value(
                 allocation: allocation_id(function_index, id),
                 value: id,
                 owner_slot,
+                bytes: value.as_bytes().to_vec(),
                 byte_len: u32::try_from(value.len()).map_err(|_| "String literal excede el límite de IR".to_string())?,
             });
         }
@@ -468,9 +471,12 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                             errors.push(ResourceIrError { function: function.name.clone(), message: "tipo de contenedor inválido".into() });
                         }
                     }
-                    ResourceInstruction::AllocateString { allocation, value, owner_slot, .. } => {
+                    ResourceInstruction::AllocateString { allocation, value, owner_slot, bytes, byte_len } => {
                         if !allocation_ids.insert(*allocation) || !value_ids.insert(*value) {
                             errors.push(ResourceIrError { function: function.name.clone(), message: "allocation o ValueId duplicado".into() });
+                        }
+                        if usize::try_from(*byte_len).ok() != Some(bytes.len()) {
+                            errors.push(ResourceIrError { function: function.name.clone(), message: "longitud String no coincide con sus bytes UTF-8".into() });
                         }
                         if owner_slot.is_some_and(|slot| slot.0 as usize >= local_count) {
                             errors.push(ResourceIrError { function: function.name.clone(), message: "slot String inexistente".into() });

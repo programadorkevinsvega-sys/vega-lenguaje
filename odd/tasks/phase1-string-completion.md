@@ -45,7 +45,7 @@ Añadir pruebas Vega positivas y negativas por la interfaz pública; ejecutar C 
 ## Tasks
 
 - T1 — S1-S3: Completar String Resource SSA C/ASM, ABI, runtime nativo, pruebas de regresión y documentación; route: inline; status: done; risk: item 2 (ownership, préstamos y destrucción de memoria); commit: `d350615`.
-- T2 — S2-S3: Actualizar la comprobación de CI que todavía espera el rechazo de String en ASM; route: inline; status: done; risk: item 5 (CI/delivery); commit: pendiente.
+- T2 — S2-S3: Actualizar la comprobación de CI que todavía espera el rechazo de String en ASM; route: inline; status: done; risk: item 5 (CI/delivery); commit: `18b34d0`.
 
 ## Log
 
@@ -62,3 +62,4 @@ Añadir pruebas Vega positivas y negativas por la interfaz pública; ejecutar C 
 - L11 (2026-12-12): La unidad de trabajo se guardó en el commit `d350615` de la rama de fase.
 - L12 (2026-12-12): Tras el push a PR #10, CI reveló una aserción obsoleta en `.github/workflows/ci.yml` que todavía esperaba que ASM rechazara String. Se sustituyó por una comparación positiva C/ASM del fixture existente; la secuencia equivalente pasó localmente. Los fallos de CI relacionados con `Struct`, `Map` y `Result` siguen explícitos y fuera del alcance.
 - L13 (2026-12-12): La revisión independiente del workflow confirmó que solo se reemplazó el rechazo obsoleto de String por una prueba positiva C/ASM, y que se conserva el rechazo explícito de FFI Rust. La secuencia completa del job de backends (fixture escalar, String y FFI) pasó localmente. T2 queda `done`; commit pendiente.
+- L14 (2026-12-12): El arreglo de CI se guardó en el commit `18b34d0`.

@@ -15,6 +15,7 @@ int main(void) {
     lg_owned_str callee = lg_owned_str_move(&caller);
     assert(!caller.active);
     assert(caller.value.ptr == NULL && caller.value.len == 0);
+    assert(caller.owner.function == 0 && caller.owner.index == 0 && caller.owner.kind == 0);
     assert(callee.active);
     assert(lg_owner_id_equal(callee.owner, canonical));
 
@@ -28,6 +29,7 @@ int main(void) {
     lg_owned_str_drop(&callee);
     lg_owned_str_drop(&callee);
     assert(!callee.active);
+    assert(callee.owner.function == 0 && callee.owner.index == 0 && callee.owner.kind == 0);
     assert(lg_test_allocations == 1);
     assert(lg_test_frees == 1);
     return 0;

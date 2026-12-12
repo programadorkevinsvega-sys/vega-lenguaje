@@ -83,6 +83,7 @@ struct FunctionEmitter<'a> {
     consumed_owned_values: BTreeSet<ValueId>,
     pending_moves: HashMap<crate::verified_ir::LocalId, Vec<String>>,
     completed_moves: HashMap<crate::verified_ir::LocalId, usize>,
+    remaining_move_events: HashMap<crate::verified_ir::LocalId, usize>,
     next_transfer: usize,
     output: String,
 }
@@ -136,6 +137,14 @@ impl<'a> FunctionEmitter<'a> {
                 }
             }
         }
+        let mut remaining_move_events = HashMap::new();
+        for block in &resource.blocks {
+            for instruction in &block.instructions {
+                if let ResourceInstruction::MoveOwner { place } = instruction {
+                    *remaining_move_events.entry(place.local).or_insert(0) += 1;
+                }
+            }
+        }
         Self {
             source,
             resource,
@@ -148,6 +157,7 @@ impl<'a> FunctionEmitter<'a> {
             consumed_owned_values: BTreeSet::new(),
             pending_moves: HashMap::new(),
             completed_moves: HashMap::new(),
+            remaining_move_events,
             next_transfer: 0,
             output: String::new(),
         }
@@ -233,7 +243,9 @@ impl<'a> FunctionEmitter<'a> {
             let source = if let Some(pending) = self.pending_moves.get_mut(&local).and_then(|moves| moves.pop()) {
                 pending
             } else {
-                *self.completed_moves.entry(local).or_default() += 1;
+                if self.remaining_move_events.get(&local).copied().unwrap_or(0) > 0 {
+                    *self.completed_moves.entry(local).or_default() += 1;
+                }
                 local_name(local)
             };
             self.output.push_str(&format!(
@@ -251,7 +263,9 @@ impl<'a> FunctionEmitter<'a> {
             let source = if let Some(pending) = self.pending_moves.get_mut(&slot).and_then(|moves| moves.pop()) {
                 pending
             } else {
-                *self.completed_moves.entry(slot).or_default() += 1;
+                if self.remaining_move_events.get(&slot).copied().unwrap_or(0) > 0 {
+                    *self.completed_moves.entry(slot).or_default() += 1;
+                }
                 local_name(slot)
             };
             self.output.push_str(&format!(
@@ -448,6 +462,9 @@ impl<'a> FunctionEmitter<'a> {
                 let (ty, mode) = self.local_type(place.local)?;
                 if *ty != Type::String || mode == Some(ParamMode::Read) {
                     return Err(err(&self.source.name, "MoveOwner requiere un slot String propietario"));
+                }
+                if let Some(remaining) = self.remaining_move_events.get_mut(&place.local) {
+                    *remaining = remaining.saturating_sub(1);
                 }
                 let completed = self.completed_moves.entry(place.local).or_default();
                 if *completed > 0 {

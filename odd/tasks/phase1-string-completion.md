@@ -45,6 +45,7 @@ Añadir pruebas Vega positivas y negativas por la interfaz pública; ejecutar C 
 ## Tasks
 
 - T1 — S1-S3: Completar String Resource SSA C/ASM, ABI, runtime nativo, pruebas de regresión y documentación; route: inline; status: done; risk: item 2 (ownership, préstamos y destrucción de memoria); commit: `d350615`.
+- T2 — S2-S3: Actualizar la comprobación de CI que todavía espera el rechazo de String en ASM; route: inline; status: done; risk: item 5 (CI/delivery); commit: pendiente.
 
 ## Log
 
@@ -59,3 +60,5 @@ Añadir pruebas Vega positivas y negativas por la interfaz pública; ejecutar C 
 - L9 (2026-12-12): El revisor independiente no pudo ejecutar la revalidación por `Disk quota exceeded` al escribir C/ASM en el directorio temporal; no emitió veredicto. Se limpiaron únicamente sus dos directorios temporales identificados (1,1 GB y 150 MB). La comprobación pública directa posterior de ambos backends pasó y sus salidas coincidieron exactamente con el fixture esperado. T1 sigue `in_progress`: la ejecución directa del padre no reemplaza la revisión independiente requerida para este cambio de ownership.
 - L10 (2026-12-12): Tras recuperar espacio temporal, una revisión independiente acotada ejecutó ambos backends mediante la CLI pública. C y ASM compilaron y ejecutaron con código 0; ambas salidas coincidieron byte por byte con el resultado esperado (45 bytes) y entre sí. Veredictos de esta brecha: S1, S2 y S3 superados; el scratch de revisión se limpió. T1 queda `done`. Se mantienen documentados el fallo ajeno de `Struct Record` en `cargo test --all-targets` y el rechazo explícito del fixture `Map[String, Int]` fuera de Fase 1.
 - L11 (2026-12-12): La unidad de trabajo se guardó en el commit `d350615` de la rama de fase.
+- L12 (2026-12-12): Tras el push a PR #10, CI reveló una aserción obsoleta en `.github/workflows/ci.yml` que todavía esperaba que ASM rechazara String. Se sustituyó por una comparación positiva C/ASM del fixture existente; la secuencia equivalente pasó localmente. Los fallos de CI relacionados con `Struct`, `Map` y `Result` siguen explícitos y fuera del alcance.
+- L13 (2026-12-12): La revisión independiente del workflow confirmó que solo se reemplazó el rechazo obsoleto de String por una prueba positiva C/ASM, y que se conserva el rechazo explícito de FFI Rust. La secuencia completa del job de backends (fixture escalar, String y FFI) pasó localmente. T2 queda `done`; commit pendiente.

@@ -315,14 +315,28 @@ jobs:
           grep -Fq '.globl main' /tmp/vega-scalar-generated.s
           grep -Fq 'call printf@PLT' /tmp/vega-scalar-generated.s
 
-          unsupported="tests/fixtures/asm/unsupported-string.lang"
-          if "$compiler" --build --backend=asm -o /tmp/vega-asm-must-reject "$unsupported" > /dev/null 2> /tmp/vega-asm-reject.txt; then
-            echo "::error::El backend ASM aceptó String aunque todavía no tiene representación segura"
+          string_source="tests/seguridad/positivos/resource_ssa_string_transfer.lang"
+          string_expected="tests/seguridad/positivos/resource_ssa_string_transfer.expected"
+          string_c_executable="/tmp/vega-string-c"
+          string_asm_executable="/tmp/vega-string-asm"
+          string_c_output="/tmp/vega-string-c.out"
+          string_asm_output="/tmp/vega-string-asm.out"
+
+          "$compiler" --build --backend=c -o "$string_c_executable" "$string_source"
+          "$compiler" --build --backend=asm -o "$string_asm_executable" "$string_source"
+          "$string_c_executable" > "$string_c_output"
+          "$string_asm_executable" > "$string_asm_output"
+
+          if ! diff -u "$string_expected" "$string_c_output"; then
+            echo "::error::El backend C produjo una salida String inesperada"
             exit 1
           fi
-          if ! grep -Fq "String" /tmp/vega-asm-reject.txt && ! grep -Fq "Resource SSA contiene OwnerId" /tmp/vega-asm-reject.txt; then
-            echo "::error::ASM rechazó el programa, pero no explicó que String/OwnerId carece de lowering nativo"
-            cat /tmp/vega-asm-reject.txt
+          if ! diff -u "$string_expected" "$string_asm_output"; then
+            echo "::error::El backend ASM produjo una salida String inesperada"
+            exit 1
+          fi
+          if ! diff -u "$string_c_output" "$string_asm_output"; then
+            echo "::error::C y ASM divergen en el fixture String"
             exit 1
           fi
 
@@ -336,7 +350,7 @@ jobs:
             exit 1
           fi
 
-          echo "Backends C y ASM: mismo fixture escalar, salida equivalente y rechazos ASM explícitos comprobados."
+          echo "Backends C y ASM: fixtures escalar y String equivalentes; rechazo ASM de FFI explícito comprobado."
 
   examples:
     name: Ejemplos Vega

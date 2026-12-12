@@ -179,7 +179,7 @@ fn verify_string_owner(
         .find(|definition| definition.id == owner)
         .ok_or_else(|| format!("String ValueId {} referencia OwnerId inexistente", value.0))?;
     if definition.ty != Type::String
-        || definition.origin != crate::owner_model::OwnerOrigin::SsaValue { value }
+        || definition.origin != (crate::owner_model::OwnerOrigin::SsaValue { value })
     {
         return Err(format!("String ValueId {} no conserva su definición propietaria canónica", value.0));
     }

@@ -461,6 +461,9 @@ fn collect_block_deferred_transfers(
             collect_aggregate_child_locations(function, *operand, &mut locations, &mut visited)?;
         }
         OwnershipTerminator::Return(Some(value)) => {
+            if is_owned_value(function, *value) {
+                locations.insert(location_for_value(function, *value)?);
+            }
             collect_aggregate_child_locations(function, *value, &mut locations, &mut visited)?;
         }
         OwnershipTerminator::Match { scrutinee, .. } => {

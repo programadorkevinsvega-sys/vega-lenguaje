@@ -36,9 +36,9 @@ El self-hosting no forma parte del alcance actual: el compilador continúa imple
 | Parámetros | Préstamo de solo lectura por defecto |
 | Préstamo mutable | Marcador mut |
 | Transferencia de propiedad | Marcador own |
-| Sistema de tipos | Sistema propio de Vega, con inferencia local, tipos explícitos y reglas de conversión verificadas. La inspiración de otros lenguajes no sustituye la definición normativa de Vega. |
-| Ownership | Modelo de propietario único para valores no-Copy y movimientos explícitos; está inspirado en Rust, pero sus reglas, contratos y límites los define Vega. No se afirma equivalencia completa con el compilador ni con todas las reglas de Rust. |
-| Préstamos y vidas útiles | Análisis estático de préstamos y vidas útiles definido por Vega, con inferencia de duración/último uso y verificación de flujo de control. No se exige reproducir la sintaxis ni todos los mecanismos de Rust. |
+| Sistema de tipos | Especificación de tipos definida por Vega, con inferencia local, tipos explícitos y reglas de conversión verificadas. |
+| Ownership | Adopta los principios de propietario único para valores no-Copy y movimientos explícitos, siguiendo como referencia fundamental el modelo de Rust. La especificación normativa y sus límites son los de Vega. |
+| Préstamos y vidas útiles | Adopta el análisis estático de préstamos y vidas útiles como fundamento, con reglas Vega para inferencia de duración/último uso y verificación de flujo de control. |
 | Tipos Copy | Se copian en lugar de moverse |
 | Clone | Copia explícita mediante .clone() |
 | Ausencia | Option[T], sin null |
@@ -50,6 +50,16 @@ El self-hosting no forma parte del alcance actual: el compilador continúa imple
 | Compartición | Shared[T] y Weak[T] |
 | Concurrencia | Transferencia solo de valores seguros (Send) |
 | Reflexión | Sin reflexión en runtime; derivaciones en compilación |
+
+
+
+### Relación de Vega con Rust
+
+Vega adopta como fundamento los principios de propiedad única, movimientos, préstamos compartidos y mutables, vidas útiles y destrucción determinista desarrollados y popularizados por Rust. No presenta esos fundamentos como una invención de Vega ni afirma que sean el único modelo posible para lograr seguridad de memoria sin garbage collector.
+
+Vega define su propia especificación normativa sobre esos principios: sintaxis, reglas de tipos y conversiones, contratos de llamadas, inferencia permitida, análisis de flujo, representación intermedia, destrucción y condiciones de aceptación de cada backend. Por tanto, Vega no es una reproducción de Rust ni una implementación automáticamente equivalente a su compilador; tampoco es correcto describir sus fundamentos de ownership como si fueran completamente distintos de Rust.
+
+Las diferencias de diseño que Vega persigue son la experiencia de escritura de alto nivel, la inferencia que sus reglas permitan demostrar, los contratos explícitos para fronteras nativas/FFI y una semántica común verificada para los backends C y ASM. Estas son decisiones y objetivos de diseño, no afirmaciones de superioridad o de capacidades ya certificadas. Cada diferencia solo se considera implementada cuando existe soporte integrado y pruebas de extremo a extremo.
 
 ## 3. Sistema de tipos
 

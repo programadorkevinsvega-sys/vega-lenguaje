@@ -98,7 +98,10 @@ Antes de modificar el lenguaje, lee obligatoriamente [docs/ESPECIFICACION_V0.md]
 - Añade pruebas positivas y negativas para cambios semánticos, incluyendo ejecución del C generado cuando corresponda.
 - Si se aprueba un cambio de diseño, actualiza la especificación en el mismo conjunto de cambios.
 
-- Para tipos numéricos, conversiones, colecciones, texto, memoria compartida y APIs estándar, sigue el modelo normativo de `docs/ESPECIFICACION_V0.md` y su roadmap en `docs/tipos.md`: `Int` es i64 fijo, `UInt` es u64 fijo, `Float` es f64, y `IntPtr/UIntPtr` dependen del target.
+- Vega distingue tipos habituales y tipos explícitos según `docs/ESPECIFICACION_V0.md` y `docs/tipos.md`; esta clasificación describe la experiencia de uso, no porcentajes de código ni soporte ya certificado.
+- Los tipos habituales incluyen `Int`, `UInt`, `Float`, `Bool`, `Char`, `String`, `str`, `List`, `Map`, `Set`, `Option` y `Result`; los tipos explícitos incluyen anchuras numéricas, `IntPtr`/`UIntPtr`, `Box`, `Shared`, `Weak` y `Mutex`.
+- `Int` es i64 fijo, `UInt` es u64 fijo, `Float` es f64, y `IntPtr`/`UIntPtr` dependen del target.
+- La inferencia de tipos locales y la verificación de ownership no autorizan insertar `Box`, compartir valores, crear locks ni introducir asignaciones silenciosas. `Box[T]` y `Shared[T]` son explícitos; no incorporar `Rc`, `Arc`, `RefCell` ni `RwLock` sin una decisión de diseño aprobada.
 - No confundas `String` propietario con `str` prestado. No introduzcas sharing, boxing, conversiones con pérdida ni asignaciones implícitas que cambien ownership, coste observable o ABI.
 - No declares un tipo soportado porque aparezca en el parser, typeck o una tabla: exige integración en IR/Resource SSA, layout, Drop, backend y certificación según corresponda.
 - Las APIs estándar deben usar tipos que reflejen el dominio; FFI resuelve anchuras y firmas según el target/ABI concreto (por ejemplo, `c_long` no tiene tamaño universal).

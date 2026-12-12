@@ -117,7 +117,7 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
             output.push_str(&format!("typedef struct {} {{ void *ptr; }} {};\n", cty, cty));
             output.push_str(&format!("extern void {}(void *);\n", symbol));
             output.push_str(&format!(
-                "static inline {} lg_move_{}({} *source) {{ if (source == NULL || source->ptr == NULL) lg_panic(\\\"move de handle opaco inactivo\\\"); {} moved = *source; source->ptr = NULL; return moved; }}\n",
+                "static inline {} lg_move_{}({} *source) {{ if (source == NULL || source->ptr == NULL) lg_panic(\"move de handle opaco inactivo\"); {} moved = *source; source->ptr = NULL; return moved; }}\n",
                 cty, name, cty, cty
             ));
             output.push_str(&format!(
@@ -576,9 +576,9 @@ impl<'a> FunctionEmitter<'a> {
                     let symbol = format!("vega_{}", ident(&name));
                     let invocation = format!("{}({})", symbol, args.join(", "));
                     if expression.ty == Type::Unit {
-                        self.output.push_str(&format!("    {};\\n", invocation));
+                        self.output.push_str(&format!("    {};\n", invocation));
                     } else {
-                        self.output.push_str(&format!("    {} = {};\\n", ssa_name(id), invocation));
+                        self.output.push_str(&format!("    {} = {};\n", ssa_name(id), invocation));
                     }
                 } else {
                     let callee = self.functions.get(&name)
@@ -819,7 +819,7 @@ impl<'a> FunctionEmitter<'a> {
                 other if other.is_resource() => {
                     let cty = c_owned_type(other, None)
                         .ok_or_else(|| err(&self.source.name, format!("tipo SSA propietario sin C type: {:?}", other)))?;
-                    self.output.push_str(&format!("    {} {} = {{0}};\\n", cty, ssa_name(expression.id)));
+                    self.output.push_str(&format!("    {} {} = {{0}};\n", cty, ssa_name(expression.id)));
                 }
                 other => return Err(err(&self.source.name, format!(
                     "ValueId {} con tipo fuera del subconjunto Resource SSA C: {:?}", expression.id.0, other
@@ -913,18 +913,38 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
 /// This is a capability predicate, not permission to fall back to AST codegen.
 pub fn supports(frontend: &FrontendModule, resources: &ResourceSsaModule) -> bool {
     use crate::ownership_cfg::OwnershipTerminator as Term;
-    if !frontend.declarations.is_empty()
-        || frontend.functions.len() != resources.functions.len()
+    use crate::verified_ir::{DestructorContract, FrontendDeclarationKind, FrontendTypeLayoutKind, ValueOwnership};
+    if frontend.functions.len() != resources.functions.len()
+        || frontend.declarations.iter().any(|declaration| {
+            !matches!(declaration.kind, FrontendDeclarationKind::Import | FrontendDeclarationKind::Extern)
+        })
+        || frontend.layouts.iter().any(|layout| {
+            !layout.generic_params.is_empty()
+                || !matches!(
+                    &layout.kind,
+                    FrontendTypeLayoutKind::Opaque {
+                        destructor: DestructorContract::C { .. }
+                    }
+                )
+        })
     {
         return false;
     }
+    let opaque_names = frontend.layouts.iter().map(|layout| layout.name.as_str())
+        .collect::<BTreeSet<_>>();
+    let allowed_type = |ty: &Type| match ty {
+        Type::String | Type::Bool | Type::I64 | Type::Unit => true,
+        Type::Resource(name) => opaque_names.contains(name.as_str()),
+        Type::Vega { head, args, ownership: ValueOwnership::Owned } =>
+            args.is_empty() && opaque_names.contains(head.as_str()),
+        _ => false,
+    };
     let known_functions = frontend.functions.iter().map(|function| function.name.as_str())
         .collect::<BTreeSet<_>>();
     for source in &frontend.functions {
         let Some(resource) = resources.functions.iter().find(|candidate| candidate.name == source.name) else {
             return false;
         };
-        let allowed_type = |ty: &Type| matches!(ty, Type::String | Type::Bool | Type::I64 | Type::Unit);
         if !allowed_type(&resource.owner_model.return_type)
             || resource.locals.iter().any(|(_, ty, _)| !allowed_type(ty))
         {
@@ -954,7 +974,11 @@ pub fn supports(frontend: &FrontendModule, resources: &ResourceSsaModule) -> boo
                     if !string_binary && !integer_binary { return false; }
                 }
                 FrontendExpressionKind::Call { callee: FrontendCallable::Named(name), .. } => {
-                    if name != "print" && !known_functions.contains(name.as_str()) { return false; }
+                    if name != "print" && !known_functions.contains(name.as_str())
+                        && !frontend.external_calls.contains(name)
+                    {
+                        return false;
+                    }
                 }
                 _ => return false,
             }

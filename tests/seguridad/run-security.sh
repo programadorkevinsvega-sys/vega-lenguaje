@@ -146,9 +146,7 @@ int main(void) {
 EOF
 cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -g "$string_wrapper" -o "$string_binary"
 timeout 30s "$string_binary" > "$work/resource-ssa-string.out"
-if ! grep -Fxq "MEMORY_ALLOCATIONS=1" "$work/resource-ssa-string.out" \\
-  || ! grep -Fxq "MEMORY_FREES=1" "$work/resource-ssa-string.out" \\
-  || ! grep -Fxq "MEMORY_LIVE=0" "$work/resource-ssa-string.out"; then
+if ! grep -Fxq "MEMORY_ALLOCATIONS=1" "$work/resource-ssa-string.out" || ! grep -Fxq "MEMORY_FREES=1" "$work/resource-ssa-string.out" || ! grep -Fxq "MEMORY_LIVE=0" "$work/resource-ssa-string.out"; then
   echo "::error::Resource SSA String no liberó exactamente una vez cada buffer asignado"
   cat "$work/resource-ssa-string.out"
   exit 1

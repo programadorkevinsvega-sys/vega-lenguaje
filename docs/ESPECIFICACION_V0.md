@@ -469,3 +469,12 @@ Nunca cambiar silenciosamente la sintaxis, debilitar ownership, aceptar errores 
 El catálogo ampliado de tipos numéricos, precisión arbitraria, decimales, racionales, complejos, bits y autodiferenciación se mantiene en [tipos.md](tipos.md). El catálogo de colecciones, contenedores, árboles, grafos, tensores, estructuras sparse, texto Unicode avanzado, literales y backpropagation se mantiene en [coleciones_estructuras.md](coleciones_estructuras.md).
 
 Estos catálogos son roadmap de diseño, no habilitación automática de sintaxis ni afirmación de soporte en v0. Se mantienen los nombres ya aprobados (`List`, `Map`, `Set`, `SortedMap`, `SortedSet`, `Deque`), el modelo de propiedad/IR/Drop vigente y la regla de rechazo conservador. Cualquier cambio que convierta una entrada planificada en parte normativa de v0 requiere especificación de semántica, implementación y certificación de extremo a extremo.
+
+
+## Subsistema planificado de fórmulas nativas y unidades
+
+La arquitectura normativa de diseño, sus etapas y sus criterios de aceptación se describen en [formulas_nativas.md](formulas_nativas.md). Este subsistema no forma parte del soporte implementado de v0 por el hecho de documentarse.
+
+Las fórmulas científicas, geométricas y estadísticas se definirán como código Vega en un catálogo embebido. Durante la etapa actual, el compilador escrito en Rust aporta la infraestructura de análisis dimensional, unidades, validación del catálogo y lowering; no contiene una implementación Rust individual de cada fórmula. En la futura etapa de self-hosting, esa infraestructura podrá migrarse a Vega cuando el compilador pueda compilarse a sí mismo. Las fórmulas del catálogo no cambian de lenguaje entre etapas.
+
+Las definiciones y llamadas deberán pasar por el frontend y convertirse a la Verified IR/Resource SSA común antes de llegar a C o ASM. No se permite una semántica matemática o backend paralelo. La documentación fija un diseño y un orden futuro; no habilita sintaxis, tipos ni capacidades de v0 ni altera las fases activas de PR #10.

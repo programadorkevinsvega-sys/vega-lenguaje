@@ -1458,7 +1458,7 @@ impl<'a> FunctionEmitter<'a> {
                 Type::Bool => "false",
                 Type::I64 => "0",
                 Type::Unit => "0",
-                _ => "0",
+                _ => "{0}",
             };
             self.output.push_str(&format!(
                 "    {} {} = {};\n",

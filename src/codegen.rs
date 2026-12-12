@@ -59,6 +59,8 @@ use std::fmt;
 use crate::ast::*;
 
 const RUNTIME: &str = include_str!("runtime.h");
+const RUNTIME_LIST_I64: &str = include_str!("runtime_list_i64.h");
+const RUNTIME_OWNED_LIST_I64: &str = include_str!("runtime_owned_list_i64.h");
 const MAP_TEMPLATE: &str = include_str!("map_template.h");
 
 #[derive(Debug, Clone, PartialEq)]
@@ -437,7 +439,41 @@ pub fn generate_verified_with_resources(
             msg: error.message,
         }]
     })?;
-    let mut generated = String::from(RUNTIME);
+    let has_list_i64 = resources.functions.iter().any(|function| {
+        matches!(
+            &function.owner_model.return_type,
+            crate::verified_ir::Type::Vega { head, args, .. }
+                if head == "List" && args.as_slice() == [crate::verified_ir::Type::I64]
+        ) || function.locals.iter().any(|(_, ty, _)| {
+            matches!(
+                ty,
+                crate::verified_ir::Type::Vega { head, args, .. }
+                    if head == "List" && args.as_slice() == [crate::verified_ir::Type::I64]
+            )
+        }) || function.blocks.iter().any(|block| {
+            block.instructions.iter().any(|instruction| {
+                matches!(
+                    instruction,
+                    crate::resource_ir::ResourceInstruction::Allocate {
+                        kind: crate::resource_ir::ContainerKind::List,
+                        ..
+                    } | crate::resource_ir::ResourceInstruction::ListClone { .. }
+                        | crate::resource_ir::ResourceInstruction::ListInsert { .. }
+                        | crate::resource_ir::ResourceInstruction::ListMutate { .. }
+                )
+            })
+        })
+    });
+    let mut generated = String::new();
+    if has_list_i64 {
+        generated.push_str(RUNTIME);
+        generated.push('\n');
+        generated.push_str(RUNTIME_LIST_I64);
+        generated.push('\n');
+        generated.push_str(RUNTIME_OWNED_LIST_I64);
+    } else {
+        generated.push_str(RUNTIME);
+    }
     generated.push_str("\n/* C generado directamente desde Resource SSA verificada. */\n");
     generated.push_str(&body);
     let mut generated = apply_verified_drop_plans(generated, plans)?;
@@ -1193,11 +1229,12 @@ fn apply_verified_drop_plans(
             let runtime_owned = match ty {
                 LayoutType::String => true,
                 LayoutType::Named { name, args } => {
-                    args.is_empty()
+                    (args.is_empty()
                         && (name == "String"
                             || name == "Error"
                             || name == "Listener"
-                            || name == "Conn")
+                            || name == "Conn"))
+                        || (name == "List" && args.as_slice() == [LayoutType::I64])
                 }
                 _ => false,
             };

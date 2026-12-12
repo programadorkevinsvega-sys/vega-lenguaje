@@ -1,4 +1,4 @@
-//! Backend C directo para el subconjunto String de Resource SSA.
+//! Backend C directo para el subconjunto String y List[Int] de Resource SSA.
 //! No recibe AST ni reconstruye decisiones de ownership.
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -66,6 +66,25 @@ fn owner_kind(kind: crate::owner_model::OwnerIdentityKind) -> u32 {
     }
 }
 
+fn is_list_i64(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Vega {
+            head,
+            args,
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        } if head == "List" && args.as_slice() == [Type::I64]
+    )
+}
+
+fn is_option_i64(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Vega { head, args, .. }
+            if head == "Option" && args.as_slice() == [Type::I64]
+    )
+}
+
 fn c_type(ty: &Type, mode: Option<ParamMode>) -> Option<&'static str> {
     match ty {
         Type::String => Some(if mode == Some(ParamMode::Read) {
@@ -76,6 +95,12 @@ fn c_type(ty: &Type, mode: Option<ParamMode>) -> Option<&'static str> {
         Type::Bool => Some("bool"),
         Type::I64 => Some("int64_t"),
         Type::Unit => Some("lg_unit"),
+        ty if is_list_i64(ty) => Some(if mode == Some(ParamMode::Read) {
+            "lg_list_i64_view"
+        } else {
+            "lg_owned_list_i64"
+        }),
+        ty if is_option_i64(ty) => Some("lg_option_i64"),
         _ => None,
     }
 }
@@ -97,6 +122,7 @@ fn c_owned_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
 
 fn c_owned_drop(ty: &Type) -> Option<String> {
     match ty {
+        ty if is_list_i64(ty) => Some("lg_owned_list_i64_drop".into()),
         Type::Resource(name) => Some(format!("lg_drop_{}", ident(name))),
         Type::Vega {
             head,
@@ -112,6 +138,7 @@ fn c_owned_drop(ty: &Type) -> Option<String> {
 
 fn c_move_symbol(ty: &Type) -> Option<String> {
     match ty {
+        ty if is_list_i64(ty) => Some("lg_owned_list_i64_move".into()),
         Type::Resource(name) => Some(format!("lg_move_{}", ident(name))),
         Type::Vega {
             head,
@@ -379,12 +406,14 @@ struct FunctionEmitter<'a> {
     symbols: &'a HashMap<String, String>,
     expressions: BTreeMap<ValueId, &'a FrontendExpression>,
     emitted: BTreeSet<ValueId>,
+    executed_list_mutations: BTreeSet<ValueId>,
     value_slots: HashMap<ValueId, crate::verified_ir::LocalId>,
     owned_values: BTreeSet<ValueId>,
     consumed_owned_values: BTreeSet<ValueId>,
     pending_moves: HashMap<crate::verified_ir::LocalId, Vec<String>>,
     completed_moves: HashMap<crate::verified_ir::LocalId, usize>,
     remaining_move_events: HashMap<crate::verified_ir::LocalId, usize>,
+    for_exits: BTreeMap<u32, Vec<u32>>,
     next_transfer: usize,
     output: String,
     external_calls: &'a [String],
@@ -406,13 +435,21 @@ impl<'a> FunctionEmitter<'a> {
             .collect::<HashMap<_, _>>();
         for block in &resource.blocks {
             for instruction in &block.instructions {
-                if let ResourceInstruction::AllocateString {
-                    value,
-                    owner_slot: Some(slot),
-                    ..
-                } = instruction
-                {
-                    value_slots.insert(*value, *slot);
+                match instruction {
+                    ResourceInstruction::AllocateString {
+                        value,
+                        owner_slot: Some(slot),
+                        ..
+                    }
+                    | ResourceInstruction::Allocate {
+                        value,
+                        owner_slot: Some(slot),
+                        kind: crate::resource_ir::ContainerKind::List,
+                        ..
+                    } => {
+                        value_slots.insert(*value, *slot);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -420,7 +457,8 @@ impl<'a> FunctionEmitter<'a> {
             .expressions
             .iter()
             .filter(|expression| {
-                expression.ty == Type::String && expression.access == FrontendAccess::Own
+                (expression.ty == Type::String || is_list_i64(&expression.ty))
+                    && expression.access == FrontendAccess::Own
             })
             .map(|expression| expression.id)
             .collect::<BTreeSet<_>>();
@@ -429,7 +467,8 @@ impl<'a> FunctionEmitter<'a> {
                 match instruction {
                     ResourceInstruction::AssignOwner { value, .. } => {
                         if source.expressions.iter().any(|expression| {
-                            expression.id == *value && expression.ty == Type::String
+                            expression.id == *value
+                                && (expression.ty == Type::String || is_list_i64(&expression.ty))
                         }) {
                             owned_values.insert(*value);
                         }
@@ -451,7 +490,9 @@ impl<'a> FunctionEmitter<'a> {
                             for (argument, mode) in arguments.iter().zip(argument_modes) {
                                 if *mode == ParamMode::Own
                                     && source.expressions.iter().any(|expression| {
-                                        expression.id == *argument && expression.ty == Type::String
+                                        expression.id == *argument
+                                            && (expression.ty == Type::String
+                                                || is_list_i64(&expression.ty))
                                     })
                                 {
                                     owned_values.insert(*argument);
@@ -465,7 +506,9 @@ impl<'a> FunctionEmitter<'a> {
             if let crate::ownership_cfg::OwnershipTerminator::Return(Some(value)) =
                 &block.terminator
             {
-                if resource.owner_model.return_type == Type::String {
+                if resource.owner_model.return_type == Type::String
+                    || is_list_i64(&resource.owner_model.return_type)
+                {
                     owned_values.insert(*value);
                 }
             }
@@ -476,6 +519,14 @@ impl<'a> FunctionEmitter<'a> {
                 if let ResourceInstruction::MoveOwner { place } = instruction {
                     *remaining_move_events.entry(place.local).or_insert(0) += 1;
                 }
+            }
+        }
+        let mut for_exits = BTreeMap::<u32, Vec<u32>>::new();
+        for block in &resource.blocks {
+            if let crate::ownership_cfg::OwnershipTerminator::ForNext { exit, .. } =
+                &block.terminator
+            {
+                for_exits.entry(*exit).or_default().push(block.id);
             }
         }
         Self {
@@ -489,12 +540,14 @@ impl<'a> FunctionEmitter<'a> {
                 .map(|expr| (expr.id, expr))
                 .collect(),
             emitted: BTreeSet::new(),
+            executed_list_mutations: BTreeSet::new(),
             value_slots,
             owned_values,
             consumed_owned_values: BTreeSet::new(),
             pending_moves: HashMap::new(),
             completed_moves: HashMap::new(),
             remaining_move_events,
+            for_exits,
             next_transfer: 0,
             output: String::new(),
             external_calls,
@@ -525,19 +578,114 @@ impl<'a> FunctionEmitter<'a> {
             })
     }
 
-    fn owner_for(&self, value: ValueId) -> Result<crate::owner_model::OwnerId> {
+    fn owner_for(&self, value: ValueId, ty: &Type) -> Result<crate::owner_model::OwnerId> {
         self.resource
             .owner_model
             .value_bindings
             .iter()
-            .find(|binding| binding.value == value && binding.ty == Type::String)
+            .find(|binding| binding.value == value && &binding.ty == ty)
             .and_then(|binding| binding.owner)
             .ok_or_else(|| {
                 err(
                     &self.source.name,
-                    format!("ValueId {} no conserva OwnerId String", value.0),
+                    format!("ValueId {} no conserva OwnerId para {:?}", value.0, ty),
                 )
             })
+    }
+
+    fn list_source(&self, value: ValueId) -> Result<String> {
+        let expression = self.expression(value)?;
+        if !is_list_i64(&expression.ty) {
+            return Err(err(
+                &self.source.name,
+                format!("ValueId {} no es List[Int]", value.0),
+            ));
+        }
+        let local = self
+            .value_slots
+            .get(&value)
+            .copied()
+            .or(match &expression.kind {
+                FrontendExpressionKind::Local(local) => Some(*local),
+                _ => None,
+            });
+        Ok(local.map(local_name).unwrap_or_else(|| ssa_name(value)))
+    }
+
+    fn list_view_expression(&mut self, value: ValueId) -> Result<String> {
+        self.emit_expression(value)?;
+        let expression = self.expression(value)?;
+        if let FrontendExpressionKind::Local(local) = &expression.kind {
+            let (_, mode) = self.local_type(*local)?;
+            if mode == Some(ParamMode::Read) {
+                return Ok(local_name(*local));
+            }
+        }
+        Ok(format!(
+            "lg_owned_list_i64_borrow(&{})",
+            self.list_source(value)?
+        ))
+    }
+
+    fn list_mut_expression(&self, value: ValueId) -> Result<String> {
+        let expression = self.expression(value)?;
+        if let FrontendExpressionKind::Local(local) = &expression.kind {
+            if self.local_type(*local)?.1 == Some(ParamMode::Read) {
+                return Err(err(
+                    &self.source.name,
+                    "no se puede mutar un parámetro List[Int] read",
+                ));
+            }
+        }
+        Ok(format!(
+            "lg_owned_list_i64_mut(&{})",
+            self.list_source(value)?
+        ))
+    }
+
+    fn emit_list_allocation(&mut self, instruction: &ResourceInstruction) -> Result<bool> {
+        let ResourceInstruction::Allocate {
+            value,
+            owner_slot,
+            kind: crate::resource_ir::ContainerKind::List,
+            capacity,
+            ..
+        } = instruction
+        else {
+            return Ok(false);
+        };
+        let ty = &self.expression(*value)?.ty;
+        if !is_list_i64(ty) {
+            return Err(err(
+                &self.source.name,
+                format!("Allocate List para ValueId {} con tipo {:?}", value.0, ty),
+            ));
+        }
+        let owner = self.owner_for(*value, ty)?;
+        if !self.emitted.insert(*value) {
+            return Err(err(
+                &self.source.name,
+                format!("ValueId {} asignado más de una vez", value.0),
+            ));
+        }
+        if let Some(slot) = owner_slot {
+            self.value_slots.insert(*value, *slot);
+        }
+        let destination = self
+            .value_slots
+            .get(value)
+            .copied()
+            .map(local_name)
+            .unwrap_or_else(|| ssa_name(*value));
+        self.output.push_str(&format!(
+            "    {} = lg_owned_list_i64_init(lg_list_i64_new(INT64_C({})), {}u, {}u, {}u);\n",
+            destination,
+            capacity,
+            owner.function,
+            owner.index,
+            owner_kind(owner.kind)
+        ));
+        Ok(true)
     }
 
     fn emit_allocation(&mut self, instruction: &ResourceInstruction) -> Result<bool> {
@@ -590,6 +738,172 @@ impl<'a> FunctionEmitter<'a> {
         Ok(true)
     }
 
+    fn emit_list_mutation(
+        &mut self,
+        call: ValueId,
+        container: ValueId,
+        operation: crate::resource_ir::ListOperation,
+        arguments: &[ValueId],
+        inserted_id: Option<crate::resource_ir::DynamicElementId>,
+    ) -> Result<()> {
+        let expression = self.expression(call)?;
+        let FrontendExpressionKind::Call {
+            callee: FrontendCallable::Method { receiver, name },
+            arguments: call_arguments,
+            ..
+        } = &expression.kind
+        else {
+            return Err(err(
+                &self.source.name,
+                format!(
+                    "ListMutate ValueId {} no referencia una llamada de método",
+                    call.0
+                ),
+            ));
+        };
+        if *receiver != container
+            || call_arguments != arguments
+            || !is_list_i64(&self.expression(container)?.ty)
+        {
+            return Err(err(
+                &self.source.name,
+                format!(
+                    "ListMutate ValueId {} no coincide con su receptor o argumentos",
+                    call.0
+                ),
+            ));
+        }
+        let target = self.list_mut_expression(container)?;
+        match operation {
+            crate::resource_ir::ListOperation::Push
+                if matches!(name.as_str(), "push" | "append")
+                    && arguments.len() == 1
+                    && self.expression(arguments[0])?.ty == Type::I64
+                    && inserted_id.is_some_and(|id| {
+                        id.container == container
+                            && id.role == crate::resource_ir::ElementRole::ListValue
+                    }) =>
+            {
+                self.emit_expression(arguments[0])?;
+                self.output.push_str(&format!(
+                    "    lg_list_i64_push({}, ssa_{});\n",
+                    target, arguments[0].0
+                ));
+            }
+            crate::resource_ir::ListOperation::Pop
+                if name == "pop"
+                    && arguments.is_empty()
+                    && is_option_i64(&expression.ty)
+                    && inserted_id.is_none() =>
+            {
+                self.output.push_str(&format!(
+                    "    {} = lg_list_i64_pop({});\n",
+                    ssa_name(call),
+                    target
+                ));
+            }
+            crate::resource_ir::ListOperation::Clear
+                if name == "clear" && arguments.is_empty() && inserted_id.is_none() =>
+            {
+                self.output
+                    .push_str(&format!("    lg_list_i64_clear({});\n", target));
+            }
+            _ => {
+                return Err(err(
+                    &self.source.name,
+                    format!(
+                        "operación List[Int] {:?} no soportada o incoherente para `{}`",
+                        operation, name
+                    ),
+                ))
+            }
+        }
+        self.executed_list_mutations.insert(call);
+        self.emitted.insert(call);
+        Ok(())
+    }
+
+    fn emit_list_method(
+        &mut self,
+        call: ValueId,
+        receiver: ValueId,
+        name: &str,
+        arguments: &[ValueId],
+        return_type: &Type,
+    ) -> Result<()> {
+        if !is_list_i64(&self.expression(receiver)?.ty) {
+            return Err(err(
+                &self.source.name,
+                format!("método `{}` requiere List[Int]", name),
+            ));
+        }
+        let view = self.list_view_expression(receiver)?;
+        match name {
+            "len" if arguments.is_empty() && *return_type == Type::I64 => {
+                self.output
+                    .push_str(&format!("    {} = {}.len;\n", ssa_name(call), view));
+            }
+            "is_empty" if arguments.is_empty() && *return_type == Type::Bool => {
+                self.output
+                    .push_str(&format!("    {} = ({}.len == 0);\n", ssa_name(call), view));
+            }
+            "contains"
+                if arguments.len() == 1
+                    && self.expression(arguments[0])?.ty == Type::I64
+                    && *return_type == Type::Bool =>
+            {
+                self.emit_expression(arguments[0])?;
+                self.output.push_str(&format!(
+                    "    {} = lg_list_i64_contains({}, ssa_{});\n",
+                    ssa_name(call),
+                    view,
+                    arguments[0].0
+                ));
+            }
+            "get"
+                if arguments.len() == 1
+                    && self.expression(arguments[0])?.ty == Type::I64
+                    && is_option_i64(return_type) =>
+            {
+                self.emit_expression(arguments[0])?;
+                self.output.push_str(&format!(
+                    "    {} = lg_list_i64_get({}, ssa_{});\n",
+                    ssa_name(call),
+                    view,
+                    arguments[0].0
+                ));
+            }
+            "clone" => {
+                return Err(err(
+                    &self.source.name,
+                    format!(
+                        "List.clone ValueId {} no tiene ListClone previo en Resource SSA",
+                        call.0
+                    ),
+                ));
+            }
+            "push" | "append" | "pop" | "clear" => {
+                return Err(err(
+                    &self.source.name,
+                    format!(
+                        "List.{} ValueId {} no tiene ListMutate previo en Resource SSA",
+                        name, call.0
+                    ),
+                ));
+            }
+            _ => {
+                return Err(err(
+                    &self.source.name,
+                    format!(
+                        "llamada List[Int].{} no soportada con firma {:?} -> {:?}",
+                        name, arguments, return_type
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn view_expression(&mut self, id: ValueId) -> Result<String> {
         let expression = self.expression(id)?.clone();
         if expression.ty != Type::String {
@@ -629,6 +943,41 @@ impl<'a> FunctionEmitter<'a> {
                     &self.source.name,
                     format!("ValueId propietario {} se consume más de una vez", id.0),
                 ));
+            }
+            if is_list_i64(&expression.ty) {
+                if let FrontendExpressionKind::Local(local) = expression.kind {
+                    if !self.emitted.insert(id) {
+                        self.output.push_str(&format!(
+                            "    if (!{}.active) lg_panic(\"Resource SSA {}: ValueId {} ya consumido\");\n",
+                            ssa_name(id),
+                            self.source.name,
+                            id.0
+                        ));
+                        return Ok(format!("lg_owned_list_i64_move(&{})", ssa_name(id)));
+                    }
+                    let source = if let Some(pending) = self
+                        .pending_moves
+                        .get_mut(&local)
+                        .and_then(|moves| moves.pop())
+                    {
+                        pending
+                    } else {
+                        if self.remaining_move_events.get(&local).copied().unwrap_or(0) > 0 {
+                            *self.completed_moves.entry(local).or_default() += 1;
+                        }
+                        local_name(local)
+                    };
+                    self.output.push_str(&format!(
+                        "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner en {}: slot {} inactivo\");\n",
+                        source, self.source.name, source
+                    ));
+                    self.output.push_str(&format!(
+                        "    {} = lg_owned_list_i64_move(&{});\n",
+                        ssa_name(id),
+                        source
+                    ));
+                    return Ok(format!("lg_owned_list_i64_move(&{})", ssa_name(id)));
+                }
             }
             self.emit_expression(id)?;
             let source = if let Some(slot) = self.value_slots.get(&id).copied() {
@@ -718,7 +1067,7 @@ impl<'a> FunctionEmitter<'a> {
     }
 
     fn emit_expression(&mut self, id: ValueId) -> Result<()> {
-        if self.emitted.contains(&id) {
+        if self.emitted.contains(&id) || self.executed_list_mutations.contains(&id) {
             return Ok(());
         }
         let expression = self.expression(id)?.clone();
@@ -728,6 +1077,15 @@ impl<'a> FunctionEmitter<'a> {
                     &self.source.name,
                     format!(
                         "literal String ValueId {} no tiene AllocateString previo en Resource SSA",
+                        id.0
+                    ),
+                ));
+            }
+            FrontendExpressionKind::List(_) => {
+                return Err(err(
+                    &self.source.name,
+                    format!(
+                        "literal List ValueId {} no tiene Allocate previo en Resource SSA",
                         id.0
                     ),
                 ));
@@ -827,6 +1185,11 @@ impl<'a> FunctionEmitter<'a> {
                         ssa_name(id),
                         local_name(local)
                     )),
+                    ty if is_option_i64(ty) => self.output.push_str(&format!(
+                        "    {} = {};\n",
+                        ssa_name(id),
+                        local_name(local)
+                    )),
                     _ => {
                         return Err(err(
                             &self.source.name,
@@ -841,7 +1204,7 @@ impl<'a> FunctionEmitter<'a> {
                 if expression.ty == Type::String && op == FrontendBinaryOp::Add {
                     let left_view = self.view_expression(left)?;
                     let right_view = self.view_expression(right)?;
-                    let owner = self.owner_for(id)?;
+                    let owner = self.owner_for(id, &Type::String)?;
                     let joined = format!("joined_{}", id.0);
                     self.output.push_str(&format!(
                         "    if (!lg_try_str_concat({}, {}, &{})) lg_panic(\"fallo al concatenar String\");\n",
@@ -941,148 +1304,122 @@ impl<'a> FunctionEmitter<'a> {
                     ));
                 }
             }
+            FrontendExpressionKind::Index { base, index } => {
+                if !is_list_i64(&self.expression(base)?.ty)
+                    || self.expression(index)?.ty != Type::I64
+                    || expression.ty != Type::I64
+                {
+                    return Err(err(
+                        &self.source.name,
+                        "indexación C requiere List[Int] e índice Int",
+                    ));
+                }
+                self.emit_expression(index)?;
+                let view = self.list_view_expression(base)?;
+                self.output.push_str(&format!(
+                    "    {} = lg_list_i64_at({}, ssa_{});\n",
+                    ssa_name(id),
+                    view,
+                    index.0
+                ));
+            }
             FrontendExpressionKind::Call {
                 callee, arguments, ..
             } => {
-                let FrontendCallable::Named(name) = callee else {
-                    return Err(err(
-                        &self.source.name,
-                        "solo se admiten llamadas directas verificadas en Resource SSA C",
-                    ));
-                };
-                if name == "print" {
-                    if arguments.len() != 1 {
+                if let FrontendCallable::Method { receiver, name } = callee {
+                    self.emit_list_method(id, receiver, &name, &arguments, &expression.ty)?;
+                } else {
+                    let FrontendCallable::Named(name) = callee else {
                         return Err(err(
                             &self.source.name,
-                            "print requiere exactamente un argumento",
+                            "solo se admiten llamadas directas verificadas en Resource SSA C",
                         ));
-                    }
-                    let argument = arguments[0];
-                    let argument_type = &self.expression(argument)?.ty;
-                    let call = match argument_type {
-                        Type::String => {
-                            format!("lg_print_str({})", self.view_expression(argument)?)
-                        }
-                        Type::Bool => {
-                            self.emit_expression(argument)?;
-                            format!("lg_print_bool(ssa_{})", argument.0)
-                        }
-                        Type::I64 => {
-                            self.emit_expression(argument)?;
-                            format!("lg_print_int(ssa_{})", argument.0)
-                        }
-                        _ => {
+                    };
+                    if name == "print" {
+                        if arguments.len() != 1 {
                             return Err(err(
                                 &self.source.name,
-                                "tipo de print no soportado en Resource SSA C",
-                            ))
+                                "print requiere exactamente un argumento",
+                            ));
                         }
-                    };
-                    self.output.push_str(&format!("    {};\n", call));
-                } else if self.external_calls.contains(&name) {
-                    let FrontendExpressionKind::Call {
-                        argument_modes,
-                        expected_argument_types,
-                        ..
-                    } = &self.expression(id)?.kind
-                    else {
-                        unreachable!()
-                    };
-                    if arguments.len() != expected_argument_types.len()
-                        || arguments.len() != argument_modes.len()
-                    {
-                        return Err(err(
-                            &self.source.name,
-                            format!("firma externa incompleta para {}", name),
-                        ));
-                    }
-                    let mut args = Vec::new();
-                    for ((argument, expected), mode) in arguments
-                        .iter()
-                        .zip(expected_argument_types)
-                        .zip(argument_modes)
-                    {
-                        let actual = &self.expression(*argument)?.ty;
-                        if *actual == Type::String {
-                            args.push(match mode {
-                                ParamMode::Own => self.owned_expression(*argument)?,
-                                ParamMode::Read => self.view_expression(*argument)?,
-                                ParamMode::Mut => {
-                                    return Err(err(
-                                        &self.source.name,
-                                        "parámetro externo String mut no soportado",
-                                    ))
-                                }
-                            });
-                        } else if actual.is_resource() && *mode == ParamMode::Own {
-                            args.push(self.owned_expression(*argument)?);
-                        } else {
-                            if c_owned_type(expected, Some(*mode)).is_none() {
+                        let argument = arguments[0];
+                        let argument_type = &self.expression(argument)?.ty;
+                        let call = match argument_type {
+                            Type::String => {
+                                format!("lg_print_str({})", self.view_expression(argument)?)
+                            }
+                            Type::Bool => {
+                                self.emit_expression(argument)?;
+                                format!("lg_print_bool(ssa_{})", argument.0)
+                            }
+                            Type::I64 => {
+                                self.emit_expression(argument)?;
+                                format!("lg_print_int(ssa_{})", argument.0)
+                            }
+                            _ => {
                                 return Err(err(
                                     &self.source.name,
-                                    format!(
-                                        "tipo de argumento externo no soportado: {:?}",
-                                        expected
-                                    ),
-                                ));
+                                    "tipo de print no soportado en Resource SSA C",
+                                ))
                             }
-                            self.emit_expression(*argument)?;
-                            args.push(ssa_name(*argument));
+                        };
+                        self.output.push_str(&format!("    {};\n", call));
+                    } else if self.external_calls.contains(&name) {
+                        let FrontendExpressionKind::Call {
+                            argument_modes,
+                            expected_argument_types,
+                            ..
+                        } = &self.expression(id)?.kind
+                        else {
+                            unreachable!()
+                        };
+                        if arguments.len() != expected_argument_types.len()
+                            || arguments.len() != argument_modes.len()
+                        {
+                            return Err(err(
+                                &self.source.name,
+                                format!("firma externa incompleta para {}", name),
+                            ));
                         }
-                    }
-                    let symbol = external_symbol(&name);
-                    let invocation = format!("{}({})", symbol, args.join(", "));
-                    if expression.ty == Type::Unit {
-                        self.output.push_str(&format!("    {};\n", invocation));
-                    } else {
-                        let destination = self
-                            .value_slots
-                            .get(&id)
-                            .copied()
-                            .map(local_name)
-                            .unwrap_or_else(|| ssa_name(id));
-                        self.output
-                            .push_str(&format!("    {} = {};\n", destination, invocation));
-                    }
-                } else {
-                    let callee = self.functions.get(&name).ok_or_else(|| {
-                        err(
-                            &self.source.name,
-                            format!("llamada sin cuerpo Vega verificable: {}", name),
-                        )
-                    })?;
-                    let symbol = self.symbols.get(&name).ok_or_else(|| {
-                        err(&self.source.name, format!("símbolo ausente para {}", name))
-                    })?;
-                    if arguments.len() != callee.params.len() {
-                        return Err(err(
-                            &self.source.name,
-                            format!("aridad no coincide para {}", name),
-                        ));
-                    }
-                    let mut args = Vec::new();
-                    for (index, argument) in arguments.iter().enumerate() {
-                        let mode = callee.params[index].mode;
-                        let arg_ty = &self.expression(*argument)?.ty;
-                        if *arg_ty == Type::String {
-                            args.push(match mode {
-                                ParamMode::Own => self.owned_expression(*argument)?,
-                                ParamMode::Read => self.view_expression(*argument)?,
-                                ParamMode::Mut => {
+                        let mut args = Vec::new();
+                        for ((argument, expected), mode) in arguments
+                            .iter()
+                            .zip(expected_argument_types)
+                            .zip(argument_modes)
+                        {
+                            let actual = &self.expression(*argument)?.ty;
+                            if *actual == Type::String {
+                                args.push(match mode {
+                                    ParamMode::Own => self.owned_expression(*argument)?,
+                                    ParamMode::Read => self.view_expression(*argument)?,
+                                    ParamMode::Mut => {
+                                        return Err(err(
+                                            &self.source.name,
+                                            "parámetro externo String mut no soportado",
+                                        ))
+                                    }
+                                });
+                            } else if actual.is_resource() && *mode == ParamMode::Own {
+                                args.push(self.owned_expression(*argument)?);
+                            } else {
+                                if c_owned_type(expected, Some(*mode)).is_none() {
                                     return Err(err(
                                         &self.source.name,
-                                        "parámetro String mut no soportado",
-                                    ))
+                                        format!(
+                                            "tipo de argumento externo no soportado: {:?}",
+                                            expected
+                                        ),
+                                    ));
                                 }
-                            });
-                        } else {
-                            self.emit_expression(*argument)?;
-                            args.push(ssa_name(*argument));
+                                self.emit_expression(*argument)?;
+                                args.push(ssa_name(*argument));
+                            }
                         }
-                    }
-                    let invocation = format!("{}({})", symbol, args.join(", "));
-                    match &expression.ty {
-                        Type::String => {
+                        let symbol = external_symbol(&name);
+                        let invocation = format!("{}({})", symbol, args.join(", "));
+                        if expression.ty == Type::Unit {
+                            self.output.push_str(&format!("    {};\n", invocation));
+                        } else {
                             let destination = self
                                 .value_slots
                                 .get(&id)
@@ -1092,22 +1429,92 @@ impl<'a> FunctionEmitter<'a> {
                             self.output
                                 .push_str(&format!("    {} = {};\n", destination, invocation));
                         }
-                        Type::Unit => self.output.push_str(&format!("    {};\n", invocation)),
-                        Type::Bool => self.output.push_str(&format!(
-                            "    {} = {};\n",
-                            ssa_name(id),
-                            invocation
-                        )),
-                        Type::I64 => self.output.push_str(&format!(
-                            "    {} = {};\n",
-                            ssa_name(id),
-                            invocation
-                        )),
-                        other => {
+                    } else {
+                        let callee = self.functions.get(&name).ok_or_else(|| {
+                            err(
+                                &self.source.name,
+                                format!("llamada sin cuerpo Vega verificable: {}", name),
+                            )
+                        })?;
+                        let symbol = self.symbols.get(&name).ok_or_else(|| {
+                            err(&self.source.name, format!("símbolo ausente para {}", name))
+                        })?;
+                        if arguments.len() != callee.params.len() {
                             return Err(err(
                                 &self.source.name,
-                                format!("retorno de llamada no soportado: {:?}", other),
-                            ))
+                                format!("aridad no coincide para {}", name),
+                            ));
+                        }
+                        let mut args = Vec::new();
+                        for (index, argument) in arguments.iter().enumerate() {
+                            let mode = callee.params[index].mode;
+                            let arg_ty = &self.expression(*argument)?.ty;
+                            if *arg_ty == Type::String {
+                                args.push(match mode {
+                                    ParamMode::Own => self.owned_expression(*argument)?,
+                                    ParamMode::Read => self.view_expression(*argument)?,
+                                    ParamMode::Mut => {
+                                        return Err(err(
+                                            &self.source.name,
+                                            "parámetro String mut no soportado",
+                                        ))
+                                    }
+                                });
+                            } else if is_list_i64(arg_ty) {
+                                args.push(match mode {
+                                    ParamMode::Own => self.owned_expression(*argument)?,
+                                    ParamMode::Read => self.list_view_expression(*argument)?,
+                                    ParamMode::Mut => {
+                                        return Err(err(
+                                            &self.source.name,
+                                            "parámetro List[Int] mut no soportado",
+                                        ))
+                                    }
+                                });
+                            } else {
+                                self.emit_expression(*argument)?;
+                                args.push(ssa_name(*argument));
+                            }
+                        }
+                        let invocation = format!("{}({})", symbol, args.join(", "));
+                        match &expression.ty {
+                            Type::String => {
+                                let destination = self
+                                    .value_slots
+                                    .get(&id)
+                                    .copied()
+                                    .map(local_name)
+                                    .unwrap_or_else(|| ssa_name(id));
+                                self.output
+                                    .push_str(&format!("    {} = {};\n", destination, invocation));
+                            }
+                            ty if is_list_i64(ty) => {
+                                let destination = self
+                                    .value_slots
+                                    .get(&id)
+                                    .copied()
+                                    .map(local_name)
+                                    .unwrap_or_else(|| ssa_name(id));
+                                self.output
+                                    .push_str(&format!("    {} = {};\n", destination, invocation));
+                            }
+                            Type::Unit => self.output.push_str(&format!("    {};\n", invocation)),
+                            Type::Bool => self.output.push_str(&format!(
+                                "    {} = {};\n",
+                                ssa_name(id),
+                                invocation
+                            )),
+                            Type::I64 => self.output.push_str(&format!(
+                                "    {} = {};\n",
+                                ssa_name(id),
+                                invocation
+                            )),
+                            other => {
+                                return Err(err(
+                                    &self.source.name,
+                                    format!("retorno de llamada no soportado: {:?}", other),
+                                ))
+                            }
                         }
                     }
                 }
@@ -1147,14 +1554,123 @@ impl<'a> FunctionEmitter<'a> {
         instruction: &ResourceInstruction,
         terminator: &crate::ownership_cfg::OwnershipTerminator,
     ) -> Result<()> {
+        if self.emit_list_allocation(instruction)? {
+            return Ok(());
+        }
         if self.emit_allocation(instruction)? {
             return Ok(());
         }
         match instruction {
+            ResourceInstruction::ListClone {
+                call,
+                source,
+                owner_slot,
+            } => {
+                let ty = &self.expression(*call)?.ty;
+                if !is_list_i64(ty) || !is_list_i64(&self.expression(*source)?.ty) {
+                    return Err(err(
+                        &self.source.name,
+                        "ListClone requiere List[Int] de entrada y salida",
+                    ));
+                }
+                let owner = self.owner_for(*call, ty)?;
+                if let Some(slot) = owner_slot {
+                    self.value_slots.insert(*call, *slot);
+                }
+                let destination = self
+                    .value_slots
+                    .get(call)
+                    .copied()
+                    .map(local_name)
+                    .unwrap_or_else(|| ssa_name(*call));
+                let source_view = self.list_view_expression(*source)?;
+                self.output.push_str(&format!(
+                    "    {} = lg_owned_list_i64_init(lg_list_i64_clone({}), {}u, {}u, {}u);\n",
+                    destination,
+                    source_view,
+                    owner.function,
+                    owner.index,
+                    owner_kind(owner.kind)
+                ));
+                self.emitted.insert(*call);
+                Ok(())
+            }
+            ResourceInstruction::ListInsert {
+                container,
+                element,
+                id,
+            } => {
+                if id.container != *container
+                    || id.role != crate::resource_ir::ElementRole::ListValue
+                    || !is_list_i64(&self.expression(*container)?.ty)
+                    || self.expression(*element)?.ty != Type::I64
+                {
+                    return Err(err(
+                        &self.source.name,
+                        "ListInsert no conserva el tipo o la identidad del elemento",
+                    ));
+                }
+                self.emit_expression(*element)?;
+                let target = self.list_mut_expression(*container)?;
+                self.output.push_str(&format!(
+                    "    lg_list_i64_push({}, ssa_{});\n",
+                    target, element.0
+                ));
+                Ok(())
+            }
+            ResourceInstruction::AssignPlace { target, value } => {
+                let target_expression = self.expression(*target)?;
+                let FrontendExpressionKind::Index { base, index } = &target_expression.kind else {
+                    return Err(err(
+                        &self.source.name,
+                        format!(
+                            "AssignPlace ValueId {} no soportado fuera de List[Int] indexado",
+                            target.0
+                        ),
+                    ));
+                };
+                let base = *base;
+                let index = *index;
+                if !is_list_i64(&self.expression(base)?.ty)
+                    || self.expression(index)?.ty != Type::I64
+                    || self.expression(*value)?.ty != Type::I64
+                {
+                    return Err(err(
+                        &self.source.name,
+                        "AssignPlace indexado requiere List[Int], índice Int y valor Int",
+                    ));
+                }
+                self.emit_expression(index)?;
+                self.emit_expression(*value)?;
+                let list = self.list_mut_expression(base)?;
+                self.output.push_str(&format!(
+                    "    lg_list_i64_set({}, ssa_{}, ssa_{});\n",
+                    list, index.0, value.0
+                ));
+                Ok(())
+            }
+            ResourceInstruction::ListMutate {
+                call,
+                container,
+                operation,
+                arguments,
+                inserted_id,
+            } => self.emit_list_mutation(*call, *container, *operation, arguments, *inserted_id),
             ResourceInstruction::InitializeOwner { .. }
             | ResourceInstruction::ReadOwner { .. }
             | ResourceInstruction::BorrowOwner { .. }
             | ResourceInstruction::EndBorrow { .. } => Ok(()),
+            ResourceInstruction::AssumeVariant { place, variant } => {
+                if !is_option_i64(self.local_type(place.local)?.0)
+                    || !matches!(variant.as_str(), "Some" | "None")
+                {
+                    return Err(err(
+                        &self.source.name,
+                        "AssumeVariant C solo admite Some/None de Option[Int]",
+                    ));
+                }
+                Ok(())
+            }
             ResourceInstruction::MoveOwner { place } => {
                 if !place.projections.is_empty() {
                     return Err(err(
@@ -1254,6 +1770,11 @@ impl<'a> FunctionEmitter<'a> {
                         local_name(*local),
                         ssa_name(*value)
                     )),
+                    ty if is_option_i64(ty) => self.output.push_str(&format!(
+                        "    {} = {};\n",
+                        local_name(*local),
+                        ssa_name(*value)
+                    )),
                     Type::Unit => {}
                     _ => {
                         return Err(err(
@@ -1345,13 +1866,23 @@ impl<'a> FunctionEmitter<'a> {
 
     fn emit_terminator(
         &mut self,
+        block_id: u32,
         terminator: &crate::ownership_cfg::OwnershipTerminator,
     ) -> Result<()> {
         use crate::ownership_cfg::OwnershipTerminator as Term;
         match terminator {
-            Term::Jump(target) => self
-                .output
-                .push_str(&format!("    goto vega_block_{};\n", target)),
+            Term::Jump(target) => {
+                if let Some(headers) = self.for_exits.get(target) {
+                    for header in headers {
+                        self.output.push_str(&format!(
+                            "    for_started_{} = false;\n    for_index_{} = 0;\n",
+                            header, header
+                        ));
+                    }
+                }
+                self.output
+                    .push_str(&format!("    goto vega_block_{};\n", target));
+            }
             Term::Branch {
                 condition,
                 then_block,
@@ -1361,6 +1892,132 @@ impl<'a> FunctionEmitter<'a> {
                 self.output.push_str(&format!(
                     "    if (ssa_{}) goto vega_block_{}; else goto vega_block_{};\n",
                     condition.0, then_block, else_block
+                ));
+            }
+            Term::Match {
+                scrutinee,
+                arms,
+                otherwise,
+            } => {
+                if !is_option_i64(&self.expression(*scrutinee)?.ty) {
+                    return Err(err(
+                        &self.source.name,
+                        "Match C solo admite Option[Int] de get/pop de List[Int]",
+                    ));
+                }
+                self.emit_expression(*scrutinee)?;
+                let mut seen_some = false;
+                let mut seen_none = false;
+                let mut seen_wildcard = false;
+                for (pattern, target) in arms {
+                    match pattern {
+                        crate::verified_ir::FrontendPattern::Variant { name, args }
+                            if name == "Some" && args.len() == 1 && !seen_some =>
+                        {
+                            seen_some = true;
+                            match &args[0] {
+                                crate::verified_ir::FrontendPattern::Bind(local) => {
+                                    if self.local_type(*local)?.0 != &Type::I64 {
+                                        return Err(err(
+                                            &self.source.name,
+                                            "Some(value) de Option[Int] requiere binding Int",
+                                        ));
+                                    }
+                                    self.output.push_str(&format!(
+                                        "    if (ssa_{}.is_some) {{ {} = ssa_{}.value; goto vega_block_{}; }}\n",
+                                        scrutinee.0,
+                                        local_name(*local),
+                                        scrutinee.0,
+                                        target
+                                    ));
+                                }
+                                crate::verified_ir::FrontendPattern::Wildcard => {
+                                    self.output.push_str(&format!(
+                                        "    if (ssa_{}.is_some) goto vega_block_{};\n",
+                                        scrutinee.0, target
+                                    ));
+                                }
+                                _ => {
+                                    return Err(err(
+                                        &self.source.name,
+                                        "patrón Some no soportado para Option[Int]",
+                                    ));
+                                }
+                            }
+                        }
+                        crate::verified_ir::FrontendPattern::Variant { name, args }
+                            if name == "None" && args.is_empty() && !seen_none =>
+                        {
+                            seen_none = true;
+                            self.output.push_str(&format!(
+                                "    if (!ssa_{}.is_some) goto vega_block_{};\n",
+                                scrutinee.0, target
+                            ));
+                        }
+                        crate::verified_ir::FrontendPattern::Wildcard if !seen_wildcard => {
+                            seen_wildcard = true;
+                            self.output
+                                .push_str(&format!("    goto vega_block_{};\n", target));
+                        }
+                        _ => {
+                            return Err(err(
+                                &self.source.name,
+                                "patrones Match duplicados o no soportados para Option[Int]",
+                            ));
+                        }
+                    }
+                }
+                self.output
+                    .push_str(&format!("    goto vega_block_{};\n", otherwise));
+            }
+            Term::ForNext {
+                iterable,
+                pattern,
+                body,
+                exit,
+                ..
+            } => {
+                if !is_list_i64(&self.expression(*iterable)?.ty) {
+                    return Err(err(&self.source.name, "ForNext C solo admite List[Int]"));
+                }
+                let binding = match pattern {
+                    crate::verified_ir::FrontendPattern::Bind(local) => {
+                        if self.local_type(*local)?.0 != &Type::I64 {
+                            return Err(err(
+                                &self.source.name,
+                                "iteración List[Int] requiere binding Int",
+                            ));
+                        }
+                        Some(*local)
+                    }
+                    crate::verified_ir::FrontendPattern::Wildcard => None,
+                    _ => {
+                        return Err(err(
+                            &self.source.name,
+                            "patrón de iteración no soportado para List[Int]",
+                        ));
+                    }
+                };
+                let view = self.list_view_expression(*iterable)?;
+                self.output.push_str(&format!(
+                    "    if (!for_started_{}) {{ for_index_{} = 0; for_started_{} = true; }}\n",
+                    block_id, block_id, block_id
+                ));
+                self.output.push_str(&format!(
+                    "    if (for_index_{} < {}.len) {{\n",
+                    block_id, view
+                ));
+                if let Some(local) = binding {
+                    self.output.push_str(&format!(
+                        "        {} = lg_list_i64_at({}, for_index_{});\n",
+                        local_name(local),
+                        view,
+                        block_id
+                    ));
+                }
+                self.output.push_str(&format!(
+                    "        ++for_index_{};\n        goto vega_block_{};\n    }} else {{\n        for_started_{} = false;\n        for_index_{} = 0;\n        goto vega_block_{};\n    }}\n",
+                    block_id, body, block_id, block_id, exit
                 ));
             }
             Term::Return(Some(value)) if self.resource.owner_model.return_type.is_resource() => {
@@ -1494,6 +2151,10 @@ impl<'a> FunctionEmitter<'a> {
                 Type::I64 => self
                     .output
                     .push_str(&format!("    int64_t {} = 0;\n", ssa_name(expression.id))),
+                other if is_option_i64(other) => self.output.push_str(&format!(
+                    "    lg_option_i64 {} = {{0}};\n",
+                    ssa_name(expression.id)
+                )),
                 Type::Unit => {}
                 other if other.is_resource() => {
                     let cty = c_owned_type(other, None).ok_or_else(|| {
@@ -1531,6 +2192,17 @@ impl<'a> FunctionEmitter<'a> {
                     .push_str(&format!("    lg_str joined_{} = {{0}};\n", expression.id.0));
             }
         }
+        for block in &self.resource.blocks {
+            if matches!(
+                &block.terminator,
+                crate::ownership_cfg::OwnershipTerminator::ForNext { .. }
+            ) {
+                self.output.push_str(&format!(
+                    "    bool for_started_{} = false;\n    int64_t for_index_{} = 0;\n",
+                    block.id, block.id
+                ));
+            }
+        }
         self.output
             .push_str(&format!("    goto vega_block_{};\n", self.resource.entry));
         for block in &self.resource.blocks {
@@ -1539,7 +2211,29 @@ impl<'a> FunctionEmitter<'a> {
             for instruction in &block.instructions {
                 self.emit_instruction(instruction, &block.terminator)?;
             }
-            self.emit_terminator(&block.terminator)?;
+            self.emit_terminator(block.id, &block.terminator)?;
+        }
+        let has_list_values = self
+            .source
+            .expressions
+            .iter()
+            .any(|expression| is_list_i64(&expression.ty))
+            || self
+                .resource
+                .locals
+                .iter()
+                .any(|(_, ty, _)| is_list_i64(ty));
+        if has_list_values {
+            for (local, _, _) in &self.resource.locals {
+                self.output
+                    .push_str(&format!("    (void){};\n", local_name(*local)));
+            }
+            for expression in &self.source.expressions {
+                if expression.ty != Type::Unit {
+                    self.output
+                        .push_str(&format!("    (void){};\n", ssa_name(expression.id)));
+                }
+            }
         }
         if self.pending_moves.values().any(|moves| !moves.is_empty())
             || self.completed_moves.values().any(|count| *count != 0)
@@ -1726,8 +2420,16 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
         Type::Vega {
             head,
             args,
-            ownership: ValueOwnership::Owned,
-        } => args.is_empty() && opaque_names.contains(head.as_str()),
+            ownership,
+        } => {
+            (*ownership == ValueOwnership::Owned
+                && head == "List"
+                && args.as_slice() == [Type::I64])
+                || (head == "Option" && args.as_slice() == [Type::I64])
+                || (args.is_empty()
+                    && *ownership == ValueOwnership::Owned
+                    && opaque_names.contains(head.as_str()))
+        }
         _ => false,
     };
     let known_functions = frontend
@@ -1767,6 +2469,38 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 | FrontendExpressionKind::I64(_)
                 | FrontendExpressionKind::String(_)
                 | FrontendExpressionKind::Local(_) => {}
+                FrontendExpressionKind::List(items) => {
+                    if !is_list_i64(&expression.ty)
+                        || items.iter().any(|item| {
+                            source
+                                .expressions
+                                .get(item.0 as usize)
+                                .is_none_or(|element| element.ty != Type::I64)
+                        })
+                    {
+                        return Some(format!(
+                            "literal List ValueId {} no es List[Int]",
+                            expression.id.0
+                        ));
+                    }
+                }
+                FrontendExpressionKind::Index { base, index } => {
+                    if source
+                        .expressions
+                        .get(base.0 as usize)
+                        .is_none_or(|base| !is_list_i64(&base.ty))
+                        || source
+                            .expressions
+                            .get(index.0 as usize)
+                            .is_none_or(|index| index.ty != Type::I64)
+                        || expression.ty != Type::I64
+                    {
+                        return Some(format!(
+                            "Index ValueId {} no es List[Int][Int]",
+                            expression.id.0
+                        ));
+                    }
+                }
                 FrontendExpressionKind::Unary { .. } => {
                     if !matches!(expression.ty, Type::Bool | Type::I64) {
                         return Some(format!("Unary ValueId {} no soportado", expression.id.0));
@@ -1817,6 +2551,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 }
                 FrontendExpressionKind::Call {
                     callee: FrontendCallable::Named(name),
+                    arguments,
                     ..
                 } => {
                     if name != "print"
@@ -1828,37 +2563,249 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             name
                         ));
                     }
+                    if frontend.external_calls.contains(name)
+                        && arguments.iter().any(|argument| {
+                            source
+                                .expressions
+                                .get(argument.0 as usize)
+                                .is_some_and(|argument| is_list_i64(&argument.ty))
+                        })
+                    {
+                        return Some(format!(
+                            "List[Int] no se cruza por llamadas externas C en '{}'",
+                            name
+                        ));
+                    }
+                }
+                FrontendExpressionKind::Call {
+                    callee: FrontendCallable::Method { receiver, name },
+                    arguments,
+                    receiver_mode,
+                    ..
+                } => {
+                    let Some(receiver) = source.expressions.get(receiver.0 as usize) else {
+                        return Some(format!(
+                            "método List ValueId {} referencia un receptor inexistente",
+                            expression.id.0
+                        ));
+                    };
+                    let args_are_i64 = arguments.iter().all(|argument| {
+                        source
+                            .expressions
+                            .get(argument.0 as usize)
+                            .is_some_and(|argument| argument.ty == Type::I64)
+                    });
+                    let supported = is_list_i64(&receiver.ty)
+                        && match name.as_str() {
+                            "len" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && arguments.is_empty()
+                                    && expression.ty == Type::I64
+                            }
+                            "is_empty" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && arguments.is_empty()
+                                    && expression.ty == Type::Bool
+                            }
+                            "contains" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && arguments.len() == 1
+                                    && args_are_i64
+                                    && expression.ty == Type::Bool
+                            }
+                            "get" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && arguments.len() == 1
+                                    && args_are_i64
+                                    && is_option_i64(&expression.ty)
+                            }
+                            "clone" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && arguments.is_empty()
+                                    && is_list_i64(&expression.ty)
+                            }
+                            "push" | "append" => {
+                                matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
+                                    && arguments.len() == 1
+                                    && args_are_i64
+                                    && expression.ty == Type::Unit
+                            }
+                            "pop" => {
+                                matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
+                                    && arguments.is_empty()
+                                    && is_option_i64(&expression.ty)
+                            }
+                            "clear" => {
+                                matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
+                                    && arguments.is_empty()
+                                    && expression.ty == Type::Unit
+                            }
+                            _ => false,
+                        };
+                    if !supported {
+                        return Some(format!(
+                            "método List[Int].{} no soportado o con firma incompatible",
+                            name
+                        ));
+                    }
                 }
                 other => return Some(format!("expresión {:?} sin lowering C Resource SSA", other)),
             }
         }
         for block in &resource.blocks {
-            if !matches!(
-                block.terminator,
-                Term::Jump(_) | Term::Branch { .. } | Term::Return(_) | Term::Unreachable
-            ) {
-                return Some(format!(
-                    "terminador {:?} sin lowering en '{}'",
-                    block.terminator, source.name
-                ));
+            match &block.terminator {
+                Term::Jump(_) | Term::Branch { .. } | Term::Return(_) | Term::Unreachable => {}
+                Term::Match {
+                    scrutinee, arms, ..
+                } => {
+                    if source
+                        .expressions
+                        .get(scrutinee.0 as usize)
+                        .is_none_or(|value| !is_option_i64(&value.ty))
+                        || arms.iter().any(|(pattern, _)| match pattern {
+                            crate::verified_ir::FrontendPattern::Wildcard => false,
+                            crate::verified_ir::FrontendPattern::Variant { name, args } => {
+                                !((name == "Some"
+                                    && args.len() == 1
+                                    && matches!(
+                                        args.first(),
+                                        Some(
+                                            crate::verified_ir::FrontendPattern::Bind(_)
+                                                | crate::verified_ir::FrontendPattern::Wildcard
+                                        )
+                                    ))
+                                    || (name == "None" && args.is_empty()))
+                            }
+                            _ => true,
+                        })
+                    {
+                        return Some(format!(
+                            "Match de '{}' fuera del subconjunto Option[Int]",
+                            source.name
+                        ));
+                    }
+                }
+                Term::ForNext {
+                    iterable, pattern, ..
+                } => {
+                    let valid_pattern = match pattern {
+                        crate::verified_ir::FrontendPattern::Wildcard => true,
+                        crate::verified_ir::FrontendPattern::Bind(local) => resource
+                            .locals
+                            .get(local.0 as usize)
+                            .is_some_and(|(_, ty, _)| *ty == Type::I64),
+                        _ => false,
+                    };
+                    if source
+                        .expressions
+                        .get(iterable.0 as usize)
+                        .is_none_or(|value| !is_list_i64(&value.ty))
+                        || !valid_pattern
+                    {
+                        return Some(format!(
+                            "ForNext de '{}' fuera del subconjunto List[Int]",
+                            source.name
+                        ));
+                    }
+                }
+                other => {
+                    return Some(format!(
+                        "terminador {:?} sin lowering en '{}'",
+                        other, source.name
+                    ));
+                }
             }
             for instruction in &block.instructions {
-                if !matches!(
-                    instruction,
+                let supported = match instruction {
+                    ResourceInstruction::Allocate {
+                        value,
+                        kind: crate::resource_ir::ContainerKind::List,
+                        ..
+                    } => source
+                        .expressions
+                        .get(value.0 as usize)
+                        .is_some_and(|value| is_list_i64(&value.ty)),
                     ResourceInstruction::AllocateString { .. }
-                        | ResourceInstruction::InitializeOwner { .. }
-                        | ResourceInstruction::ReadOwner { .. }
-                        | ResourceInstruction::MoveOwner { .. }
-                        | ResourceInstruction::BorrowOwner { .. }
-                        | ResourceInstruction::EndBorrow { .. }
-                        | ResourceInstruction::DropOwner { .. }
-                        | ResourceInstruction::AssignOwner { .. }
-                        | ResourceInstruction::AssignLocal { .. }
-                        | ResourceInstruction::Invoke { .. }
-                        | ResourceInstruction::Evaluate(_)
-                ) {
+                    | ResourceInstruction::InitializeOwner { .. }
+                    | ResourceInstruction::ReadOwner { .. }
+                    | ResourceInstruction::MoveOwner { .. }
+                    | ResourceInstruction::BorrowOwner { .. }
+                    | ResourceInstruction::EndBorrow { .. }
+                    | ResourceInstruction::DropOwner { .. }
+                    | ResourceInstruction::AssumeVariant { .. }
+                    | ResourceInstruction::AssignOwner { .. }
+                    | ResourceInstruction::AssignLocal { .. }
+                    | ResourceInstruction::Invoke { .. }
+                    | ResourceInstruction::Evaluate(_) => true,
+                    ResourceInstruction::ListInsert {
+                        container,
+                        element,
+                        id,
+                    } => {
+                        id.container == *container
+                            && id.role == crate::resource_ir::ElementRole::ListValue
+                            && source
+                                .expressions
+                                .get(container.0 as usize)
+                                .is_some_and(|value| is_list_i64(&value.ty))
+                            && source
+                                .expressions
+                                .get(element.0 as usize)
+                                .is_some_and(|value| value.ty == Type::I64)
+                    }
+                    ResourceInstruction::ListClone {
+                        call, source: base, ..
+                    } => {
+                        source.expressions.get(call.0 as usize).is_some_and(|call| {
+                            is_list_i64(&call.ty)
+                                && matches!(
+                                    &call.kind,
+                                    FrontendExpressionKind::Call {
+                                        callee: FrontendCallable::Method {
+                                            receiver,
+                                            name,
+                                        },
+                                        arguments,
+                                        ..
+                                    } if *receiver == *base
+                                        && name == "clone"
+                                        && arguments.is_empty()
+                                )
+                        }) && source
+                            .expressions
+                            .get(base.0 as usize)
+                            .is_some_and(|value| is_list_i64(&value.ty))
+                    }
+                    ResourceInstruction::ListMutate { operation, .. } => matches!(
+                        operation,
+                        crate::resource_ir::ListOperation::Push
+                            | crate::resource_ir::ListOperation::Pop
+                            | crate::resource_ir::ListOperation::Clear
+                    ),
+                    ResourceInstruction::AssignPlace { target, value } => {
+                        source
+                            .expressions
+                            .get(target.0 as usize)
+                            .is_some_and(|target| {
+                                matches!(
+                                    &target.kind,
+                                    FrontendExpressionKind::Index { base, index }
+                                        if source.expressions.get(base.0 as usize)
+                                            .is_some_and(|base| is_list_i64(&base.ty))
+                                            && source.expressions.get(index.0 as usize)
+                                                .is_some_and(|index| index.ty == Type::I64)
+                                )
+                            })
+                            && source
+                                .expressions
+                                .get(value.0 as usize)
+                                .is_some_and(|value| value.ty == Type::I64)
+                    }
+                    _ => false,
+                };
+                if !supported {
                     return Some(format!(
-                        "instrucción {:?} sin lowering en '{}'",
+                        "instrucción {:?} sin lowering C Resource SSA para '{}'",
                         instruction, source.name
                     ));
                 }

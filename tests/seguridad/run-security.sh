@@ -69,6 +69,70 @@ fi
 echo "OwnerId, own/return y Drop balanceados en C generado desde Resource SSA."
 echo "::endgroup::"
 
+echo "::group::List[Int] Resource SSA con IDs dinámicos y Drop"
+list_source="tests/seguridad/positivos/resource_ssa_list_int.lang"
+list_c="$work/resource-ssa-list-int.c"
+list_wrapper="$work/resource-ssa-list-int-wrapper.c"
+list_binary="$work/resource-ssa-list-int"
+"$compiler" --emit-c "$list_source" > "$list_c"
+cat > "$list_wrapper" <<EOF
+#define LG_TEST_MEMORY_ACCOUNTING
+#define main vega_resource_list_main
+#include "$list_c"
+#undef main
+int main(void) {
+    int status = vega_resource_list_main();
+    lg_owned_list_i64 original = lg_owned_list_i64_init(lg_list_i64_new(0), 71, 19, 3);
+    lg_owner_id expected_owner = original.owner;
+    lg_owned_list_i64 returned = vega_relay(lg_owned_list_i64_move(&original));
+    if (original.active != 0
+        || returned.owner.function != expected_owner.function
+        || returned.owner.index != expected_owner.index
+        || returned.owner.kind != expected_owner.kind) {
+        return 97;
+    }
+    lg_owned_list_i64_drop(&returned);
+    long long live = (long long)lg_test_allocations - (long long)lg_test_frees;
+    printf("LIST_IDS=%llu/%llu\\n",
+        (unsigned long long)lg_test_dynamic_ids_created,
+        (unsigned long long)lg_test_dynamic_ids_retired);
+    printf("LIST_LIVE=%lld\\n", live);
+    if (lg_test_dynamic_ids_created != 8 || lg_test_dynamic_ids_retired != 8 || live != 0) {
+        return 98;
+    }
+    return status;
+}
+EOF
+cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -g "$list_wrapper" -o "$list_binary"
+timeout 30s "$list_binary" > "$work/resource-ssa-list-int.out"
+grep -v '^LIST_' "$work/resource-ssa-list-int.out" > "$work/resource-ssa-list-int.program.out"
+if ! diff -u tests/seguridad/positivos/resource_ssa_list_int.expected "$work/resource-ssa-list-int.program.out"; then
+  echo "::error::Salida incorrecta en List[Int] generado desde Resource SSA"
+  exit 1
+fi
+if ! grep -Fxq "LIST_IDS=8/8" "$work/resource-ssa-list-int.out" || ! grep -Fxq "LIST_LIVE=0" "$work/resource-ssa-list-int.out"; then
+  echo "::error::List[Int] dejó IDs dinámicos o almacenamiento sin retirar"
+  cat "$work/resource-ssa-list-int.out"
+  exit 1
+fi
+echo "List[Int] mantuvo sus IDs y liberó el almacenamiento exactamente una vez."
+echo "::endgroup::"
+
+echo "::group::Map sigue rechazado explícitamente en Resource SSA C"
+map_source="tests/seguridad/positivos/colecciones_limites.lang"
+if "$compiler" --emit-c "$map_source" > "$work/unsupported-map.c" 2> "$work/unsupported-map.err"; then
+  echo "::error::Map se aceptó fuera del alcance List[Int]"
+  exit 1
+fi
+if ! grep -Fq "head: \"Map\"" "$work/unsupported-map.err" \
+  || ! grep -Fq "sin fallback al AST" "$work/unsupported-map.err"; then
+  echo "::error::Map no produjo el rechazo Resource SSA esperado"
+  cat "$work/unsupported-map.err"
+  exit 1
+fi
+echo "Map continúa fuera del subconjunto y no usa fallback al AST."
+echo "::endgroup::"
+
 echo "::group::Auditoría generativa de programas aceptados en C y ASM"
 python3 tests/seguridad/audit_accepted_backends.py
 echo "::endgroup::"

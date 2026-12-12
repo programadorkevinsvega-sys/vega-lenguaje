@@ -256,7 +256,7 @@ Estado de integración:
 - `src/ir_lowering.rs` traduce el AST y los hechos ya calculados de typeck/ownership a `Module.frontend`, y construye el CFG de ownership por función.
 - `src/main.rs` exige lowering y verificación antes de cualquier generación C, ASM, Rust o cabecera FFI.
 - ASM consume `Module.frontend` y `FrontendFunction.ownership_cfg` a través de `asm_codegen::generate_verified` para el subconjunto escalar documentado; `src/ir.rs` se conserva solo para tests históricos.
-- C consume `ResourceSsaModule` derivada y verificada contra `Module.frontend`; su emisor no recibe el AST y no existe fallback. El subconjunto actual todavía rechaza declaraciones `struct`/`enum`, FFI y operaciones de List/Map que aún no tengan lowering C completo.
+- C consume `ResourceSsaModule` derivada y verificada contra `Module.frontend`; su emisor no recibe el AST y no existe fallback. El subconjunto actual admite `String` y `List[Int]` con lowering completo; rechaza declaraciones `struct`/`enum`, FFI, `Map`, otros tipos de `List` y operaciones sin lowering C completo.
 - La IR low-level SSA existe y tiene verificador independiente, pero el lowering de programas fuente todavía no la llena.
 
 Orden de trabajo posterior:

@@ -76,6 +76,11 @@ pub enum ResourceInstruction {
         element: ValueId,
         id: DynamicElementId,
     },
+    ListClone {
+        call: ValueId,
+        source: ValueId,
+        owner_slot: Option<LocalId>,
+    },
     MapInsert {
         container: ValueId,
         key: ValueId,
@@ -84,6 +89,7 @@ pub enum ResourceInstruction {
         value_id: DynamicElementId,
     },
     ListMutate {
+        call: ValueId,
         container: ValueId,
         operation: ListOperation,
         arguments: Vec<ValueId>,
@@ -480,12 +486,24 @@ fn emit_value(
             ..
         } => {
             let receiver_type = &expression(function, *receiver)?.ty;
+            if type_head(receiver_type) == Some("List")
+                && *receiver_mode == Some(ParamMode::Read)
+                && name == "clone"
+            {
+                output.push(ResourceInstruction::ListClone {
+                    call: id,
+                    source: *receiver,
+                    owner_slot,
+                });
+                return Ok(());
+            }
             match (type_head(receiver_type), *receiver_mode, name.as_str()) {
                 (Some("List"), Some(ParamMode::Mut | ParamMode::Own), "push" | "append") => {
                     let inserted_id = arguments
                         .first()
                         .map(|_| mutation_element_id(*receiver, id, ElementRole::ListValue));
                     output.push(ResourceInstruction::ListMutate {
+                        call: id,
                         container: *receiver,
                         operation: ListOperation::Push,
                         arguments: arguments.clone(),
@@ -499,6 +517,7 @@ fn emit_value(
                         ElementRole::ListValue,
                     ));
                     output.push(ResourceInstruction::ListMutate {
+                        call: id,
                         container: *receiver,
                         operation: ListOperation::Insert,
                         arguments: arguments.clone(),
@@ -507,6 +526,7 @@ fn emit_value(
                 }
                 (Some("List"), Some(ParamMode::Mut | ParamMode::Own), "remove") => {
                     output.push(ResourceInstruction::ListMutate {
+                        call: id,
                         container: *receiver,
                         operation: ListOperation::Remove,
                         arguments: arguments.clone(),
@@ -515,6 +535,7 @@ fn emit_value(
                 }
                 (Some("List"), Some(ParamMode::Mut | ParamMode::Own), "pop") => {
                     output.push(ResourceInstruction::ListMutate {
+                        call: id,
                         container: *receiver,
                         operation: ListOperation::Pop,
                         arguments: arguments.clone(),
@@ -523,6 +544,7 @@ fn emit_value(
                 }
                 (Some("List"), Some(ParamMode::Mut | ParamMode::Own), "clear") => {
                     output.push(ResourceInstruction::ListMutate {
+                        call: id,
                         container: *receiver,
                         operation: ListOperation::Clear,
                         arguments: arguments.clone(),
@@ -531,6 +553,7 @@ fn emit_value(
                 }
                 (Some("List"), Some(ParamMode::Mut | ParamMode::Own), "truncate") => {
                     output.push(ResourceInstruction::ListMutate {
+                        call: id,
                         container: *receiver,
                         operation: ListOperation::Truncate,
                         arguments: arguments.clone(),
@@ -966,6 +989,46 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                             errors.push(ResourceIrError {
                                 function: function.name.clone(),
                                 message: "ID dinámico List inválido o duplicado".into(),
+                            });
+                        }
+                    }
+                    ResourceInstruction::ListClone {
+                        call,
+                        source,
+                        owner_slot,
+                    } => {
+                        if call == source
+                            || owner_slot.is_some_and(|slot| slot.0 as usize >= local_count)
+                        {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message: "ListClone contiene ValueId o slot inválido".into(),
+                            });
+                        }
+                        if let Err(message) = verify_container_owner(
+                            function,
+                            *call,
+                            *owner_slot,
+                            ContainerKind::List,
+                        ) {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message,
+                            });
+                        }
+                        if !function
+                            .owner_model
+                            .value_bindings
+                            .iter()
+                            .find(|binding| binding.value == *source)
+                            .is_some_and(|binding| {
+                                type_head(&binding.ty) == Some("List")
+                                    && resource_owner(&binding.ty)
+                            })
+                        {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message: "ListClone requiere una fuente List propietaria".into(),
                             });
                         }
                     }

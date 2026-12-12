@@ -669,6 +669,17 @@ fn lower_function(
                                 value: *value,
                                 replaces_owner: false,
                             });
+                        } else {
+                            if local_ty != value_ty {
+                                return Err(format!(
+                                    "Declare de LocalId {} tiene tipos incompatibles: {:?} <- {:?}",
+                                    local.0, local_ty, value_ty
+                                ));
+                            }
+                            instructions.push(ResourceInstruction::AssignLocal {
+                                local: *local,
+                                value: *value,
+                            });
                         }
                     }
                     OwnershipOperation::AssignLocal { local, value } => {
@@ -693,6 +704,17 @@ fn lower_function(
                                 local: *local,
                                 value: *value,
                                 replaces_owner: true,
+                            });
+                        } else {
+                            if local_ty != value_ty {
+                                return Err(format!(
+                                    "AssignLocal de LocalId {} tiene tipos incompatibles: {:?} <- {:?}",
+                                    local.0, local_ty, value_ty
+                                ));
+                            }
+                            instructions.push(ResourceInstruction::AssignLocal {
+                                local: *local,
+                                value: *value,
                             });
                         }
                     }
@@ -1027,6 +1049,19 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                             function: function.name.clone(),
                             message: "asignación referencia un local inexistente".into(),
                         });
+                    }
+                    ResourceInstruction::AssignLocal { local, .. } => {
+                        if local.0 as usize >= local_count {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message: "AssignLocal referencia un local inexistente".into(),
+                            });
+                        } else if resource_owner(&function.locals[local.0 as usize].1) {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message: "AssignLocal no puede escribir un slot propietario; requiere AssignOwner".into(),
+                            });
+                        }
                     }
                     _ => {}
                 }

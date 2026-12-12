@@ -57,6 +57,28 @@ int main(void) {
     assert(first_element_id == 0);
     assert(second_element_id == 0);
 
+    /* Un fallo de asignación no consume ni modifica los propietarios de entrada
+     * y no publica un resultado parcialmente inicializado. */
+    lg_str fail_left = lg_str_concat(lg_lit("izq", 3), lg_lit("", 0));
+    lg_str fail_right = lg_str_concat(lg_lit("der", 3), lg_lit("", 0));
+    const char *left_before = fail_left.ptr;
+    const char *right_before = fail_right.ptr;
+    lg_str failed_result = { (const char *)1, 99, 1 };
+    lg_test_fail_next_allocation = true;
+    assert(!lg_try_str_concat(fail_left, fail_right, &failed_result));
+    assert(failed_result.ptr == NULL && failed_result.len == 0 && failed_result.heap == 0);
+    assert(fail_left.ptr == left_before && fail_left.heap == 1 && fail_left.len == 3);
+    assert(fail_right.ptr == right_before && fail_right.heap == 1 && fail_right.len == 3);
+    assert(lg_str_eq(fail_left, lg_lit("izq", 3)));
+    assert(lg_str_eq(fail_right, lg_lit("der", 3)));
+    lg_drop_str(&fail_left);
+    lg_drop_str(&fail_right);
+
+    lg_str successful_result = { NULL, 0, 0 };
+    assert(lg_try_str_concat(lg_lit("ok", 2), lg_lit("!", 1), &successful_result));
+    assert(successful_result.heap == 1 && lg_str_eq(successful_result, lg_lit("ok!", 3)));
+    lg_drop_str(&successful_result);
+
     assert(lg_idiv(21, 3) == 7);
     assert(lg_imod(22, 5) == 2);
     assert(lg_test_allocations == lg_test_frees);

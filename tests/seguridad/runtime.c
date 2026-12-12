@@ -1,3 +1,4 @@
+#define LG_TEST_MEMORY_ACCOUNTING
 #include "../../src/runtime.h"
 #include <assert.h>
 
@@ -38,9 +39,9 @@ int main(void) {
     lg_drop_str(&moved);
 
     /* La longitud es de bytes UTF-8, no de caracteres Unicode. */
-    lg_str utf8 = lg_str_concat(lg_lit("A", 1), lg_lit("\\xC3\\xA9\\xF0\\x9F\\x99\\x82", 6));
+    lg_str utf8 = lg_str_concat(lg_lit("A", 1), lg_lit("\xC3\xA9\xF0\x9F\x99\x82", 6));
     assert(utf8.len == 7);
-    assert(memcmp(utf8.ptr, "A\\xC3\\xA9\\xF0\\x9F\\x99\\x82", 7) == 0);
+    assert(memcmp(utf8.ptr, "A\xC3\xA9\xF0\x9F\x99\x82", 7) == 0);
     lg_drop_str(&utf8);
 
     uint64_t first_element_id = lg_dynamic_id_next();
@@ -55,5 +56,6 @@ int main(void) {
 
     assert(lg_idiv(21, 3) == 7);
     assert(lg_imod(22, 5) == 2);
+    assert(lg_test_allocations == lg_test_frees);
     return 0;
 }

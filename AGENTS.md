@@ -98,6 +98,10 @@ Antes de modificar el lenguaje, lee obligatoriamente [docs/ESPECIFICACION_V0.md]
 - Añade pruebas positivas y negativas para cambios semánticos, incluyendo ejecución del C generado cuando corresponda.
 - Si se aprueba un cambio de diseño, actualiza la especificación en el mismo conjunto de cambios.
 
+- El sistema de tipos y el análisis de propiedad/préstamos son propios de Vega. El modelo de propietario único y movimientos está inspirado en Rust, pero no debe describirse como una reproducción exacta de Rust: las reglas, contratos, inferencia y límites son los definidos por Vega.
+- Describe el análisis de préstamos y vidas útiles como análisis estático propio de Vega, con inferencia de duración/último uso y flujo de control; no afirmes que implementa todos los mecanismos o la sintaxis de Rust.
+- Los literales de texto (`"Hola"`) son la forma directa de escribir texto; al materializarse como `String` tienen buffer propietario. `String("Hola")` no es un constructor especial ni una conversión implícita aprobada. No documentes `String::from`/`String::new` como API Vega hasta que sus firmas estén definidas e implementadas.
+- Vega v0 no tiene `unsafe` en código fuente. `extern`, manifiestos y contratos FFI no prueban el comportamiento de la biblioteca externa. No introducir `trusted`/`extern_verified` como atajos de confianza. Un posible `unsafe` futuro requiere decisión de diseño, alcance acotado, operaciones enumeradas, obligaciones explícitas y wrappers seguros probados; no habilitarlo por documentación.
 - Vega distingue tipos habituales y tipos explícitos según `docs/ESPECIFICACION_V0.md` y `docs/tipos.md`; esta clasificación describe la experiencia de uso, no porcentajes de código ni soporte ya certificado.
 - Los tipos habituales incluyen `Int`, `UInt`, `Float`, `Bool`, `Char`, `String`, `str`, `List`, `Map`, `Set`, `Option` y `Result`; los tipos explícitos incluyen anchuras numéricas, `IntPtr`/`UIntPtr`, `Box`, `Shared`, `Weak` y `Mutex`.
 - `Int` es i64 fijo, `UInt` es u64 fijo, `Float` es f64, y `IntPtr`/`UIntPtr` dependen del target.

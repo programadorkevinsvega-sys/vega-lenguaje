@@ -266,7 +266,13 @@ impl<'a> FunctionEmitter<'a> {
     fn owned_expression(&mut self, id: ValueId) -> Result<String> {
         let expression = self.expression(id)?.clone();
         if expression.ty != Type::String {
-            return Err(err(&self.source.name, format!("ValueId {} no es String propietario", id.0)));
+            let move_symbol = c_move_symbol(&expression.ty)
+                .ok_or_else(|| err(&self.source.name, format!("ValueId {} no tiene move C para su tipo propietario {:?}", id.0, expression.ty)))?;
+            if !self.consumed_owned_values.insert(id) {
+                return Err(err(&self.source.name, format!("ValueId propietario {} se consume más de una vez", id.0)));
+            }
+            self.emit_expression(id)?;
+            return Ok(format!("{}(&{})", move_symbol, ssa_name(id)));
         }
         if !self.consumed_owned_values.insert(id) {
             return Err(err(&self.source.name, format!("ValueId String {} se consume más de una vez", id.0)));
@@ -360,6 +366,25 @@ impl<'a> FunctionEmitter<'a> {
                         ));
                     }
                     Type::String => return Ok(()),
+                    Type::Resource(_) | Type::Vega { ownership: crate::verified_ir::ValueOwnership::Owned, .. }
+                        if expression.access == FrontendAccess::Own =>
+                    {
+                        if mode == Some(ParamMode::Read) {
+                            return Err(err(&self.source.name, "no se puede mover un parámetro read"));
+                        }
+                        let move_symbol = c_move_symbol(ty)
+                            .ok_or_else(|| err(&self.source.name, format!("tipo propietario sin move C: {:?}", ty)))?;
+                        let source = if let Some(pending) = self.pending_moves.get_mut(&local).and_then(|moves| moves.pop()) {
+                            pending
+                        } else {
+                            if self.remaining_move_events.get(&local).copied().unwrap_or(0) > 0 {
+                                *self.completed_moves.entry(local).or_default() += 1;
+                            }
+                            local_name(local)
+                        };
+                        self.output.push_str(&format!("    {} = {}(&{});\n", ssa_name(id), move_symbol, source));
+                    }
+                    Type::Resource(_) | Type::Vega { ownership: crate::verified_ir::ValueOwnership::Owned, .. } => return Ok(()),
                     Type::Bool => self.output.push_str(&format!("    {} = {};\n", ssa_name(id), local_name(local))),
                     Type::I64 => self.output.push_str(&format!("    {} = {};\n", ssa_name(id), local_name(local))),
                     _ => return Err(err(&self.source.name, format!("lectura de local no soportada: {:?}", ty))),
@@ -533,8 +558,10 @@ impl<'a> FunctionEmitter<'a> {
                     return Err(err(&self.source.name, "MoveOwner proyectado String no tiene lowering"));
                 }
                 let (ty, mode) = self.local_type(place.local)?;
-                if *ty != Type::String || mode == Some(ParamMode::Read) {
-                    return Err(err(&self.source.name, "MoveOwner requiere un slot String propietario"));
+                if !matches!(ty, Type::String | Type::Resource(_) | Type::Vega { ownership: crate::verified_ir::ValueOwnership::Owned, .. })
+                    || mode == Some(ParamMode::Read)
+                {
+                    return Err(err(&self.source.name, "MoveOwner requiere un slot propietario con move C"));
                 }
                 if let Some(remaining) = self.remaining_move_events.get_mut(&place.local) {
                     *remaining = remaining.saturating_sub(1);
@@ -553,32 +580,45 @@ impl<'a> FunctionEmitter<'a> {
                         return Ok(());
                     }
                 }
-                if !place.projections.is_empty() || *ty != Type::String {
-                    return Err(err(&self.source.name, "DropOwner requiere un slot String raíz en este lowering"));
+                if !place.projections.is_empty() {
+                    return Err(err(&self.source.name, "DropOwner proyectado no tiene lowering C"));
                 }
                 let (local_ty, mode) = self.local_type(place.local)?;
-                if *local_ty != Type::String || mode == Some(ParamMode::Read) {
-                    return Err(err(&self.source.name, "DropOwner apunta a un local que no posee String"));
+                if local_ty != ty || mode == Some(ParamMode::Read) {
+                    return Err(err(&self.source.name, "DropOwner apunta a un slot que no posee el tipo declarado"));
                 }
-                self.output.push_str(&format!("    lg_owned_str_drop(&{});\n", local_name(place.local)));
+                if *ty == Type::String {
+                    self.output.push_str(&format!("    lg_owned_str_drop(&{});\n", local_name(place.local)));
+                } else {
+                    let drop = c_owned_drop(ty).ok_or_else(|| err(&self.source.name, format!("tipo sin destructor C: {:?}", ty)))?;
+                    self.output.push_str(&format!("    {}(&{});\n", drop, local_name(place.local)));
+                }
                 Ok(())
             }
             ResourceInstruction::AssignOwner { local, value, replaces_owner } => {
                 let (ty, mode) = self.local_type(*local)?;
-                if *ty != Type::String || mode == Some(ParamMode::Read) {
-                    return Err(err(&self.source.name, "AssignOwner destino no es un slot String propietario"));
+                if mode == Some(ParamMode::Read) || !ty.is_resource() {
+                    return Err(err(&self.source.name, "AssignOwner destino no es un slot propietario"));
                 }
                 let source = self.owned_expression(*value)?;
                 let transfer = format!("transfer_{}", self.next_transfer);
                 self.next_transfer += 1;
-                self.output.push_str(&format!("    lg_owned_str {} = {};\n", transfer, source));
-                if *replaces_owner {
-                    self.output.push_str(&format!("    lg_owned_str_drop(&{});\n", local_name(*local)));
+                if *ty == Type::String {
+                    self.output.push_str(&format!("    lg_owned_str {} = {};\n", transfer, source));
+                    if *replaces_owner {
+                        self.output.push_str(&format!("    lg_owned_str_drop(&{});\n", local_name(*local)));
+                    }
+                    self.output.push_str(&format!("    {} = lg_owned_str_move(&{});\n", local_name(*local), transfer));
+                } else {
+                    let cty = c_owned_type(ty, None).ok_or_else(|| err(&self.source.name, "tipo de AssignOwner sin representación C"))?;
+                    let drop = c_owned_drop(ty).ok_or_else(|| err(&self.source.name, "tipo de AssignOwner sin destructor C"))?;
+                    let move_symbol = c_move_symbol(ty).ok_or_else(|| err(&self.source.name, "tipo de AssignOwner sin move C"))?;
+                    self.output.push_str(&format!("    {} {} = {};\n", cty, transfer, source));
+                    if *replaces_owner {
+                        self.output.push_str(&format!("    {}(&{});\n", drop, local_name(*local)));
+                    }
+                    self.output.push_str(&format!("    {} = {}(&{});\n", local_name(*local), move_symbol, transfer));
                 }
-                self.output.push_str(&format!(
-                    "    {} = lg_owned_str_move(&{});\n",
-                    local_name(*local), transfer
-                ));
                 Ok(())
             }
             ResourceInstruction::Invoke { call } | ResourceInstruction::Evaluate(call) => self.emit_expression(*call),
@@ -608,7 +648,7 @@ impl<'a> FunctionEmitter<'a> {
                     condition.0, then_block, else_block
                 ));
             }
-            Term::Return(Some(value)) if self.resource.owner_model.return_type == Type::String => {
+            Term::Return(Some(value)) if self.resource.owner_model.return_type.is_resource() => {
                 let returned = self.owned_expression(*value)?;
                 self.output.push_str(&format!("    return {};\n", returned));
             }
@@ -742,7 +782,7 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
     for function in &frontend.functions {
         let resource = resources.functions.iter().find(|candidate| candidate.name == function.name)
             .ok_or_else(|| err(&function.name, "función ausente en Resource SSA"))?;
-        let return_type = c_type(&resource.owner_model.return_type, None)
+        let return_type = c_owned_type(&resource.owner_model.return_type, None)
             .ok_or_else(|| err(&function.name, "tipo de retorno no soportado por Resource SSA C"))?;
         let c_return = if function.name == "main" { "int" } else { return_type };
         let mut params = Vec::new();

@@ -210,7 +210,7 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
                 }
                 output.push_str(&format!("struct {} {{ int tag; union {{\n", cty));
                 for variant in variants {
-                    output.push_str(&format!("    struct {{\n"));
+                    output.push_str("    struct {\n");
                     if variant.fields.is_empty() {
                         output.push_str("        uint8_t _empty;\n");
                     }
@@ -1138,6 +1138,3 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
     None
 }
 
-pub fn supports(frontend: &FrontendModule, resources: &ResourceSsaModule) -> bool {
-    support_error(frontend, resources).is_none()
-}

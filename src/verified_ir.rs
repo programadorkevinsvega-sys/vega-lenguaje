@@ -483,6 +483,24 @@ pub enum FrontendExpressionKind {
     Map(Vec<(ValueId, ValueId)>),
 }
 
+impl FrontendExpressionKind {
+    /// Returns the exact UTF-8 payload of a String literal in the verified
+    /// frontend IR. The returned slice is the original byte sequence; its
+    /// length is a byte count (not a Unicode scalar or grapheme count).
+    pub fn string_utf8_bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::String(value) => Some(value.as_bytes()),
+            _ => None,
+        }
+    }
+
+    /// Returns the physical byte length of a String literal, suitable for
+    /// constructing the runtime's pointer/length representation.
+    pub fn string_byte_len(&self) -> Option<usize> {
+        self.string_utf8_bytes().map(<[u8]>::len)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FrontendCallable {
     Named(String),

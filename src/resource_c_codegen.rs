@@ -42,6 +42,11 @@ fn ident(value: &str) -> String {
     }
 }
 
+fn external_symbol(name: &str) -> String {
+    let normalized = name.replace("::", "_").replace('.', "_");
+    format!("vega_{}", ident(&normalized))
+}
+
 fn c_bytes(bytes: &[u8]) -> String {
     let mut output = String::from("\"");
     for byte in bytes {
@@ -339,7 +344,7 @@ fn emit_external_prototypes(frontend: &FrontendModule) -> Result<String> {
                     format!("retorno externo no soportado: {:?}", expression.ty),
                 )
             })?;
-            let symbol = format!("vega_{}", ident(name));
+            let symbol = external_symbol(name);
             let signature = format!(
                 "extern {} {}({});\n",
                 ret,
@@ -1025,7 +1030,7 @@ impl<'a> FunctionEmitter<'a> {
                             args.push(ssa_name(*argument));
                         }
                     }
-                    let symbol = format!("vega_{}", ident(&name));
+                    let symbol = external_symbol(&name);
                     let invocation = format!("{}({})", symbol, args.join(", "));
                     if expression.ty == Type::Unit {
                         self.output.push_str(&format!("    {};\n", invocation));

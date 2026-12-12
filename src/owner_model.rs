@@ -15,7 +15,8 @@ mod identity;
 use self::identity::OwnerIdentityRegistry;
 
 use crate::verified_ir::{
-    FrontendCallable, FrontendExpressionKind, FrontendFunction, FrontendModule, FrontendTypeLayout, FrontendTypeLayoutKind, LayoutType, LocalId, ParamMode, Type, ValueId, ValueOwnership,
+    FrontendCallable, FrontendExpressionKind, FrontendFunction, FrontendModule, FrontendTypeLayout,
+    FrontendTypeLayoutKind, LayoutType, LocalId, ParamMode, Type, ValueId, ValueOwnership,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -38,11 +39,27 @@ pub enum OwnerIdentityKind {
 pub enum OwnerLocation {
     Local(LocalId),
     Temporary(ValueId),
-    Field { base: Box<OwnerLocation>, name: String },
-    VariantField { base: Box<OwnerLocation>, variant: String, index: u32 },
-    GenericPayload { base: Box<OwnerLocation>, index: u32 },
-    DynamicPayload { base: Box<OwnerLocation>, operation: ValueId, index: u32 },
-    DynamicIndex { base: Box<OwnerLocation> },
+    Field {
+        base: Box<OwnerLocation>,
+        name: String,
+    },
+    VariantField {
+        base: Box<OwnerLocation>,
+        variant: String,
+        index: u32,
+    },
+    GenericPayload {
+        base: Box<OwnerLocation>,
+        index: u32,
+    },
+    DynamicPayload {
+        base: Box<OwnerLocation>,
+        operation: ValueId,
+        index: u32,
+    },
+    DynamicIndex {
+        base: Box<OwnerLocation>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,28 +96,83 @@ pub struct OwnerValueBinding {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OwnerOrigin {
-    OwnParameter { local: LocalId },
-    SsaValue { value: ValueId },
-    Field { value: ValueId, parent: ValueId, name: String },
-    VariantPayload { parent: ValueId, variant: String, index: u32 },
-    GenericPayload { parent: ValueId, index: u32 },
-    LocalStorage { local: LocalId, site: u32 },
+    OwnParameter {
+        local: LocalId,
+    },
+    SsaValue {
+        value: ValueId,
+    },
+    Field {
+        value: ValueId,
+        parent: ValueId,
+        name: String,
+    },
+    VariantPayload {
+        parent: ValueId,
+        variant: String,
+        index: u32,
+    },
+    GenericPayload {
+        parent: ValueId,
+        index: u32,
+    },
+    LocalStorage {
+        local: LocalId,
+        site: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OwnerAction {
-    Init { place: PlacePath, owner: OwnerId },
-    AcquireParameter { owner: OwnerId, local: LocalId },
-    Materialize { owner: OwnerId, value: ValueId, location: OwnerLocation },
-    Read { place: PlacePath },
-    Move { place: PlacePath },
-    Borrow { place: PlacePath, loan: LoanId, mutable: bool },
-    AssumeVariant { place: PlacePath, variant: String, payloads: Vec<(u32, Type)> },
-    EndBorrow { loan: LoanId, conditional: bool },
-    Drop { place: PlacePath, conditional: bool },
-    DropLocation { location: OwnerLocation, conditional: bool },
-    Bind { source: OwnerLocation, destination: OwnerLocation },
-    Replace { source: OwnerLocation, destination: OwnerLocation },
+    Init {
+        place: PlacePath,
+        owner: OwnerId,
+    },
+    AcquireParameter {
+        owner: OwnerId,
+        local: LocalId,
+    },
+    Materialize {
+        owner: OwnerId,
+        value: ValueId,
+        location: OwnerLocation,
+    },
+    Read {
+        place: PlacePath,
+    },
+    Move {
+        place: PlacePath,
+    },
+    Borrow {
+        place: PlacePath,
+        loan: LoanId,
+        mutable: bool,
+    },
+    AssumeVariant {
+        place: PlacePath,
+        variant: String,
+        payloads: Vec<(u32, Type)>,
+    },
+    EndBorrow {
+        loan: LoanId,
+        conditional: bool,
+    },
+    Drop {
+        place: PlacePath,
+        conditional: bool,
+    },
+    DropLocation {
+        location: OwnerLocation,
+        conditional: bool,
+    },
+    Bind {
+        source: OwnerLocation,
+        destination: OwnerLocation,
+    },
+    Replace {
+        source: OwnerLocation,
+        destination: OwnerLocation,
+    },
     TransferCall {
         source: OwnerLocation,
         call: ValueId,
@@ -108,10 +180,23 @@ pub enum OwnerAction {
         parameter_index: Option<u32>,
         argument_type: Type,
     },
-    Return { source: OwnerLocation, value: ValueId },
-    Propagate { source: OwnerLocation, operand: ValueId },
-    UnwrapTry { source: OwnerLocation, result: OwnerLocation, payload_type: Type },
-    StoreField { source: OwnerLocation, destination: OwnerLocation },
+    Return {
+        source: OwnerLocation,
+        value: ValueId,
+    },
+    Propagate {
+        source: OwnerLocation,
+        operand: ValueId,
+    },
+    UnwrapTry {
+        source: OwnerLocation,
+        result: OwnerLocation,
+        payload_type: Type,
+    },
+    StoreField {
+        source: OwnerLocation,
+        destination: OwnerLocation,
+    },
     Wrap {
         source: OwnerLocation,
         wrapper: ValueId,
@@ -155,8 +240,13 @@ pub struct OwnerModelError {
     pub message: String,
 }
 
-fn expr(function: &FrontendFunction, id: ValueId) -> Result<&crate::verified_ir::FrontendExpression, String> {
-    function.expressions.get(id.0 as usize)
+fn expr(
+    function: &FrontendFunction,
+    id: ValueId,
+) -> Result<&crate::verified_ir::FrontendExpression, String> {
+    function
+        .expressions
+        .get(id.0 as usize)
         .filter(|item| item.id == id)
         .ok_or_else(|| format!("ValueId {} inexistente en modelo de propietarios", id.0))
 }
@@ -165,10 +255,16 @@ fn location_for_value(function: &FrontendFunction, id: ValueId) -> Result<OwnerL
     let item = expr(function, id)?;
     match &item.kind {
         FrontendExpressionKind::Local(local) => Ok(OwnerLocation::Local(*local)),
-        FrontendExpressionKind::Field { base, name } =>
-            Ok(OwnerLocation::Field { base: Box::new(location_for_value(function, *base)?), name: name.clone() }),
+        FrontendExpressionKind::Field { base, name } => Ok(OwnerLocation::Field {
+            base: Box::new(location_for_value(function, *base)?),
+            name: name.clone(),
+        }),
         _ => {
-            if let Some((_, local)) = function.temporary_values.iter().find(|(value, _)| *value == id) {
+            if let Some((_, local)) = function
+                .temporary_values
+                .iter()
+                .find(|(value, _)| *value == id)
+            {
                 Ok(OwnerLocation::Local(*local))
             } else {
                 Ok(OwnerLocation::Temporary(id))
@@ -181,35 +277,57 @@ fn location_for_place(place: &PlacePath) -> OwnerLocation {
     let mut location = OwnerLocation::Local(place.local);
     for projection in &place.projections {
         location = match projection {
-            Projection::Field(name) => OwnerLocation::Field { base: Box::new(location), name: name.clone() },
-            Projection::VariantField { variant, index } =>
-                OwnerLocation::VariantField { base: Box::new(location), variant: variant.clone(), index: *index },
-            Projection::DynamicIndex => OwnerLocation::DynamicIndex { base: Box::new(location) },
+            Projection::Field(name) => OwnerLocation::Field {
+                base: Box::new(location),
+                name: name.clone(),
+            },
+            Projection::VariantField { variant, index } => OwnerLocation::VariantField {
+                base: Box::new(location),
+                variant: variant.clone(),
+                index: *index,
+            },
+            Projection::DynamicIndex => OwnerLocation::DynamicIndex {
+                base: Box::new(location),
+            },
         };
     }
     location
 }
 
-fn location_for_consumed_value(function: &FrontendFunction, id: ValueId) -> Result<OwnerLocation, String> {
+fn location_for_consumed_value(
+    function: &FrontendFunction,
+    id: ValueId,
+) -> Result<OwnerLocation, String> {
     // Must mirror OwnershipCfgBuilder::place_of: Local/Field remain their
     // original places; only computed expressions use temporary_values.
     location_for_value(function, id)
 }
 
 fn is_materialized_expression(function: &FrontendFunction, id: ValueId) -> bool {
-    expr(function, id).is_ok_and(|item| !matches!(item.kind,
-        FrontendExpressionKind::Local(_) | FrontendExpressionKind::Field { .. } | FrontendExpressionKind::Try(_)))
+    expr(function, id).is_ok_and(|item| {
+        !matches!(
+            item.kind,
+            FrontendExpressionKind::Local(_)
+                | FrontendExpressionKind::Field { .. }
+                | FrontendExpressionKind::Try(_)
+        )
+    })
 }
 
 fn is_owned_value(function: &FrontendFunction, id: ValueId) -> bool {
-    let Ok(item) = expr(function, id) else { return false; };
-    if !item.ty.is_resource() { return false; }
+    let Ok(item) = expr(function, id) else {
+        return false;
+    };
+    if !item.ty.is_resource() {
+        return false;
+    }
     match &item.kind {
-        FrontendExpressionKind::Local(local) => {
-            function.params.iter().find(|parameter| parameter.local == *local)
-                .map(|parameter| parameter.mode == ParamMode::Own)
-                .unwrap_or(true)
-        }
+        FrontendExpressionKind::Local(local) => function
+            .params
+            .iter()
+            .find(|parameter| parameter.local == *local)
+            .map(|parameter| parameter.mode == ParamMode::Own)
+            .unwrap_or(true),
         FrontendExpressionKind::Field { base, .. } => is_owned_value(function, *base),
         FrontendExpressionKind::Index { .. } => false,
         _ => true,
@@ -217,14 +335,23 @@ fn is_owned_value(function: &FrontendFunction, id: ValueId) -> bool {
 }
 
 fn owner_id(function_index: u32, index: u32, kind: OwnerIdentityKind) -> OwnerId {
-    OwnerId { function: function_index, index, kind }
+    OwnerId {
+        function: function_index,
+        index,
+        kind,
+    }
 }
 
 fn checked_index(index: usize, context: &str) -> Result<u32, String> {
     u32::try_from(index).map_err(|_| format!("{context}: índice excede el espacio u32"))
 }
 
-fn checked_payload_index(index: usize, multiplier: u32, offset: u32, context: &str) -> Result<u32, String> {
+fn checked_payload_index(
+    index: usize,
+    multiplier: u32,
+    offset: u32,
+    context: &str,
+) -> Result<u32, String> {
     checked_index(index, context)?
         .checked_mul(multiplier)
         .and_then(|value| value.checked_add(offset))
@@ -235,25 +362,40 @@ fn ssa_owner_index(function: &FrontendFunction, id: ValueId) -> Result<u32, Stri
     expr(function, id)?;
     let mut next = 0u32;
     for item in &function.expressions {
-        if !is_owned_value(function, item.id) || matches!(item.kind, FrontendExpressionKind::Local(_)) {
+        if !is_owned_value(function, item.id)
+            || matches!(item.kind, FrontendExpressionKind::Local(_))
+        {
             continue;
         }
-        if item.id == id { return Ok(next); }
-        next = next.checked_add(1)
+        if item.id == id {
+            return Ok(next);
+        }
+        next = next
+            .checked_add(1)
             .ok_or_else(|| format!("demasiados valores SSA propietarios en '{}'", function.name))?;
     }
-    Err(format!("ValueId {} no tiene identidad SSA propietaria", id.0))
+    Err(format!(
+        "ValueId {} no tiene identidad SSA propietaria",
+        id.0
+    ))
 }
 
-fn value_definition(function: &FrontendFunction, function_index: u32, id: ValueId) -> Result<OwnerDefinition, String> {
+fn value_definition(
+    function: &FrontendFunction,
+    function_index: u32,
+    id: ValueId,
+) -> Result<OwnerDefinition, String> {
     let item = expr(function, id)?;
     let index = ssa_owner_index(function, id)?;
     Ok(OwnerDefinition {
         id: owner_id(function_index, index, OwnerIdentityKind::SsaValue),
         ty: item.ty.clone(),
         origin: match &item.kind {
-            FrontendExpressionKind::Field { base, name } =>
-                OwnerOrigin::Field { value: id, parent: *base, name: name.clone() },
+            FrontendExpressionKind::Field { base, name } => OwnerOrigin::Field {
+                value: id,
+                parent: *base,
+                name: name.clone(),
+            },
             _ => OwnerOrigin::SsaValue { value: id },
         },
         location: location_for_value(function, id)?,
@@ -281,13 +423,16 @@ fn append_aggregate_payload_actions(
                     if is_materialized_expression(function, *item) {
                         let definition = value_definition(function, function_index, *item)?;
                         actions.push(OwnerAction::Materialize {
-                            owner: definition.id, value: *item, location: definition.location.clone(),
+                            owner: definition.id,
+                            value: *item,
+                            location: definition.location.clone(),
                         });
                     }
                     actions.push(OwnerAction::StoreField {
                         source: location_for_value(function, *item)?,
                         destination: OwnerLocation::GenericPayload {
-                            base: Box::new(base.clone()), index: checked_index(index, "elemento de lista")?,
+                            base: Box::new(base.clone()),
+                            index: checked_index(index, "elemento de lista")?,
                         },
                     });
                 }
@@ -299,13 +444,16 @@ fn append_aggregate_payload_actions(
                     if is_materialized_expression(function, *key) {
                         let definition = value_definition(function, function_index, *key)?;
                         actions.push(OwnerAction::Materialize {
-                            owner: definition.id, value: *key, location: definition.location.clone(),
+                            owner: definition.id,
+                            value: *key,
+                            location: definition.location.clone(),
                         });
                     }
                     actions.push(OwnerAction::StoreField {
                         source: location_for_value(function, *key)?,
                         destination: OwnerLocation::GenericPayload {
-                            base: Box::new(base.clone()), index: checked_payload_index(index, 2, 0, "clave de mapa")?,
+                            base: Box::new(base.clone()),
+                            index: checked_payload_index(index, 2, 0, "clave de mapa")?,
                         },
                     });
                 }
@@ -313,13 +461,16 @@ fn append_aggregate_payload_actions(
                     if is_materialized_expression(function, *item) {
                         let definition = value_definition(function, function_index, *item)?;
                         actions.push(OwnerAction::Materialize {
-                            owner: definition.id, value: *item, location: definition.location.clone(),
+                            owner: definition.id,
+                            value: *item,
+                            location: definition.location.clone(),
                         });
                     }
                     actions.push(OwnerAction::StoreField {
                         source: location_for_value(function, *item)?,
                         destination: OwnerLocation::GenericPayload {
-                            base: Box::new(base.clone()), index: checked_payload_index(index, 2, 1, "valor de mapa")?,
+                            base: Box::new(base.clone()),
+                            index: checked_payload_index(index, 2, 1, "valor de mapa")?,
                         },
                     });
                 }
@@ -336,7 +487,8 @@ fn callee_name(function: &FrontendFunction, callable: &FrontendCallable) -> Resu
         FrontendCallable::Value(value) => Ok(format!("indirect#{}", value.0)),
         FrontendCallable::Method { receiver, name } => {
             let receiver_type = &expr(function, *receiver)?.ty;
-            Ok(type_head(receiver_type).map(|head| format!("{head}::{name}"))
+            Ok(type_head(receiver_type)
+                .map(|head| format!("{head}::{name}"))
                 .unwrap_or_else(|| format!("method::{name}")))
         }
     }
@@ -351,8 +503,14 @@ fn resolve_layout_type(
     match layout_type {
         LayoutType::Unit => Type::Unit,
         LayoutType::Bool => Type::Bool,
-        LayoutType::I8 | LayoutType::I16 | LayoutType::I32 | LayoutType::I64
-        | LayoutType::U8 | LayoutType::U16 | LayoutType::U32 | LayoutType::U64 => Type::I64,
+        LayoutType::I8
+        | LayoutType::I16
+        | LayoutType::I32
+        | LayoutType::I64
+        | LayoutType::U8
+        | LayoutType::U16
+        | LayoutType::U32
+        | LayoutType::U64 => Type::I64,
         LayoutType::F32 | LayoutType::F64 => Type::F64,
         LayoutType::Char => Type::I64,
         LayoutType::String => Type::String,
@@ -360,20 +518,32 @@ fn resolve_layout_type(
             kind: crate::verified_ir::BorrowKind::Shared,
             pointee: Box::new(Type::Unknown("layout view".into())),
         },
-        LayoutType::Parameter(name) => generic_params.iter().position(|parameter| parameter.name == *name)
-            .and_then(|index| generic_args.get(index)).cloned()
+        LayoutType::Parameter(name) => generic_params
+            .iter()
+            .position(|parameter| parameter.name == *name)
+            .and_then(|index| generic_args.get(index))
+            .cloned()
             .unwrap_or_else(|| Type::Unknown(format!("generic parameter {name}"))),
         LayoutType::Named { name, args } => {
-            let resolved_args: Vec<_> = args.iter()
-                .map(|argument| resolve_layout_type(argument, generic_params, generic_args, layouts))
+            let resolved_args: Vec<_> = args
+                .iter()
+                .map(|argument| {
+                    resolve_layout_type(argument, generic_params, generic_args, layouts)
+                })
                 .collect();
-            let derives_copy = layouts.iter().find(|layout| layout.name == *name)
+            let derives_copy = layouts
+                .iter()
+                .find(|layout| layout.name == *name)
                 .is_some_and(|layout| layout.derives_copy)
                 && resolved_args.iter().all(Type::is_copy);
             Type::Vega {
                 head: name.clone(),
                 args: resolved_args,
-                ownership: if derives_copy { ValueOwnership::Copy } else { ValueOwnership::Owned },
+                ownership: if derives_copy {
+                    ValueOwnership::Copy
+                } else {
+                    ValueOwnership::Owned
+                },
             }
         }
     }
@@ -385,14 +555,31 @@ fn variant_payload_types(
     place: &PlacePath,
     variant: &str,
 ) -> Result<Vec<(u32, Type)>, String> {
-    let Some(local) = function.locals.get(place.local.0 as usize) else { return Ok(Vec::new()); };
+    let Some(local) = function.locals.get(place.local.0 as usize) else {
+        return Ok(Vec::new());
+    };
     match &local.ty {
         Type::Vega { head, args, .. } if head == "Option" && variant == "Some" => {
-            return Ok(args.first().filter(|ty| ty.is_resource()).cloned().map(|ty| vec![(0, ty)]).unwrap_or_default());
+            return Ok(args
+                .first()
+                .filter(|ty| ty.is_resource())
+                .cloned()
+                .map(|ty| vec![(0, ty)])
+                .unwrap_or_default());
         }
         Type::Vega { head, args, .. } if head == "Result" => {
-            let index = match variant { "Ok" => Some(0), "Err" => Some(1), _ => None };
-            return Ok(index.and_then(|index| args.get(index).filter(|ty| ty.is_resource()).cloned().map(|ty| vec![(0, ty)]))
+            let index = match variant {
+                "Ok" => Some(0),
+                "Err" => Some(1),
+                _ => None,
+            };
+            return Ok(index
+                .and_then(|index| {
+                    args.get(index)
+                        .filter(|ty| ty.is_resource())
+                        .cloned()
+                        .map(|ty| vec![(0, ty)])
+                })
                 .unwrap_or_default());
         }
         _ => {}
@@ -402,18 +589,32 @@ fn variant_payload_types(
         Type::Resource(head) => (head.as_str(), &[][..]),
         _ => return Ok(Vec::new()),
     };
-    let Some(layout) = layouts.iter().find(|layout| layout.name == head) else { return Ok(Vec::new()); };
-    let FrontendTypeLayoutKind::Enum { variants } = &layout.kind else { return Ok(Vec::new()); };
-    let Some(selected) = variants.iter().find(|item| item.name == variant) else { return Ok(Vec::new()); };
-    selected.fields.iter().enumerate().map(|(index, field)| {
-        let index = checked_index(index, "payload de enum")?;
-        let ty = resolve_layout_type(&field.ty, &layout.generic_params, generic_args, layouts);
-        Ok((index, ty))
-    }).collect::<Result<Vec<_>, String>>().map(|fields| {
-        fields.into_iter().filter(|(_, ty)| ty.is_resource()).collect()
-    })
+    let Some(layout) = layouts.iter().find(|layout| layout.name == head) else {
+        return Ok(Vec::new());
+    };
+    let FrontendTypeLayoutKind::Enum { variants } = &layout.kind else {
+        return Ok(Vec::new());
+    };
+    let Some(selected) = variants.iter().find(|item| item.name == variant) else {
+        return Ok(Vec::new());
+    };
+    selected
+        .fields
+        .iter()
+        .enumerate()
+        .map(|(index, field)| {
+            let index = checked_index(index, "payload de enum")?;
+            let ty = resolve_layout_type(&field.ty, &layout.generic_params, generic_args, layouts);
+            Ok((index, ty))
+        })
+        .collect::<Result<Vec<_>, String>>()
+        .map(|fields| {
+            fields
+                .into_iter()
+                .filter(|(_, ty)| ty.is_resource())
+                .collect()
+        })
 }
-
 
 fn collect_aggregate_child_locations(
     function: &FrontendFunction,
@@ -455,8 +656,7 @@ fn collect_block_deferred_transfers(
     let mut locations = BTreeSet::new();
     let mut visited = BTreeSet::new();
     match &block.terminator {
-        OwnershipTerminator::Try { operand, .. }
-        | OwnershipTerminator::Propagate { operand } => {
+        OwnershipTerminator::Try { operand, .. } | OwnershipTerminator::Propagate { operand } => {
             locations.insert(location_for_value(function, *operand)?);
             collect_aggregate_child_locations(function, *operand, &mut locations, &mut visited)?;
         }
@@ -486,21 +686,38 @@ fn collect_block_deferred_transfers(
             OwnershipInstruction::Operation(OwnershipOperation::Invoke { call }) => {
                 let call_expr = expr(function, *call)?;
                 if let FrontendExpressionKind::Call {
-                    callee, arguments, argument_modes, receiver_mode, ..
-                } = &call_expr.kind {
+                    callee,
+                    arguments,
+                    argument_modes,
+                    receiver_mode,
+                    ..
+                } = &call_expr.kind
+                {
                     for (index, argument) in arguments.iter().enumerate() {
-                        collect_aggregate_child_locations(function, *argument, &mut locations, &mut visited)?;
+                        collect_aggregate_child_locations(
+                            function,
+                            *argument,
+                            &mut locations,
+                            &mut visited,
+                        )?;
                         if argument_modes.get(index) == Some(&ParamMode::Own)
                             && is_owned_value(function, *argument)
                         {
                             locations.insert(location_for_consumed_value(function, *argument)?);
                         }
                     }
-                    if let (FrontendCallable::Method { receiver, .. }, Some(ParamMode::Own)) = (callee, receiver_mode) {
+                    if let (FrontendCallable::Method { receiver, .. }, Some(ParamMode::Own)) =
+                        (callee, receiver_mode)
+                    {
                         if is_owned_value(function, *receiver) {
                             locations.insert(location_for_consumed_value(function, *receiver)?);
                         }
-                        collect_aggregate_child_locations(function, *receiver, &mut locations, &mut visited)?;
+                        collect_aggregate_child_locations(
+                            function,
+                            *receiver,
+                            &mut locations,
+                            &mut visited,
+                        )?;
                     }
                 }
             }
@@ -513,10 +730,17 @@ fn collect_block_deferred_transfers(
             ) => {
                 let location = location_for_place(place);
                 for expression in &function.expressions {
-                    if matches!(expression.kind, FrontendExpressionKind::List(_) | FrontendExpressionKind::Map(_))
-                        && location_for_value(function, expression.id)? == location
+                    if matches!(
+                        expression.kind,
+                        FrontendExpressionKind::List(_) | FrontendExpressionKind::Map(_)
+                    ) && location_for_value(function, expression.id)? == location
                     {
-                        collect_aggregate_child_locations(function, expression.id, &mut locations, &mut visited)?;
+                        collect_aggregate_child_locations(
+                            function,
+                            expression.id,
+                            &mut locations,
+                            &mut visited,
+                        )?;
                     }
                 }
             }
@@ -526,27 +750,46 @@ fn collect_block_deferred_transfers(
     Ok(locations)
 }
 
-fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[FrontendTypeLayout], external_calls: &[String]) -> Result<OwnerFunction, String> {
+fn lower_function(
+    function: &FrontendFunction,
+    function_index: u32,
+    layouts: &[FrontendTypeLayout],
+    external_calls: &[String],
+) -> Result<OwnerFunction, String> {
     let mut definitions = Vec::new();
     let mut definition_ids = BTreeSet::new();
 
     for (parameter_index, parameter) in function.params.iter().enumerate() {
-        let local = function.locals.get(parameter.local.0 as usize)
+        let local = function
+            .locals
+            .get(parameter.local.0 as usize)
             .ok_or_else(|| format!("parámetro con LocalId {} inexistente", parameter.local.0))?;
         if parameter.mode == ParamMode::Own && local.ty.is_resource() {
             let parameter_index = u32::try_from(parameter_index)
                 .map_err(|_| "demasiados parámetros para identificar propietarios".to_string())?;
-            let id = owner_id(function_index, parameter_index, OwnerIdentityKind::Parameter);
-            if !definition_ids.insert(id) { return Err("identidad de parámetro duplicada".into()); }
+            let id = owner_id(
+                function_index,
+                parameter_index,
+                OwnerIdentityKind::Parameter,
+            );
+            if !definition_ids.insert(id) {
+                return Err("identidad de parámetro duplicada".into());
+            }
             definitions.push(OwnerDefinition {
-                id, ty: local.ty.clone(), origin: OwnerOrigin::OwnParameter { local: parameter.local },
+                id,
+                ty: local.ty.clone(),
+                origin: OwnerOrigin::OwnParameter {
+                    local: parameter.local,
+                },
                 location: OwnerLocation::Local(parameter.local),
             });
         }
     }
 
     for item in &function.expressions {
-        if is_owned_value(function, item.id) && !matches!(item.kind, FrontendExpressionKind::Local(_)) {
+        if is_owned_value(function, item.id)
+            && !matches!(item.kind, FrontendExpressionKind::Local(_))
+        {
             let definition = value_definition(function, function_index, item.id)?;
             if !definition_ids.insert(definition.id) {
                 return Err(format!("identidad duplicada para ValueId {}", item.id.0));
@@ -557,12 +800,15 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
 
     let mut init_owners = BTreeMap::new();
     let mut init_sites: BTreeMap<LocalId, u32> = BTreeMap::new();
-    let mut next_owner_index = match definitions.iter()
+    let mut next_owner_index = match definitions
+        .iter()
         .filter(|definition| definition.id.kind == OwnerIdentityKind::LocalStorage)
-        .map(|definition| definition.id.index).max()
+        .map(|definition| definition.id.index)
+        .max()
     {
-        Some(index) => index.checked_add(1)
-            .ok_or_else(|| "se agotaron los índices de identidad de almacenamiento local".to_string())?,
+        Some(index) => index.checked_add(1).ok_or_else(|| {
+            "se agotaron los índices de identidad de almacenamiento local".to_string()
+        })?,
         None => 0,
     };
     for cfg_block in &function.ownership_cfg.blocks {
@@ -571,16 +817,26 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                 if let Some(local) = function.locals.get(place.local.0 as usize) {
                     if local.ty.is_resource() {
                         let site = init_sites.entry(place.local).or_default();
-                        let owner = owner_id(function_index, next_owner_index, OwnerIdentityKind::LocalStorage);
-                        next_owner_index = next_owner_index.checked_add(1)
-                            .ok_or_else(|| "se agotaron los índices de identidad de almacenamiento local".to_string())?;
+                        let owner = owner_id(
+                            function_index,
+                            next_owner_index,
+                            OwnerIdentityKind::LocalStorage,
+                        );
+                        next_owner_index = next_owner_index.checked_add(1).ok_or_else(|| {
+                            "se agotaron los índices de identidad de almacenamiento local"
+                                .to_string()
+                        })?;
                         let current_site = *site;
-                        *site = site.checked_add(1)
-                            .ok_or_else(|| "se agotaron los sitios de inicialización de propietario".to_string())?;
+                        *site = site.checked_add(1).ok_or_else(|| {
+                            "se agotaron los sitios de inicialización de propietario".to_string()
+                        })?;
                         definitions.push(OwnerDefinition {
                             id: owner,
                             ty: local.ty.clone(),
-                            origin: OwnerOrigin::LocalStorage { local: place.local, site: current_site },
+                            origin: OwnerOrigin::LocalStorage {
+                                local: place.local,
+                                site: current_site,
+                            },
                             location: OwnerLocation::Local(place.local),
                         });
                         init_owners.insert((cfg_block.id, instruction_index), owner);
@@ -612,51 +868,90 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
     }
     for local_id in owner_local_refs {
         let location = OwnerLocation::Local(local_id);
-        let has_definition = definitions.iter().any(|definition| definition.location == location);
-        let is_parameter = function.params.iter().any(|parameter| parameter.local == local_id);
+        let has_definition = definitions
+            .iter()
+            .any(|definition| definition.location == location);
+        let is_parameter = function
+            .params
+            .iter()
+            .any(|parameter| parameter.local == local_id);
         if !has_definition && !is_parameter {
-            if let Some(local) = function.locals.get(local_id.0 as usize).filter(|local| local.ty.is_resource()) {
-                let owner = owner_id(function_index, next_owner_index, OwnerIdentityKind::LocalStorage);
-                next_owner_index = next_owner_index.checked_add(1)
-                    .ok_or_else(|| "se agotaron los índices de identidad de almacenamiento local".to_string())?;
+            if let Some(local) = function
+                .locals
+                .get(local_id.0 as usize)
+                .filter(|local| local.ty.is_resource())
+            {
+                let owner = owner_id(
+                    function_index,
+                    next_owner_index,
+                    OwnerIdentityKind::LocalStorage,
+                );
+                next_owner_index = next_owner_index.checked_add(1).ok_or_else(|| {
+                    "se agotaron los índices de identidad de almacenamiento local".to_string()
+                })?;
                 definitions.push(OwnerDefinition {
-                    id: owner, ty: local.ty.clone(),
-                    origin: OwnerOrigin::LocalStorage { local: local_id, site: u32::MAX },
+                    id: owner,
+                    ty: local.ty.clone(),
+                    origin: OwnerOrigin::LocalStorage {
+                        local: local_id,
+                        site: u32::MAX,
+                    },
                     location,
                 });
             }
         }
     }
 
-    let mut tracked_locations: BTreeSet<OwnerLocation> = definitions.iter().map(|definition| definition.location.clone()).collect();
+    let mut tracked_locations: BTreeSet<OwnerLocation> = definitions
+        .iter()
+        .map(|definition| definition.location.clone())
+        .collect();
     for (value, local) in &function.temporary_values {
         if is_owned_value(function, *value) {
             tracked_locations.insert(OwnerLocation::Local(*local));
         }
     }
     for parameter in &function.params {
-        if parameter.mode == ParamMode::Own && function.locals.get(parameter.local.0 as usize).is_some_and(|local| local.ty.is_resource()) {
+        if parameter.mode == ParamMode::Own
+            && function
+                .locals
+                .get(parameter.local.0 as usize)
+                .is_some_and(|local| local.ty.is_resource())
+        {
             tracked_locations.insert(OwnerLocation::Local(parameter.local));
         }
     }
     for block in &function.ownership_cfg.blocks {
         for instruction in &block.instructions {
-            if let OwnershipInstruction::Event(OwnershipEvent::AssumeVariant { place, variant }) = instruction {
+            if let OwnershipInstruction::Event(OwnershipEvent::AssumeVariant { place, variant }) =
+                instruction
+            {
                 for (index, _) in variant_payload_types(function, layouts, place, variant)? {
                     tracked_locations.insert(OwnerLocation::VariantField {
-                        base: Box::new(location_for_place(place)), variant: variant.clone(), index,
+                        base: Box::new(location_for_place(place)),
+                        variant: variant.clone(),
+                        index,
                     });
                 }
             }
             if let OwnershipInstruction::Operation(operation) = instruction {
                 match operation {
-                    OwnershipOperation::Declare { local, value } | OwnershipOperation::AssignLocal { local, value }
-                        if is_owned_value(function, *value) => { tracked_locations.insert(OwnerLocation::Local(*local)); }
-                    OwnershipOperation::AssignPlace { target, value } if is_owned_value(function, *value) => {
+                    OwnershipOperation::Declare { local, value }
+                    | OwnershipOperation::AssignLocal { local, value }
+                        if is_owned_value(function, *value) =>
+                    {
+                        tracked_locations.insert(OwnerLocation::Local(*local));
+                    }
+                    OwnershipOperation::AssignPlace { target, value }
+                        if is_owned_value(function, *value) =>
+                    {
                         tracked_locations.insert(location_for_value(function, *target)?);
                     }
                     OwnershipOperation::BindPattern { source, local }
-                        if function.locals.get(local.0 as usize).is_some_and(|decl| decl.ty.is_resource()) =>
+                        if function
+                            .locals
+                            .get(local.0 as usize)
+                            .is_some_and(|decl| decl.ty.is_resource()) =>
                     {
                         tracked_locations.insert(location_for_place(source));
                         tracked_locations.insert(OwnerLocation::Local(*local));
@@ -669,8 +964,14 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
     let mut tracked_loans = BTreeSet::new();
     for block in &function.ownership_cfg.blocks {
         for instruction in &block.instructions {
-            if let OwnershipInstruction::Event(OwnershipEvent::BorrowShared { loan, origin, .. } | OwnershipEvent::BorrowMut { loan, origin, .. }) = instruction {
-                if tracked_locations.contains(&location_for_place(origin)) { tracked_loans.insert(*loan); }
+            if let OwnershipInstruction::Event(
+                OwnershipEvent::BorrowShared { loan, origin, .. }
+                | OwnershipEvent::BorrowMut { loan, origin, .. },
+            ) = instruction
+            {
+                if tracked_locations.contains(&location_for_place(origin)) {
+                    tracked_loans.insert(*loan);
+                }
             }
         }
     }
@@ -682,9 +983,16 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         if block.id == function.ownership_cfg.entry {
             for parameter in &function.params {
                 if parameter.mode == ParamMode::Own {
-                    if let Some(definition) = definitions.iter().find(|definition|
-                        definition.origin == (OwnerOrigin::OwnParameter { local: parameter.local })) {
-                        actions.push(OwnerAction::AcquireParameter { owner: definition.id, local: parameter.local });
+                    if let Some(definition) = definitions.iter().find(|definition| {
+                        definition.origin
+                            == (OwnerOrigin::OwnParameter {
+                                local: parameter.local,
+                            })
+                    }) {
+                        actions.push(OwnerAction::AcquireParameter {
+                            owner: definition.id,
+                            local: parameter.local,
+                        });
                     }
                 }
             }
@@ -693,97 +1001,193 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         for (instruction_index, instruction) in block.instructions.iter().enumerate() {
             match instruction {
                 OwnershipInstruction::Event(event) => match event {
-                    OwnershipEvent::Read { place } if tracked_locations.contains(&location_for_place(place)) => actions.push(OwnerAction::Read { place: place.clone() }),
+                    OwnershipEvent::Read { place }
+                        if tracked_locations.contains(&location_for_place(place)) =>
+                    {
+                        actions.push(OwnerAction::Read {
+                            place: place.clone(),
+                        })
+                    }
                     OwnershipEvent::Read { .. } => {}
-                    OwnershipEvent::Move { place } if tracked_locations.contains(&location_for_place(place))
-                        && !matches!(&block.terminator, OwnershipTerminator::Try { operand, .. }
-                            if location_for_value(function, *operand).ok().as_ref() == Some(&location_for_place(place))) => {
+                    OwnershipEvent::Move { place }
+                        if tracked_locations.contains(&location_for_place(place))
+                            && !matches!(&block.terminator, OwnershipTerminator::Try { operand, .. }
+                            if location_for_value(function, *operand).ok().as_ref() == Some(&location_for_place(place))) =>
+                    {
                         let location = location_for_place(place);
                         if let Some(value) = definitions.iter().find_map(|definition| {
-                            let OwnerOrigin::SsaValue { value } = &definition.origin else { return None; };
+                            let OwnerOrigin::SsaValue { value } = &definition.origin else {
+                                return None;
+                            };
                             let value = *value;
-                            if definition.location != location || payloads_emitted.contains(&value) { return None; }
+                            if definition.location != location || payloads_emitted.contains(&value)
+                            {
+                                return None;
+                            }
                             is_materialized_expression(function, value).then_some(value)
                         }) {
                             payloads_emitted.insert(value);
                             let definition = value_definition(function, function_index, value)?;
                             actions.push(OwnerAction::Materialize {
-                                owner: definition.id, value, location: definition.location.clone(),
+                                owner: definition.id,
+                                value,
+                                location: definition.location.clone(),
                             });
-                            append_aggregate_payload_actions(function, function_index, value, &mut actions)?;
+                            append_aggregate_payload_actions(
+                                function,
+                                function_index,
+                                value,
+                                &mut actions,
+                            )?;
                         }
-                        actions.push(OwnerAction::Move { place: place.clone() });
+                        actions.push(OwnerAction::Move {
+                            place: place.clone(),
+                        });
                         match &block.terminator {
-                            OwnershipTerminator::Return(Some(value)) if location_for_value(function, *value).ok().as_ref() == Some(&location) => {
-                                actions.push(OwnerAction::Return { source: location.clone(), value: *value });
+                            OwnershipTerminator::Return(Some(value))
+                                if location_for_value(function, *value).ok().as_ref()
+                                    == Some(&location) =>
+                            {
+                                actions.push(OwnerAction::Return {
+                                    source: location.clone(),
+                                    value: *value,
+                                });
                             }
-                            OwnershipTerminator::Propagate { operand } if location_for_value(function, *operand).ok().as_ref() == Some(&location) => {
-                                actions.push(OwnerAction::Propagate { source: location.clone(), operand: *operand });
+                            OwnershipTerminator::Propagate { operand }
+                                if location_for_value(function, *operand).ok().as_ref()
+                                    == Some(&location) =>
+                            {
+                                actions.push(OwnerAction::Propagate {
+                                    source: location.clone(),
+                                    operand: *operand,
+                                });
                             }
                             _ => {}
                         }
                     }
-                    OwnershipEvent::BorrowShared { loan, origin, .. } if tracked_loans.contains(loan) => {
+                    OwnershipEvent::BorrowShared { loan, origin, .. }
+                        if tracked_loans.contains(loan) =>
+                    {
                         let location = location_for_place(origin);
                         if let Some(value) = definitions.iter().find_map(|definition| {
-                            let OwnerOrigin::SsaValue { value } = &definition.origin else { return None; };
+                            let OwnerOrigin::SsaValue { value } = &definition.origin else {
+                                return None;
+                            };
                             let value = *value;
                             (definition.location == location
-                                && matches!(expr(function, value).ok()?.kind, FrontendExpressionKind::List(_) | FrontendExpressionKind::Map(_)))
-                                .then_some(value)
+                                && matches!(
+                                    expr(function, value).ok()?.kind,
+                                    FrontendExpressionKind::List(_)
+                                        | FrontendExpressionKind::Map(_)
+                                ))
+                            .then_some(value)
                         }) {
                             if payloads_emitted.insert(value) {
                                 let definition = value_definition(function, function_index, value)?;
                                 actions.push(OwnerAction::Materialize {
-                                    owner: definition.id, value, location: definition.location.clone(),
+                                    owner: definition.id,
+                                    value,
+                                    location: definition.location.clone(),
                                 });
-                                append_aggregate_payload_actions(function, function_index, value, &mut actions)?;
+                                append_aggregate_payload_actions(
+                                    function,
+                                    function_index,
+                                    value,
+                                    &mut actions,
+                                )?;
                             }
                         }
-                        actions.push(OwnerAction::Borrow { place: origin.clone(), loan: *loan, mutable: false });
+                        actions.push(OwnerAction::Borrow {
+                            place: origin.clone(),
+                            loan: *loan,
+                            mutable: false,
+                        });
                     }
-                    OwnershipEvent::BorrowMut { loan, origin, .. } if tracked_loans.contains(loan) => {
+                    OwnershipEvent::BorrowMut { loan, origin, .. }
+                        if tracked_loans.contains(loan) =>
+                    {
                         let location = location_for_place(origin);
                         if let Some(value) = definitions.iter().find_map(|definition| {
-                            let OwnerOrigin::SsaValue { value } = &definition.origin else { return None; };
+                            let OwnerOrigin::SsaValue { value } = &definition.origin else {
+                                return None;
+                            };
                             let value = *value;
                             (definition.location == location
-                                && matches!(expr(function, value).ok()?.kind, FrontendExpressionKind::List(_) | FrontendExpressionKind::Map(_)))
-                                .then_some(value)
+                                && matches!(
+                                    expr(function, value).ok()?.kind,
+                                    FrontendExpressionKind::List(_)
+                                        | FrontendExpressionKind::Map(_)
+                                ))
+                            .then_some(value)
                         }) {
                             if payloads_emitted.insert(value) {
                                 let definition = value_definition(function, function_index, value)?;
                                 actions.push(OwnerAction::Materialize {
-                                    owner: definition.id, value, location: definition.location.clone(),
+                                    owner: definition.id,
+                                    value,
+                                    location: definition.location.clone(),
                                 });
-                                append_aggregate_payload_actions(function, function_index, value, &mut actions)?;
+                                append_aggregate_payload_actions(
+                                    function,
+                                    function_index,
+                                    value,
+                                    &mut actions,
+                                )?;
                             }
                         }
-                        actions.push(OwnerAction::Borrow { place: origin.clone(), loan: *loan, mutable: true });
+                        actions.push(OwnerAction::Borrow {
+                            place: origin.clone(),
+                            loan: *loan,
+                            mutable: true,
+                        });
                     }
-                    OwnershipEvent::EndBorrow { loan } if tracked_loans.contains(loan) =>
-                        actions.push(OwnerAction::EndBorrow { loan: *loan, conditional: false }),
-                    OwnershipEvent::EndBorrowIfActive { loan } if tracked_loans.contains(loan) =>
-                        actions.push(OwnerAction::EndBorrow { loan: *loan, conditional: true }),
-                    OwnershipEvent::Drop { place, .. } if tracked_locations.contains(&location_for_place(place))
-                        && !deferred_transfer_locations.contains(&location_for_place(place))
-                        && !matches!(&block.terminator, OwnershipTerminator::Try { operand, .. }
+                    OwnershipEvent::EndBorrow { loan } if tracked_loans.contains(loan) => actions
+                        .push(OwnerAction::EndBorrow {
+                            loan: *loan,
+                            conditional: false,
+                        }),
+                    OwnershipEvent::EndBorrowIfActive { loan } if tracked_loans.contains(loan) => {
+                        actions.push(OwnerAction::EndBorrow {
+                            loan: *loan,
+                            conditional: true,
+                        })
+                    }
+                    OwnershipEvent::Drop { place, .. }
+                        if tracked_locations.contains(&location_for_place(place))
+                            && !deferred_transfer_locations
+                                .contains(&location_for_place(place))
+                            && !matches!(&block.terminator, OwnershipTerminator::Try { operand, .. }
                             if location_for_value(function, *operand).ok().as_ref() == Some(&location_for_place(place))) =>
-                        actions.push(OwnerAction::Drop { place: place.clone(), conditional: true }),
-                    OwnershipEvent::BorrowShared { .. } | OwnershipEvent::BorrowMut { .. } |
-                    OwnershipEvent::EndBorrow { .. } | OwnershipEvent::EndBorrowIfActive { .. } |
-                    OwnershipEvent::Drop { .. } | OwnershipEvent::Move { .. } => {}
+                    {
+                        actions.push(OwnerAction::Drop {
+                            place: place.clone(),
+                            conditional: true,
+                        })
+                    }
+                    OwnershipEvent::BorrowShared { .. }
+                    | OwnershipEvent::BorrowMut { .. }
+                    | OwnershipEvent::EndBorrow { .. }
+                    | OwnershipEvent::EndBorrowIfActive { .. }
+                    | OwnershipEvent::Drop { .. }
+                    | OwnershipEvent::Move { .. } => {}
                     OwnershipEvent::AssumeVariant { place, variant } => {
                         let payloads = variant_payload_types(function, layouts, place, variant)?;
-                        if !payloads.is_empty() && tracked_locations.contains(&location_for_place(place)) {
+                        if !payloads.is_empty()
+                            && tracked_locations.contains(&location_for_place(place))
+                        {
                             actions.push(OwnerAction::AssumeVariant {
-                                place: place.clone(), variant: variant.clone(), payloads,
+                                place: place.clone(),
+                                variant: variant.clone(),
+                                payloads,
                             });
                         }
                     }
                     OwnershipEvent::Init { place } => {
                         if let Some(owner) = init_owners.get(&(block.id, instruction_index)) {
-                            actions.push(OwnerAction::Init { place: place.clone(), owner: *owner });
+                            actions.push(OwnerAction::Init {
+                                place: place.clone(),
+                                owner: *owner,
+                            });
                         }
                     }
                 },
@@ -792,12 +1196,20 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                         if is_owned_value(function, *value) {
                             if payloads_emitted.insert(*value) {
                                 if is_materialized_expression(function, *value) {
-                                    let definition = value_definition(function, function_index, *value)?;
+                                    let definition =
+                                        value_definition(function, function_index, *value)?;
                                     actions.push(OwnerAction::Materialize {
-                                        owner: definition.id, value: *value, location: definition.location.clone(),
+                                        owner: definition.id,
+                                        value: *value,
+                                        location: definition.location.clone(),
                                     });
                                 }
-                                append_aggregate_payload_actions(function, function_index, *value, &mut actions)?;
+                                append_aggregate_payload_actions(
+                                    function,
+                                    function_index,
+                                    *value,
+                                    &mut actions,
+                                )?;
                             }
                             actions.push(OwnerAction::Bind {
                                 source: location_for_value(function, *value)?,
@@ -809,12 +1221,20 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                         if is_owned_value(function, *value) {
                             if payloads_emitted.insert(*value) {
                                 if is_materialized_expression(function, *value) {
-                                    let definition = value_definition(function, function_index, *value)?;
+                                    let definition =
+                                        value_definition(function, function_index, *value)?;
                                     actions.push(OwnerAction::Materialize {
-                                        owner: definition.id, value: *value, location: definition.location.clone(),
+                                        owner: definition.id,
+                                        value: *value,
+                                        location: definition.location.clone(),
                                     });
                                 }
-                                append_aggregate_payload_actions(function, function_index, *value, &mut actions)?;
+                                append_aggregate_payload_actions(
+                                    function,
+                                    function_index,
+                                    *value,
+                                    &mut actions,
+                                )?;
                             }
                             actions.push(OwnerAction::Replace {
                                 source: location_for_value(function, *value)?,
@@ -834,29 +1254,39 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                                 let container = location_for_value(function, *base)?;
                                 if is_owned_value(function, *index) {
                                     if is_materialized_expression(function, *index) {
-                                        let definition = value_definition(function, function_index, *index)?;
+                                        let definition =
+                                            value_definition(function, function_index, *index)?;
                                         actions.push(OwnerAction::Materialize {
-                                            owner: definition.id, value: *index, location: definition.location.clone(),
+                                            owner: definition.id,
+                                            value: *index,
+                                            location: definition.location.clone(),
                                         });
                                     }
                                     actions.push(OwnerAction::StoreField {
                                         source: location_for_value(function, *index)?,
                                         destination: OwnerLocation::DynamicPayload {
-                                            base: Box::new(container.clone()), operation: *target, index: 0,
+                                            base: Box::new(container.clone()),
+                                            operation: *target,
+                                            index: 0,
                                         },
                                     });
                                 }
                                 if is_owned_value(function, *value) {
                                     if is_materialized_expression(function, *value) {
-                                        let definition = value_definition(function, function_index, *value)?;
+                                        let definition =
+                                            value_definition(function, function_index, *value)?;
                                         actions.push(OwnerAction::Materialize {
-                                            owner: definition.id, value: *value, location: definition.location.clone(),
+                                            owner: definition.id,
+                                            value: *value,
+                                            location: definition.location.clone(),
                                         });
                                     }
                                     actions.push(OwnerAction::StoreField {
                                         source: location_for_value(function, *value)?,
                                         destination: OwnerLocation::DynamicPayload {
-                                            base: Box::new(container), operation: *target, index: 1,
+                                            base: Box::new(container),
+                                            operation: *target,
+                                            index: 1,
                                         },
                                     });
                                 }
@@ -865,16 +1295,31 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                                 let source = location_for_value(function, *value)?;
                                 let destination = location_for_value(function, *target)?;
                                 if is_materialized_expression(function, *value) {
-                                    let definition = value_definition(function, function_index, *value)?;
+                                    let definition =
+                                        value_definition(function, function_index, *value)?;
                                     actions.push(OwnerAction::Materialize {
-                                        owner: definition.id, value: *value, location: definition.location.clone(),
+                                        owner: definition.id,
+                                        value: *value,
+                                        location: definition.location.clone(),
                                     });
                                 }
-                                if matches!(destination, OwnerLocation::Field { .. } | OwnerLocation::VariantField { .. }
-                                    | OwnerLocation::GenericPayload { .. } | OwnerLocation::DynamicPayload { .. } | OwnerLocation::DynamicIndex { .. }) {
-                                    actions.push(OwnerAction::StoreField { source, destination });
+                                if matches!(
+                                    destination,
+                                    OwnerLocation::Field { .. }
+                                        | OwnerLocation::VariantField { .. }
+                                        | OwnerLocation::GenericPayload { .. }
+                                        | OwnerLocation::DynamicPayload { .. }
+                                        | OwnerLocation::DynamicIndex { .. }
+                                ) {
+                                    actions.push(OwnerAction::StoreField {
+                                        source,
+                                        destination,
+                                    });
                                 } else {
-                                    actions.push(OwnerAction::Bind { source, destination });
+                                    actions.push(OwnerAction::Bind {
+                                        source,
+                                        destination,
+                                    });
                                 }
                             }
                             _ => {}
@@ -882,7 +1327,15 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                     }
                     OwnershipOperation::Invoke { call } => {
                         let call_expr = expr(function, *call)?;
-                        if let FrontendExpressionKind::Call { callee, arguments, argument_modes, expected_argument_types, receiver_mode, .. } = &call_expr.kind {
+                        if let FrontendExpressionKind::Call {
+                            callee,
+                            arguments,
+                            argument_modes,
+                            expected_argument_types,
+                            receiver_mode,
+                            ..
+                        } = &call_expr.kind
+                        {
                             let name = callee_name(function, callee)?;
                             let wrapper_variant = match callee {
                                 FrontendCallable::Named(name) if matches!(name.as_str(), "Some" | "Ok" | "Err") => Some(name.clone()),
@@ -901,15 +1354,24 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                             if call_expr.ty.is_resource() {
                                 let definition = value_definition(function, function_index, *call)?;
                                 actions.push(OwnerAction::Materialize {
-                                    owner: definition.id, value: *call, location: definition.location.clone(),
+                                    owner: definition.id,
+                                    value: *call,
+                                    location: definition.location.clone(),
                                 });
                             }
                             for (index, argument) in arguments.iter().enumerate() {
-                                if argument_modes.get(index) == Some(&ParamMode::Own) && is_owned_value(function, *argument) {
+                                if argument_modes.get(index) == Some(&ParamMode::Own)
+                                    && is_owned_value(function, *argument)
+                                {
                                     let source = location_for_consumed_value(function, *argument)?;
                                     if let Some(variant) = &wrapper_variant {
                                         actions.push(OwnerAction::Wrap {
-                                            source: location_for_consumed_value(function, *argument)?, wrapper: *call, variant: variant.clone(), field_index: checked_index(index, "campo de variante")?,
+                                            source: location_for_consumed_value(
+                                                function, *argument,
+                                            )?,
+                                            wrapper: *call,
+                                            variant: variant.clone(),
+                                            field_index: checked_index(index, "campo de variante")?,
                                         });
                                     } else if constructor {
                                         let field_name = layouts.iter().find(|layout| layout.name == type_head(&call_expr.ty).unwrap_or(""))
@@ -921,40 +1383,81 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                                         actions.push(OwnerAction::StoreField {
                                             source,
                                             destination: OwnerLocation::Field {
-                                                base: Box::new(location_for_value(function, *call)?),
+                                                base: Box::new(location_for_value(
+                                                    function, *call,
+                                                )?),
                                                 name: field_name,
                                             },
                                         });
-                                    } else if let FrontendCallable::Method { receiver, .. } = callee {
-                                        let receiver_head = type_head(&expr(function, *receiver)?.ty);
+                                    } else if let FrontendCallable::Method { receiver, .. } = callee
+                                    {
+                                        let receiver_head =
+                                            type_head(&expr(function, *receiver)?.ty);
                                         if matches!(receiver_head, Some("List" | "Map")) {
                                             actions.push(OwnerAction::StoreField {
                                                 source,
                                                 destination: OwnerLocation::DynamicPayload {
-                                                    base: Box::new(location_for_value(function, *receiver)?),
+                                                    base: Box::new(location_for_value(
+                                                        function, *receiver,
+                                                    )?),
                                                     operation: *call,
-                                                    index: checked_index(index, "argumento de colección")?,
+                                                    index: checked_index(
+                                                        index,
+                                                        "argumento de colección",
+                                                    )?,
                                                 },
                                             });
                                         } else {
                                             actions.push(OwnerAction::TransferCall {
-                                                source, call: *call, callee: name.clone(), parameter_index: Some(checked_index(index, "parámetro de llamada")?),
-                                                argument_type: expected_argument_types.get(index).cloned().unwrap_or(expr(function, *argument)?.ty.clone()),
+                                                source,
+                                                call: *call,
+                                                callee: name.clone(),
+                                                parameter_index: Some(checked_index(
+                                                    index,
+                                                    "parámetro de llamada",
+                                                )?),
+                                                argument_type: expected_argument_types
+                                                    .get(index)
+                                                    .cloned()
+                                                    .unwrap_or(
+                                                        expr(function, *argument)?.ty.clone(),
+                                                    ),
                                             });
                                         }
                                     } else {
                                         actions.push(OwnerAction::TransferCall {
-                                            source, call: *call, callee: name.clone(), parameter_index: Some(checked_index(index, "parámetro de llamada")?),
-                                            argument_type: expected_argument_types.get(index).cloned().unwrap_or(expr(function, *argument)?.ty.clone()),
+                                            source,
+                                            call: *call,
+                                            callee: name.clone(),
+                                            parameter_index: Some(checked_index(
+                                                index,
+                                                "parámetro de llamada",
+                                            )?),
+                                            argument_type: expected_argument_types
+                                                .get(index)
+                                                .cloned()
+                                                .unwrap_or(expr(function, *argument)?.ty.clone()),
                                         });
                                     }
                                 }
                             }
-                            if let (FrontendCallable::Method { receiver, .. }, Some(ParamMode::Own)) = (callee, receiver_mode) {
-                                if is_owned_value(function, *receiver) && !matches!(type_head(&expr(function, *receiver)?.ty), Some("List" | "Map")) {
+                            if let (
+                                FrontendCallable::Method { receiver, .. },
+                                Some(ParamMode::Own),
+                            ) = (callee, receiver_mode)
+                            {
+                                if is_owned_value(function, *receiver)
+                                    && !matches!(
+                                        type_head(&expr(function, *receiver)?.ty),
+                                        Some("List" | "Map")
+                                    )
+                                {
                                     actions.push(OwnerAction::TransferCall {
-                                        source: location_for_consumed_value(function, *receiver)?, call: *call,
-                                        callee: name.clone(), parameter_index: None, argument_type: expr(function, *receiver)?.ty.clone(),
+                                        source: location_for_consumed_value(function, *receiver)?,
+                                        call: *call,
+                                        callee: name.clone(),
+                                        parameter_index: None,
+                                        argument_type: expr(function, *receiver)?.ty.clone(),
                                     });
                                 }
                             }
@@ -962,18 +1465,30 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                         if call_expr.ty.is_resource() {
                             let definition = value_definition(function, function_index, *call)?;
                             actions.push(OwnerAction::Materialize {
-                                owner: definition.id, value: *call, location: definition.location.clone(),
+                                owner: definition.id,
+                                value: *call,
+                                location: definition.location.clone(),
                             });
                         }
                     }
                     OwnershipOperation::Evaluate(value) => {
-                        if is_owned_value(function, *value) && is_materialized_expression(function, *value) {
+                        if is_owned_value(function, *value)
+                            && is_materialized_expression(function, *value)
+                        {
                             if payloads_emitted.insert(*value) {
-                                let definition = value_definition(function, function_index, *value)?;
+                                let definition =
+                                    value_definition(function, function_index, *value)?;
                                 actions.push(OwnerAction::Materialize {
-                                    owner: definition.id, value: *value, location: definition.location.clone(),
+                                    owner: definition.id,
+                                    value: *value,
+                                    location: definition.location.clone(),
                                 });
-                                append_aggregate_payload_actions(function, function_index, *value, &mut actions)?;
+                                append_aggregate_payload_actions(
+                                    function,
+                                    function_index,
+                                    *value,
+                                    &mut actions,
+                                )?;
                             }
                             let location = location_for_value(function, *value)?;
                             let has_cfg_drop = block.instructions.iter().any(|candidate| {
@@ -986,7 +1501,10 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
                                     if location_for_value(function, *operand).ok().as_ref() == Some(&location)
                             );
                             if !has_cfg_drop && !is_try_operand {
-                                actions.push(OwnerAction::DropLocation { location, conditional: false });
+                                actions.push(OwnerAction::DropLocation {
+                                    location,
+                                    conditional: false,
+                                });
                             }
                         }
                     }
@@ -1009,52 +1527,82 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
             }
             _ => {}
         }
-        blocks.push(OwnerBlock { id: block.id, actions, terminator: block.terminator.clone() });
+        blocks.push(OwnerBlock {
+            id: block.id,
+            actions,
+            terminator: block.terminator.clone(),
+        });
     }
 
     for cfg_block in &function.ownership_cfg.blocks {
-        if let OwnershipTerminator::Try { operand, success, error } = &cfg_block.terminator {
+        if let OwnershipTerminator::Try {
+            operand,
+            success,
+            error,
+        } = &cfg_block.terminator
+        {
             if is_owned_value(function, *operand) {
                 let try_value = function.expressions.iter().find(|item|
                     matches!(item.kind, FrontendExpressionKind::Try(value) if value == *operand))
                     .ok_or_else(|| format!("Try sobre ValueId {} sin expresión asociada", operand.0))?;
                 let payload_type = match &expr(function, *operand)?.ty {
-                    Type::Vega { head, args, .. } if head == "Result" => args.first().cloned()
+                    Type::Vega { head, args, .. } if head == "Result" => args
+                        .first()
+                        .cloned()
                         .unwrap_or_else(|| Type::Unknown("Result sin payload Ok".into())),
                     _ => Type::Unknown("payload Ok de Try no resuelto".into()),
                 };
-                let success_block = blocks.iter_mut().find(|block| block.id == *success)
+                let success_block = blocks
+                    .iter_mut()
+                    .find(|block| block.id == *success)
                     .ok_or_else(|| format!("bloque success {success} de Try inexistente"))?;
                 let source = location_for_value(function, *operand)?;
-                let first_drop = success_block.actions.iter().position(|action| match action {
-                    OwnerAction::Drop { place, .. } => {
-                        let location = location_for_place(place);
-                        location == source || is_descendant(&source, &location)
-                    }
-                    OwnerAction::DropLocation { location, .. } =>
-                        location == &source || is_descendant(&source, location),
-                    _ => false,
-                });
+                let first_drop = success_block
+                    .actions
+                    .iter()
+                    .position(|action| match action {
+                        OwnerAction::Drop { place, .. } => {
+                            let location = location_for_place(place);
+                            location == source || is_descendant(&source, &location)
+                        }
+                        OwnerAction::DropLocation { location, .. } => {
+                            location == &source || is_descendant(&source, location)
+                        }
+                        _ => false,
+                    });
                 let before_drop = first_drop.unwrap_or(success_block.actions.len());
-                let mut insert_at = success_block.actions.iter().enumerate()
+                let mut insert_at = success_block
+                    .actions
+                    .iter()
+                    .enumerate()
                     .take(before_drop)
                     .filter_map(|(index, action)| {
                         matches!(action, OwnerAction::EndBorrow { .. }).then_some(index + 1)
                     })
                     .next_back()
                     .unwrap_or(0);
-                if is_owned_value(function, *operand) && is_materialized_expression(function, *operand) {
+                if is_owned_value(function, *operand)
+                    && is_materialized_expression(function, *operand)
+                {
                     let definition = value_definition(function, function_index, *operand)?;
-                    success_block.actions.insert(insert_at, OwnerAction::Materialize {
-                        owner: definition.id, value: *operand, location: definition.location.clone(),
-                    });
+                    success_block.actions.insert(
+                        insert_at,
+                        OwnerAction::Materialize {
+                            owner: definition.id,
+                            value: *operand,
+                            location: definition.location.clone(),
+                        },
+                    );
                     insert_at += 1;
                 }
-                success_block.actions.insert(insert_at, OwnerAction::UnwrapTry {
-                    source,
-                    result: location_for_value(function, try_value.id)?,
-                    payload_type,
-                });
+                success_block.actions.insert(
+                    insert_at,
+                    OwnerAction::UnwrapTry {
+                        source,
+                        result: location_for_value(function, try_value.id)?,
+                        payload_type,
+                    },
+                );
                 if let Some(error_block) = blocks.iter_mut().find(|block| block.id == *error) {
                     if let Some(propagate_at) = error_block.actions.iter().position(|action|
                         matches!(action, OwnerAction::Propagate { operand: value, .. } if *value == *operand))
@@ -1074,7 +1622,9 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
     // Los temporales SSA no siempre pertenecen a un scope léxico. En cada
     // salida terminal se programa su Drop condicional: si ya se movieron a un
     // contenedor/retorno, el slot está vacío y no se destruye dos veces.
-    let temporary_locations: BTreeSet<_> = function.temporary_values.iter()
+    let temporary_locations: BTreeSet<_> = function
+        .temporary_values
+        .iter()
         .filter(|(value, _)| is_owned_value(function, *value))
         .map(|(_, local)| OwnerLocation::Local(*local))
         .filter(|location| tracked_locations.contains(location))
@@ -1082,12 +1632,16 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
     for block in &mut blocks {
         if matches!(
             block.terminator,
-            OwnershipTerminator::Return(_) | OwnershipTerminator::Propagate { .. } | OwnershipTerminator::Unreachable
+            OwnershipTerminator::Return(_)
+                | OwnershipTerminator::Propagate { .. }
+                | OwnershipTerminator::Unreachable
         ) {
             for location in &temporary_locations {
                 let already_dropped = block.actions.iter().any(|action| match action {
                     OwnerAction::Drop { place, .. } => location_for_place(place) == *location,
-                    OwnerAction::DropLocation { location: dropped, .. } => dropped == location,
+                    OwnerAction::DropLocation {
+                        location: dropped, ..
+                    } => dropped == location,
                     _ => false,
                 });
                 if !already_dropped {
@@ -1100,30 +1654,52 @@ fn lower_function(function: &FrontendFunction, function_index: u32, layouts: &[F
         }
     }
 
-    let value_bindings = function.expressions.iter()
+    let value_bindings = function
+        .expressions
+        .iter()
         .filter(|item| is_owned_value(function, item.id))
         .map(|item| {
             let location = location_for_value(function, item.id)?;
             let owner = definitions.iter().find_map(|definition| {
                 let value = match &definition.origin {
-                    OwnerOrigin::SsaValue { value } | OwnerOrigin::Field { value, .. } => Some(*value),
+                    OwnerOrigin::SsaValue { value } | OwnerOrigin::Field { value, .. } => {
+                        Some(*value)
+                    }
                     _ => None,
                 };
                 (value == Some(item.id)).then_some(definition.id)
             });
-            Ok(OwnerValueBinding { value: item.id, ty: item.ty.clone(), location, owner })
+            Ok(OwnerValueBinding {
+                value: item.id,
+                ty: item.ty.clone(),
+                location,
+                owner,
+            })
         })
         .collect::<Result<Vec<_>, String>>()?;
 
     Ok(OwnerFunction {
-        name: function.name.clone(), function_index, return_type: function.return_type.clone(),
-        parameters: function.params.iter().filter_map(|parameter| function.locals.get(parameter.local.0 as usize).map(|local| (parameter.local, parameter.mode, local.ty.clone()))).collect(),
+        name: function.name.clone(),
+        function_index,
+        return_type: function.return_type.clone(),
+        parameters: function
+            .params
+            .iter()
+            .filter_map(|parameter| {
+                function
+                    .locals
+                    .get(parameter.local.0 as usize)
+                    .map(|local| (parameter.local, parameter.mode, local.ty.clone()))
+            })
+            .collect(),
         temporary_values: function.temporary_values.clone(),
         value_bindings,
-        definitions, tracked_locations: tracked_locations.into_iter().collect(),
+        definitions,
+        tracked_locations: tracked_locations.into_iter().collect(),
         tracked_loans: tracked_loans.into_iter().collect(),
         external_calls: external_calls.to_vec(),
-        blocks, entry: function.ownership_cfg.entry,
+        blocks,
+        entry: function.ownership_cfg.entry,
     })
 }
 
@@ -1131,13 +1707,24 @@ pub fn lower(module: &FrontendModule) -> Result<OwnerModule, Vec<OwnerModelError
     let mut functions = Vec::new();
     let mut errors = Vec::new();
     for (index, function) in module.functions.iter().enumerate() {
-        match u32::try_from(index).map_err(|_| "demasiadas funciones".to_string())
-            .and_then(|index| lower_function(function, index, &module.layouts, &module.external_calls)) {
+        match u32::try_from(index)
+            .map_err(|_| "demasiadas funciones".to_string())
+            .and_then(|index| {
+                lower_function(function, index, &module.layouts, &module.external_calls)
+            }) {
             Ok(function) => functions.push(function),
-            Err(message) => errors.push(OwnerModelError { function: function.name.clone(), block: None, message }),
+            Err(message) => errors.push(OwnerModelError {
+                function: function.name.clone(),
+                block: None,
+                message,
+            }),
         }
     }
-    if errors.is_empty() { Ok(OwnerModule { functions }) } else { Err(errors) }
+    if errors.is_empty() {
+        Ok(OwnerModule { functions })
+    } else {
+        Err(errors)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1150,21 +1737,33 @@ struct FlowState {
 
 fn take_owner(state: &mut FlowState, location: &OwnerLocation) -> Result<OwnerId, String> {
     let in_transit = state.transit.contains_key(location);
-    let owner = state.transit.get(location).or_else(|| state.locations.get(location))
+    let owner = state
+        .transit
+        .get(location)
+        .or_else(|| state.locations.get(location))
         .copied()
         .ok_or_else(|| format!("no existe propietario válido en {location:?}"))?;
     if state.loans.values().any(|(borrowed, _)| *borrowed == owner) {
-        return Err(format!("no se puede transferir {owner:?} mientras tiene préstamos activos"));
+        return Err(format!(
+            "no se puede transferir {owner:?} mientras tiene préstamos activos"
+        ));
     }
     if in_transit {
         if state.states.get(&owner) != Some(&OwnerState::InTransit) {
-            return Err(format!("el propietario en tránsito {owner:?} tiene un estado inválido"));
+            return Err(format!(
+                "el propietario en tránsito {owner:?} tiene un estado inválido"
+            ));
         }
         state.transit.remove(location);
         return Ok(owner);
     }
-    if !matches!(state.states.get(&owner), Some(OwnerState::Valid | OwnerState::BorrowedShared)) {
-        return Err(format!("el propietario {owner:?} no está disponible para transferencia"));
+    if !matches!(
+        state.states.get(&owner),
+        Some(OwnerState::Valid | OwnerState::BorrowedShared)
+    ) {
+        return Err(format!(
+            "el propietario {owner:?} no está disponible para transferencia"
+        ));
     }
     state.locations.remove(location);
     state.states.insert(owner, OwnerState::InTransit);
@@ -1174,12 +1773,23 @@ fn take_owner(state: &mut FlowState, location: &OwnerLocation) -> Result<OwnerId
 fn successors(terminator: &OwnershipTerminator) -> Vec<u32> {
     match terminator {
         OwnershipTerminator::Jump(target) => vec![*target],
-        OwnershipTerminator::Branch { then_block, else_block, .. } => vec![*then_block, *else_block],
-        OwnershipTerminator::Match { arms, otherwise, .. } =>
-            arms.iter().map(|(_, target)| *target).chain(std::iter::once(*otherwise)).collect(),
+        OwnershipTerminator::Branch {
+            then_block,
+            else_block,
+            ..
+        } => vec![*then_block, *else_block],
+        OwnershipTerminator::Match {
+            arms, otherwise, ..
+        } => arms
+            .iter()
+            .map(|(_, target)| *target)
+            .chain(std::iter::once(*otherwise))
+            .collect(),
         OwnershipTerminator::ForNext { body, exit, .. } => vec![*body, *exit],
         OwnershipTerminator::Try { success, error, .. } => vec![*success, *error],
-        OwnershipTerminator::Return(_) | OwnershipTerminator::Propagate { .. } | OwnershipTerminator::Unreachable => Vec::new(),
+        OwnershipTerminator::Return(_)
+        | OwnershipTerminator::Propagate { .. }
+        | OwnershipTerminator::Unreachable => Vec::new(),
     }
 }
 
@@ -1190,7 +1800,9 @@ fn join_states(
     block: u32,
     identities: &mut OwnerIdentityRegistry,
 ) -> Result<FlowState, String> {
-    if left == right { return Ok(left.clone()); }
+    if left == right {
+        return Ok(left.clone());
+    }
     let mut joined = FlowState::default();
     let mut locations = BTreeSet::new();
     locations.extend(left.locations.keys().cloned());
@@ -1200,18 +1812,40 @@ fn join_states(
     let mut remap = BTreeMap::new();
 
     for location in locations {
-        let left_owner = left.locations.get(&location).or_else(|| left.transit.get(&location)).copied();
-        let right_owner = right.locations.get(&location).or_else(|| right.transit.get(&location)).copied();
+        let left_owner = left
+            .locations
+            .get(&location)
+            .or_else(|| left.transit.get(&location))
+            .copied();
+        let right_owner = right
+            .locations
+            .get(&location)
+            .or_else(|| right.transit.get(&location))
+            .copied();
         match (left_owner, right_owner) {
             (Some(a), Some(b)) if a == b => {
                 joined.locations.insert(location, a);
-                let sa = left.states.get(&a).copied().unwrap_or(OwnerState::Uninitialized);
-                let sb = right.states.get(&b).copied().unwrap_or(OwnerState::Uninitialized);
+                let sa = left
+                    .states
+                    .get(&a)
+                    .copied()
+                    .unwrap_or(OwnerState::Uninitialized);
+                let sb = right
+                    .states
+                    .get(&b)
+                    .copied()
+                    .unwrap_or(OwnerState::Uninitialized);
                 let merged = match (sa, sb) {
-                    (OwnerState::Valid, OwnerState::InTransit) | (OwnerState::InTransit, OwnerState::Valid)
-                    | (OwnerState::Valid, OwnerState::Valid) | (OwnerState::InTransit, OwnerState::InTransit) => OwnerState::Valid,
-                    (OwnerState::BorrowedShared, OwnerState::BorrowedShared) => OwnerState::BorrowedShared,
-                    (OwnerState::BorrowedMutable, OwnerState::BorrowedMutable) => OwnerState::BorrowedMutable,
+                    (OwnerState::Valid, OwnerState::InTransit)
+                    | (OwnerState::InTransit, OwnerState::Valid)
+                    | (OwnerState::Valid, OwnerState::Valid)
+                    | (OwnerState::InTransit, OwnerState::InTransit) => OwnerState::Valid,
+                    (OwnerState::BorrowedShared, OwnerState::BorrowedShared) => {
+                        OwnerState::BorrowedShared
+                    }
+                    (OwnerState::BorrowedMutable, OwnerState::BorrowedMutable) => {
+                        OwnerState::BorrowedMutable
+                    }
                     (x, y) if x == y => x,
                     _ => OwnerState::MaybeValid,
                 };
@@ -1225,14 +1859,31 @@ fn join_states(
                     joined.states.insert(phi, merged);
                     remap.insert(a, phi);
                     remap.insert(b, phi);
-                    if a != phi { joined.states.insert(a, OwnerState::Moved); }
-                    if b != phi { joined.states.insert(b, OwnerState::Moved); }
+                    if a != phi {
+                        joined.states.insert(a, OwnerState::Moved);
+                    }
+                    if b != phi {
+                        joined.states.insert(b, OwnerState::Moved);
+                    }
                     continue;
                 }
-                let sa = left.states.get(&a).copied().unwrap_or(OwnerState::Uninitialized);
-                let sb = right.states.get(&b).copied().unwrap_or(OwnerState::Uninitialized);
-                let merged = if matches!(sa, OwnerState::Valid | OwnerState::InTransit | OwnerState::BorrowedShared)
-                    && matches!(sb, OwnerState::Valid | OwnerState::InTransit | OwnerState::BorrowedShared) {
+                let sa = left
+                    .states
+                    .get(&a)
+                    .copied()
+                    .unwrap_or(OwnerState::Uninitialized);
+                let sb = right
+                    .states
+                    .get(&b)
+                    .copied()
+                    .unwrap_or(OwnerState::Uninitialized);
+                let merged = if matches!(
+                    sa,
+                    OwnerState::Valid | OwnerState::InTransit | OwnerState::BorrowedShared
+                ) && matches!(
+                    sb,
+                    OwnerState::Valid | OwnerState::InTransit | OwnerState::BorrowedShared
+                ) {
                     OwnerState::Valid
                 } else {
                     OwnerState::MaybeValid
@@ -1249,7 +1900,9 @@ fn join_states(
                 joined.locations.insert(location, phi);
                 joined.states.insert(phi, OwnerState::MaybeValid);
                 remap.insert(owner, phi);
-                if owner != phi { joined.states.insert(owner, OwnerState::Moved); }
+                if owner != phi {
+                    joined.states.insert(owner, OwnerState::Moved);
+                }
             }
             (None, None) => {}
         }
@@ -1267,9 +1920,21 @@ fn join_states(
     owners.extend(right.states.keys().copied());
     for owner in owners {
         joined.states.entry(owner).or_insert_with(|| {
-            let a = left.states.get(&owner).copied().unwrap_or(OwnerState::Uninitialized);
-            let b = right.states.get(&owner).copied().unwrap_or(OwnerState::Uninitialized);
-            if a == b { a } else { OwnerState::MaybeValid }
+            let a = left
+                .states
+                .get(&owner)
+                .copied()
+                .unwrap_or(OwnerState::Uninitialized);
+            let b = right
+                .states
+                .get(&owner)
+                .copied()
+                .unwrap_or(OwnerState::Uninitialized);
+            if a == b {
+                a
+            } else {
+                OwnerState::MaybeValid
+            }
         });
     }
     Ok(joined)
@@ -1293,38 +1958,79 @@ fn rebase_location(
     from: &OwnerLocation,
     to: &OwnerLocation,
 ) -> Option<OwnerLocation> {
-    if candidate == from { return Some(to.clone()); }
+    if candidate == from {
+        return Some(to.clone());
+    }
     match candidate {
-        OwnerLocation::Field { base, name } =>
-            rebase_location(base, from, to).map(|base| OwnerLocation::Field { base: Box::new(base), name: name.clone() }),
-        OwnerLocation::VariantField { base, variant, index } =>
-            rebase_location(base, from, to).map(|base| OwnerLocation::VariantField { base: Box::new(base), variant: variant.clone(), index: *index }),
-        OwnerLocation::GenericPayload { base, index } =>
-            rebase_location(base, from, to).map(|base| OwnerLocation::GenericPayload { base: Box::new(base), index: *index }),
-        OwnerLocation::DynamicPayload { base, operation, index } =>
-            rebase_location(base, from, to).map(|base| OwnerLocation::DynamicPayload {
-                base: Box::new(base), operation: *operation, index: *index,
-            }),
-        OwnerLocation::DynamicIndex { base } =>
-            rebase_location(base, from, to).map(|base| OwnerLocation::DynamicIndex { base: Box::new(base) }),
+        OwnerLocation::Field { base, name } => {
+            rebase_location(base, from, to).map(|base| OwnerLocation::Field {
+                base: Box::new(base),
+                name: name.clone(),
+            })
+        }
+        OwnerLocation::VariantField {
+            base,
+            variant,
+            index,
+        } => rebase_location(base, from, to).map(|base| OwnerLocation::VariantField {
+            base: Box::new(base),
+            variant: variant.clone(),
+            index: *index,
+        }),
+        OwnerLocation::GenericPayload { base, index } => {
+            rebase_location(base, from, to).map(|base| OwnerLocation::GenericPayload {
+                base: Box::new(base),
+                index: *index,
+            })
+        }
+        OwnerLocation::DynamicPayload {
+            base,
+            operation,
+            index,
+        } => rebase_location(base, from, to).map(|base| OwnerLocation::DynamicPayload {
+            base: Box::new(base),
+            operation: *operation,
+            index: *index,
+        }),
+        OwnerLocation::DynamicIndex { base } => {
+            rebase_location(base, from, to).map(|base| OwnerLocation::DynamicIndex {
+                base: Box::new(base),
+            })
+        }
         OwnerLocation::Local(_) | OwnerLocation::Temporary(_) => None,
     }
 }
 
-fn rebase_descendants(state: &mut FlowState, from: &OwnerLocation, to: &OwnerLocation) -> Result<(), String> {
-    let descendants: Vec<_> = state.locations.keys().chain(state.transit.keys())
-        .filter(|candidate| is_descendant(candidate, from)).cloned().collect();
+fn rebase_descendants(
+    state: &mut FlowState,
+    from: &OwnerLocation,
+    to: &OwnerLocation,
+) -> Result<(), String> {
+    let descendants: Vec<_> = state
+        .locations
+        .keys()
+        .chain(state.transit.keys())
+        .filter(|candidate| is_descendant(candidate, from))
+        .cloned()
+        .collect();
     let mut rebased = Vec::new();
     for old in descendants {
         let new = rebase_location(&old, from, to)
             .ok_or_else(|| format!("no se pudo reubicar el propietario anidado {old:?}"))?;
-        let owner = state.locations.remove(&old).or_else(|| state.transit.remove(&old))
-            .ok_or_else(|| format!("propietario anidado desapareció durante transferencia: {old:?}"))?;
+        let owner = state
+            .locations
+            .remove(&old)
+            .or_else(|| state.transit.remove(&old))
+            .ok_or_else(|| {
+                format!("propietario anidado desapareció durante transferencia: {old:?}")
+            })?;
         rebased.push((new, owner));
     }
     for (location, owner) in rebased {
         if state.locations.insert(location.clone(), owner).is_some() {
-            return Err(format!("colisión al transferir propietario anidado a {location:?}"));
+            return Err(format!(
+                "colisión al transferir propietario anidado a {location:?}"
+            ));
         }
         if matches!(state.states.get(&owner), Some(OwnerState::PartiallyMoved)) {
             state.states.insert(owner, OwnerState::Valid);
@@ -1334,10 +2040,19 @@ fn rebase_descendants(state: &mut FlowState, from: &OwnerLocation, to: &OwnerLoc
 }
 
 fn transfer_descendants(state: &mut FlowState, parent: &OwnerLocation, terminal: OwnerState) {
-    let descendants: Vec<_> = state.locations.keys().chain(state.transit.keys())
-        .filter(|candidate| is_descendant(candidate, parent)).cloned().collect();
+    let descendants: Vec<_> = state
+        .locations
+        .keys()
+        .chain(state.transit.keys())
+        .filter(|candidate| is_descendant(candidate, parent))
+        .cloned()
+        .collect();
     for location in descendants {
-        if let Some(owner) = state.locations.remove(&location).or_else(|| state.transit.remove(&location)) {
+        if let Some(owner) = state
+            .locations
+            .remove(&location)
+            .or_else(|| state.transit.remove(&location))
+        {
             state.states.insert(owner, terminal);
         }
     }
@@ -1354,50 +2069,78 @@ fn take_owner_with_definitions(
     }
 
     let mut candidate_ids = Vec::new();
-    candidate_ids.extend(definitions.values()
-        .filter(|definition| definition.location == *location)
-        .map(|definition| definition.id));
+    candidate_ids.extend(
+        definitions
+            .values()
+            .filter(|definition| definition.location == *location)
+            .map(|definition| definition.id),
+    );
     if let OwnerLocation::Local(local) = location {
         for (value, temporary_local) in temporary_values {
             if temporary_local == local {
                 if let Some(id) = definitions.values().find_map(|definition| {
                     let matches_value = match &definition.origin {
                         OwnerOrigin::SsaValue { value: candidate }
-                        | OwnerOrigin::Field { value: candidate, .. } => candidate == value,
+                        | OwnerOrigin::Field {
+                            value: candidate, ..
+                        } => candidate == value,
                         _ => false,
                     };
                     (matches_value && definition.location == *location).then_some(definition.id)
                 }) {
-                    if !candidate_ids.contains(&id) { candidate_ids.push(id); }
+                    if !candidate_ids.contains(&id) {
+                        candidate_ids.push(id);
+                    }
                 }
             }
         }
     }
 
     for candidate in candidate_ids {
-        if let Some(actual) = state.locations.iter()
-            .find_map(|(actual, owner)| (*owner == candidate).then_some(actual.clone())) {
-            let owner = state.locations.remove(&actual).expect("active owner location");
+        if let Some(actual) = state
+            .locations
+            .iter()
+            .find_map(|(actual, owner)| (*owner == candidate).then_some(actual.clone()))
+        {
+            let owner = state
+                .locations
+                .remove(&actual)
+                .expect("active owner location");
             state.states.insert(owner, OwnerState::InTransit);
             state.transit.insert(location.clone(), owner);
-            if actual != *location { rebase_descendants(state, &actual, location)?; }
+            if actual != *location {
+                rebase_descendants(state, &actual, location)?;
+            }
             return take_owner(state, location);
         }
-        if let Some(actual) = state.transit.iter()
-            .find_map(|(actual, owner)| (*owner == candidate).then_some(actual.clone())) {
-            let owner = state.transit.remove(&actual).expect("in-transit owner location");
+        if let Some(actual) = state
+            .transit
+            .iter()
+            .find_map(|(actual, owner)| (*owner == candidate).then_some(actual.clone()))
+        {
+            let owner = state
+                .transit
+                .remove(&actual)
+                .expect("in-transit owner location");
             state.transit.insert(location.clone(), owner);
-            if actual != *location { rebase_descendants(state, &actual, location)?; }
+            if actual != *location {
+                rebase_descendants(state, &actual, location)?;
+            }
             return take_owner(state, location);
         }
         let is_ssa_value = definitions.get(&candidate).is_some_and(|definition| {
-            matches!(&definition.origin, OwnerOrigin::SsaValue { .. } | OwnerOrigin::Field { .. })
+            matches!(
+                &definition.origin,
+                OwnerOrigin::SsaValue { .. } | OwnerOrigin::Field { .. }
+            )
         });
         if !state.states.contains_key(&candidate)
             || (is_ssa_value && state.states.get(&candidate) == Some(&OwnerState::Uninitialized))
         {
             if state.locations.contains_key(location) || state.transit.contains_key(location) {
-                return Err(format!("no se puede materializar {candidate:?}: destino ocupado en {location:?}"));
+                return Err(format!(
+                    "no se puede materializar {candidate:?}: destino ocupado en {location:?}"
+                ));
             }
             state.locations.insert(location.clone(), candidate);
             state.states.insert(candidate, OwnerState::Valid);
@@ -1408,7 +2151,11 @@ fn take_owner_with_definitions(
 }
 
 fn refine_owner_on_variant_branch(state: &mut FlowState, location: &OwnerLocation) {
-    let owner = state.locations.get(location).or_else(|| state.transit.get(location)).copied();
+    let owner = state
+        .locations
+        .get(location)
+        .or_else(|| state.transit.get(location))
+        .copied();
     if let Some(owner) = owner {
         if state.states.get(&owner) == Some(&OwnerState::MaybeValid) {
             state.states.insert(owner, OwnerState::Valid);
@@ -1431,7 +2178,10 @@ fn drop_location(
         state.states.insert(owner, OwnerState::Destroyed);
         transfer_descendants(state, location, OwnerState::Destroyed);
     } else {
-        let has_children = state.locations.keys().chain(state.transit.keys())
+        let has_children = state
+            .locations
+            .keys()
+            .chain(state.transit.keys())
             .any(|candidate| is_descendant(candidate, location));
         if has_children {
             transfer_descendants(state, location, OwnerState::Destroyed);
@@ -1461,8 +2211,11 @@ fn apply_action(
             // MaybeValid puede ser el residuo de una generación anterior del
             // mismo temporal en un bucle; no representa el nuevo valor.
             let location = location_for_place(place);
-            if let Some(existing) = state.locations.get(&location)
-                .or_else(|| state.transit.get(&location)).copied()
+            if let Some(existing) = state
+                .locations
+                .get(&location)
+                .or_else(|| state.transit.get(&location))
+                .copied()
             {
                 if existing.kind == OwnerIdentityKind::Phi {
                     // Init es un evento validado por el CFG: el slot anterior
@@ -1479,23 +2232,42 @@ fn apply_action(
                 None | Some(OwnerState::Uninitialized) => {
                     state.states.insert(*owner, OwnerState::Uninitialized);
                 }
-                Some(OwnerState::Moved | OwnerState::Destroyed | OwnerState::Transferred | OwnerState::Returned | OwnerState::MaybeValid) => {
+                Some(
+                    OwnerState::Moved
+                    | OwnerState::Destroyed
+                    | OwnerState::Transferred
+                    | OwnerState::Returned
+                    | OwnerState::MaybeValid,
+                ) => {
                     state.states.insert(*owner, OwnerState::Uninitialized);
                 }
-                Some(other) => return Err(format!("Init reutiliza identidad de almacenamiento en estado {other:?}")),
+                Some(other) => {
+                    return Err(format!(
+                        "Init reutiliza identidad de almacenamiento en estado {other:?}"
+                    ))
+                }
             }
         }
         OwnerAction::AcquireParameter { owner, local } => {
-            if state.locations.insert(OwnerLocation::Local(*local), *owner).is_some() {
+            if state
+                .locations
+                .insert(OwnerLocation::Local(*local), *owner)
+                .is_some()
+            {
                 return Err(format!("el parámetro own {local:?} ya tiene propietario"));
             }
             state.states.insert(*owner, OwnerState::Valid);
         }
-        OwnerAction::Materialize { owner, location, .. } => {
+        OwnerAction::Materialize {
+            owner, location, ..
+        } => {
             // Un Phi ya representa la identidad dinámica del valor que ocupa
             // este slot tras una unión o una iteración; no lo reemplazamos por
             // la identidad estática de la expresión que reutiliza el temporal.
-            if state.locations.get(location).or_else(|| state.transit.get(location))
+            if state
+                .locations
+                .get(location)
+                .or_else(|| state.transit.get(location))
                 .is_some_and(|existing| existing.kind == OwnerIdentityKind::Phi)
             {
                 return Ok(());
@@ -1508,20 +2280,30 @@ fn apply_action(
                     {
                         return Ok(());
                     }
-                    if let Some(actual) = state.locations.iter()
-                        .find_map(|(actual, existing)| (*existing == *owner).then_some(actual.clone()))
-                    {
-                        if state.locations.contains_key(location) || state.transit.contains_key(location) {
-                            return Err(format!("materialización sobrescribe propietario vivo en {location:?}"));
+                    if let Some(actual) = state.locations.iter().find_map(|(actual, existing)| {
+                        (*existing == *owner).then_some(actual.clone())
+                    }) {
+                        if state.locations.contains_key(location)
+                            || state.transit.contains_key(location)
+                        {
+                            return Err(format!(
+                                "materialización sobrescribe propietario vivo en {location:?}"
+                            ));
                         }
                         state.locations.remove(&actual);
                         rebase_descendants(state, &actual, location)?;
                         state.locations.insert(location.clone(), *owner);
-                    } else if let Some(actual) = state.transit.iter()
-                        .find_map(|(actual, existing)| (*existing == *owner).then_some(actual.clone()))
+                    } else if let Some(actual) =
+                        state.transit.iter().find_map(|(actual, existing)| {
+                            (*existing == *owner).then_some(actual.clone())
+                        })
                     {
-                        if state.locations.contains_key(location) || state.transit.contains_key(location) {
-                            return Err(format!("materialización sobrescribe propietario vivo en {location:?}"));
+                        if state.locations.contains_key(location)
+                            || state.transit.contains_key(location)
+                        {
+                            return Err(format!(
+                                "materialización sobrescribe propietario vivo en {location:?}"
+                            ));
                         }
                         state.transit.remove(&actual);
                         rebase_descendants(state, &actual, location)?;
@@ -1529,10 +2311,16 @@ fn apply_action(
                         state.states.insert(*owner, OwnerState::Valid);
                     } else {
                         if !matches!(origin, Some(OwnerOrigin::SsaValue { .. })) {
-                            return Err(format!("identidad {owner:?} válida sin ubicación verificable"));
+                            return Err(format!(
+                                "identidad {owner:?} válida sin ubicación verificable"
+                            ));
                         }
-                        if state.locations.contains_key(location) || state.transit.contains_key(location) {
-                            return Err(format!("materialización sobrescribe propietario vivo en {location:?}"));
+                        if state.locations.contains_key(location)
+                            || state.transit.contains_key(location)
+                        {
+                            return Err(format!(
+                                "materialización sobrescribe propietario vivo en {location:?}"
+                            ));
                         }
                         state.locations.insert(location.clone(), *owner);
                         state.states.insert(*owner, OwnerState::Valid);
@@ -1541,9 +2329,15 @@ fn apply_action(
                 Some(OwnerState::MaybeValid)
                     if matches!(origin, Some(OwnerOrigin::SsaValue { .. })) =>
                 {
-                    if let Some(existing) = state.locations.get(location).or_else(|| state.transit.get(location)) {
+                    if let Some(existing) = state
+                        .locations
+                        .get(location)
+                        .or_else(|| state.transit.get(location))
+                    {
                         if existing != owner {
-                            return Err(format!("materialización sobrescribe propietario vivo en {location:?}"));
+                            return Err(format!(
+                                "materialización sobrescribe propietario vivo en {location:?}"
+                            ));
                         }
                     } else {
                         state.locations.insert(location.clone(), *owner);
@@ -1551,20 +2345,36 @@ fn apply_action(
                     state.states.insert(*owner, OwnerState::Valid);
                 }
                 Some(OwnerState::MaybeValid) => {}
-                Some(OwnerState::Uninitialized) if matches!(origin, Some(OwnerOrigin::SsaValue { .. })) => {
-                    if let Some(existing) = state.locations.get(location).or_else(|| state.transit.get(location)) {
+                Some(OwnerState::Uninitialized)
+                    if matches!(origin, Some(OwnerOrigin::SsaValue { .. })) =>
+                {
+                    if let Some(existing) = state
+                        .locations
+                        .get(location)
+                        .or_else(|| state.transit.get(location))
+                    {
                         if existing != owner {
-                            return Err(format!("materialización sobrescribe propietario vivo en {location:?}"));
+                            return Err(format!(
+                                "materialización sobrescribe propietario vivo en {location:?}"
+                            ));
                         }
                     } else {
                         state.locations.insert(location.clone(), *owner);
                     }
                     state.states.insert(*owner, OwnerState::Valid);
                 }
-                Some(other) => return Err(format!("identidad {owner:?} materializada en estado {other:?}")),
+                Some(other) => {
+                    return Err(format!(
+                        "identidad {owner:?} materializada en estado {other:?}"
+                    ))
+                }
                 None => {
-                    if state.locations.contains_key(location) || state.transit.contains_key(location) {
-                        return Err(format!("materialización sobrescribe propietario vivo en {location:?}"));
+                    if state.locations.contains_key(location)
+                        || state.transit.contains_key(location)
+                    {
+                        return Err(format!(
+                            "materialización sobrescribe propietario vivo en {location:?}"
+                        ));
                     }
                     state.locations.insert(location.clone(), *owner);
                     state.states.insert(*owner, OwnerState::Valid);
@@ -1573,15 +2383,27 @@ fn apply_action(
         }
         OwnerAction::Read { place } => {
             let location = location_for_place(place);
-            if !tracked_locations.contains(&location) { return Ok(()); }
-            let owner = state.locations.get(&location).ok_or_else(|| format!("lectura de un lugar sin propietario: {location:?}"))?;
-            if !matches!(state.states.get(owner), Some(OwnerState::Valid | OwnerState::BorrowedShared | OwnerState::BorrowedMutable)) {
-                return Err(format!("lectura de propietario {owner:?} en estado no válido"));
+            if !tracked_locations.contains(&location) {
+                return Ok(());
+            }
+            let owner = state
+                .locations
+                .get(&location)
+                .ok_or_else(|| format!("lectura de un lugar sin propietario: {location:?}"))?;
+            if !matches!(
+                state.states.get(owner),
+                Some(OwnerState::Valid | OwnerState::BorrowedShared | OwnerState::BorrowedMutable)
+            ) {
+                return Err(format!(
+                    "lectura de propietario {owner:?} en estado no válido"
+                ));
             }
         }
         OwnerAction::Move { place } => {
             let location = location_for_place(place);
-            if !tracked_locations.contains(&location) { return Ok(()); }
+            if !tracked_locations.contains(&location) {
+                return Ok(());
+            }
             let owner = take_owner_with_definitions(
                 state, &location, definitions, temporary_values,
             ).map_err(|error| {
@@ -1601,26 +2423,39 @@ fn apply_action(
             state.states.insert(owner, OwnerState::InTransit);
             state.transit.insert(location.clone(), owner);
             let parent = match &location {
-                OwnerLocation::Field { base, .. } | OwnerLocation::VariantField { base, .. }
-                | OwnerLocation::GenericPayload { base, .. } | OwnerLocation::DynamicPayload { base, .. }
+                OwnerLocation::Field { base, .. }
+                | OwnerLocation::VariantField { base, .. }
+                | OwnerLocation::GenericPayload { base, .. }
+                | OwnerLocation::DynamicPayload { base, .. }
                 | OwnerLocation::DynamicIndex { base } => Some((**base).clone()),
                 _ => None,
             };
             if let Some(parent_location) = parent {
                 if let Some(parent_owner) = state.locations.get(&parent_location).copied() {
-                    state.states.insert(parent_owner, OwnerState::PartiallyMoved);
+                    state
+                        .states
+                        .insert(parent_owner, OwnerState::PartiallyMoved);
                 }
             }
         }
-        OwnerAction::AssumeVariant { place, variant, payloads } => {
+        OwnerAction::AssumeVariant {
+            place,
+            variant,
+            payloads,
+        } => {
             let base = location_for_place(place);
             refine_owner_on_variant_branch(state, &base);
-            let parent = *state.locations.get(&base)
-                .ok_or_else(|| format!("no existe propietario del enum en {base:?} para variante {variant}"))?;
+            let parent = *state.locations.get(&base).ok_or_else(|| {
+                format!("no existe propietario del enum en {base:?} para variante {variant}")
+            })?;
             for (index, ty) in payloads {
-                if !ty.is_resource() { continue; }
+                if !ty.is_resource() {
+                    continue;
+                }
                 let location = OwnerLocation::VariantField {
-                    base: Box::new(base.clone()), variant: variant.clone(), index: *index,
+                    base: Box::new(base.clone()),
+                    variant: variant.clone(),
+                    index: *index,
                 };
                 if let Some(existing) = state.locations.get(&location).copied() {
                     identities.verify_type(existing, ty)?;
@@ -1634,62 +2469,113 @@ fn apply_action(
                 state.states.insert(owner, OwnerState::Valid);
             }
         }
-        OwnerAction::Borrow { place, loan, mutable } => {
+        OwnerAction::Borrow {
+            place,
+            loan,
+            mutable,
+        } => {
             let location = location_for_place(place);
-            if !tracked_locations.contains(&location) { return Ok(()); }
+            if !tracked_locations.contains(&location) {
+                return Ok(());
+            }
             if !state.locations.contains_key(&location) {
-                if let Some(definition) = definitions.values().find(|definition| definition.location == location && !matches!(state.states.get(&definition.id), Some(OwnerState::Moved | OwnerState::Destroyed | OwnerState::Transferred | OwnerState::Returned | OwnerState::InTransit))) {
+                if let Some(definition) = definitions.values().find(|definition| {
+                    definition.location == location
+                        && !matches!(
+                            state.states.get(&definition.id),
+                            Some(
+                                OwnerState::Moved
+                                    | OwnerState::Destroyed
+                                    | OwnerState::Transferred
+                                    | OwnerState::Returned
+                                    | OwnerState::InTransit
+                            )
+                        )
+                }) {
                     state.locations.insert(location.clone(), definition.id);
                     state.states.insert(definition.id, OwnerState::Valid);
                 }
             }
-            let owner = *state.locations.get(&location)
+            let owner = *state
+                .locations
+                .get(&location)
                 .ok_or_else(|| format!("préstamo de un lugar sin propietario: {location:?}"))?;
-            if state.loans.values().any(|(other, other_mut)| *other == owner && (*mutable || *other_mut)) {
+            if state
+                .loans
+                .values()
+                .any(|(other, other_mut)| *other == owner && (*mutable || *other_mut))
+            {
                 return Err(format!("préstamo incompatible del propietario {owner:?}"));
             }
             state.loans.insert(*loan, (owner, *mutable));
-            state.states.insert(owner, if *mutable { OwnerState::BorrowedMutable } else { OwnerState::BorrowedShared });
+            state.states.insert(
+                owner,
+                if *mutable {
+                    OwnerState::BorrowedMutable
+                } else {
+                    OwnerState::BorrowedShared
+                },
+            );
         }
         OwnerAction::EndBorrow { loan, conditional } => {
-            if !tracked_loans.contains(loan) { return Ok(()); }
+            if !tracked_loans.contains(loan) {
+                return Ok(());
+            }
             if let Some((owner, _)) = state.loans.remove(loan) {
                 let still_borrowed = state.loans.values().any(|(other, _)| *other == owner);
-                if !still_borrowed { state.states.insert(owner, OwnerState::Valid); }
+                if !still_borrowed {
+                    state.states.insert(owner, OwnerState::Valid);
+                }
             } else if !conditional {
                 return Err(format!("fin de préstamo inexistente {loan:?}"));
             }
         }
         OwnerAction::Drop { place, conditional } => {
             let location = location_for_place(place);
-            if !tracked_locations.contains(&location) { return Ok(()); }
+            if !tracked_locations.contains(&location) {
+                return Ok(());
+            }
             drop_location(state, &location, *conditional)?;
         }
-        OwnerAction::DropLocation { location, conditional } => {
+        OwnerAction::DropLocation {
+            location,
+            conditional,
+        } => {
             drop_location(state, location, *conditional)?;
         }
-        OwnerAction::Bind { source, destination } => {
+        OwnerAction::Bind {
+            source,
+            destination,
+        } => {
             let owner = take_owner_with_definitions(state, source, definitions, temporary_values)
                 .map_err(|error| format!("Bind {source:?} -> {destination:?}: {error}"))?;
             if state.locations.contains_key(destination) {
-                return Err(format!("Bind sobrescribe propietario vivo en {destination:?}"));
+                return Err(format!(
+                    "Bind sobrescribe propietario vivo en {destination:?}"
+                ));
             }
             rebase_descendants(state, source, destination)?;
             state.locations.insert(destination.clone(), owner);
             state.states.insert(owner, OwnerState::Valid);
         }
-        OwnerAction::Replace { source, destination } => {
+        OwnerAction::Replace {
+            source,
+            destination,
+        } => {
             if source == destination {
                 return Ok(());
             }
-            let owner = take_owner_with_definitions(state, source, definitions, temporary_values)
-                .map_err(|error| format!("Replace {source:?} -> {destination:?}: {error}"))?;
+            let owner =
+                take_owner_with_definitions(state, source, definitions, temporary_values)
+                    .map_err(|error| format!("Replace {source:?} -> {destination:?}: {error}"))?;
             if state.locations.contains_key(destination) {
                 drop_location(state, destination, false)
                     .map_err(|error| format!("Replace no pudo destruir el propietario anterior de {destination:?}: {error}"))?;
             }
             if state.locations.contains_key(destination) {
-                return Err(format!("Replace dejó vivo el propietario anterior de {destination:?}"));
+                return Err(format!(
+                    "Replace dejó vivo el propietario anterior de {destination:?}"
+                ));
             }
             rebase_descendants(state, source, destination)?;
             state.locations.insert(destination.clone(), owner);
@@ -1710,27 +2596,38 @@ fn apply_action(
         OwnerAction::Propagate { source, .. } => {
             refine_owner_on_variant_branch(state, source);
             if state.locations.contains_key(source) || state.transit.contains_key(source) {
-                let owner = take_owner_with_definitions(state, source, definitions, temporary_values)
-                    .map_err(|error| format!("Propagate {source:?}: {error}"))?;
+                let owner =
+                    take_owner_with_definitions(state, source, definitions, temporary_values)
+                        .map_err(|error| format!("Propagate {source:?}: {error}"))?;
                 transfer_descendants(state, source, OwnerState::Returned);
                 state.states.insert(owner, OwnerState::Returned);
             } else {
-                let has_payload = state.locations.keys().chain(state.transit.keys())
+                let has_payload = state
+                    .locations
+                    .keys()
+                    .chain(state.transit.keys())
                     .any(|location| is_descendant(location, source));
                 if has_payload {
                     transfer_descendants(state, source, OwnerState::Returned);
                 }
             }
         }
-        OwnerAction::UnwrapTry { source, result, payload_type } => {
+        OwnerAction::UnwrapTry {
+            source,
+            result,
+            payload_type,
+        } => {
             refine_owner_on_variant_branch(state, source);
-            let parent = take_owner_with_definitions(
-                state, source, definitions, temporary_values,
-            ).map_err(|error| format!("UnwrapTry {source:?}: {error}"))?;
+            let parent = take_owner_with_definitions(state, source, definitions, temporary_values)
+                .map_err(|error| format!("UnwrapTry {source:?}: {error}"))?;
             let payload_location = OwnerLocation::VariantField {
-                base: Box::new(source.clone()), variant: "Ok".into(), index: 0,
+                base: Box::new(source.clone()),
+                variant: "Ok".into(),
+                index: 0,
             };
-            let payload_owner = state.locations.remove(&payload_location)
+            let payload_owner = state
+                .locations
+                .remove(&payload_location)
                 .or_else(|| state.transit.remove(&payload_location));
             if payload_type.is_resource() {
                 let payload_owner = match payload_owner {
@@ -1753,39 +2650,71 @@ fn apply_action(
             state.states.insert(parent, OwnerState::Destroyed);
             transfer_descendants(state, source, OwnerState::Destroyed);
         }
-        OwnerAction::StoreField { source, destination } => {
-            if let Some(existing) = state.locations.get(destination).copied()
+        OwnerAction::StoreField {
+            source,
+            destination,
+        } => {
+            if let Some(existing) = state
+                .locations
+                .get(destination)
+                .copied()
                 .or_else(|| state.transit.get(destination).copied())
             {
-                let source_still_owns = state.locations.get(source).copied()
-                    .or_else(|| state.transit.get(source).copied()) == Some(existing);
-                let same_transfer = definitions.get(&existing)
+                let source_still_owns = state
+                    .locations
+                    .get(source)
+                    .copied()
+                    .or_else(|| state.transit.get(source).copied())
+                    == Some(existing);
+                let same_transfer = definitions
+                    .get(&existing)
                     .is_some_and(|definition| definition.location == *source);
-                if !source_still_owns && (same_transfer || existing.kind == OwnerIdentityKind::Phi) {
+                if !source_still_owns && (same_transfer || existing.kind == OwnerIdentityKind::Phi)
+                {
                     // El worklist puede volver a evaluar el mismo bloque con
                     // el estado de una iteración anterior. Un Phi en el mismo
                     // slot representa la transferencia ya fusionada.
                     return Ok(());
                 }
-                return Err(format!("almacenamiento en campo sobrescribe propietario vivo {destination:?}"));
+                return Err(format!(
+                    "almacenamiento en campo sobrescribe propietario vivo {destination:?}"
+                ));
             }
             let owner = take_owner_with_definitions(state, source, definitions, temporary_values)
-                .map_err(|error| format!("StoreField {source:?} -> {destination:?}: {error}"))?;
+                .map_err(|error| {
+                format!("StoreField {source:?} -> {destination:?}: {error}")
+            })?;
             rebase_descendants(state, source, destination)?;
             state.locations.insert(destination.clone(), owner);
             state.states.insert(owner, OwnerState::Valid);
         }
-        OwnerAction::Wrap { source, wrapper, variant, field_index } => {
-            let owner = take_owner_with_definitions(state, source, definitions, temporary_values).map_err(|error| format!("Wrap {source:?}: {error}"))?;
-            let base = definitions.values().find(|definition|
-                definition.origin == (OwnerOrigin::SsaValue { value: *wrapper }))
+        OwnerAction::Wrap {
+            source,
+            wrapper,
+            variant,
+            field_index,
+        } => {
+            let owner = take_owner_with_definitions(state, source, definitions, temporary_values)
+                .map_err(|error| format!("Wrap {source:?}: {error}"))?;
+            let base = definitions
+                .values()
+                .find(|definition| definition.origin == (OwnerOrigin::SsaValue { value: *wrapper }))
                 .map(|definition| definition.location.clone())
-                .ok_or_else(|| format!("wrapper ValueId {} no tiene identidad propietaria", wrapper.0))?;
+                .ok_or_else(|| {
+                    format!(
+                        "wrapper ValueId {} no tiene identidad propietaria",
+                        wrapper.0
+                    )
+                })?;
             let destination = OwnerLocation::VariantField {
-                base: Box::new(base), variant: variant.clone(), index: *field_index,
+                base: Box::new(base),
+                variant: variant.clone(),
+                index: *field_index,
             };
             if state.locations.contains_key(&destination) {
-                return Err(format!("payload de variante ya contiene propietario en {destination:?}"));
+                return Err(format!(
+                    "payload de variante ya contiene propietario en {destination:?}"
+                ));
             }
             rebase_descendants(state, source, &destination)?;
             state.locations.insert(destination, owner);
@@ -1809,7 +2738,9 @@ fn expected_identity_kind(origin: &OwnerOrigin) -> OwnerIdentityKind {
     match origin {
         OwnerOrigin::OwnParameter { .. } => OwnerIdentityKind::Parameter,
         OwnerOrigin::SsaValue { .. } | OwnerOrigin::Field { .. } => OwnerIdentityKind::SsaValue,
-        OwnerOrigin::VariantPayload { .. } | OwnerOrigin::GenericPayload { .. } => OwnerIdentityKind::Projection,
+        OwnerOrigin::VariantPayload { .. } | OwnerOrigin::GenericPayload { .. } => {
+            OwnerIdentityKind::Projection
+        }
         OwnerOrigin::LocalStorage { .. } => OwnerIdentityKind::LocalStorage,
     }
 }
@@ -1825,73 +2756,120 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
             return Err("identidad de propietario duplicada o perteneciente a otra función".into());
         }
         if !definition.ty.is_resource() {
-            return Err(format!("propietario {} asociado a tipo no propietario {:?}", definition.id.index, definition.ty));
+            return Err(format!(
+                "propietario {} asociado a tipo no propietario {:?}",
+                definition.id.index, definition.ty
+            ));
         }
         let expected_kind = expected_identity_kind(&definition.origin);
         if definition.id.kind != expected_kind {
-            return Err(format!("identidad {:?} no coincide con la categoría {:?} de su origen", definition.id, definition.origin));
+            return Err(format!(
+                "identidad {:?} no coincide con la categoría {:?} de su origen",
+                definition.id, definition.origin
+            ));
         }
         match &definition.origin {
             OwnerOrigin::OwnParameter { local } => {
-                let expected_index = owner_function.parameters.iter()
+                let expected_index = owner_function
+                    .parameters
+                    .iter()
                     .position(|(parameter, _, _)| parameter == local)
                     .and_then(|index| u32::try_from(index).ok())
                     .ok_or_else(|| format!("parámetro propietario {local:?} no está declarado"))?;
                 if definition.id.index != expected_index {
-                    return Err(format!("identidad de parámetro {:?} no corresponde a su posición {expected_index}", definition.id));
+                    return Err(format!(
+                        "identidad de parámetro {:?} no corresponde a su posición {expected_index}",
+                        definition.id
+                    ));
                 }
             }
             OwnerOrigin::SsaValue { .. } | OwnerOrigin::Field { .. } => {
                 if definition.id.index != next_ssa_identity {
                     return Err(format!("identidad SSA {:?} no es determinista; se esperaba índice {next_ssa_identity}", definition.id));
                 }
-                next_ssa_identity = next_ssa_identity.checked_add(1)
+                next_ssa_identity = next_ssa_identity
+                    .checked_add(1)
                     .ok_or_else(|| "se agotaron las identidades SSA de la función".to_string())?;
             }
             OwnerOrigin::LocalStorage { .. } => {
                 if definition.id.index != next_local_storage_identity {
                     return Err(format!("identidad de almacenamiento {:?} no es determinista; se esperaba índice {next_local_storage_identity}", definition.id));
                 }
-                next_local_storage_identity = next_local_storage_identity.checked_add(1)
-                    .ok_or_else(|| "se agotaron las identidades de almacenamiento local".to_string())?;
+                next_local_storage_identity =
+                    next_local_storage_identity.checked_add(1).ok_or_else(|| {
+                        "se agotaron las identidades de almacenamiento local".to_string()
+                    })?;
             }
-            OwnerOrigin::VariantPayload { parent, .. } | OwnerOrigin::GenericPayload { parent, .. } => {
+            OwnerOrigin::VariantPayload { parent, .. }
+            | OwnerOrigin::GenericPayload { parent, .. } => {
                 if definition.id.index != next_projection_identity {
                     return Err(format!("identidad Projection {:?} no es determinista; se esperaba índice {next_projection_identity}", definition.id));
                 }
-                next_projection_identity = next_projection_identity.checked_add(1)
-                    .ok_or_else(|| "se agotaron las identidades Projection de la función".to_string())?;
-                let binding = owner_function.value_bindings.iter()
+                next_projection_identity =
+                    next_projection_identity.checked_add(1).ok_or_else(|| {
+                        "se agotaron las identidades Projection de la función".to_string()
+                    })?;
+                let binding = owner_function
+                    .value_bindings
+                    .iter()
                     .find(|binding| binding.value == *parent)
-                    .ok_or_else(|| format!("proyección {:?} no tiene binding para su padre ValueId {}", definition.id, parent.0))?;
+                    .ok_or_else(|| {
+                        format!(
+                            "proyección {:?} no tiene binding para su padre ValueId {}",
+                            definition.id, parent.0
+                        )
+                    })?;
                 let parent_owner = match binding.owner {
                     Some(owner) => owner,
                     None => {
-                        let matches: Vec<_> = owner_function.definitions.iter()
+                        let matches: Vec<_> = owner_function
+                            .definitions
+                            .iter()
                             .filter(|candidate| candidate.location == binding.location)
                             .map(|candidate| candidate.id)
                             .collect();
                         match matches.as_slice() {
                             [owner] => *owner,
-                            [] => return Err(format!(
+                            [] => {
+                                return Err(format!(
                                 "proyección {:?} no resuelve la identidad propietaria de su padre",
                                 definition.id
-                            )),
-                            _ => return Err(format!("proyección {:?} tiene padre ambiguo en {:?}", definition.id, binding.location)),
+                            ))
+                            }
+                            _ => {
+                                return Err(format!(
+                                    "proyección {:?} tiene padre ambiguo en {:?}",
+                                    definition.id, binding.location
+                                ))
+                            }
                         }
                     }
                 };
-                let parent_definition = owner_function.definitions.iter()
+                let parent_definition = owner_function
+                    .definitions
+                    .iter()
                     .find(|candidate| candidate.id == parent_owner)
-                    .ok_or_else(|| format!("proyección {:?} refiere padre no declarado {parent_owner:?}", definition.id))?;
-                if !parent_definition.ty.is_resource() || parent_definition.id.function != owner_function.function_index {
-                    return Err(format!("proyección {:?} tiene padre inválido {parent_owner:?}", definition.id));
+                    .ok_or_else(|| {
+                        format!(
+                            "proyección {:?} refiere padre no declarado {parent_owner:?}",
+                            definition.id
+                        )
+                    })?;
+                if !parent_definition.ty.is_resource()
+                    || parent_definition.id.function != owner_function.function_index
+                {
+                    return Err(format!(
+                        "proyección {:?} tiene padre inválido {parent_owner:?}",
+                        definition.id
+                    ));
                 }
             }
         }
         definitions.insert(definition.id, definition.clone());
     }
-    if owner_function.blocks.is_empty() || owner_function.entry as usize >= owner_function.blocks.len() {
+    if owner_function.blocks.is_empty()
+        || owner_function.entry as usize >= owner_function.blocks.len()
+    {
         return Err("bloque de entrada del modelo de propietarios inexistente".into());
     }
     for (index, block) in owner_function.blocks.iter().enumerate() {
@@ -1903,43 +2881,76 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
     let mut bound_values = BTreeSet::new();
     for binding in &owner_function.value_bindings {
         if !binding.ty.is_resource() || !bound_values.insert(binding.value) {
-            return Err(format!("binding SSA propietario duplicado o no propietario para ValueId {}", binding.value.0));
+            return Err(format!(
+                "binding SSA propietario duplicado o no propietario para ValueId {}",
+                binding.value.0
+            ));
         }
         match binding.owner {
             Some(owner) => {
-                let definition = definitions.get(&owner)
-                    .ok_or_else(|| format!("ValueId {} refiere propietario no declarado {owner:?}", binding.value.0))?;
+                let definition = definitions.get(&owner).ok_or_else(|| {
+                    format!(
+                        "ValueId {} refiere propietario no declarado {owner:?}",
+                        binding.value.0
+                    )
+                })?;
                 let origin_value = match &definition.origin {
-                    OwnerOrigin::SsaValue { value } | OwnerOrigin::Field { value, .. } => Some(*value),
+                    OwnerOrigin::SsaValue { value } | OwnerOrigin::Field { value, .. } => {
+                        Some(*value)
+                    }
                     _ => None,
                 };
                 if origin_value != Some(binding.value)
                     || definition.ty != binding.ty
                     || definition.location != binding.location
                 {
-                    return Err(format!("binding SSA inconsistente para ValueId {}", binding.value.0));
+                    return Err(format!(
+                        "binding SSA inconsistente para ValueId {}",
+                        binding.value.0
+                    ));
                 }
             }
             None if !matches!(&binding.location, OwnerLocation::Local(_)) => {
-                return Err(format!("ValueId {} sin identidad directa no referencia un local", binding.value.0));
+                return Err(format!(
+                    "ValueId {} sin identidad directa no referencia un local",
+                    binding.value.0
+                ));
             }
             None if !owner_function.tracked_locations.contains(&binding.location) => {
-                return Err(format!("ValueId {} referencia ubicación propietaria no registrada", binding.value.0));
+                return Err(format!(
+                    "ValueId {} referencia ubicación propietaria no registrada",
+                    binding.value.0
+                ));
             }
             None => {}
         }
     }
     for definition in definitions.values().filter(|definition| {
-        matches!(&definition.origin, OwnerOrigin::SsaValue { .. } | OwnerOrigin::Field { .. })
+        matches!(
+            &definition.origin,
+            OwnerOrigin::SsaValue { .. } | OwnerOrigin::Field { .. }
+        )
     }) {
-        if !owner_function.value_bindings.iter().any(|binding| binding.owner == Some(definition.id)) {
-            return Err(format!("propietario SSA {:?} no está asociado a un ValueId", definition.id));
+        if !owner_function
+            .value_bindings
+            .iter()
+            .any(|binding| binding.owner == Some(definition.id))
+        {
+            return Err(format!(
+                "propietario SSA {:?} no está asociado a un ValueId",
+                definition.id
+            ));
         }
     }
     let tracked_locations: BTreeSet<_> = owner_function.tracked_locations.iter().cloned().collect();
     let tracked_loans: BTreeSet<_> = owner_function.tracked_loans.iter().copied().collect();
-    let max_iterations = owner_function.blocks.len().checked_mul(64)
-        .ok_or_else(|| "CFG demasiado grande para verificar identidades de propietarios".to_string())?
+    let max_iterations = owner_function
+        .blocks
+        .len()
+        .checked_mul(64)
+        .ok_or_else(|| {
+            "CFG demasiado grande para verificar identidades de propietarios".to_string()
+        })?
         .max(64);
     let mut incoming: BTreeMap<u32, FlowState> = BTreeMap::new();
     incoming.insert(owner_function.entry, FlowState::default());
@@ -1951,7 +2962,9 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
     while let Some(block_id) = queue.pop_front() {
         iterations += 1;
         if iterations > max_iterations {
-            errors.push(format!("el análisis de propietarios no converge en bloque {block_id}; se rechaza el CFG"));
+            errors.push(format!(
+                "el análisis de propietarios no converge en bloque {block_id}; se rechaza el CFG"
+            ));
             break;
         }
         let Some(block) = owner_function.blocks.get(block_id as usize) else {
@@ -1960,23 +2973,55 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
         };
         let mut state = incoming.get(&block_id).cloned().unwrap_or_default();
         for action in &block.actions {
-            if let Err(message) = apply_action(owner_function, block_id, action, &mut state, &definitions, &tracked_locations, &tracked_loans, &owner_function.temporary_values, &mut identities) {
+            if let Err(message) = apply_action(
+                owner_function,
+                block_id,
+                action,
+                &mut state,
+                &definitions,
+                &tracked_locations,
+                &tracked_loans,
+                &owner_function.temporary_values,
+                &mut identities,
+            ) {
                 errors.push(format!("bloque {block_id}: {message}"));
             }
         }
         if let Err(message) = identities.verify_known_types(&state, owner_function.function_index) {
             errors.push(format!("bloque {block_id}: {message}"));
         }
-        if matches!(block.terminator, OwnershipTerminator::Return(_) | OwnershipTerminator::Propagate { .. } | OwnershipTerminator::Unreachable) {
+        if matches!(
+            block.terminator,
+            OwnershipTerminator::Return(_)
+                | OwnershipTerminator::Propagate { .. }
+                | OwnershipTerminator::Unreachable
+        ) {
             if !state.transit.is_empty() {
                 errors.push(format!("bloque {block_id}: la función termina con propietarios en tránsito sin transferir ni retornar: {:?}", state.transit));
             }
             if !state.loans.is_empty() {
-                errors.push(format!("bloque {block_id}: la función termina con préstamos activos"));
+                errors.push(format!(
+                    "bloque {block_id}: la función termina con préstamos activos"
+                ));
             }
-            let live: Vec<_> = state.locations.iter()
-                .filter(|(_, owner)| matches!(state.states.get(owner), Some(OwnerState::Valid | OwnerState::BorrowedShared | OwnerState::BorrowedMutable | OwnerState::PartiallyMoved | OwnerState::MaybeValid)))
-                .map(|(location, owner)| (location.clone(), *owner, state.states.get(owner).copied()))
+            let live: Vec<_> = state
+                .locations
+                .iter()
+                .filter(|(_, owner)| {
+                    matches!(
+                        state.states.get(owner),
+                        Some(
+                            OwnerState::Valid
+                                | OwnerState::BorrowedShared
+                                | OwnerState::BorrowedMutable
+                                | OwnerState::PartiallyMoved
+                                | OwnerState::MaybeValid
+                        )
+                    )
+                })
+                .map(|(location, owner)| {
+                    (location.clone(), *owner, state.states.get(owner).copied())
+                })
                 .collect();
             if !live.is_empty() {
                 errors.push(format!("bloque {block_id}: propietarios vivos sin Drop, transferencia o retorno: {live:?}"));
@@ -1984,20 +3029,34 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
         }
         for successor in successors(&block.terminator) {
             if successor as usize >= owner_function.blocks.len() {
-                errors.push(format!("bloque {block_id}: arista hacia bloque inexistente {successor}"));
+                errors.push(format!(
+                    "bloque {block_id}: arista hacia bloque inexistente {successor}"
+                ));
                 continue;
             }
             match incoming.get(&successor) {
-                None => { incoming.insert(successor, state.clone()); queue.push_back(successor); }
-                Some(previous) => match join_states(previous, &state, owner_function.function_index, successor, &mut identities) {
-                    Ok(joined) if &joined != previous => { incoming.insert(successor, joined); queue.push_back(successor); }
+                None => {
+                    incoming.insert(successor, state.clone());
+                    queue.push_back(successor);
+                }
+                Some(previous) => match join_states(
+                    previous,
+                    &state,
+                    owner_function.function_index,
+                    successor,
+                    &mut identities,
+                ) {
+                    Ok(joined) if &joined != previous => {
+                        incoming.insert(successor, joined);
+                        queue.push_back(successor);
+                    }
                     Ok(_) => {}
                     Err(message) => {
                         if reported_joins.insert(successor) {
                             errors.push(format!("bloque {successor}: {message}"));
                         }
                     }
-                }
+                },
             }
         }
     }
@@ -2010,52 +3069,92 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
                 _ => None,
             };
             if referenced.is_some_and(|id| !definitions.contains_key(&id)) {
-                errors.push(format!("bloque {}: acción refiere identidad de propietario no declarada: {:?}", block.id, referenced));
+                errors.push(format!(
+                    "bloque {}: acción refiere identidad de propietario no declarada: {:?}",
+                    block.id, referenced
+                ));
             }
             if let OwnerAction::Return { value, .. } = action {
                 if !owner_function.return_type.is_resource() {
-                    errors.push(format!("bloque {}: retorna propietario ValueId {} desde función no propietaria", block.id, value.0));
+                    errors.push(format!(
+                        "bloque {}: retorna propietario ValueId {} desde función no propietaria",
+                        block.id, value.0
+                    ));
                 }
             }
         }
     }
     for state in incoming.values() {
-        if let Err(message) = identities.verify_known_types(state, owner_function.function_index) { errors.push(message); }
+        if let Err(message) = identities.verify_known_types(state, owner_function.function_index) {
+            errors.push(message);
+        }
     }
-    if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
 }
 
 pub fn verify_module(models: &[OwnerFunction]) -> Result<(), Vec<OwnerModelError>> {
     let mut errors = Vec::new();
-    let by_name: BTreeMap<_, _> = models.iter().map(|function| (function.name.as_str(), function)).collect();
+    let by_name: BTreeMap<_, _> = models
+        .iter()
+        .map(|function| (function.name.as_str(), function))
+        .collect();
     let mut function_indices = BTreeSet::new();
     let mut function_names = BTreeSet::new();
     for function in models {
         if !function_names.insert(function.name.as_str()) {
             errors.push(OwnerModelError {
-                function: function.name.clone(), block: None,
+                function: function.name.clone(),
+                block: None,
                 message: "nombre de función duplicado en el modelo de propietarios".into(),
             });
         }
         if !function_indices.insert(function.function_index) {
             errors.push(OwnerModelError {
-                function: function.name.clone(), block: None,
-                message: format!("índice de función duplicado en el espacio de identidades: {}", function.function_index),
+                function: function.name.clone(),
+                block: None,
+                message: format!(
+                    "índice de función duplicado en el espacio de identidades: {}",
+                    function.function_index
+                ),
             });
         }
         if let Err(message) = verify_function_model(function) {
-            errors.push(OwnerModelError { function: function.name.clone(), block: None, message });
+            errors.push(OwnerModelError {
+                function: function.name.clone(),
+                block: None,
+                message,
+            });
         }
         for block in &function.blocks {
             for action in &block.actions {
-                if let OwnerAction::TransferCall { callee, parameter_index, argument_type, call, .. } = action {
+                if let OwnerAction::TransferCall {
+                    callee,
+                    parameter_index,
+                    argument_type,
+                    call,
+                    ..
+                } = action
+                {
                     if let Some(target) = by_name.get(callee.as_str()) {
-                        if let Some(result_definition) = function.definitions.iter().find(|definition|
-                            definition.origin == (OwnerOrigin::SsaValue { value: *call })) {
-                            if target.return_type.is_resource() && target.return_type != result_definition.ty {
+                        if let Some(result_definition) =
+                            function.definitions.iter().find(|definition| {
+                                definition.origin == (OwnerOrigin::SsaValue { value: *call })
+                            })
+                        {
+                            if target.return_type.is_resource()
+                                && target.return_type != result_definition.ty
+                            {
                                 errors.push(OwnerModelError {
-                                    function: function.name.clone(), block: Some(block.id),
-                                    message: format!("retorno de {callee} incompatible: {:?} != {:?}", target.return_type, result_definition.ty),
+                                    function: function.name.clone(),
+                                    block: Some(block.id),
+                                    message: format!(
+                                        "retorno de {callee} incompatible: {:?} != {:?}",
+                                        target.return_type, result_definition.ty
+                                    ),
                                 });
                             }
                         }
@@ -2082,11 +3181,17 @@ pub fn verify_module(models: &[OwnerFunction]) -> Result<(), Vec<OwnerModelError
                                 }
                             }
                         }
-                    } else if !function.external_calls.iter().any(|external| external == callee)
+                    } else if !function
+                        .external_calls
+                        .iter()
+                        .any(|external| external == callee)
                         && !callee.starts_with("method::")
-                        && !callee.starts_with("List::") && !callee.starts_with("Map::")
-                        && !callee.starts_with("Shared::") && !callee.starts_with("Weak::")
-                        && !callee.chars().next().is_some_and(char::is_uppercase) {
+                        && !callee.starts_with("List::")
+                        && !callee.starts_with("Map::")
+                        && !callee.starts_with("Shared::")
+                        && !callee.starts_with("Weak::")
+                        && !callee.chars().next().is_some_and(char::is_uppercase)
+                    {
                         errors.push(OwnerModelError {
                             function: function.name.clone(), block: Some(block.id),
                             message: format!("transferencia de propietario a destino no resuelto {callee}; falta contrato de llamada"),
@@ -2096,7 +3201,11 @@ pub fn verify_module(models: &[OwnerFunction]) -> Result<(), Vec<OwnerModelError
             }
         }
     }
-    if errors.is_empty() { Ok(()) } else { Err(errors) }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
 }
 
 pub fn verify(module: &OwnerModule) -> Result<(), Vec<OwnerModelError>> {
@@ -2104,22 +3213,33 @@ pub fn verify(module: &OwnerModule) -> Result<(), Vec<OwnerModelError>> {
     let mut names = BTreeSet::new();
     for function in &module.functions {
         if !names.insert(function.name.clone()) {
-            errors.push(OwnerModelError { function: function.name.clone(), block: None, message: "función duplicada en OwnerModel".into() });
+            errors.push(OwnerModelError {
+                function: function.name.clone(),
+                block: None,
+                message: "función duplicada en OwnerModel".into(),
+            });
         }
     }
     if let Err(mut module_errors) = verify_module(&module.functions) {
         errors.append(&mut module_errors);
     }
-    if errors.is_empty() { Ok(()) } else { Err(errors) }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
 }
-
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn owner(function: u32, index: u32) -> OwnerId {
-        OwnerId { function, index, kind: OwnerIdentityKind::SsaValue }
+        OwnerId {
+            function,
+            index,
+            kind: OwnerIdentityKind::SsaValue,
+        }
     }
 
     fn projection_model(index: u32) -> OwnerFunction {
@@ -2132,21 +3252,32 @@ mod tests {
             parameters: Vec::new(),
             temporary_values: Vec::new(),
             value_bindings: vec![OwnerValueBinding {
-                value: ValueId(0), ty: Type::String,
-                location: parent_location.clone(), owner: Some(parent),
+                value: ValueId(0),
+                ty: Type::String,
+                location: parent_location.clone(),
+                owner: Some(parent),
             }],
             definitions: vec![
                 OwnerDefinition {
-                    id: parent, ty: Type::String,
+                    id: parent,
+                    ty: Type::String,
                     origin: OwnerOrigin::SsaValue { value: ValueId(0) },
                     location: parent_location.clone(),
                 },
                 OwnerDefinition {
-                    id: OwnerId { function: 0, index, kind: OwnerIdentityKind::Projection },
+                    id: OwnerId {
+                        function: 0,
+                        index,
+                        kind: OwnerIdentityKind::Projection,
+                    },
                     ty: Type::String,
-                    origin: OwnerOrigin::GenericPayload { parent: ValueId(0), index: 0 },
+                    origin: OwnerOrigin::GenericPayload {
+                        parent: ValueId(0),
+                        index: 0,
+                    },
                     location: OwnerLocation::GenericPayload {
-                        base: Box::new(parent_location.clone()), index: 0,
+                        base: Box::new(parent_location.clone()),
+                        index: 0,
                     },
                 },
             ],
@@ -2154,7 +3285,9 @@ mod tests {
             tracked_loans: Vec::new(),
             external_calls: Vec::new(),
             blocks: vec![OwnerBlock {
-                id: 0, actions: Vec::new(), terminator: OwnershipTerminator::Return(None),
+                id: 0,
+                actions: Vec::new(),
+                terminator: OwnershipTerminator::Return(None),
             }],
             entry: 0,
         }
@@ -2164,21 +3297,30 @@ mod tests {
     fn projection_definitions_require_parent_binding_and_deterministic_indices() {
         assert!(verify_function_model(&projection_model(0)).is_ok());
         let error = verify_function_model(&projection_model(1)).unwrap_err();
-        assert!(error.contains("Projection") && error.contains("determinista"), "{error}");
+        assert!(
+            error.contains("Projection") && error.contains("determinista"),
+            "{error}"
+        );
 
         let mut ambiguous = projection_model(0);
         let parent_location = OwnerLocation::Local(LocalId(0));
         let second = owner(0, 1);
         ambiguous.value_bindings[0].owner = None;
         ambiguous.value_bindings.push(OwnerValueBinding {
-            value: ValueId(1), ty: Type::String,
-            location: parent_location.clone(), owner: Some(second),
+            value: ValueId(1),
+            ty: Type::String,
+            location: parent_location.clone(),
+            owner: Some(second),
         });
-        ambiguous.definitions.insert(1, OwnerDefinition {
-            id: second, ty: Type::String,
-            origin: OwnerOrigin::SsaValue { value: ValueId(1) },
-            location: parent_location,
-        });
+        ambiguous.definitions.insert(
+            1,
+            OwnerDefinition {
+                id: second,
+                ty: Type::String,
+                origin: OwnerOrigin::SsaValue { value: ValueId(1) },
+                location: parent_location,
+            },
+        );
         let error = verify_function_model(&ambiguous).unwrap_err();
         assert!(error.contains("padre ambiguo"), "{error}");
     }
@@ -2187,11 +3329,17 @@ mod tests {
     fn phi_and_active_states_reject_cross_function_owner_ids() {
         let location = OwnerLocation::Local(LocalId(9));
         let local = owner(0, 10);
-        let foreign = OwnerId { function: 1, index: 11, kind: OwnerIdentityKind::SsaValue };
+        let foreign = OwnerId {
+            function: 1,
+            index: 11,
+            kind: OwnerIdentityKind::SsaValue,
+        };
         let mut identities = OwnerIdentityRegistry::default();
         identities.types.insert(local, Type::String);
         identities.types.insert(foreign, Type::String);
-        assert!(identities.phi(0, 2, &location, [Some(local), Some(foreign)]).is_err());
+        assert!(identities
+            .phi(0, 2, &location, [Some(local), Some(foreign)])
+            .is_err());
 
         let mut state = FlowState::default();
         state.states.insert(foreign, OwnerState::Valid);
@@ -2209,13 +3357,22 @@ mod tests {
         }
 
         let base = OwnerLocation::Local(LocalId(1));
-        let dynamic_index = OwnerLocation::DynamicIndex { base: Box::new(base.clone()) };
-        let max_payload = OwnerLocation::GenericPayload { base: Box::new(base.clone()), index: u32::MAX };
+        let dynamic_index = OwnerLocation::DynamicIndex {
+            base: Box::new(base.clone()),
+        };
+        let max_payload = OwnerLocation::GenericPayload {
+            base: Box::new(base.clone()),
+            index: u32::MAX,
+        };
         let first_call_payload = OwnerLocation::DynamicPayload {
-            base: Box::new(base.clone()), operation: ValueId(10), index: 0,
+            base: Box::new(base.clone()),
+            operation: ValueId(10),
+            index: 0,
         };
         let second_call_payload = OwnerLocation::DynamicPayload {
-            base: Box::new(base), operation: ValueId(11), index: 0,
+            base: Box::new(base),
+            operation: ValueId(11),
+            index: 0,
         };
         assert_ne!(dynamic_index, max_payload);
         assert_ne!(first_call_payload, second_call_payload);
@@ -2249,22 +3406,36 @@ mod tests {
             };
             verify_function_model(&function)
         };
-        let wrong_category = OwnerId { function: 0, index: 0, kind: OwnerIdentityKind::Parameter };
-        let unstable_index = OwnerId { function: 0, index: 9, kind: OwnerIdentityKind::SsaValue };
-        assert!(verify_bad_definition(wrong_category).unwrap_err().contains("categoría"));
-        assert!(verify_bad_definition(unstable_index).unwrap_err().contains("determinista"));
+        let wrong_category = OwnerId {
+            function: 0,
+            index: 0,
+            kind: OwnerIdentityKind::Parameter,
+        };
+        let unstable_index = OwnerId {
+            function: 0,
+            index: 9,
+            kind: OwnerIdentityKind::SsaValue,
+        };
+        assert!(verify_bad_definition(wrong_category)
+            .unwrap_err()
+            .contains("categoría"));
+        assert!(verify_bad_definition(unstable_index)
+            .unwrap_err()
+            .contains("determinista"));
     }
 
     #[test]
     fn owner_definition_registry_rejects_duplicate_logical_ids() {
         let id = owner(0, 3);
         let first = OwnerDefinition {
-            id, ty: Type::String,
+            id,
+            ty: Type::String,
             origin: OwnerOrigin::SsaValue { value: ValueId(1) },
             location: OwnerLocation::Temporary(ValueId(1)),
         };
         let duplicate = OwnerDefinition {
-            id, ty: Type::String,
+            id,
+            ty: Type::String,
             origin: OwnerOrigin::SsaValue { value: ValueId(2) },
             location: OwnerLocation::Temporary(ValueId(2)),
         };
@@ -2293,11 +3464,15 @@ mod tests {
         };
         let errors = verify_module(&[function("first"), function("second")])
             .expect_err("function identity namespace must be unique");
-        assert!(errors.iter().any(|error| error.message.contains("índice de función duplicado")));
+        assert!(errors
+            .iter()
+            .any(|error| error.message.contains("índice de función duplicado")));
 
         let duplicate_names = verify_module(&[function("same"), function("same")])
             .expect_err("function names must be unique in the owner model");
-        assert!(duplicate_names.iter().any(|error| error.message.contains("nombre de función duplicado")));
+        assert!(duplicate_names
+            .iter()
+            .any(|error| error.message.contains("nombre de función duplicado")));
     }
 
     #[test]
@@ -2309,7 +3484,9 @@ mod tests {
         state.states.insert(id, OwnerState::InTransit);
         state.loans.insert(LoanId(4), (id, false));
 
-        assert!(take_owner(&mut state, &location).unwrap_err().contains("préstamos activos"));
+        assert!(take_owner(&mut state, &location)
+            .unwrap_err()
+            .contains("préstamos activos"));
         assert_eq!(state.transit.get(&location), Some(&id));
         assert_eq!(state.states.get(&id), Some(&OwnerState::InTransit));
     }
@@ -2322,7 +3499,9 @@ mod tests {
         state.transit.insert(location.clone(), id);
         state.states.insert(id, OwnerState::Valid);
 
-        assert!(take_owner(&mut state, &location).unwrap_err().contains("estado inválido"));
+        assert!(take_owner(&mut state, &location)
+            .unwrap_err()
+            .contains("estado inválido"));
         assert_eq!(state.transit.get(&location), Some(&id));
     }
 
@@ -2368,21 +3547,28 @@ mod tests {
         let mut reversed = OwnerIdentityRegistry::default();
         reversed.types.insert(a, Type::String);
         reversed.types.insert(b, Type::String);
-        assert_eq!(joined, join_states(&right, &left, 0, 7, &mut reversed).expect("deterministic phi"));
+        assert_eq!(
+            joined,
+            join_states(&right, &left, 0, 7, &mut reversed).expect("deterministic phi")
+        );
     }
 
     #[test]
     fn dynamic_identity_allocator_skips_reserved_ids() {
-        let reserved = OwnerId { function: 0, index: 0, kind: OwnerIdentityKind::Phi };
+        let reserved = OwnerId {
+            function: 0,
+            index: 0,
+            kind: OwnerIdentityKind::Phi,
+        };
         let a = owner(0, 10);
         let b = owner(0, 20);
         let mut identities = OwnerIdentityRegistry::default();
         identities.types.insert(reserved, Type::Bool);
         identities.types.insert(a, Type::String);
         identities.types.insert(b, Type::String);
-        let phi = identities.phi(
-            0, 5, &OwnerLocation::Local(LocalId(2)), [Some(a), Some(b)],
-        ).unwrap();
+        let phi = identities
+            .phi(0, 5, &OwnerLocation::Local(LocalId(2)), [Some(a), Some(b)])
+            .unwrap();
         assert_ne!(phi, reserved);
         assert_eq!(identities.types.get(&phi), Some(&Type::String));
     }
@@ -2412,10 +3598,18 @@ mod tests {
         let mut identities = OwnerIdentityRegistry::default();
         identities.types.insert(parent, Type::String);
         identities.types.insert(other_parent, Type::String);
-        let left = identities.projection(parent, "Some", 0, &Type::String).unwrap();
-        let right = identities.projection(parent, "Some", 1, &Type::String).unwrap();
-        let other = identities.projection(other_parent, "Some", 0, &Type::String).unwrap();
-        let repeated = identities.projection(parent, "Some", 0, &Type::String).unwrap();
+        let left = identities
+            .projection(parent, "Some", 0, &Type::String)
+            .unwrap();
+        let right = identities
+            .projection(parent, "Some", 1, &Type::String)
+            .unwrap();
+        let other = identities
+            .projection(other_parent, "Some", 0, &Type::String)
+            .unwrap();
+        let repeated = identities
+            .projection(parent, "Some", 0, &Type::String)
+            .unwrap();
         assert_ne!(left, right);
         assert_ne!(left, other);
         assert_eq!(left, repeated);
@@ -2429,11 +3623,14 @@ mod tests {
         let b = owner(0, 20);
         let mut identities = OwnerIdentityRegistry::default();
         identities.types.insert(a, Type::String);
-        identities.types.insert(b, Type::Vega {
-            head: "List".into(),
-            args: vec![Type::String],
-            ownership: ValueOwnership::Owned,
-        });
+        identities.types.insert(
+            b,
+            Type::Vega {
+                head: "List".into(),
+                args: vec![Type::String],
+                ownership: ValueOwnership::Owned,
+            },
+        );
         assert!(identities.phi(0, 9, &location, [Some(a), Some(b)]).is_err());
     }
 
@@ -2465,18 +3662,24 @@ mod tests {
         let old = owner(0, 1);
         let fresh = owner(0, 2);
         let mut definitions = BTreeMap::new();
-        definitions.insert(old, OwnerDefinition {
-            id: old,
-            ty: Type::String,
-            origin: OwnerOrigin::SsaValue { value: ValueId(1) },
-            location: location.clone(),
-        });
-        definitions.insert(fresh, OwnerDefinition {
-            id: fresh,
-            ty: Type::String,
-            origin: OwnerOrigin::SsaValue { value: ValueId(2) },
-            location: location.clone(),
-        });
+        definitions.insert(
+            old,
+            OwnerDefinition {
+                id: old,
+                ty: Type::String,
+                origin: OwnerOrigin::SsaValue { value: ValueId(1) },
+                location: location.clone(),
+            },
+        );
+        definitions.insert(
+            fresh,
+            OwnerDefinition {
+                id: fresh,
+                ty: Type::String,
+                origin: OwnerOrigin::SsaValue { value: ValueId(2) },
+                location: location.clone(),
+            },
+        );
         let mut state = FlowState::default();
         state.states.insert(old, OwnerState::Destroyed);
 

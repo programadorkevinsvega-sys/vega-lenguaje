@@ -1,7 +1,10 @@
 fn identity(value: own String) -> String:
     value
 
+fn consume(value: own String):
+    print(value)
+
 fn main():
-    var original = "Ve" + "ga"
+    var original = "" + "Vega — ñ 🦀"
     var transferred = identity(original)
-    print(transferred)
+    consume(transferred)

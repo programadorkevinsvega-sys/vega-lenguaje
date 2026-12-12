@@ -1223,6 +1223,37 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 Ok(())
             }
+            ResourceInstruction::AssignLocal { local, value } => {
+                let (ty, mode) = self.local_type(*local)?;
+                if mode == Some(ParamMode::Read) || resource_owner(ty) {
+                    return Err(err(
+                        &self.source.name,
+                        "AssignLocal requiere un slot escalar mutable; los propietarios usan AssignOwner",
+                    ));
+                }
+                let value_type = &self.expression(*value)?.ty;
+                if value_type != ty {
+                    return Err(err(
+                        &self.source.name,
+                        format!("AssignLocal cambia el tipo del slot {:?} a {:?}", ty, value_type),
+                    ));
+                }
+                self.emit_expression(*value)?;
+                match ty {
+                    Type::Bool | Type::I64 => self.output.push_str(&format!(
+                        "    {} = {};
+",
+                        local_name(*local),
+                        ssa_name(*value)
+                    )),
+                    Type::Unit => {}
+                    _ => return Err(err(
+                        &self.source.name,
+                        format!("AssignLocal no soportado para {:?}", ty),
+                    )),
+                }
+                Ok(())
+            }
             ResourceInstruction::AssignOwner {
                 local,
                 value,
@@ -1812,6 +1843,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         | ResourceInstruction::EndBorrow { .. }
                         | ResourceInstruction::DropOwner { .. }
                         | ResourceInstruction::AssignOwner { .. }
+                        | ResourceInstruction::AssignLocal { .. }
                         | ResourceInstruction::Invoke { .. }
                         | ResourceInstruction::Evaluate(_)
                 ) {

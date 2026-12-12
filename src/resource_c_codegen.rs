@@ -1235,7 +1235,10 @@ impl<'a> FunctionEmitter<'a> {
                 if value_type != ty {
                     return Err(err(
                         &self.source.name,
-                        format!("AssignLocal cambia el tipo del slot {:?} a {:?}", ty, value_type),
+                        format!(
+                            "AssignLocal cambia el tipo del slot {:?} a {:?}",
+                            ty, value_type
+                        ),
                     ));
                 }
                 self.emit_expression(*value)?;
@@ -1247,10 +1250,12 @@ impl<'a> FunctionEmitter<'a> {
                         ssa_name(*value)
                     )),
                     Type::Unit => {}
-                    _ => return Err(err(
-                        &self.source.name,
-                        format!("AssignLocal no soportado para {:?}", ty),
-                    )),
+                    _ => {
+                        return Err(err(
+                            &self.source.name,
+                            format!("AssignLocal no soportado para {:?}", ty),
+                        ))
+                    }
                 }
                 Ok(())
             }

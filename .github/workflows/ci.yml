@@ -10,31 +10,24 @@ on:
 permissions:
   contents: read
 
-# Independent validation suites run concurrently. The required "quality" check
-# is an aggregate gate and succeeds only when every suite succeeds.
+# Las suites independientes se ejecutan en paralelo. "quality" conserva el
+# check agregado y falla si cualquier suite falla o se omite.
 jobs:
   prepare:
     name: Formato, comprobación y compilación
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Descargar código
-        uses: actions/checkout@v4
-
-      - name: Instalar Rust estable y componentes
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-
       - name: Verificar formato
         run: cargo fmt --all -- --check
-
       - name: Comprobar proyecto
         run: cargo check --all-targets
-
       - name: Compilar compilador Vega
         run: cargo build --verbose
-
       - name: Publicar compilador Vega
         uses: actions/upload-artifact@v4
         with:
@@ -50,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Ejecutar pruebas Rust en paralelo
+      - name: Ejecutar pruebas Rust con salida visible
         run: cargo test --all-targets -- --nocapture
 
   clippy:
@@ -76,22 +69,23 @@ jobs:
           path: target/debug
       - name: Habilitar ejecución del compilador
         run: chmod +x target/debug/lenguaje
-      shell: bash
-      run: |
-        set -euo pipefail
-        compiler="./target/debug/lenguaje"
-        sealed="/tmp/vega-ffi-manifest-c-v2.json"
-        source="tests/fixtures/ffi-manifest-mathkit.lang"
+      - name: Ejecutar ABI C
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler="./target/debug/lenguaje"
+          sealed="/tmp/vega-ffi-manifest-c-v2.json"
+          source="tests/fixtures/ffi-manifest-mathkit.lang"
 
-        "$compiler" --seal-ffi-manifest tests/fixtures/ffi-manifest-c-v2.json "$source" > "$sealed"
-        "$compiler" --check-ffi-manifest "$sealed" "$source"
+          "$compiler" --seal-ffi-manifest tests/fixtures/ffi-manifest-c-v2.json "$source" > "$sealed"
+          "$compiler" --check-ffi-manifest "$sealed" "$source"
 
-        if "$compiler" --check-ffi-manifest "$sealed" tests/fixtures/ffi-manifest-mathkit-mismatch.lang; then
-          echo "::error::Se aceptó incorrectamente una firma distinta a la declarada en el manifiesto"
-          exit 1
-        fi
+          if "$compiler" --check-ffi-manifest "$sealed" tests/fixtures/ffi-manifest-mathkit-mismatch.lang; then
+            echo "::error::Se aceptó incorrectamente una firma distinta a la declarada en el manifiesto"
+            exit 1
+          fi
 
-        echo "Manifiesto C v2 derivado del AST, sellado con el toolchain real y rechazado ante firma incompatible."
+          echo "Manifiesto C v2 derivado del AST, sellado con el toolchain real y rechazado ante firma incompatible."
 
   abi-rust:
     name: ABI Rust nativo
@@ -107,166 +101,167 @@ jobs:
           path: target/debug
       - name: Habilitar ejecución del compilador
         run: chmod +x target/debug/lenguaje
-      shell: bash
-      run: |
-        set -euo pipefail
-        compiler="./target/debug/lenguaje"
-        source="tests/fixtures/rust-native/main.lang"
-        cargo_manifest="tests/fixtures/rust-native/Cargo.toml"
-        executable="/tmp/vega-rust-native"
-        error_executable="/tmp/vega-rust-result-error"
-        panic_executable="/tmp/vega-rust-native-panic"
+      - name: Ejecutar ABI Rust nativo
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler="./target/debug/lenguaje"
+          source="tests/fixtures/rust-native/main.lang"
+          cargo_manifest="tests/fixtures/rust-native/Cargo.toml"
+          executable="/tmp/vega-rust-native"
+          error_executable="/tmp/vega-rust-result-error"
+          panic_executable="/tmp/vega-rust-native-panic"
 
-        "$compiler" --rust-toolchain
-        "$compiler" "$source"
-        if ! "$compiler" --emit-rust "$source" > /tmp/vega-rust-native.generated.rs 2> /tmp/vega-rust-native-codegen-error.txt; then
-          echo "::error::Falló el backend Rust al generar el programa de integración"
-          cat /tmp/vega-rust-native-codegen-error.txt
-          exit 1
-        fi
+          "$compiler" --rust-toolchain
+          "$compiler" "$source"
+          if ! "$compiler" --emit-rust "$source" > /tmp/vega-rust-native.generated.rs 2> /tmp/vega-rust-native-codegen-error.txt; then
+            echo "::error::Falló el backend Rust al generar el programa de integración"
+            cat /tmp/vega-rust-native-codegen-error.txt
+            exit 1
+          fi
 
-        if grep -Fq 'extern "C"' /tmp/vega-rust-native.generated.rs; then
-          echo "::error::Las llamadas a Rust no deben degradarse a wrappers C"
-          exit 1
-        fi
+          if grep -Fq 'extern "C"' /tmp/vega-rust-native.generated.rs; then
+            echo "::error::Las llamadas a Rust no deben degradarse a wrappers C"
+            exit 1
+          fi
 
-        grep -Fq 'rust_math::add(40, 2)' /tmp/vega-rust-native.generated.rs
-        grep -Fq 'rust_math::Counter::value(&(counter))' /tmp/vega-rust-native.generated.rs
-        grep -Fq 'rust_math::Counter::increment(&mut (counter), 8)' /tmp/vega-rust-native.generated.rs
-        grep -Fq 'rust_math::Counter::into_value(counter)' /tmp/vega-rust-native.generated.rs
-        grep -Fq 'fn main() -> Result<(), rust_math::OtherFailure>' /tmp/vega-rust-native.generated.rs
-        grep -Fq 'rust_math::prefix((greeting).as_str())' /tmp/vega-rust-native.generated.rs
-        grep -Fq 'rust_math::append_exclamation(&mut (greeting))' /tmp/vega-rust-native.generated.rs
-        grep -Fq 'rust_math::consume_text(greeting)' /tmp/vega-rust-native.generated.rs
-        grep -Fq '(rust_math::checked_length(("Vega".to_string()).as_str()))?' /tmp/vega-rust-native.generated.rs
-        grep -Fq 'rust_math::TextSource::source_view(&(source))' /tmp/vega-rust-native.generated.rs
-        grep -Fq 'rust_math::count_chars(source_view)' /tmp/vega-rust-native.generated.rs
-        grep -Fq 'rust_math::TextSource::replace_source(&mut (source), "new".to_string())' /tmp/vega-rust-native.generated.rs
-        grep -Fq 'let rust_owned: String = rust_math::make_text();' /tmp/vega-rust-native.generated.rs
-        grep -Fq '(rust_math::checked_text(("hola".to_string()).as_str()))?' /tmp/vega-rust-native.generated.rs
-        grep -Fq 'Ok(())' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'rust_math::add(40, 2)' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'rust_math::Counter::value(&(counter))' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'rust_math::Counter::increment(&mut (counter), 8)' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'rust_math::Counter::into_value(counter)' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'fn main() -> Result<(), rust_math::OtherFailure>' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'rust_math::prefix((greeting).as_str())' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'rust_math::append_exclamation(&mut (greeting))' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'rust_math::consume_text(greeting)' /tmp/vega-rust-native.generated.rs
+          grep -Fq '(rust_math::checked_length(("Vega".to_string()).as_str()))?' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'rust_math::TextSource::source_view(&(source))' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'rust_math::count_chars(source_view)' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'rust_math::TextSource::replace_source(&mut (source), "new".to_string())' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'let rust_owned: String = rust_math::make_text();' /tmp/vega-rust-native.generated.rs
+          grep -Fq '(rust_math::checked_text(("hola".to_string()).as_str()))?' /tmp/vega-rust-native.generated.rs
+          grep -Fq 'Ok(())' /tmp/vega-rust-native.generated.rs
 
-        bad_self_view_source="tests/fixtures/rust-native/view-use-after-self-mutation.lang"
-        if "$compiler" "$bad_self_view_source" > /dev/null 2> /tmp/vega-rust-self-view-escape.txt; then
-          echo "::error::El checker permitió mutar self mientras la vista from self seguía viva"
-          exit 1
-        fi
-        if ! grep -Fq "préstamo compartido" /tmp/vega-rust-self-view-escape.txt; then
-          echo "::error::La vista from self no produjo el diagnóstico de préstamo compartido esperado"
-          cat /tmp/vega-rust-self-view-escape.txt
-          exit 1
-        fi
+          bad_self_view_source="tests/fixtures/rust-native/view-use-after-self-mutation.lang"
+          if "$compiler" "$bad_self_view_source" > /dev/null 2> /tmp/vega-rust-self-view-escape.txt; then
+            echo "::error::El checker permitió mutar self mientras la vista from self seguía viva"
+            exit 1
+          fi
+          if ! grep -Fq "préstamo compartido" /tmp/vega-rust-self-view-escape.txt; then
+            echo "::error::La vista from self no produjo el diagnóstico de préstamo compartido esperado"
+            cat /tmp/vega-rust-self-view-escape.txt
+            exit 1
+          fi
 
-        bad_view_source="tests/fixtures/rust-native/view-use-after-source-mutation.lang"
-        if "$compiler" "$bad_view_source" > /dev/null 2> /tmp/vega-rust-view-escape.txt; then
-          echo "::error::El checker permitió mutar el origen mientras la vista Rust seguía viva"
-          exit 1
-        fi
-        if ! grep -Fq "préstamo compartido" /tmp/vega-rust-view-escape.txt; then
-          echo "::error::La vista no produjo el diagnóstico de préstamo compartido esperado"
-          cat /tmp/vega-rust-view-escape.txt
-          exit 1
-        fi
+          bad_view_source="tests/fixtures/rust-native/view-use-after-source-mutation.lang"
+          if "$compiler" "$bad_view_source" > /dev/null 2> /tmp/vega-rust-view-escape.txt; then
+            echo "::error::El checker permitió mutar el origen mientras la vista Rust seguía viva"
+            exit 1
+          fi
+          if ! grep -Fq "préstamo compartido" /tmp/vega-rust-view-escape.txt; then
+            echo "::error::La vista no produjo el diagnóstico de préstamo compartido esperado"
+            cat /tmp/vega-rust-view-escape.txt
+            exit 1
+          fi
 
-        bad_source="tests/fixtures/rust-native/use-after-own.lang"
-        if "$compiler" "$bad_source" > /dev/null 2> /tmp/vega-rust-use-after-own.txt; then
-          echo "::error::El checker aceptó el uso de un handle después de transferir own"
-          exit 1
-        fi
-        if ! grep -Fq "se usa después de haberse movido" /tmp/vega-rust-use-after-own.txt; then
-          echo "::error::La regresión negativa no produjo el diagnóstico de movimiento esperado"
-          cat /tmp/vega-rust-use-after-own.txt
-          exit 1
-        fi
+          bad_source="tests/fixtures/rust-native/use-after-own.lang"
+          if "$compiler" "$bad_source" > /dev/null 2> /tmp/vega-rust-use-after-own.txt; then
+            echo "::error::El checker aceptó el uso de un handle después de transferir own"
+            exit 1
+          fi
+          if ! grep -Fq "se usa después de haberse movido" /tmp/vega-rust-use-after-own.txt; then
+            echo "::error::La regresión negativa no produjo el diagnóstico de movimiento esperado"
+            cat /tmp/vega-rust-use-after-own.txt
+            exit 1
+          fi
 
-        bad_async_source="tests/fixtures/rust-native/async-function.lang"
-        if "$compiler" --emit-rust "$bad_async_source" > /dev/null 2> /tmp/vega-rust-async-rejected.txt; then
-          echo "::error::El backend Rust aceptó una función async"
-          exit 1
-        fi
-        if ! grep -Fq "es async" /tmp/vega-rust-async-rejected.txt; then
-          echo "::error::La función async no produjo el rechazo explícito esperado"
-          cat /tmp/vega-rust-async-rejected.txt
-          exit 1
-        fi
+          bad_async_source="tests/fixtures/rust-native/async-function.lang"
+          if "$compiler" --emit-rust "$bad_async_source" > /dev/null 2> /tmp/vega-rust-async-rejected.txt; then
+            echo "::error::El backend Rust aceptó una función async"
+            exit 1
+          fi
+          if ! grep -Fq "es async" /tmp/vega-rust-async-rejected.txt; then
+            echo "::error::La función async no produjo el rechazo explícito esperado"
+            cat /tmp/vega-rust-async-rejected.txt
+            exit 1
+          fi
 
-        bad_generic_source="tests/fixtures/rust-native/generic-method.lang"
-        if "$compiler" --emit-rust "$bad_generic_source" > /dev/null 2> /tmp/vega-rust-generic-rejected.txt; then
-          echo "::error::El backend Rust aceptó un método genérico sin especialización"
-          exit 1
-        fi
-        if ! grep -Fq "es genérica" /tmp/vega-rust-generic-rejected.txt; then
-          echo "::error::El método genérico no produjo el rechazo explícito esperado"
-          cat /tmp/vega-rust-generic-rejected.txt
-          exit 1
-        fi
+          bad_generic_source="tests/fixtures/rust-native/generic-method.lang"
+          if "$compiler" --emit-rust "$bad_generic_source" > /dev/null 2> /tmp/vega-rust-generic-rejected.txt; then
+            echo "::error::El backend Rust aceptó un método genérico sin especialización"
+            exit 1
+          fi
+          if ! grep -Fq "es genérica" /tmp/vega-rust-generic-rejected.txt; then
+            echo "::error::El método genérico no produjo el rechazo explícito esperado"
+            cat /tmp/vega-rust-generic-rejected.txt
+            exit 1
+          fi
 
-        mixed_source="tests/fixtures/rust-native/mixed-c-rust.lang"
-        if "$compiler" --emit-rust "$mixed_source" > /dev/null 2> /tmp/vega-mixed-rust-backend-rejected.txt; then
-          echo "::error::El backend Rust aceptó un programa mixto C/Rust"
-          exit 1
-        fi
-        if ! grep -Fq "bloque declara ABI C" /tmp/vega-mixed-rust-backend-rejected.txt; then
-          echo "::error::El backend Rust no rechazó explícitamente el bloque C"
-          cat /tmp/vega-mixed-rust-backend-rejected.txt
-          exit 1
-        fi
-        if "$compiler" --emit-c "$mixed_source" > /dev/null 2> /tmp/vega-mixed-c-backend-rejected.txt; then
-          echo "::error::El backend C aceptó un programa mixto C/Rust"
-          exit 1
-        fi
-        if ! grep -Fq "ABI Rust para el módulo" /tmp/vega-mixed-c-backend-rejected.txt; then
-          echo "::error::El backend C no rechazó explícitamente el bloque Rust"
-          cat /tmp/vega-mixed-c-backend-rejected.txt
-          exit 1
-        fi
+          mixed_source="tests/fixtures/rust-native/mixed-c-rust.lang"
+          if "$compiler" --emit-rust "$mixed_source" > /dev/null 2> /tmp/vega-mixed-rust-backend-rejected.txt; then
+            echo "::error::El backend Rust aceptó un programa mixto C/Rust"
+            exit 1
+          fi
+          if ! grep -Fq "bloque declara ABI C" /tmp/vega-mixed-rust-backend-rejected.txt; then
+            echo "::error::El backend Rust no rechazó explícitamente el bloque C"
+            cat /tmp/vega-mixed-rust-backend-rejected.txt
+            exit 1
+          fi
+          if "$compiler" --emit-c "$mixed_source" > /dev/null 2> /tmp/vega-mixed-c-backend-rejected.txt; then
+            echo "::error::El backend C aceptó un programa mixto C/Rust"
+            exit 1
+          fi
+          if ! grep -Fq "ABI Rust para el módulo" /tmp/vega-mixed-c-backend-rejected.txt; then
+            echo "::error::El backend C no rechazó explícitamente el bloque Rust"
+            cat /tmp/vega-mixed-c-backend-rejected.txt
+            exit 1
+          fi
 
-        "$compiler" --build --cargo-manifest "$cargo_manifest" -o "$executable" "$source"
-        actual="$("$executable")"
-        expected="$(printf '42\n50\n50\n1\nhola\n5\n4\nview\n4\nnew\nRust-owned\nHOLA')"
-        if [[ "$actual" != "$expected" ]]; then
-          echo "::error::Resultado inesperado en la integración Rust nativa"
-          printf 'Esperado:\n%s\nObtenido:\n%s\n' "$expected" "$actual"
-          exit 1
-        fi
+          "$compiler" --build --cargo-manifest "$cargo_manifest" -o "$executable" "$source"
+          actual="$("$executable")"
+          expected="$(printf '42\n50\n50\n1\nhola\n5\n4\nview\n4\nnew\nRust-owned\nHOLA')"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::Resultado inesperado en la integración Rust nativa"
+            printf 'Esperado:\n%s\nObtenido:\n%s\n' "$expected" "$actual"
+            exit 1
+          fi
 
-        "$compiler" --build --cargo-manifest "$cargo_manifest" -o "$error_executable" tests/fixtures/rust-native/result-error.lang
-        set +e
-        error_output="$("$error_executable" 2>&1)"
-        error_status=$?
-        set -e
-        if [[ "$error_status" -eq 0 ]]; then
-          echo "::error::El Result Err de Rust se perdió durante la propagación con ?"
-          exit 1
-        fi
-        if ! grep -Fq "Wrapped(Forced)" <<< "$error_output"; then
-          echo "::error::No se aplicó la conversión From de Rust al propagar el error"
-          printf '%s\n' "$error_output"
-          exit 1
-        fi
+          "$compiler" --build --cargo-manifest "$cargo_manifest" -o "$error_executable" tests/fixtures/rust-native/result-error.lang
+          set +e
+          error_output="$("$error_executable" 2>&1)"
+          error_status=$?
+          set -e
+          if [[ "$error_status" -eq 0 ]]; then
+            echo "::error::El Result Err de Rust se perdió durante la propagación con ?"
+            exit 1
+          fi
+          if ! grep -Fq "Wrapped(Forced)" <<< "$error_output"; then
+            echo "::error::No se aplicó la conversión From de Rust al propagar el error"
+            printf '%s\n' "$error_output"
+            exit 1
+          fi
 
-        "$compiler" --build --cargo-manifest "$cargo_manifest" -o "$panic_executable" tests/fixtures/rust-native/panic-probe.lang
-        set +e
-        panic_output="$("$panic_executable" 2>&1)"
-        panic_status=$?
-        set -e
-        if [[ "$panic_status" -eq 0 ]]; then
-          echo "::error::El panic Rust se convirtió o se perdió en vez de conservar el comportamiento nativo"
-          exit 1
-        fi
-        if ! grep -Fq "panicked at" <<< "$panic_output" || ! grep -Fq "native Rust panic probe" <<< "$panic_output"; then
-          echo "::error::La ejecución no conservó el diagnóstico nativo del panic Rust"
-          printf '%s\\n' "$panic_output"
-          exit 1
-        fi
+          "$compiler" --build --cargo-manifest "$cargo_manifest" -o "$panic_executable" tests/fixtures/rust-native/panic-probe.lang
+          set +e
+          panic_output="$("$panic_executable" 2>&1)"
+          panic_status=$?
+          set -e
+          if [[ "$panic_status" -eq 0 ]]; then
+            echo "::error::El panic Rust se convirtió o se perdió en vez de conservar el comportamiento nativo"
+            exit 1
+          fi
+          if ! grep -Fq "panicked at" <<< "$panic_output" || ! grep -Fq "native Rust panic probe" <<< "$panic_output"; then
+            echo "::error::La ejecución no conservó el diagnóstico nativo del panic Rust"
+            printf '%s\\n' "$panic_output"
+            exit 1
+          fi
 
-        manifest_path="$(find tests/fixtures/rust-native/target/vega/rust-manifests -maxdepth 1 -type f -name '*.json' -print -quit)"
-        if [[ -z "$manifest_path" || ! -s "$manifest_path" ]]; then
-          echo "::error::No se generó el manifiesto Rust sellado"
-          exit 1
-        fi
+          manifest_path="$(find tests/fixtures/rust-native/target/vega/rust-manifests -maxdepth 1 -type f -name '*.json' -print -quit)"
+          if [[ -z "$manifest_path" || ! -s "$manifest_path" ]]; then
+            echo "::error::No se generó el manifiesto Rust sellado"
+            exit 1
+          fi
 
-        echo "ABI Rust nativo: ownership, préstamos, String/str, Result/From/? y rechazos explícitos de async, genéricos, mezcla C/Rust y panic comprobados."
+          echo "ABI Rust nativo: ownership, préstamos, String/str, Result/From/? y rechazos explícitos de async, genéricos, mezcla C/Rust y panic comprobados."
 
   backends:
     name: Backends C y ASM
@@ -281,61 +276,62 @@ jobs:
           path: target/debug
       - name: Habilitar ejecución del compilador
         run: chmod +x target/debug/lenguaje
-      shell: bash
-      run: |
-        set -euo pipefail
-        compiler="./target/debug/lenguaje"
-        source="tests/fixtures/asm/scalars.lang"
-        c_executable="/tmp/vega-scalar-c"
-        asm_executable="/tmp/vega-scalar-asm"
-        expected="$(printf '%s\n' 42 1 0 1 2)"
+      - name: Ejecutar Backends C y ASM
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler="./target/debug/lenguaje"
+          source="tests/fixtures/asm/scalars.lang"
+          c_executable="/tmp/vega-scalar-c"
+          asm_executable="/tmp/vega-scalar-asm"
+          expected="$(printf '%s\n' 42 1 0 1 2)"
 
-        "$compiler" --build --backend=c -o "$c_executable" "$source"
-        "$compiler" --build --backend=asm -o "$asm_executable" "$source"
+          "$compiler" --build --backend=c -o "$c_executable" "$source"
+          "$compiler" --build --backend=asm -o "$asm_executable" "$source"
 
-        c_output="$("$c_executable")"
-        asm_output="$("$asm_executable")"
-        if [[ "$c_output" != "$expected" ]]; then
-          echo "::error::Salida inesperada del backend C"
-          printf 'Esperado:\n%s\nObtenido:\n%s\n' "$expected" "$c_output"
-          exit 1
-        fi
-        if [[ "$asm_output" != "$expected" ]]; then
-          echo "::error::Salida inesperada del backend ASM"
-          printf 'Esperado:\n%s\nObtenido:\n%s\n' "$expected" "$asm_output"
-          exit 1
-        fi
-        if [[ "$c_output" != "$asm_output" ]]; then
-          echo "::error::Los backends C y ASM no producen el mismo resultado"
-          exit 1
-        fi
+          c_output="$("$c_executable")"
+          asm_output="$("$asm_executable")"
+          if [[ "$c_output" != "$expected" ]]; then
+            echo "::error::Salida inesperada del backend C"
+            printf 'Esperado:\n%s\nObtenido:\n%s\n' "$expected" "$c_output"
+            exit 1
+          fi
+          if [[ "$asm_output" != "$expected" ]]; then
+            echo "::error::Salida inesperada del backend ASM"
+            printf 'Esperado:\n%s\nObtenido:\n%s\n' "$expected" "$asm_output"
+            exit 1
+          fi
+          if [[ "$c_output" != "$asm_output" ]]; then
+            echo "::error::Los backends C y ASM no producen el mismo resultado"
+            exit 1
+          fi
 
-        "$compiler" --emit-asm "$source" > /tmp/vega-scalar-generated.s
-        grep -Fq '.globl main' /tmp/vega-scalar-generated.s
-        grep -Fq 'call printf@PLT' /tmp/vega-scalar-generated.s
+          "$compiler" --emit-asm "$source" > /tmp/vega-scalar-generated.s
+          grep -Fq '.globl main' /tmp/vega-scalar-generated.s
+          grep -Fq 'call printf@PLT' /tmp/vega-scalar-generated.s
 
-        unsupported="tests/fixtures/asm/unsupported-string.lang"
-        if "$compiler" --build --backend=asm -o /tmp/vega-asm-must-reject "$unsupported" > /dev/null 2> /tmp/vega-asm-reject.txt; then
-          echo "::error::El backend ASM aceptó String aunque todavía no tiene representación segura"
-          exit 1
-        fi
-        if ! grep -Fq "String" /tmp/vega-asm-reject.txt && ! grep -Fq "Resource SSA contiene OwnerId" /tmp/vega-asm-reject.txt; then
-          echo "::error::ASM rechazó el programa, pero no explicó que String/OwnerId carece de lowering nativo"
-          cat /tmp/vega-asm-reject.txt
-          exit 1
-        fi
+          unsupported="tests/fixtures/asm/unsupported-string.lang"
+          if "$compiler" --build --backend=asm -o /tmp/vega-asm-must-reject "$unsupported" > /dev/null 2> /tmp/vega-asm-reject.txt; then
+            echo "::error::El backend ASM aceptó String aunque todavía no tiene representación segura"
+            exit 1
+          fi
+          if ! grep -Fq "String" /tmp/vega-asm-reject.txt && ! grep -Fq "Resource SSA contiene OwnerId" /tmp/vega-asm-reject.txt; then
+            echo "::error::ASM rechazó el programa, pero no explicó que String/OwnerId carece de lowering nativo"
+            cat /tmp/vega-asm-reject.txt
+            exit 1
+          fi
 
-        if "$compiler" --emit-asm tests/fixtures/rust-native/main.lang > /dev/null 2> /tmp/vega-asm-ffi-reject.txt; then
-          echo "::error::El backend ASM aceptó contratos FFI Rust"
-          exit 1
-        fi
-        if ! grep -Fq "no se admite FFI" /tmp/vega-asm-ffi-reject.txt; then
-          echo "::error::ASM no rechazó explícitamente FFI"
-          cat /tmp/vega-asm-ffi-reject.txt
-          exit 1
-        fi
+          if "$compiler" --emit-asm tests/fixtures/rust-native/main.lang > /dev/null 2> /tmp/vega-asm-ffi-reject.txt; then
+            echo "::error::El backend ASM aceptó contratos FFI Rust"
+            exit 1
+          fi
+          if ! grep -Fq "no se admite FFI" /tmp/vega-asm-ffi-reject.txt; then
+            echo "::error::ASM no rechazó explícitamente FFI"
+            cat /tmp/vega-asm-ffi-reject.txt
+            exit 1
+          fi
 
-        echo "Backends C y ASM: mismo fixture escalar, salida equivalente y rechazos ASM explícitos comprobados."
+          echo "Backends C y ASM: mismo fixture escalar, salida equivalente y rechazos ASM explícitos comprobados."
 
   examples:
     name: Ejemplos Vega
@@ -350,61 +346,62 @@ jobs:
           path: target/debug
       - name: Habilitar ejecución del compilador
         run: chmod +x target/debug/lenguaje
-      shell: bash
-      run: |
-        set -euo pipefail
-        compiler="./target/debug/lenguaje"
-        count=0
+      - name: Ejecutar Ejemplos Vega
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler="./target/debug/lenguaje"
+          count=0
 
-        for source in ejemplos/*.lang; do
-          if [[ ! -f "$source" ]]; then
-            echo "::error::No se encontraron ejemplos .lang en ejemplos/"
+          for source in ejemplos/*.lang; do
+            if [[ ! -f "$source" ]]; then
+              echo "::error::No se encontraron ejemplos .lang en ejemplos/"
+              exit 1
+            fi
+
+            name="$(basename "$source" .lang)"
+            output="/tmp/vega-example-$name"
+            echo "::group::Validando $source"
+            case "$name" in
+              api)
+                # API declara contratos extern. El frontend verifica tipos y ownership;
+                # async/callback aún no tienen codegen C.
+                "$compiler" "$source"
+                echo "Contratos externos verificados (frontend): $source"
+                ;;
+              *)
+                "$compiler" --build -o "$output" "$source"
+                ;;
+            esac
+            echo "::endgroup::"
+            count=$((count + 1))
+          done
+
+          if [[ "$count" -eq 0 ]]; then
+            echo "::error::No se compiló ningún ejemplo Vega"
             exit 1
           fi
 
-          name="$(basename "$source" .lang)"
-          output="/tmp/vega-example-$name"
-          echo "::group::Validando $source"
-          case "$name" in
-            api)
-              # API declara contratos extern. El frontend verifica tipos y ownership;
-              # async/callback aún no tienen codegen C.
-              "$compiler" "$source"
-              echo "Contratos externos verificados (frontend): $source"
-              ;;
-            *)
-              "$compiler" --build -o "$output" "$source"
-              ;;
-          esac
-          echo "::endgroup::"
-          count=$((count + 1))
-        done
-
-        if [[ "$count" -eq 0 ]]; then
-          echo "::error::No se compiló ningún ejemplo Vega"
-          exit 1
-        fi
-
-        echo "Se compilaron $count ejemplos Vega."
+          echo "Se compilaron $count ejemplos Vega."
 
       - name: Ejecutar ejemplos Vega finitos
-      shell: bash
-      run: |
-        set -euo pipefail
+        shell: bash
+        run: |
+          set -euo pipefail
 
-        # Estos ejemplos son servidores o aplicaciones que esperan servicios
-        # externos; se compilan en el paso anterior, pero no se ejecutan aquí.
-        for name in archivos genericos hola listas mapas memoria; do
-          binary="/tmp/vega-example-$name"
-          if [[ ! -x "$binary" ]]; then
-            echo "::error::No existe el ejecutable del ejemplo $name"
-            exit 1
-          fi
+          # Estos ejemplos son servidores o aplicaciones que esperan servicios
+          # externos; se compilan en el paso anterior, pero no se ejecutan aquí.
+          for name in archivos genericos hola listas mapas memoria; do
+            binary="/tmp/vega-example-$name"
+            if [[ ! -x "$binary" ]]; then
+              echo "::error::No existe el ejecutable del ejemplo $name"
+              exit 1
+            fi
 
-          echo "::group::Ejecutando ejemplos/$name.lang"
-          timeout 15s "$binary"
-          echo "::endgroup::"
-        done
+            echo "::group::Ejecutando ejemplos/$name.lang"
+            timeout 15s "$binary"
+            echo "::endgroup::"
+          done
 
   security:
     name: Seguridad y regresiones
@@ -419,17 +416,18 @@ jobs:
           path: target/debug
       - name: Habilitar ejecución del compilador
         run: chmod +x target/debug/lenguaje
-      shell: bash
-      run: bash tests/seguridad/run-security.sh
+      - name: Ejecutar Seguridad y regresiones
+        shell: bash
+        run: bash tests/seguridad/run-security.sh
 
       - name: Conservar casos mínimos de fuzzing
-      if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: vega-security-regressions
-        path: tests/seguridad/regresiones/
-        if-no-files-found: ignore
-        retention-days: 90
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vega-security-regressions
+          path: tests/seguridad/regresiones/
+          if-no-files-found: ignore
+          retention-days: 90
 
   quality:
     name: quality

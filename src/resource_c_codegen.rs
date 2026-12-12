@@ -187,7 +187,7 @@ impl<'a> FunctionEmitter<'a> {
                 local_name(local)
             };
             self.output.push_str(&format!(
-                "    lg_owned_str {} = lg_owned_str_move(&{});\n",
+                "    {} = lg_owned_str_move(&{});\n",
                 ssa_name(id), source
             ));
             return Ok(format!("lg_owned_str_move(&{})", ssa_name(id)));
@@ -215,10 +215,10 @@ impl<'a> FunctionEmitter<'a> {
                 )));
             }
             FrontendExpressionKind::Bool(value) => {
-                self.output.push_str(&format!("    bool {} = {};\n", ssa_name(id), if value { "true" } else { "false" }));
+                self.output.push_str(&format!("    {} = {};\n", ssa_name(id), if value { "true" } else { "false" }));
             }
             FrontendExpressionKind::I64(value) => {
-                self.output.push_str(&format!("    int64_t {} = INT64_C({});\n", ssa_name(id), value));
+                self.output.push_str(&format!("    {} = INT64_C({});\n", ssa_name(id), value));
             }
             FrontendExpressionKind::Local(local) => {
                 let (ty, mode) = self.local_type(local)?;
@@ -237,16 +237,16 @@ impl<'a> FunctionEmitter<'a> {
                     }
                     Type::String => {
                         if mode == Some(ParamMode::Read) {
-                            self.output.push_str(&format!("    lg_str {} = {};\n", view_name(id), local_name(local)));
+                            self.output.push_str(&format!("    {} = {};\n", view_name(id), local_name(local)));
                         } else {
                             self.output.push_str(&format!(
-                                "    lg_str {} = lg_owned_str_borrow(&{});\n",
+                                "    {} = lg_owned_str_borrow(&{});\n",
                                 view_name(id), local_name(local)
                             ));
                         }
                     }
-                    Type::Bool => self.output.push_str(&format!("    bool {} = {};\n", ssa_name(id), local_name(local))),
-                    Type::I64 => self.output.push_str(&format!("    int64_t {} = {};\n", ssa_name(id), local_name(local))),
+                    Type::Bool => self.output.push_str(&format!("    {} = {};\n", ssa_name(id), local_name(local))),
+                    Type::I64 => self.output.push_str(&format!("    {} = {};\n", ssa_name(id), local_name(local))),
                     _ => return Err(err(&self.source.name, format!("lectura de local no soportada: {:?}", ty))),
                 }
             }
@@ -258,7 +258,6 @@ impl<'a> FunctionEmitter<'a> {
                     let right_view = self.view_expression(right)?;
                     let owner = self.owner_for(id)?;
                     let joined = format!("joined_{}", id.0);
-                    self.output.push_str(&format!("    lg_str {} = {{ NULL, 0, 0 }};\n", joined));
                     self.output.push_str(&format!(
                         "    if (!lg_try_str_concat({}, {}, &{})) lg_panic(\"fallo al concatenar String\");\n",
                         left_view, right_view, joined
@@ -275,7 +274,7 @@ impl<'a> FunctionEmitter<'a> {
                     let right_view = self.view_expression(right)?;
                     let comparator = format!("lg_str_eq({}, {})", left_view, right_view);
                     self.output.push_str(&format!(
-                        "    bool {} = {};\n",
+                        "    {} = {};\n",
                         ssa_name(id),
                         if op == FrontendBinaryOp::Eq { comparator } else { format!("!{}", comparator) }
                     ));
@@ -293,8 +292,8 @@ impl<'a> FunctionEmitter<'a> {
                     };
                     let result_ty = if expression.ty == Type::Bool { "bool" } else { "int64_t" };
                     self.output.push_str(&format!(
-                        "    {} {} = ssa_{} {} ssa_{};\n",
-                        result_ty, ssa_name(id), left.0, operator, right.0
+                        "    {} = ssa_{} {} ssa_{};\n",
+                        ssa_name(id), left.0, operator, right.0
                     ));
                 } else {
                     return Err(err(&self.source.name, "operación Binary no soportada en Resource SSA C"));
@@ -353,8 +352,8 @@ impl<'a> FunctionEmitter<'a> {
                             self.output.push_str(&format!("    {} = {};\n", destination, invocation));
                         },
                         Type::Unit => self.output.push_str(&format!("    {};\n", invocation)),
-                        Type::Bool => self.output.push_str(&format!("    bool {} = {};\n", ssa_name(id), invocation)),
-                        Type::I64 => self.output.push_str(&format!("    int64_t {} = {};\n", ssa_name(id), invocation)),
+                        Type::Bool => self.output.push_str(&format!("    {} = {};\n", ssa_name(id), invocation)),
+                        Type::I64 => self.output.push_str(&format!("    {} = {};\n", ssa_name(id), invocation)),
                         other => return Err(err(&self.source.name, format!("retorno de llamada no soportado: {:?}", other))),
                     }
                 }
@@ -367,7 +366,7 @@ impl<'a> FunctionEmitter<'a> {
                 };
                 let cty = c_type(&expression.ty, None)
                     .ok_or_else(|| err(&self.source.name, "tipo Unary no soportado"))?;
-                self.output.push_str(&format!("    {} {} = {}ssa_{};\n", cty, ssa_name(id), operator, operand.0));
+                self.output.push_str(&format!("    {} = {}ssa_{};\n", ssa_name(id), operator, operand.0));
             }
             _ => return Err(err(&self.source.name, format!("expresión no soportada en Resource SSA C: {:?}", expression.kind))),
         }
@@ -511,13 +510,6 @@ impl<'a> FunctionEmitter<'a> {
         for (value, cty) in values {
             let name = if cty == "lg_str" { view_name(value) } else { ssa_name(value) };
             self.output.push_str(&format!("    {} {} = {{0}};\n", cty, name));
-        }
-        let move_count = self.resource.blocks.iter()
-            .flat_map(|block| &block.instructions)
-            .filter(|instruction| matches!(instruction, ResourceInstruction::MoveOwner { .. }))
-            .count();
-        for index in 0..move_count {
-            self.output.push_str(&format!("    lg_owned_str move_{} = {{0}};\n", index));
         }
         let move_count = self.resource.blocks.iter()
             .flat_map(|block| &block.instructions)

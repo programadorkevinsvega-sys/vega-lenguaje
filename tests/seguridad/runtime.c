@@ -27,6 +27,22 @@ int main(void) {
     assert(joined.heap == 0);
     assert(copied.heap == 0);
 
+    /* Mover un String propietario invalida el origen antes de Drop. */
+    lg_str movable = lg_str_concat(lg_lit("Vega ", 5), lg_lit("UTF-8", 5));
+    const char *moved_buffer = movable.ptr;
+    lg_str moved = lg_move_str(&movable);
+    assert(movable.ptr == NULL && movable.len == 0 && movable.heap == 0);
+    assert(moved.ptr == moved_buffer && moved.heap == 1 && moved.len == 10);
+    assert(lg_str_eq(moved, lg_lit("Vega UTF-8", 10)));
+    lg_drop_str(&movable); /* No libera el buffer transferido. */
+    lg_drop_str(&moved);
+
+    /* La longitud es de bytes UTF-8, no de caracteres Unicode. */
+    lg_str utf8 = lg_str_concat(lg_lit("A", 1), lg_lit("\\xC3\\xA9\\xF0\\x9F\\x99\\x82", 6));
+    assert(utf8.len == 7);
+    assert(memcmp(utf8.ptr, "A\\xC3\\xA9\\xF0\\x9F\\x99\\x82", 7) == 0);
+    lg_drop_str(&utf8);
+
     uint64_t first_element_id = lg_dynamic_id_next();
     uint64_t second_element_id = lg_dynamic_id_next();
     assert(first_element_id != 0);

@@ -197,10 +197,9 @@ fn verify_string_owner(
     Ok(())
 }
 
-fn verify_container_owner(
+fn verify_container_identity(
     function: &ResourceSsaFunction,
     value: ValueId,
-    owner_slot: Option<LocalId>,
     kind: ContainerKind,
 ) -> Result<(), String> {
     let expected_head = match kind {
@@ -213,19 +212,32 @@ fn verify_container_owner(
     if type_head(&binding.ty) != Some(expected_head) || !resource_owner(&binding.ty) {
         return Err(format!("{expected_head} ValueId {} tiene tipo o clasificación de propiedad incompatible", value.0));
     }
-    let owner = binding.owner.ok_or_else(|| {
-        format!("{expected_head} ValueId {} no tiene OwnerId; una colección propietaria no puede ser una vista", value.0)
-    })?;
+    let owner = binding.owner.ok_or_else(|| format!("{expected_head} ValueId {} no tiene OwnerId; una colección propietaria no puede ser una vista", value.0))?;
     let definition = function.owner_model.definitions.iter()
         .find(|definition| definition.id == owner)
         .ok_or_else(|| format!("{expected_head} ValueId {} referencia OwnerId inexistente", value.0))?;
-    let expected = owner_slot
-        .map(crate::owner_model::OwnerLocation::Local)
-        .unwrap_or(crate::owner_model::OwnerLocation::Temporary(value));
-    if definition.ty != binding.ty
-        || definition.origin != (crate::owner_model::OwnerOrigin::SsaValue { value })
-        || binding.location != expected
-        || definition.location != expected
+    if definition.ty != binding.ty || definition.origin != (crate::owner_model::OwnerOrigin::SsaValue { value }) || definition.location != binding.location {
+        return Err(format!("{expected_head} ValueId {} no conserva su definición, ubicación y OwnerId canónicos", value.0));
+    }
+    match binding.location {
+        crate::owner_model::OwnerLocation::Local(local) if local.0 as usize >= function.locals.len() => return Err(format!("{expected_head} ValueId {} apunta a un slot propietario inexistente", value.0)),
+        crate::owner_model::OwnerLocation::Temporary(temporary) if temporary != value => return Err(format!("{expected_head} ValueId {} tiene ubicación temporal ajena", value.0)),
+        _ => {}
+    }
+    Ok(())
+}
+
+fn verify_container_owner(
+    function: &ResourceSsaFunction,
+    value: ValueId,
+    owner_slot: Option<LocalId>,
+    kind: ContainerKind,
+) -> Result<(), String> {
+    verify_container_identity(function, value, kind)?;
+    let binding = function.owner_model.value_bindings.iter().find(|binding| binding.value == value).ok_or_else(|| format!("colección ValueId {} sin binding", value.0))?;
+    let definition = function.owner_model.definitions.iter().find(|definition| Some(definition.id) == binding.owner).ok_or_else(|| format!("colección ValueId {} sin definición de propietario", value.0))?;
+    let expected = owner_slot.map(crate::owner_model::OwnerLocation::Local).unwrap_or(crate::owner_model::OwnerLocation::Temporary(value));
+    if binding.location != expected || definition.location != expected
     {
         return Err(format!(
             "{expected_head} ValueId {} no conserva su definición, ubicación y OwnerId canónicos",
@@ -586,11 +598,13 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                         }
                     }
                     ResourceInstruction::ListInsert { container, id, .. } => {
+                        if let Err(message) = verify_container_identity(function, *container, ContainerKind::List) { errors.push(ResourceIrError { function: function.name.clone(), message }); }
                         if id.container != *container || id.role != ElementRole::ListValue || !dynamic_ids.insert(*id) {
                             errors.push(ResourceIrError { function: function.name.clone(), message: "ID dinámico List inválido o duplicado".into() });
                         }
                     }
                     ResourceInstruction::MapInsert { container, key_id, value_id, .. } => {
+                        if let Err(message) = verify_container_identity(function, *container, ContainerKind::Map) { errors.push(ResourceIrError { function: function.name.clone(), message }); }
                         if key_id.container != *container || value_id.container != *container
                             || key_id.role != ElementRole::MapKey || value_id.role != ElementRole::MapValue
                             || key_id.ordinal != value_id.ordinal
@@ -599,11 +613,13 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                         }
                     }
                     ResourceInstruction::ListMutate { container, inserted_id, .. } => {
+                        if let Err(message) = verify_container_identity(function, *container, ContainerKind::List) { errors.push(ResourceIrError { function: function.name.clone(), message }); }
                         if inserted_id.is_some_and(|id| id.container != *container || id.role != ElementRole::ListValue || !dynamic_ids.insert(id)) {
                             errors.push(ResourceIrError { function: function.name.clone(), message: "ID de inserción List inválido o duplicado".into() });
                         }
                     }
                     ResourceInstruction::MapMutate { container, inserted_key_id, inserted_value_id, .. } => {
+                        if let Err(message) = verify_container_identity(function, *container, ContainerKind::Map) { errors.push(ResourceIrError { function: function.name.clone(), message }); }
                         match (inserted_key_id, inserted_value_id) {
                             (Some(key), Some(value)) if key.container == *container && value.container == *container
                                 && key.ordinal == value.ordinal

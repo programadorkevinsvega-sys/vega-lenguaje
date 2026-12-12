@@ -145,7 +145,7 @@ fn layout_type_c(ty: &crate::verified_ir::LayoutType) -> Option<String> {
         LayoutType::F32 => Some("float".into()),
         LayoutType::F64 => Some("double".into()),
         LayoutType::Char => Some("uint32_t".into()),
-        LayoutType::String => Some("lg_str".into()),
+        LayoutType::String => Some("lg_owned_str".into()),
         LayoutType::Named { name, args } => {
             if name == "String" && args.is_empty() {
                 Some("lg_str".into())

@@ -193,10 +193,13 @@ static inline lg_str lg_str_concat(lg_str a, lg_str b) {
 }
 
 static inline bool lg_str_eq(lg_str a, lg_str b) {
+    lg_str_validate(a);
+    lg_str_validate(b);
     return a.len == b.len && (a.len == 0 || memcmp(a.ptr, b.ptr, (size_t)a.len) == 0);
 }
 
 static inline lg_unit lg_print_str(lg_str s) {
+    lg_str_validate(s);
     if (s.len) fwrite(s.ptr, 1, (size_t)s.len, stdout);
     fputc('\n', stdout);
     return 0;
@@ -244,6 +247,7 @@ static inline uint64_t lg_hash_int(int64_t v) {
     return x;
 }
 static inline uint64_t lg_hash_str(lg_str s) {
+    lg_str_validate(s);
     uint64_t h = 1469598103934665603ULL;
     for (int64_t i = 0; i < s.len; i++) {
         h ^= (unsigned char)s.ptr[i];
@@ -269,6 +273,7 @@ static inline lg_Error lg_clone_Error(lg_Error e) {
 /* Copia con NUL final para pasar a la libc. NULL si el texto contiene un NUL
  * interno (evita rutas truncadas silenciosamente). */
 static inline char *lg_cstr(lg_str s) {
+    lg_str_validate(s);
     if (s.len && memchr(s.ptr, 0, (size_t)s.len)) return NULL;
     char *p = (char *)lg_alloc((size_t)s.len + 1);
     if (s.len) memcpy(p, s.ptr, (size_t)s.len);

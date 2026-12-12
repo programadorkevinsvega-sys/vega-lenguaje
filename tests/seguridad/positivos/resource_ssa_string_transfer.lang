@@ -1,0 +1,7 @@
+fn identity(value: own String) -> String:
+    value
+
+fn main():
+    var original = "Ve" + "ga"
+    var transferred = identity(original)
+    print(transferred)

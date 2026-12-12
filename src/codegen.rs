@@ -1,4 +1,5 @@
-//! Backend C: genera un programa C a partir del AST ya verificado.
+//! Backend C: emite desde IR verificada (Resource SSA o low-level scalar SSA).
+//! La generación de producción nunca reconstruye semántica desde el AST.
 //!
 //! Subconjunto soportado:
 //! - Tipos: Int (int64_t), Float (double), Bool, String/str, Unit, Error,
@@ -156,7 +157,9 @@ struct Scope {
     locals: Vec<(String, Local)>,
 }
 
-/// Genera el programa C completo o la lista de errores.
+/// Generador AST histórico conservado exclusivamente para pruebas de regresión.
+/// La compilación de producción debe usar `generate_verified_with_resources`.
+#[cfg(test)]
 pub fn generate(program: &Program) -> Result<String, Vec<CodegenError>> {
     let mut g = Gen::new();
     g.run(program);
@@ -174,6 +177,7 @@ pub fn generate(program: &Program) -> Result<String, Vec<CodegenError>> {
 /// scalar Copy subset already represented completely in low-level SSA. Owned
 /// values, FFI layouts and containers fail closed until their operations and
 /// type declarations are represented in the common IR as well.
+#[cfg(test)]
 pub fn generate_verified_ir(
     module: &crate::verified_ir::Module,
     plans: &std::collections::BTreeMap<
@@ -181,20 +185,31 @@ pub fn generate_verified_ir(
         crate::drop_glue::DropGluePlan,
     >,
 ) -> Result<String, Vec<CodegenError>> {
-    let frontend = module.frontend.as_ref().ok_or_else(|| vec![CodegenError {
-        func: "<módulo>".into(),
-        msg: "backend C requiere IR frontend verificada".into(),
-    }])?;
-    crate::verified_ir::verify(module).map_err(|errors| errors.into_iter().map(|error| CodegenError {
-        func: error.function,
-        msg: format!("IR no verificada: {}", error.message),
-    }).collect::<Vec<_>>())?;
+    let frontend = module.frontend.as_ref().ok_or_else(|| {
+        vec![CodegenError {
+            func: "<módulo>".into(),
+            msg: "backend C requiere IR frontend verificada".into(),
+        }]
+    })?;
+    crate::verified_ir::verify(module).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|error| CodegenError {
+                func: error.function,
+                msg: format!("IR no verificada: {}", error.message),
+            })
+            .collect::<Vec<_>>()
+    })?;
 
-    let layouts = crate::drop_glue::verify_type_layouts(&frontend.layouts)
-        .map_err(|errors| errors.into_iter().map(|message| CodegenError {
-            func: "<layouts>".into(),
-            msg: message,
-        }).collect::<Vec<_>>())?;
+    let layouts = crate::drop_glue::verify_type_layouts(&frontend.layouts).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|message| CodegenError {
+                func: "<layouts>".into(),
+                msg: message,
+            })
+            .collect::<Vec<_>>()
+    })?;
     for (root, plan) in plans {
         if plan.root != *root || !plan.is_fully_executable() {
             return Err(vec![CodegenError {
@@ -221,51 +236,136 @@ pub fn generate_verified_ir(
     }
 
     let low_level = crate::verified_ir::lower_scalar_frontend(module).map_err(|errors| {
-        errors.into_iter().map(|error| CodegenError {
-            func: error.function,
-            msg: format!("lowering SSA: {}", error.message),
-        }).collect::<Vec<_>>()
+        errors
+            .into_iter()
+            .map(|error| CodegenError {
+                func: error.function,
+                msg: format!("lowering SSA: {}", error.message),
+            })
+            .collect::<Vec<_>>()
     })?;
     generate_low_level_verified(&low_level)
 }
 
-/// Generates C only after the target-independent frontend and concrete Drop
-/// plans have been verified. The C emitter remains AST-based during migration,
-/// so this gate checks that every verified Drop root has its matching emitted
-/// destructor symbol and that every ownership Drop event has a plan.
+/// Test-only compatibility entry point. Production C generation consumes the
+/// canonical verified Resource SSA; it never reconstructs ownership from AST.
+#[cfg(test)]
 pub fn generate_verified(
-    program: &Program,
     module: &crate::verified_ir::Module,
     plans: &std::collections::BTreeMap<
         crate::verified_ir::LayoutType,
         crate::drop_glue::DropGluePlan,
     >,
 ) -> Result<String, Vec<CodegenError>> {
-    let frontend = module.frontend.as_ref().ok_or_else(|| vec![CodegenError {
-        func: "<módulo>".into(),
-        msg: "backend C requiere la IR frontend verificada".into(),
-    }])?;
-    if let Err(errors) = crate::verified_ir::verify(module) {
-        return Err(errors.into_iter().map(|error| CodegenError {
-            func: error.function,
-            msg: format!("IR no verificada: {}", error.message),
-        }).collect());
+    let frontend = module.frontend.as_ref().ok_or_else(|| {
+        vec![CodegenError {
+            func: "<módulo>".into(),
+            msg: "backend C requiere la IR frontend verificada".into(),
+        }]
+    })?;
+    let resources = crate::resource_ir::lower_and_verify(frontend).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|error| CodegenError {
+                func: error.function,
+                msg: format!("Resource SSA inválida: {}", error.message),
+            })
+            .collect::<Vec<_>>()
+    })?;
+    generate_verified_with_resources(module, &resources, plans)
+}
+
+/// C consumes the same canonical Resource SSA and OwnerIds verified by the frontend.
+pub fn generate_verified_with_resources(
+    module: &crate::verified_ir::Module,
+    resources: &crate::resource_ir::ResourceSsaModule,
+    plans: &std::collections::BTreeMap<
+        crate::verified_ir::LayoutType,
+        crate::drop_glue::DropGluePlan,
+    >,
+) -> Result<String, Vec<CodegenError>> {
+    let frontend = module.frontend.as_ref().ok_or_else(|| {
+        vec![CodegenError {
+            func: "<módulo>".into(),
+            msg: "backend C requiere la IR frontend verificada".into(),
+        }]
+    })?;
+    if let Err(errors) = crate::verified_ir::verify_with_resources(module, resources) {
+        return Err(errors
+            .into_iter()
+            .map(|error| CodegenError {
+                func: error.function,
+                msg: format!("IR/OwnerId no verificada: {}", error.message),
+            })
+            .collect());
     }
 
-    let verified_layouts = crate::drop_glue::verify_type_layouts(&frontend.layouts)
-        .map_err(|errors| errors.into_iter().map(|message| CodegenError {
-            func: "<layouts>".into(),
-            msg: message,
-        }).collect::<Vec<_>>())?;
+    let verified_layouts =
+        crate::drop_glue::verify_type_layouts(&frontend.layouts).map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|message| CodegenError {
+                    func: "<layouts>".into(),
+                    msg: message,
+                })
+                .collect::<Vec<_>>()
+        })?;
 
-    // The scalar Copy subset is emitted by C from the same low-level SSA
-    // module consumed by ASM. Owner/FFI/container modules continue through the
-    // existing C resource backend until their full Drop operations are in SSA.
-    if plans.is_empty()
-        && frontend.declarations.is_empty()
-        && frontend.borrow_contracts.is_empty()
-    {
-        return generate_verified_ir(module, plans);
+    // String allocations are part of the verified resource contract. Do not
+    // let the C resource route silently fall back to AST-only ownership when
+    // Resource SSA contains an allocated String without its canonical Drop
+    // glue. The runtime representation is lg_str and its verified destructor
+    // is lg_drop_str (emitted from the concrete LayoutType::String plan).
+    let has_string_allocations = resources.functions.iter().any(|function| {
+        function.blocks.iter().any(|block| {
+            block.instructions.iter().any(|instruction| {
+                matches!(
+                    instruction,
+                    crate::resource_ir::ResourceInstruction::AllocateString { .. }
+                )
+            })
+        })
+    });
+    let has_string_resources = has_string_allocations
+        || resources.functions.iter().any(|function| {
+            function.owner_model.return_type == crate::verified_ir::Type::String
+                || function
+                    .locals
+                    .iter()
+                    .any(|(_, ty, _)| *ty == crate::verified_ir::Type::String)
+        });
+    if has_string_resources {
+        let string_root = crate::verified_ir::LayoutType::String;
+        if !plans.contains_key(&string_root) {
+            return Err(vec![CodegenError {
+                func: "<String>".into(),
+                msg: "Resource SSA contiene AllocateString, pero falta el DropGluePlan verificado para LayoutType::String".into(),
+            }]);
+        }
+        for function in &resources.functions {
+            for block in &function.blocks {
+                for instruction in &block.instructions {
+                    if let crate::resource_ir::ResourceInstruction::AllocateString {
+                        owner,
+                        bytes,
+                        byte_len,
+                        capacity,
+                        ..
+                    } = instruction
+                    {
+                        if bytes.len() != *byte_len as usize
+                            || *capacity < *byte_len
+                            || std::str::from_utf8(bytes).is_err()
+                        {
+                            return Err(vec![CodegenError {
+                                func: function.name.clone(),
+                                msg: format!("AllocateString con payload UTF-8/longitud/capacidad inconsistente para OwnerId {:?}", owner),
+                            }]);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     for function in &frontend.functions {
@@ -275,18 +375,25 @@ pub fn generate_verified(
                     if !ty.is_resource() {
                         continue;
                     }
-                    let root = crate::drop_glue::layout_type_from_ir_type(ty)
-                        .map_err(|message| vec![CodegenError {
-                            func: function.name.clone(),
-                            msg: message,
-                        }])?;
-                    let requires_drop = crate::drop_glue::DropGluePlan::build(
-                        &verified_layouts,
-                        root.clone(),
-                    ).map_err(|errors| errors.into_iter().map(|message| CodegenError {
-                        func: function.name.clone(),
-                        msg: message,
-                    }).collect::<Vec<_>>())?.is_some();
+                    let root =
+                        crate::drop_glue::layout_type_from_ir_type(ty).map_err(|message| {
+                            vec![CodegenError {
+                                func: function.name.clone(),
+                                msg: message,
+                            }]
+                        })?;
+                    let requires_drop =
+                        crate::drop_glue::DropGluePlan::build(&verified_layouts, root.clone())
+                            .map_err(|errors| {
+                                errors
+                                    .into_iter()
+                                    .map(|message| CodegenError {
+                                        func: function.name.clone(),
+                                        msg: message,
+                                    })
+                                    .collect::<Vec<_>>()
+                            })?
+                            .is_some();
                     if requires_drop && !plans.contains_key(&root) {
                         return Err(vec![CodegenError {
                             func: function.name.clone(),
@@ -309,23 +416,86 @@ pub fn generate_verified(
             }]);
         }
     }
-    let generated = generate(program)?;
-    apply_verified_drop_plans(generated, plans)
+    // No existe una segunda ruta semántica basada en AST. Todo módulo que no
+    // pertenezca al backend escalar low-level anterior debe ser emitido por
+    // Resource SSA. Si falta lowering para cualquier operación, se rechaza
+    // antes de producir C: nunca se reconstruyen moves, OwnerId ni Drop desde
+    // el árbol sintáctico.
+    if let Some(reason) = crate::resource_c_codegen::support_error(frontend, resources) {
+        return Err(vec![CodegenError {
+            func: "<Resource SSA C>".into(),
+            msg: format!(
+                "{}; sin fallback al AST (no existe fallback al AST)",
+                reason
+            ),
+        }]);
+    }
+
+    let body = crate::resource_c_codegen::generate(frontend, resources).map_err(|error| {
+        vec![CodegenError {
+            func: error.function,
+            msg: error.message,
+        }]
+    })?;
+    let mut generated = String::from(RUNTIME);
+    generated.push_str("\n/* C generado directamente desde Resource SSA verificada. */\n");
+    generated.push_str(&body);
+    let mut generated = apply_verified_drop_plans(generated, plans)?;
+    generated.push_str(&owner_identity_manifest(resources));
+    Ok(generated)
+}
+
+fn owner_identity_manifest(resources: &crate::resource_ir::ResourceSsaModule) -> String {
+    let entries: Vec<_> = resources
+        .functions
+        .iter()
+        .flat_map(|function| {
+            function
+                .owner_model
+                .definitions
+                .iter()
+                .map(move |definition| {
+                    let kind = match definition.id.kind {
+                        crate::owner_model::OwnerIdentityKind::Parameter => 0,
+                        crate::owner_model::OwnerIdentityKind::SsaValue => 1,
+                        crate::owner_model::OwnerIdentityKind::Projection => 2,
+                        crate::owner_model::OwnerIdentityKind::Phi => 3,
+                        crate::owner_model::OwnerIdentityKind::LocalStorage => 4,
+                    };
+                    (definition.id.function, definition.id.index, kind)
+                })
+        })
+        .collect();
+    if entries.is_empty() {
+        return String::new();
+    }
+    let mut output = String::from(
+        "\n/* Canonical verified Vega OwnerId manifest; generated from Resource SSA. */\nstruct vega_owner_identity { unsigned int function; unsigned int index; unsigned int kind; };\nconst struct vega_owner_identity vega_owner_identity_manifest[] = {\n"
+    );
+    for (function, index, kind) in entries {
+        output.push_str(&format!("    {{{function}u, {index}u, {kind}u}},\n"));
+    }
+    output.push_str("};\n");
+    output
 }
 
 /// C emitter for the common low-level scalar SSA module. This path is
 /// intentionally independent of the source AST and shares its instruction
 /// and terminator semantics with the x86-64 ASM backend.
+#[cfg(test)]
 fn generate_low_level_verified(
     module: &crate::verified_ir::Module,
 ) -> Result<String, Vec<CodegenError>> {
     use crate::verified_ir::{BinaryOp, InstructionKind as Inst, Terminator as Term, Type};
 
     crate::verified_ir::verify(module).map_err(|errors| {
-        errors.into_iter().map(|error| CodegenError {
-            func: error.function,
-            msg: format!("IR low-level no verificada: {}", error.message),
-        }).collect::<Vec<_>>()
+        errors
+            .into_iter()
+            .map(|error| CodegenError {
+                func: error.function,
+                msg: format!("IR low-level no verificada: {}", error.message),
+            })
+            .collect::<Vec<_>>()
     })?;
 
     if module.functions.is_empty() {
@@ -343,13 +513,20 @@ fn generate_low_level_verified(
         } else {
             format!("vega_{}", c_ident(&function.name))
         };
-        if !used_symbols.insert(symbol.clone()) || symbols.insert(function.name.clone(), symbol.clone()).is_some() {
+        if !used_symbols.insert(symbol.clone())
+            || symbols
+                .insert(function.name.clone(), symbol.clone())
+                .is_some()
+        {
             return Err(vec![CodegenError {
                 func: function.name.clone(),
                 msg: format!("colisión de símbolo C '{}'", symbol),
             }]);
         }
-        if function.params.iter().any(|parameter| parameter.mode != crate::verified_ir::ParamMode::Read)
+        if function
+            .params
+            .iter()
+            .any(|parameter| parameter.mode != crate::verified_ir::ParamMode::Read)
             || function.params.len() > 6
         {
             return Err(vec![CodegenError {
@@ -358,7 +535,10 @@ fn generate_low_level_verified(
             }]);
         }
         if !matches!(function.return_type, Type::Unit | Type::I64 | Type::Bool)
-            || function.locals.iter().any(|local| !matches!(local.ty, Type::I64 | Type::Bool))
+            || function
+                .locals
+                .iter()
+                .any(|local| !matches!(local.ty, Type::I64 | Type::Bool))
         {
             return Err(vec![CodegenError {
                 func: function.name.clone(),
@@ -366,7 +546,11 @@ fn generate_low_level_verified(
             }]);
         }
     }
-    let Some(main) = module.functions.iter().find(|function| function.name == "main") else {
+    let Some(main) = module
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+    else {
         return Err(vec![CodegenError {
             func: "<módulo>".into(),
             msg: "el backend C SSA requiere fn main()".into(),
@@ -386,22 +570,37 @@ fn generate_low_level_verified(
 
     // Forward declarations allow direct calls regardless of definition order.
     for function in &module.functions {
-        let return_type = c_scalar_type(&function.return_type).ok_or_else(|| vec![CodegenError {
-            func: function.name.clone(),
-            msg: format!("retorno SSA {:?} no tiene tipo C escalar", function.return_type),
-        }])?;
+        let return_type = c_scalar_type(&function.return_type).ok_or_else(|| {
+            vec![CodegenError {
+                func: function.name.clone(),
+                msg: format!(
+                    "retorno SSA {:?} no tiene tipo C escalar",
+                    function.return_type
+                ),
+            }]
+        })?;
         let params = if function.params.is_empty() {
             "void".to_string()
         } else {
-            function.params.iter().enumerate().map(|(index, parameter)| {
-                let ty = &function.locals[parameter.local.0 as usize].ty;
-                format!("{} arg_{}", c_scalar_type(ty).unwrap_or("void"), index)
-            }).collect::<Vec<_>>().join(", ")
+            function
+                .params
+                .iter()
+                .enumerate()
+                .map(|(index, parameter)| {
+                    let ty = &function.locals[parameter.local.0 as usize].ty;
+                    format!("{} arg_{}", c_scalar_type(ty).unwrap_or("void"), index)
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
         };
         let symbol = &symbols[&function.name];
         output.push_str(&format!(
             "{} {}({});\n",
-            if function.name == "main" { "int" } else { return_type },
+            if function.name == "main" {
+                "int"
+            } else {
+                return_type
+            },
             symbol,
             params
         ));
@@ -410,8 +609,14 @@ fn generate_low_level_verified(
 
     for function in &module.functions {
         let symbol = &symbols[&function.name];
-        let local_types = function.locals.iter().map(|local| local.ty.clone()).collect::<Vec<_>>();
-        let value_types = function.blocks.iter()
+        let local_types = function
+            .locals
+            .iter()
+            .map(|local| local.ty.clone())
+            .collect::<Vec<_>>();
+        let value_types = function
+            .blocks
+            .iter()
             .flat_map(|block| block.instructions.iter())
             .filter_map(|instruction| instruction.result.as_ref())
             .map(|result| (result.id, result.ty.clone()))
@@ -420,33 +625,45 @@ fn generate_low_level_verified(
         let return_type = if function.name == "main" {
             "int"
         } else {
-            c_scalar_type(&function.return_type).ok_or_else(|| vec![CodegenError {
-                func: function.name.clone(),
-                msg: format!("retorno {:?} no tiene tipo C escalar", function.return_type),
-            }])?
+            c_scalar_type(&function.return_type).ok_or_else(|| {
+                vec![CodegenError {
+                    func: function.name.clone(),
+                    msg: format!("retorno {:?} no tiene tipo C escalar", function.return_type),
+                }]
+            })?
         };
         let params = if function.params.is_empty() {
             "void".to_string()
         } else {
-            function.params.iter().enumerate().map(|(index, parameter)| {
-                let ty = &function.locals[parameter.local.0 as usize].ty;
-                format!("{} arg_{}", c_scalar_type(ty).unwrap_or("void"), index)
-            }).collect::<Vec<_>>().join(", ")
+            function
+                .params
+                .iter()
+                .enumerate()
+                .map(|(index, parameter)| {
+                    let ty = &function.locals[parameter.local.0 as usize].ty;
+                    format!("{} arg_{}", c_scalar_type(ty).unwrap_or("void"), index)
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
         };
         output.push_str(&format!("{return_type} {symbol}({params}) {{\n"));
 
         for (index, local) in function.locals.iter().enumerate() {
-            let ty = c_scalar_type(&local.ty).ok_or_else(|| vec![CodegenError {
-                func: function.name.clone(),
-                msg: format!("local '{}' sin representación C escalar", local.name),
-            }])?;
+            let ty = c_scalar_type(&local.ty).ok_or_else(|| {
+                vec![CodegenError {
+                    func: function.name.clone(),
+                    msg: format!("local '{}' sin representación C escalar", local.name),
+                }]
+            })?;
             output.push_str(&format!("    {ty} local_{index} = 0;\n"));
         }
         for (value, ty) in &value_types {
-            let ty = c_scalar_type(ty).ok_or_else(|| vec![CodegenError {
-                func: function.name.clone(),
-                msg: format!("ValueId {} sin representación C escalar", value.0),
-            }])?;
+            let ty = c_scalar_type(ty).ok_or_else(|| {
+                vec![CodegenError {
+                    func: function.name.clone(),
+                    msg: format!("ValueId {} sin representación C escalar", value.0),
+                }]
+            })?;
             output.push_str(&format!("    {ty} ssa_{} = 0;\n", value.0));
         }
         for (index, parameter) in function.params.iter().enumerate() {
@@ -462,10 +679,12 @@ fn generate_low_level_verified(
             for instruction in &block.instructions {
                 match &instruction.kind {
                     Inst::Const { value } => {
-                        let result = instruction.result.as_ref().ok_or_else(|| vec![CodegenError {
-                            func: function.name.clone(),
-                            msg: "Const SSA sin resultado".into(),
-                        }])?;
+                        let result = instruction.result.as_ref().ok_or_else(|| {
+                            vec![CodegenError {
+                                func: function.name.clone(),
+                                msg: "Const SSA sin resultado".into(),
+                            }]
+                        })?;
                         let expression = match value {
                             crate::verified_ir::Constant::I64(value) => format!("INT64_C({value})"),
                             crate::verified_ir::Constant::Bool(value) => value.to_string(),
@@ -479,32 +698,39 @@ fn generate_low_level_verified(
                         output.push_str(&format!("    ssa_{} = {};\n", result.id.0, expression));
                     }
                     Inst::LoadCopy { local } => {
-                        let result = instruction.result.as_ref().ok_or_else(|| vec![CodegenError {
-                            func: function.name.clone(),
-                            msg: "LoadCopy SSA sin resultado".into(),
-                        }])?;
-                        output.push_str(&format!(
-                            "    ssa_{} = local_{};\n",
-                            result.id.0, local.0
-                        ));
+                        let result = instruction.result.as_ref().ok_or_else(|| {
+                            vec![CodegenError {
+                                func: function.name.clone(),
+                                msg: "LoadCopy SSA sin resultado".into(),
+                            }]
+                        })?;
+                        output.push_str(&format!("    ssa_{} = local_{};\n", result.id.0, local.0));
                     }
                     Inst::Store { local, value } => {
-                        output.push_str(&format!(
-                            "    local_{} = ssa_{};\n",
-                            local.0, value.0
-                        ));
+                        output.push_str(&format!("    local_{} = ssa_{};\n", local.0, value.0));
                     }
-                    Inst::Unary { op, operand, integer_overflow } => {
-                        let result = instruction.result.as_ref().ok_or_else(|| vec![CodegenError {
-                            func: function.name.clone(),
-                            msg: "Unary SSA sin resultado".into(),
-                        }])?;
+                    Inst::Unary {
+                        op,
+                        operand,
+                        integer_overflow,
+                    } => {
+                        let result = instruction.result.as_ref().ok_or_else(|| {
+                            vec![CodegenError {
+                                func: function.name.clone(),
+                                msg: "Unary SSA sin resultado".into(),
+                            }]
+                        })?;
                         match op {
                             crate::verified_ir::UnaryOp::Not => {
-                                output.push_str(&format!("    ssa_{} = !ssa_{};\n", result.id.0, operand.0));
+                                output.push_str(&format!(
+                                    "    ssa_{} = !ssa_{};\n",
+                                    result.id.0, operand.0
+                                ));
                             }
                             crate::verified_ir::UnaryOp::Negate => {
-                                if *integer_overflow != Some(crate::verified_ir::OverflowMode::Checked) {
+                                if *integer_overflow
+                                    != Some(crate::verified_ir::OverflowMode::Checked)
+                                {
                                     return Err(vec![CodegenError {
                                         func: function.name.clone(),
                                         msg: "negación Int requiere overflow checked".into(),
@@ -517,16 +743,26 @@ fn generate_low_level_verified(
                             }
                         }
                     }
-                    Inst::Binary { op, left, right, semantics } => {
-                        let result = instruction.result.as_ref().ok_or_else(|| vec![CodegenError {
-                            func: function.name.clone(),
-                            msg: "Binary SSA sin resultado".into(),
-                        }])?;
+                    Inst::Binary {
+                        op,
+                        left,
+                        right,
+                        semantics,
+                    } => {
+                        let result = instruction.result.as_ref().ok_or_else(|| {
+                            vec![CodegenError {
+                                func: function.name.clone(),
+                                msg: "Binary SSA sin resultado".into(),
+                            }]
+                        })?;
                         match op {
                             BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply => {
-                                if !matches!(semantics, crate::verified_ir::BinarySemantics::Integer {
-                                    overflow: crate::verified_ir::OverflowMode::Checked
-                                }) {
+                                if !matches!(
+                                    semantics,
+                                    crate::verified_ir::BinarySemantics::Integer {
+                                        overflow: crate::verified_ir::OverflowMode::Checked
+                                    }
+                                ) {
                                     return Err(vec![CodegenError {
                                         func: function.name.clone(),
                                         msg: "aritmética Int requiere overflow checked".into(),
@@ -544,22 +780,28 @@ fn generate_low_level_verified(
                                 ));
                             }
                             BinaryOp::Equal => output.push_str(&format!(
-                                "    ssa_{} = (ssa_{} == ssa_{});\n", result.id.0, left.0, right.0
+                                "    ssa_{} = (ssa_{} == ssa_{});\n",
+                                result.id.0, left.0, right.0
                             )),
                             BinaryOp::NotEqual => output.push_str(&format!(
-                                "    ssa_{} = (ssa_{} != ssa_{});\n", result.id.0, left.0, right.0
+                                "    ssa_{} = (ssa_{} != ssa_{});\n",
+                                result.id.0, left.0, right.0
                             )),
                             BinaryOp::Less => output.push_str(&format!(
-                                "    ssa_{} = (ssa_{} < ssa_{});\n", result.id.0, left.0, right.0
+                                "    ssa_{} = (ssa_{} < ssa_{});\n",
+                                result.id.0, left.0, right.0
                             )),
                             BinaryOp::LessEqual => output.push_str(&format!(
-                                "    ssa_{} = (ssa_{} <= ssa_{});\n", result.id.0, left.0, right.0
+                                "    ssa_{} = (ssa_{} <= ssa_{});\n",
+                                result.id.0, left.0, right.0
                             )),
                             BinaryOp::Greater => output.push_str(&format!(
-                                "    ssa_{} = (ssa_{} > ssa_{});\n", result.id.0, left.0, right.0
+                                "    ssa_{} = (ssa_{} > ssa_{});\n",
+                                result.id.0, left.0, right.0
                             )),
                             BinaryOp::GreaterEqual => output.push_str(&format!(
-                                "    ssa_{} = (ssa_{} >= ssa_{});\n", result.id.0, left.0, right.0
+                                "    ssa_{} = (ssa_{} >= ssa_{});\n",
+                                result.id.0, left.0, right.0
                             )),
                             BinaryOp::And | BinaryOp::Or => {
                                 return Err(vec![CodegenError {
@@ -570,11 +812,17 @@ fn generate_low_level_verified(
                         }
                     }
                     Inst::Call { callee, args } => {
-                        let target = symbols.get(callee).ok_or_else(|| vec![CodegenError {
-                            func: function.name.clone(),
-                            msg: format!("llamada SSA a función no declarada '{callee}'"),
-                        }])?;
-                        let args = args.iter().map(|value| format!("ssa_{}", value.0)).collect::<Vec<_>>().join(", ");
+                        let target = symbols.get(callee).ok_or_else(|| {
+                            vec![CodegenError {
+                                func: function.name.clone(),
+                                msg: format!("llamada SSA a función no declarada '{callee}'"),
+                            }]
+                        })?;
+                        let args = args
+                            .iter()
+                            .map(|value| format!("ssa_{}", value.0))
+                            .collect::<Vec<_>>()
+                            .join(", ");
                         if let Some(result) = &instruction.result {
                             output.push_str(&format!(
                                 "    ssa_{} = {}({});\n",
@@ -586,15 +834,19 @@ fn generate_low_level_verified(
                     }
                     Inst::Print { value } => match value_types.get(value) {
                         Some(Type::I64) => output.push_str(&format!(
-                            "    printf(\"%lld\\n\", (long long)ssa_{});\n", value.0
+                            "    printf(\"%lld\\n\", (long long)ssa_{});\n",
+                            value.0
                         )),
                         Some(Type::Bool) => output.push_str(&format!(
-                            "    puts(ssa_{} ? \"true\" : \"false\");\n", value.0
+                            "    puts(ssa_{} ? \"true\" : \"false\");\n",
+                            value.0
                         )),
-                        _ => return Err(vec![CodegenError {
-                            func: function.name.clone(),
-                            msg: format!("Print solo acepta Int/Bool; ValueId {}", value.0),
-                        }]),
+                        _ => {
+                            return Err(vec![CodegenError {
+                                func: function.name.clone(),
+                                msg: format!("Print solo acepta Int/Bool; ValueId {}", value.0),
+                            }])
+                        }
                     },
                     Inst::MoveOut { .. }
                     | Inst::Borrow { .. }
@@ -602,20 +854,31 @@ fn generate_low_level_verified(
                     | Inst::Drop { .. } => {
                         return Err(vec![CodegenError {
                             func: function.name.clone(),
-                            msg: format!("instrucción de ownership {:?} fuera del subset C SSA", instruction.kind),
+                            msg: format!(
+                                "instrucción de ownership {:?} fuera del subset C SSA",
+                                instruction.kind
+                            ),
                         }]);
                     }
                 }
             }
 
             match &block.terminator {
-                Term::Jump(target) => output.push_str(&format!("    goto vega_block_{};\n", target.0)),
-                Term::Branch { condition, then_block, else_block } => output.push_str(&format!(
+                Term::Jump(target) => {
+                    output.push_str(&format!("    goto vega_block_{};\n", target.0))
+                }
+                Term::Branch {
+                    condition,
+                    then_block,
+                    else_block,
+                } => output.push_str(&format!(
                     "    if (ssa_{}) goto vega_block_{}; else goto vega_block_{};\n",
                     condition.0, then_block.0, else_block.0
                 )),
                 Term::Return(value) => match (function.name.as_str(), value) {
-                    ("main", Some(value)) => output.push_str(&format!("    return (int)ssa_{};\n", value.0)),
+                    ("main", Some(value)) => {
+                        output.push_str(&format!("    return (int)ssa_{};\n", value.0))
+                    }
                     ("main", None) => output.push_str("    return 0;\n"),
                     (_, Some(value)) => output.push_str(&format!("    return ssa_{};\n", value.0)),
                     (_, None) => output.push_str("    return;\n"),
@@ -630,6 +893,7 @@ fn generate_low_level_verified(
     Ok(output)
 }
 
+#[cfg(test)]
 fn c_scalar_type(ty: &crate::verified_ir::Type) -> Option<&'static str> {
     match ty {
         crate::verified_ir::Type::I64 => Some("int64_t"),
@@ -723,11 +987,15 @@ fn emit_verified_drop_body(
         }
         Body::Struct { fields } => {
             for field in fields {
-                let drop = child_drop(&field.ty)?;
-                out.push_str(&format!(
-                    "    {drop}(&v->f_{});\n",
-                    c_ident(&field.name)
-                ));
+                if field.ty == LayoutType::String {
+                    out.push_str(&format!(
+                        "    lg_owned_str_drop(&v->f_{});\n",
+                        c_ident(&field.name)
+                    ));
+                } else {
+                    let drop = child_drop(&field.ty)?;
+                    out.push_str(&format!("    {drop}(&v->f_{});\n", c_ident(&field.name)));
+                }
             }
         }
         Body::Enum { variants } => {
@@ -741,12 +1009,20 @@ fn emit_verified_drop_body(
                     c_ident(&variant.name)
                 ));
                 for (index, field_ty) in &variant.fields {
-                    let drop = child_drop(field_ty)?;
-                    out.push_str(&format!(
-                        "        {drop}(&v->as.{}.f{});\n",
-                        c_ident(&variant.name),
-                        index
-                    ));
+                    if *field_ty == LayoutType::String {
+                        out.push_str(&format!(
+                            "        lg_owned_str_drop(&v->as.{}.f{});\n",
+                            c_ident(&variant.name),
+                            index
+                        ));
+                    } else {
+                        let drop = child_drop(field_ty)?;
+                        out.push_str(&format!(
+                            "        {drop}(&v->as.{}.f{});\n",
+                            c_ident(&variant.name),
+                            index
+                        ));
+                    }
                 }
                 out.push_str("        break;\n");
             }
@@ -775,10 +1051,7 @@ fn emit_verified_drop_body(
             out.push_str("    for (int64_t i = v->len; i-- > 0;) {\n");
             out.push_str("        lg_runtime_retire_id(&v->ids[i]);\n");
             if let Some(element) = element {
-                out.push_str(&format!(
-                    "        {}(&v->ptr[i]);\n",
-                    child_drop(element)?
-                ));
+                out.push_str(&format!("        {}(&v->ptr[i]);\n", child_drop(element)?));
             }
             out.push_str("    }\n");
             out.push_str("    lg_runtime_release_list_storage(v->ptr, v->ids);\n");
@@ -813,11 +1086,7 @@ fn emit_verified_drop_body(
 }
 
 /// Replaces one generated C function body while respecting strings and comments.
-fn replace_c_function_body(
-    source: &mut String,
-    symbol: &str,
-    body: &str,
-) -> Result<bool, String> {
+fn replace_c_function_body(source: &mut String, symbol: &str, body: &str) -> Result<bool, String> {
     let prefix = format!("static inline void {symbol}(");
     let Some(start) = source.find(&prefix) else {
         return Ok(false);
@@ -839,11 +1108,18 @@ fn replace_c_function_body(
             0 => match (byte, next) {
                 (b'"', _) => state = 1,
                 (b'\'', _) => state = 2,
-                (b'/', Some(b'/')) => { state = 3; index += 1; }
-                (b'/', Some(b'*')) => { state = 4; index += 1; }
+                (b'/', Some(b'/')) => {
+                    state = 3;
+                    index += 1;
+                }
+                (b'/', Some(b'*')) => {
+                    state = 4;
+                    index += 1;
+                }
                 (b'{', _) => depth += 1,
                 (b'}', _) => {
-                    depth = depth.checked_sub(1)
+                    depth = depth
+                        .checked_sub(1)
                         .ok_or_else(|| format!("llaves C desbalanceadas en '{symbol}'"))?;
                     if depth == 0 {
                         close = Some(index);
@@ -853,14 +1129,25 @@ fn replace_c_function_body(
                 _ => {}
             },
             1 | 2 => {
-                if escaped { escaped = false; }
-                else if byte == b'\\' { escaped = true; }
-                else if (state == 1 && byte == b'"') || (state == 2 && byte == b'\'') {
+                if escaped {
+                    escaped = false;
+                } else if byte == b'\\' {
+                    escaped = true;
+                } else if (state == 1 && byte == b'"') || (state == 2 && byte == b'\'') {
                     state = 0;
                 }
             }
-            3 => if byte == b'\n' { state = 0; },
-            4 => if byte == b'*' && next == Some(b'/') { state = 0; index += 1; },
+            3 => {
+                if byte == b'\n' {
+                    state = 0;
+                }
+            }
+            4 => {
+                if byte == b'*' && next == Some(b'/') {
+                    state = 0;
+                    index += 1;
+                }
+            }
             _ => unreachable!(),
         }
         index += 1;
@@ -883,7 +1170,10 @@ fn apply_verified_drop_plans(
         if plan.root != *root {
             return Err(vec![CodegenError {
                 func: "<Drop>".into(),
-                msg: format!("la clave {:?} no coincide con la raíz {:?}", root, plan.root),
+                msg: format!(
+                    "la clave {:?} no coincide con la raíz {:?}",
+                    root, plan.root
+                ),
             }]);
         }
         if !plan.is_fully_executable() {
@@ -893,16 +1183,22 @@ fn apply_verified_drop_plans(
             }]);
         }
         for (ty, body) in &plan.functions {
-            let symbol = c_drop_symbol_for_layout(ty).ok_or_else(|| vec![CodegenError {
-                func: "<Drop>".into(),
-                msg: format!("no existe símbolo C para el nodo de Drop {:?}", ty),
-            }])?;
+            let symbol = c_drop_symbol_for_layout(ty).ok_or_else(|| {
+                vec![CodegenError {
+                    func: "<Drop>".into(),
+                    msg: format!("no existe símbolo C para el nodo de Drop {:?}", ty),
+                }]
+            })?;
             // String, Error and standard handles are implemented by runtime.h.
             let runtime_owned = match ty {
                 LayoutType::String => true,
-                LayoutType::Named { name, args } => args.is_empty()
-                    && (name == "String" || name == "Error"
-                        || name == "Listener" || name == "Conn"),
+                LayoutType::Named { name, args } => {
+                    args.is_empty()
+                        && (name == "String"
+                            || name == "Error"
+                            || name == "Listener"
+                            || name == "Conn")
+                }
                 _ => false,
             };
             // These destructors are authoritative runtime primitives. Never
@@ -910,21 +1206,27 @@ fn apply_verified_drop_plans(
             if runtime_owned {
                 continue;
             }
-            let body = emit_verified_drop_body(ty, body).map_err(|message| vec![CodegenError {
-                func: "<Drop>".into(),
-                msg: message,
-            }])?;
+            let body = emit_verified_drop_body(ty, body).map_err(|message| {
+                vec![CodegenError {
+                    func: "<Drop>".into(),
+                    msg: message,
+                }]
+            })?;
             match replace_c_function_body(&mut generated, &symbol, &body) {
                 Ok(true) => {}
                 Ok(false) if runtime_owned => {}
-                Ok(false) => return Err(vec![CodegenError {
-                    func: "<Drop>".into(),
-                    msg: format!("el backend C no emitió '{symbol}' para el plan {:?}", root),
-                }]),
-                Err(message) => return Err(vec![CodegenError {
-                    func: "<Drop>".into(),
-                    msg: message,
-                }]),
+                Ok(false) => {
+                    return Err(vec![CodegenError {
+                        func: "<Drop>".into(),
+                        msg: format!("el backend C no emitió '{symbol}' para el plan {:?}", root),
+                    }])
+                }
+                Err(message) => {
+                    return Err(vec![CodegenError {
+                        func: "<Drop>".into(),
+                        msg: message,
+                    }])
+                }
             }
         }
     }
@@ -937,9 +1239,8 @@ fn apply_verified_drop_plans(
 pub fn generate_ffi_header(program: &Program) -> Result<String, Vec<CodegenError>> {
     let mut g = Gen::new();
     g.run(program);
-    g.errors.retain(|e| {
-        !(e.func == "main" && e.msg == "no hay una función `main`")
-    });
+    g.errors
+        .retain(|e| !(e.func == "main" && e.msg == "no hay una función `main`"));
     if !g.errors.is_empty() {
         return Err(g.errors);
     }
@@ -1007,13 +1308,19 @@ fn c_ident(s: &str) -> String {
     let mut out = String::new();
     for (i, ch) in s.chars().enumerate() {
         if ch.is_ascii_alphanumeric() || ch == '_' {
-            if i == 0 && ch.is_ascii_digit() { out.push('_'); }
+            if i == 0 && ch.is_ascii_digit() {
+                out.push('_');
+            }
             out.push(ch);
         } else {
             out.push('_');
         }
     }
-    if out.is_empty() { "_".to_string() } else { out }
+    if out.is_empty() {
+        "_".to_string()
+    } else {
+        out
+    }
 }
 
 fn c_type_name(n: &str) -> String {
@@ -1024,7 +1331,12 @@ fn ffi_symbol(module: &str, receiver: Option<&str>, name: &str) -> String {
     match receiver {
         Some(ty) => {
             let simple = ty.rsplit('.').next().unwrap_or(ty);
-            format!("vega_{}_{}_{}", c_ident(module), c_ident(simple), c_ident(name))
+            format!(
+                "vega_{}_{}_{}",
+                c_ident(module),
+                c_ident(simple),
+                c_ident(name)
+            )
         }
         None => format!("vega_{}_{}", c_ident(module), c_ident(name)),
     }
@@ -1212,9 +1524,7 @@ impl Gen {
                 }
                 self.instantiate_enum(n, args)
             }
-            (n, 0) if self.external_handles.contains(n) => {
-                Ok(Ty::ExternHandle(n.to_string()))
-            }
+            (n, 0) if self.external_handles.contains(n) => Ok(Ty::ExternHandle(n.to_string())),
             (n, 0) if self.struct_names.contains(n) => Ok(Ty::Struct(n.to_string())),
             (n, 0) if self.enum_names.contains(n) => Ok(Ty::Enum(n.to_string())),
             _ => self.err(format!(
@@ -1266,10 +1576,13 @@ impl Gen {
     fn cloneable(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Handle(_) | Ty::ExternHandle(_) => false,
-            Ty::Struct(n) => self.structs.get(n)
+            Ty::Struct(n) => self
+                .structs
+                .get(n)
                 .is_some_and(|fs| fs.iter().all(|(_, t)| self.cloneable(t))),
             Ty::Enum(n) => self.enums.get(n).is_some_and(|vs| {
-                vs.iter().all(|(_, ts)| ts.iter().all(|t| self.cloneable(t)))
+                vs.iter()
+                    .all(|(_, ts)| ts.iter().all(|t| self.cloneable(t)))
             }),
             Ty::Option(t) | Ty::List(t) => self.cloneable(t),
             Ty::Map(k, v) => self.cloneable(k) && self.cloneable(v),
@@ -1279,7 +1592,9 @@ impl Gen {
     }
 
     fn drop_name(&self, ty: &Ty) -> Option<String> {
-        if !self.droppable(ty) { return None; }
+        if !self.droppable(ty) {
+            return None;
+        }
         Some(match ty {
             Ty::Str => "lg_drop_str".to_string(),
             Ty::Error => "lg_drop_Error".to_string(),
@@ -1288,7 +1603,9 @@ impl Gen {
     }
 
     fn clone_name(&self, ty: &Ty) -> Option<String> {
-        if !self.droppable(ty) || !self.cloneable(ty) { return None; }
+        if !self.droppable(ty) || !self.cloneable(ty) {
+            return None;
+        }
         Some(match ty {
             Ty::Str => "lg_clone_str".to_string(),
             Ty::Error => "lg_clone_Error".to_string(),
@@ -1385,7 +1702,9 @@ impl Gen {
 
     fn ensure_extern_handle(&mut self, n: &str) {
         let key = c_type_name(n);
-        if !self.emitted.insert(key.clone()) { return; }
+        if !self.emitted.insert(key.clone()) {
+            return;
+        }
         self.type_defs.push_str(&format!(
             "typedef struct {} {{ void *ptr; }} {};\n",
             key, key
@@ -1527,12 +1846,24 @@ impl Gen {
                 }
             });
         let mut s = String::new();
-        s.push_str(&format!("static inline uint64_t {n}_hash({kc} k) {{ {hash} }}\n"));
-        s.push_str(&format!("static inline bool {n}_eq({kc} a, {kc} b) {{ {eq} }}\n"));
-        s.push_str(&format!("static inline void {n}_dropk({kc} *k) {{ {dropk} }}\n"));
-        s.push_str(&format!("static inline {kc} {n}_clonek({kc} k) {{ {clonek} }}\n"));
-        s.push_str(&format!("static inline void {n}_dropv({vc} *v) {{ {dropv} }}\n"));
-        s.push_str(&format!("static inline {vc} {n}_clonev({vc} v) {{ {clonev} }}\n"));
+        s.push_str(&format!(
+            "static inline uint64_t {n}_hash({kc} k) {{ {hash} }}\n"
+        ));
+        s.push_str(&format!(
+            "static inline bool {n}_eq({kc} a, {kc} b) {{ {eq} }}\n"
+        ));
+        s.push_str(&format!(
+            "static inline void {n}_dropk({kc} *k) {{ {dropk} }}\n"
+        ));
+        s.push_str(&format!(
+            "static inline {kc} {n}_clonek({kc} k) {{ {clonek} }}\n"
+        ));
+        s.push_str(&format!(
+            "static inline void {n}_dropv({vc} *v) {{ {dropv} }}\n"
+        ));
+        s.push_str(&format!(
+            "static inline {vc} {n}_clonev({vc} v) {{ {clonev} }}\n"
+        ));
         let body = MAP_TEMPLATE
             .replace("@N@", n)
             .replace("@M@", &mangle(ty))
@@ -1641,7 +1972,8 @@ impl Gen {
         match ty {
             Ty::ExternHandle(n) => {
                 let symbol = crate::ffi_manifest::ffi_drop_symbol(n);
-                self.type_defs.push_str(&format!("extern void {}(void *);\n", symbol));
+                self.type_defs
+                    .push_str(&format!("extern void {}(void *);\n", symbol));
                 d = format!(
                     " if (v->ptr != NULL) {{ {}(v->ptr); v->ptr = NULL; }}",
                     symbol
@@ -1677,10 +2009,20 @@ impl Gen {
                         }
                     }
                     if !dl.is_empty() {
-                        dcases.push_str(&format!(" case lg_{}_T_{}:{} break;", mangle(&Ty::Enum(n.clone())), vn, dl));
+                        dcases.push_str(&format!(
+                            " case lg_{}_T_{}:{} break;",
+                            mangle(&Ty::Enum(n.clone())),
+                            vn,
+                            dl
+                        ));
                     }
                     if !cl.is_empty() {
-                        ccases.push_str(&format!(" case lg_{}_T_{}:{} break;", mangle(&Ty::Enum(n.clone())), vn, cl));
+                        ccases.push_str(&format!(
+                            " case lg_{}_T_{}:{} break;",
+                            mangle(&Ty::Enum(n.clone())),
+                            vn,
+                            cl
+                        ));
                     }
                 }
                 d = format!(" switch (v->tag) {{{} default: break; }}", dcases);
@@ -1695,16 +2037,20 @@ impl Gen {
                 }
             }
             Ty::Result(a, b) => {
-                let okd = self.drop_name(a)
+                let okd = self
+                    .drop_name(a)
                     .map(|f| format!("{}(&v->as.ok_v);", f))
                     .unwrap_or_default();
-                let errd = self.drop_name(b)
+                let errd = self
+                    .drop_name(b)
                     .map(|f| format!("{}(&v->as.err_v);", f))
                     .unwrap_or_default();
-                let okc = self.clone_name(a)
+                let okc = self
+                    .clone_name(a)
                     .map(|f| format!("v.as.ok_v = {}(v.as.ok_v);", f))
                     .unwrap_or_default();
-                let errc = self.clone_name(b)
+                let errc = self
+                    .clone_name(b)
                     .map(|f| format!("v.as.err_v = {}(v.as.err_v);", f))
                     .unwrap_or_default();
                 d = format!(" if (v->ok) {{ {} }} else {{ {} }}", okd, errd);
@@ -1890,7 +2236,10 @@ impl Gen {
                                 .insert((ex.module.clone(), f.name.clone()), f.clone());
                             continue;
                         }
-                        let receiver = f.params.iter().find(|p| p.name == "self")
+                        let receiver = f
+                            .params
+                            .iter()
+                            .find(|p| p.name == "self")
                             .and_then(|p| p.ty.as_ref())
                             .map(|t| t.name.clone());
                         let symbol = ffi_symbol(&ex.module, receiver.as_deref(), &f.name);
@@ -1900,12 +2249,14 @@ impl Gen {
                                     Ok(proto) => {
                                         self.protos.push_str(&proto);
                                         self.ffi_protos.push_str(&proto);
-                                    },
+                                    }
                                     Err(err) => self.push_err(err),
                                 }
                                 if let Some(receiver) = receiver {
-                                    self.methods.entry((receiver, f.name.clone()))
-                                        .or_default().push(def);
+                                    self.methods
+                                        .entry((receiver, f.name.clone()))
+                                        .or_default()
+                                        .push(def);
                                 } else {
                                     self.external_fns
                                         .insert((ex.module.clone(), f.name.clone()), def);
@@ -1998,7 +2349,8 @@ impl Gen {
                             }
                         }
                     }
-                }                _ => {}
+                }
+                _ => {}
             }
         }
 
@@ -2048,7 +2400,13 @@ impl Gen {
             Some(t) => self.lower(t)?,
             None => return self.err(format!("la función externa {} no declara retorno", f.name)),
         };
-        Ok(FnDef { c_name, params, ret, has_self, is_external: true })
+        Ok(FnDef {
+            c_name,
+            params,
+            ret,
+            has_self,
+            is_external: true,
+        })
     }
 
     /// Rechaza parámetros prestados cuya representación C expondría ownership
@@ -2093,7 +2451,11 @@ impl Gen {
             "extern {} {}({});\n",
             ret,
             def.c_name,
-            if params.is_empty() { "void".to_string() } else { params.join(", ") }
+            if params.is_empty() {
+                "void".to_string()
+            } else {
+                params.join(", ")
+            }
         ))
     }
 
@@ -2220,6 +2582,7 @@ impl Gen {
         Ok(())
     }
 
+    #[cfg(test)]
     fn finish(&mut self) -> String {
         let main_def = self.fns.get("main").cloned();
         let mut main_c = String::new();
@@ -2672,9 +3035,7 @@ impl Gen {
         let name = match pattern {
             Pattern::Bind(n) if !is_upper(n) => Some(n.clone()),
             Pattern::Wildcard => None,
-            _ => {
-                return self.err("`for` solo soporta una variable o `_` como patrón por ahora")
-            }
+            _ => return self.err("`for` solo soporta una variable o `_` como patrón por ahora"),
         };
         let iv = self.expr(iter, None)?;
         let et = match &iv.ty {
@@ -2833,12 +3194,7 @@ impl Gen {
     }
 
     /// Condiciones C y ligaduras (nombre, expresión C, tipo) de un patrón.
-    fn pattern(
-        &mut self,
-        p: &Pattern,
-        val: &str,
-        ty: &Ty,
-    ) -> R<PatternResult> {
+    fn pattern(&mut self, p: &Pattern, val: &str, ty: &Ty) -> R<PatternResult> {
         match p {
             Pattern::Wildcard => Ok((vec![], vec![])),
             Pattern::Lit(l) => {
@@ -2897,7 +3253,8 @@ impl Gen {
                 let tys = match variants.iter().find(|(v, _)| v == name) {
                     Some((_, t)) => t.clone(),
                     None => {
-                        return self.err(format!("el enum `{}` no tiene la variante `{}`", en, name))
+                        return self
+                            .err(format!("el enum `{}` no tiene la variante `{}`", en, name))
                     }
                 };
                 if tys.len() != args.len() {
@@ -3026,14 +3383,13 @@ impl Gen {
             }
             vals.push(v);
         }
-        let ety = match ety {
-            Some(t) => t,
-            None => {
-                return self.err(
+        let ety =
+            match ety {
+                Some(t) => t,
+                None => return self.err(
                     "no se puede inferir el tipo de una lista vacía; anota el tipo de la variable",
-                )
-            }
-        };
+                ),
+            };
         let lt = Ty::List(Box::new(ety));
         let lc = self.cty(&lt);
         let t = self.fresh();
@@ -3100,20 +3456,20 @@ impl Gen {
             let k = self.expr(ke, kt.as_ref())?;
             if kt.is_none() {
                 kt = Some(k.ty.clone());
-            }            let v = self.expr(ve, vt.as_ref())?;
+            }
+            let v = self.expr(ve, vt.as_ref())?;
             if vt.is_none() {
                 vt = Some(v.ty.clone());
             }
             vals.push((k, v));
         }
-        let (kt, vt) = match (kt, vt) {
-            (Some(k), Some(v)) => (k, v),
-            _ => {
-                return self.err(
+        let (kt, vt) =
+            match (kt, vt) {
+                (Some(k), Some(v)) => (k, v),
+                _ => return self.err(
                     "no se puede inferir el tipo de un mapa vacío; anota el tipo de la variable",
-                )
-            }
-        };
+                ),
+            };
         if !matches!(kt, Ty::Int | Ty::Str) {
             return self.err("las claves de un Map deben ser Int o String por ahora");
         }
@@ -3141,7 +3497,9 @@ impl Gen {
                     let name = self.cty(&ty);
                     Ok(self.fresh_val(format!("(({}){{ .is_some = false }})", name), ty))
                 }
-                _ => self.err("no se puede inferir el tipo de `None`; anota el tipo de la variable"),
+                _ => {
+                    self.err("no se puede inferir el tipo de `None`; anota el tipo de la variable")
+                }
             };
         }
         if let Some(en) = self.find_enum_for_variant(n, expected) {
@@ -3298,7 +3656,8 @@ impl Gen {
         match callee {
             Expr::Name(f) => {
                 if self.lookup(f).is_some() {
-                    return self.err("llamar a una variable (función como valor) no está soportado");
+                    return self
+                        .err("llamar a una variable (función como valor) no está soportado");
                 }
                 if let Some(def) = self.fns.get(f).cloned() {
                     return self.call_def(&def, None, args);
@@ -3360,10 +3719,7 @@ impl Gen {
                     if v.k == K::Temp {
                         drops.push_str(&format!("lg_drop_str(&{}); ", t));
                     }
-                    return format!(
-                        "((lg_str_view){{ .ptr = {}.ptr, .len = {}.len }})",
-                        t, t
-                    );
+                    return format!("((lg_str_view){{ .ptr = {}.ptr, .len = {}.len }})", t, t);
                 }
                 if v.k == K::Temp {
                     if let Some(df) = self.glue_drop(&v.ty) {
@@ -3598,7 +3954,8 @@ impl Gen {
         self.cur_subst = saved;
         let def = def?;
         self.inst_fns.insert(key, def.clone());
-        self.pending.push((decl.clone(), def.clone(), subst.clone()));
+        self.pending
+            .push((decl.clone(), def.clone(), subst.clone()));
         Ok(def)
     }
 
@@ -3615,7 +3972,10 @@ impl Gen {
         if decl.params.len() != args.len() {
             return self.err(format!(
                 "{}.{} espera {} argumento(s), pero recibió {}",
-                module, decl.name, decl.params.len(), args.len()
+                module,
+                decl.name,
+                decl.params.len(),
+                args.len()
             ));
         }
         let generics: Vec<String> = decl.generics.iter().map(|g| g.name.clone()).collect();
@@ -3638,7 +3998,10 @@ impl Gen {
         }
         if let (Some(ret_pattern), Some(expected_ty)) = (&decl.ret, expected) {
             if !self.match_type(ret_pattern, expected_ty, &generics, &mut subst) {
-                return self.err(format!("tipo esperado incompatible con el retorno de {}.{}", module, decl.name));
+                return self.err(format!(
+                    "tipo esperado incompatible con el retorno de {}.{}",
+                    module, decl.name
+                ));
             }
         }
         if generics.iter().any(|g| !subst.contains_key(g)) {
@@ -3916,10 +4279,18 @@ impl Gen {
                     return self.std_call(o, name, args);
                 }
                 if self.external_modules.contains(o) {
-                    if let Some(def) = self.external_fns.get(&(o.clone(), name.to_string())).cloned() {
+                    if let Some(def) = self
+                        .external_fns
+                        .get(&(o.clone(), name.to_string()))
+                        .cloned()
+                    {
                         return self.call_def(&def, None, args);
                     }
-                    if let Some(decl) = self.external_generic_fns.get(&(o.clone(), name.to_string())).cloned() {
+                    if let Some(decl) = self
+                        .external_generic_fns
+                        .get(&(o.clone(), name.to_string()))
+                        .cloned()
+                    {
                         return self.call_external_generic(o, &decl, args, None);
                     }
                     return self.err(format!(
@@ -3982,7 +4353,8 @@ impl Gen {
                     Ok(self.stat(c, Ty::Int))
                 }
                 "is_empty" => {
-                    let c = self.borrow_all(vec![ov], &Ty::Bool, |n| format!("({}.len == 0)", n[0]));
+                    let c =
+                        self.borrow_all(vec![ov], &Ty::Bool, |n| format!("({}.len == 0)", n[0]));
                     Ok(self.stat(c, Ty::Bool))
                 }
                 "clone" => self.clone_value(ov),
@@ -4008,7 +4380,10 @@ impl Gen {
                 if let Some(def) = self.pick_method(tn, name) {
                     self.call_def(&def, Some(ov), args)
                 } else {
-                    self.err(format!("el handle externo {} no declara el método {}", tn, name))
+                    self.err(format!(
+                        "el handle externo {} no declara el método {}",
+                        tn, name
+                    ))
                 }
             }
             Ty::Handle(h) => match (h.as_str(), name) {
@@ -4068,7 +4443,8 @@ impl Gen {
                 }
                 ("Conn", "respond_with") => {
                     if args.len() != 3 {
-                        return self.err("`respond_with` recibe estado, tipo de contenido y cuerpo");
+                        return self
+                            .err("`respond_with` recibe estado, tipo de contenido y cuerpo");
                     }
                     let s = self.expr(&args[0].value, Some(&Ty::Int))?;
                     let ct = self.expr(&args[1].value, Some(&Ty::Str))?;
@@ -4087,10 +4463,7 @@ impl Gen {
                     });
                     Ok(self.fresh_val(c, rty))
                 }
-                _ => self.err(format!(
-                    "método no soportado en `{}`: `{}`",
-                    h, name
-                )),
+                _ => self.err(format!("método no soportado en `{}`: `{}`", h, name)),
             },
             Ty::Map(kt, vt) => {
                 let kt = (**kt).clone();
@@ -4102,9 +4475,8 @@ impl Gen {
                         Ok(self.stat(c, Ty::Int))
                     }
                     "is_empty" => {
-                        let c = self.borrow_all(vec![ov], &Ty::Bool, |n| {
-                            format!("({}.len == 0)", n[0])
-                        });
+                        let c = self
+                            .borrow_all(vec![ov], &Ty::Bool, |n| format!("({}.len == 0)", n[0]));
                         Ok(self.stat(c, Ty::Bool))
                     }
                     "contains_key" => {
@@ -4143,10 +4515,7 @@ impl Gen {
                         let vv = self.expr(&args[1].value, Some(&vt))?;
                         let kc = self.consume(kv);
                         let vc = self.consume(vv);
-                        Ok(self.stat(
-                            format!("{}_set(&{}, {}, {})", mc, ov.c, kc, vc),
-                            Ty::Unit,
-                        ))
+                        Ok(self.stat(format!("{}_set(&{}, {}, {})", mc, ov.c, kc, vc), Ty::Unit))
                     }
                     "remove" => {
                         if args.len() != 1 {
@@ -4167,12 +4536,14 @@ impl Gen {
                     "keys" => {
                         let lty = Ty::List(Box::new(kt));
                         self.cty(&lty);
-                        let c = self.borrow_all(vec![ov], &lty, |n| format!("{}_keys({})", mc, n[0]));
+                        let c =
+                            self.borrow_all(vec![ov], &lty, |n| format!("{}_keys({})", mc, n[0]));
                         Ok(self.fresh_val(c, lty))
                     }
                     "values" => {
                         if !self.cloneable(&vt) {
-                            return self.err("Map.values requiere que el valor almacenado sea clonable");
+                            return self
+                                .err("Map.values requiere que el valor almacenado sea clonable");
                         }
                         let lty = Ty::List(Box::new(vt));
                         self.cty(&lty);
@@ -4199,9 +4570,8 @@ impl Gen {
                         Ok(self.stat(c, Ty::Int))
                     }
                     "is_empty" => {
-                        let c = self.borrow_all(vec![ov], &Ty::Bool, |n| {
-                            format!("({}.len == 0)", n[0])
-                        });
+                        let c = self
+                            .borrow_all(vec![ov], &Ty::Bool, |n| format!("({}.len == 0)", n[0]));
                         Ok(self.stat(c, Ty::Bool))
                     }
                     "push" => {
@@ -4226,7 +4596,8 @@ impl Gen {
                     "clear" => {
                         if ov.k == K::Temp {
                             return self.err("no se puede hacer `clear` sobre una lista temporal");
-                        }                        Ok(self.stat(format!("{}_clear(&{})", lc, ov.c), Ty::Unit))
+                        }
+                        Ok(self.stat(format!("{}_clear(&{})", lc, ov.c), Ty::Unit))
                     }
                     "get" => {
                         if args.len() != 1 {
@@ -4267,11 +4638,13 @@ impl Gen {
                 let inner_ty = (**inner).clone();
                 match name {
                     "is_some" => {
-                        let c = self.borrow_all(vec![ov], &Ty::Bool, |n| format!("{}.is_some", n[0]));
+                        let c =
+                            self.borrow_all(vec![ov], &Ty::Bool, |n| format!("{}.is_some", n[0]));
                         Ok(self.stat(c, Ty::Bool))
                     }
                     "is_none" => {
-                        let c = self.borrow_all(vec![ov], &Ty::Bool, |n| format!("(!{}.is_some)", n[0]));
+                        let c = self
+                            .borrow_all(vec![ov], &Ty::Bool, |n| format!("(!{}.is_some)", n[0]));
                         Ok(self.stat(c, Ty::Bool))
                     }
                     "unwrap" => {
@@ -4476,7 +4849,9 @@ impl Gen {
             Ty::Int => "lg_print_int",
             Ty::Float => "lg_print_float",
             Ty::Bool => "lg_print_bool",
-            _ => return self.err("`print` solo soporta Int, Float, Bool y String; usa `to_string`"),
+            _ => {
+                return self.err("`print` solo soporta Int, Float, Bool y String; usa `to_string`")
+            }
         };
         let c = self.borrow_all(vec![v], &Ty::Unit, |n| format!("{}({})", f, n[0]));
         Ok(self.stat(c, Ty::Unit))
@@ -4504,7 +4879,10 @@ impl Gen {
         let found = self
             .methods
             .get(&(tn.clone(), "from".to_string()))
-            .and_then(|v| v.iter().find(|d| d.params.first().map(|p| &p.2) == Some(src)));
+            .and_then(|v| {
+                v.iter()
+                    .find(|d| d.params.first().map(|p| &p.2) == Some(src))
+            });
         match found {
             Some(d) => Ok(format!("{}({})", d.c_name, val)),
             None => self.err(format!(
@@ -4580,11 +4958,8 @@ mod tests {
         assert!(oerr.is_empty(), "{:?}", oerr);
         let c = generate(&programa).expect("codegen");
 
-        let dir = std::env::temp_dir().join(format!(
-            "lenguaje_test_{}_{}",
-            nombre,
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("lenguaje_test_{}_{}", nombre, std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cpath = dir.join(format!("{}.c", nombre));
         let exe = dir.join(nombre);
@@ -4636,7 +5011,8 @@ mod tests {
         let oerr = crate::checker::check_program_with(&programa, facts);
         assert!(oerr.is_empty(), "{:?}", oerr);
         let c = generate(&programa).expect("codegen");
-        let dir = std::env::temp_dir().join(format!("lenguaje_exe_{}_{}", nombre, std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("lenguaje_exe_{}_{}", nombre, std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cpath = dir.join(format!("{}.c", nombre));
         let exe = dir.join(nombre);
@@ -4718,8 +5094,18 @@ mod tests {
         }
         let salida = child.wait_with_output().unwrap();
         let stderr = String::from_utf8_lossy(&salida.stderr).to_string();
-        assert!(r1.contains("200 OK") && r1.contains("hola GET"), "{}\n{}", r1, stderr);
-        assert!(r2.contains("404 Not Found") && r2.contains("no encontrado"), "{}\n{}", r2, stderr);
+        assert!(
+            r1.contains("200 OK") && r1.contains("hola GET"),
+            "{}\n{}",
+            r1,
+            stderr
+        );
+        assert!(
+            r2.contains("404 Not Found") && r2.contains("no encontrado"),
+            "{}\n{}",
+            r2,
+            stderr
+        );
         assert!(salida.status.success(), "{}", stderr);
         assert!(!stderr.contains("Sanitizer"), "{}", stderr);
     }
@@ -4815,12 +5201,16 @@ mod tests {
         let plans = crate::drop_glue::build_module_drop_plans(
             frontend,
             &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
-        ).unwrap_or_else(|errors| panic!("planes Drop: {errors:#?}"));
-        assert!(plans.is_empty(), "el ejemplo scalar no debe requerir Drop plans");
+        )
+        .unwrap_or_else(|errors| panic!("planes Drop: {errors:#?}"));
+        assert!(
+            plans.is_empty(),
+            "el ejemplo scalar no debe requerir Drop plans"
+        );
 
         let low_level = crate::verified_ir::lower_scalar_frontend(&module)
             .unwrap_or_else(|errors| panic!("lowering SSA compartido: {errors:#?}"));
-        let c = generate_verified(&program, &module, &plans)
+        let c = generate_verified(&module, &plans)
             .unwrap_or_else(|errors| panic!("backend C SSA: {errors:#?}"));
         let assembly = crate::asm_codegen::generate_verified_with_drop_plans(&module, &plans)
             .unwrap_or_else(|errors| panic!("backend ASM SSA: {errors:#?}"));
@@ -4830,23 +5220,25 @@ mod tests {
         assert!(assembly.contains(".Lvega_"));
         assert!(assembly.contains("addq %rcx, %rax"));
         assert!(low_level.functions.iter().all(|function| {
-            function.blocks.iter().flat_map(|block| &block.instructions).all(|instruction| {
-                !matches!(
-                    instruction.kind,
-                    crate::verified_ir::InstructionKind::MoveOut { .. }
-                        | crate::verified_ir::InstructionKind::Borrow { .. }
-                        | crate::verified_ir::InstructionKind::Drop { .. }
-                )
-            })
+            function
+                .blocks
+                .iter()
+                .flat_map(|block| &block.instructions)
+                .all(|instruction| {
+                    !matches!(
+                        instruction.kind,
+                        crate::verified_ir::InstructionKind::MoveOut { .. }
+                            | crate::verified_ir::InstructionKind::Borrow { .. }
+                            | crate::verified_ir::InstructionKind::Drop { .. }
+                    )
+                })
         }));
 
         if Command::new("cc").arg("--version").output().is_err() {
             return;
         }
-        let directory = std::env::temp_dir().join(format!(
-            "vega_shared_scalar_ssa_{}",
-            std::process::id(),
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("vega_shared_scalar_ssa_{}", std::process::id(),));
         std::fs::create_dir_all(&directory).unwrap();
         let c_path = directory.join("shared_ssa.c");
         let asm_path = directory.join("shared_ssa.s");
@@ -4879,8 +5271,16 @@ mod tests {
         );
         let c_run = Command::new(&c_executable).output().unwrap();
         let asm_run = Command::new(&asm_executable).output().unwrap();
-        assert!(c_run.status.success(), "C SSA stderr: {}", String::from_utf8_lossy(&c_run.stderr));
-        assert!(asm_run.status.success(), "ASM SSA stderr: {}", String::from_utf8_lossy(&asm_run.stderr));
+        assert!(
+            c_run.status.success(),
+            "C SSA stderr: {}",
+            String::from_utf8_lossy(&c_run.stderr)
+        );
+        assert!(
+            asm_run.status.success(),
+            "ASM SSA stderr: {}",
+            String::from_utf8_lossy(&asm_run.stderr)
+        );
         assert_eq!(
             c_run.stdout,
             b"11\n",
@@ -4913,7 +5313,11 @@ mod tests {
     #[test]
     fn un_generico_sin_pistas_de_tipo_se_informa() {
         let e = genera("fn vacia[T]() -> List[T]:\n    return []\n\nfn main():\n    x = vacia()\n    print(\"a\")\n").unwrap_err();
-        assert!(e.iter().any(|m| m.msg.contains("no se puede inferir")), "{:?}", e);
+        assert!(
+            e.iter().any(|m| m.msg.contains("no se puede inferir")),
+            "{:?}",
+            e
+        );
     }
 
     #[test]
@@ -4938,19 +5342,45 @@ mod tests {
     fn los_mapas_generan_su_tabla_hash_y_se_liberan() {
         let src = "fn main():\n    var m: Map[String, Int] = {}\n    m[\"a\"] = 1\n    print(to_string(m.len()))\n";
         let c = genera(src).expect("codegen");
-        assert!(c.contains("lg_Map_Str_Int_set(&v_m, lg_lit(\"a\", 1), INT64_C(1));"), "{}", c);
-        assert!(c.contains("lg_drop_Map_Str_Int(lg_Map_Str_Int *v)"), "{}", c);
+        assert!(
+            c.contains("lg_Map_Str_Int_set(&v_m, lg_lit(\"a\", 1), INT64_C(1));"),
+            "{}",
+            c
+        );
+        assert!(
+            c.contains("lg_drop_Map_Str_Int(lg_Map_Str_Int *v)"),
+            "{}",
+            c
+        );
         assert!(c.contains("uint64_t key_id; uint64_t value_id;"), "{}", c);
-        assert!(c.contains("m->ents[i].key_id = lg_dynamic_id_next()") || c.contains("m->ents[i].key_id = lg_dynamic_id_next()"), "{}", c);
-        assert!(c.contains("lg_runtime_retire_id(&m->ents[i].key_id)"), "{}", c);
-        assert!(c.contains("lg_runtime_retire_id(&m->ents[i].value_id)"), "{}", c);
+        assert!(
+            c.contains("m->ents[i].key_id = lg_dynamic_id_next()")
+                || c.contains("m->ents[i].key_id = lg_dynamic_id_next()"),
+            "{}",
+            c
+        );
+        assert!(
+            c.contains("lg_runtime_retire_id(&m->ents[i].key_id)"),
+            "{}",
+            c
+        );
+        assert!(
+            c.contains("lg_runtime_retire_id(&m->ents[i].value_id)"),
+            "{}",
+            c
+        );
         assert!(c.contains("if (d_m) lg_drop_Map_Str_Int(&v_m);"), "{}", c);
     }
 
     #[test]
     fn las_claves_de_un_mapa_solo_pueden_ser_int_o_string() {
-        let e = genera("fn main():\n    var m: Map[Bool, Int] = {}\n    print(\"a\")\n").unwrap_err();
-        assert!(e.iter().any(|x| x.msg.contains("claves de un Map")), "{:?}", e);
+        let e =
+            genera("fn main():\n    var m: Map[Bool, Int] = {}\n    print(\"a\")\n").unwrap_err();
+        assert!(
+            e.iter().any(|x| x.msg.contains("claves de un Map")),
+            "{:?}",
+            e
+        );
     }
 
     #[test]
@@ -5007,7 +5437,8 @@ fn main():
         let plans = crate::drop_glue::build_module_drop_plans(
             frontend,
             &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
-        ).unwrap_or_else(|errors| panic!("planes Drop: {errors:#?}"));
+        )
+        .unwrap_or_else(|errors| panic!("planes Drop: {errors:#?}"));
         assert!(plans.contains_key(&crate::verified_ir::LayoutType::Named {
             name: "List".into(),
             args: vec![crate::verified_ir::LayoutType::String],
@@ -5038,18 +5469,42 @@ fn main():
             ],
         }));
 
-        let mut generated = generate_verified(&program, &module, &plans)
+        let mut generated = generate_verified(&module, &plans)
             .unwrap_or_else(|errors| panic!("backend C verificado: {errors:#?}"));
-        assert!(generated.contains("lg_runtime_retire_id(&v->ids[i]);"), "{generated}");
-        assert!(generated.contains("lg_drop_List_Str(&v->ptr[i]);"), "{generated}");
-        assert!(generated.contains("lg_runtime_retire_id(&v->ents[i].value_id);"), "{generated}");
-        assert!(generated.contains("lg_drop_List_Str(&v->ents[i].val);"), "{generated}");
+        assert!(
+            generated.contains("lg_runtime_retire_id(&v->ids[i]);"),
+            "{generated}"
+        );
+        assert!(
+            generated.contains("lg_drop_List_Str(&v->ptr[i]);"),
+            "{generated}"
+        );
+        assert!(
+            generated.contains("lg_runtime_retire_id(&v->ents[i].value_id);"),
+            "{generated}"
+        );
+        assert!(
+            generated.contains("lg_drop_List_Str(&v->ents[i].val);"),
+            "{generated}"
+        );
         assert!(generated.contains("lg_runtime_alloc("), "{generated}");
-        assert!(generated.contains("lg_runtime_release_map_storage(v->ents, v->idx);"), "{generated}");
-        assert!(generated.contains("lg_runtime_realloc(l->ptr"), "{generated}");
-        assert!(generated.contains("lg_drop_str(&v->f_text);"), "{generated}");
+        assert!(
+            generated.contains("lg_runtime_release_map_storage(v->ents, v->idx);"),
+            "{generated}"
+        );
+        assert!(
+            generated.contains("lg_runtime_realloc(l->ptr"),
+            "{generated}"
+        );
+        assert!(
+            generated.contains("lg_drop_str(&v->f_text);"),
+            "{generated}"
+        );
         assert!(generated.contains("switch (v->tag)"), "{generated}");
-        assert!(generated.contains("lg_drop_str(&v->as.Message.f0);"), "{generated}");
+        assert!(
+            generated.contains("lg_drop_str(&v->as.Message.f0);"),
+            "{generated}"
+        );
         generated.insert_str(0, "#define LG_TEST_MEMORY_ACCOUNTING\n");
         generated.push_str(
             r#"
@@ -5073,10 +5528,8 @@ __attribute__((destructor)) static void verify_dynamic_element_ids(void) {
         if Command::new("cc").arg("--version").output().is_err() {
             return;
         }
-        let directory = std::env::temp_dir().join(format!(
-            "vega_dynamic_container_ids_{}",
-            std::process::id(),
-        ));
+        let directory = std::env::temp_dir()
+            .join(format!("vega_dynamic_container_ids_{}", std::process::id(),));
         std::fs::create_dir_all(&directory).unwrap();
         let c_path = directory.join("dynamic_ids.c");
         let executable = directory.join("dynamic_ids");
@@ -5117,23 +5570,36 @@ __attribute__((destructor)) static void verify_dynamic_element_ids(void) {
 
     #[test]
     fn for_directo_sobre_un_mapa_se_informa() {
-        let e = genera("fn main():\n    n: Map[Int, Int] = {}\n    for k in n:\n        print(\"a\")\n").unwrap_err();
-        assert!(e.iter().any(|x| x.msg.contains("solo itera sobre List")), "{:?}", e);
+        let e = genera(
+            "fn main():\n    n: Map[Int, Int] = {}\n    for k in n:\n        print(\"a\")\n",
+        )
+        .unwrap_err();
+        assert!(
+            e.iter().any(|x| x.msg.contains("solo itera sobre List")),
+            "{:?}",
+            e
+        );
     }
 
     #[test]
     fn lo_no_soportado_se_informa() {
         let e = genera("fn main():\n    f = |x| x\n    print(\"a\")\n").unwrap_err();
         assert!(
-            e.iter().any(|x| x.msg.contains("no está soportado") || x.msg.contains("aún no soportad")),
+            e.iter()
+                .any(|x| x.msg.contains("no está soportado") || x.msg.contains("aún no soportad")),
             "{:?}",
             e
         );
         let e2 = genera("import http\n\nfn main():\n    print(\"a\")\n").unwrap_err();
-        assert!(e2.iter().any(|x| x.msg.contains("falta un bloque extern")), "{:?}", e2);
+        assert!(
+            e2.iter().any(|x| x.msg.contains("falta un bloque extern")),
+            "{:?}",
+            e2
+        );
         let e3 = genera("fn f():\n    print(\"a\")\n").unwrap_err();
         assert!(
-            e3.iter().any(|x| x.msg.contains("no hay una función `main`")),
+            e3.iter()
+                .any(|x| x.msg.contains("no hay una función `main`")),
             "{:?}",
             e3
         );
@@ -5143,8 +5609,16 @@ __attribute__((destructor)) static void verify_dynamic_element_ids(void) {
     fn ffi_emite_abi_tipos_opacos_metodos_y_destructores() {
         let src = include_str!("../tests/seguridad/ffi/main.lang");
         let c = genera(src).expect("codegen FFI");
-        assert!(c.contains("typedef struct lg_store_Buffer { void *ptr; } lg_store_Buffer"), "{}", c);
-        assert!(c.contains("extern void vega_store_Buffer_drop(void *)"), "{}", c);
+        assert!(
+            c.contains("typedef struct lg_store_Buffer { void *ptr; } lg_store_Buffer"),
+            "{}",
+            c
+        );
+        assert!(
+            c.contains("extern void vega_store_Buffer_drop(void *)"),
+            "{}",
+            c
+        );
         assert!(c.contains("vega_store_Buffer_read"), "{}", c);
         assert!(c.contains("vega_store_Buffer_bump"), "{}", c);
         assert!(c.contains("lg_drop_store_Buffer"), "{}", c);
@@ -5152,9 +5626,23 @@ __attribute__((destructor)) static void verify_dynamic_element_ids(void) {
         assert!(!c.contains("lg_clone_store_Buffer"), "{}", c);
 
         let header = generate_ffi_header(&parse(src)).expect("cabecera FFI");
-        assert!(header.contains("#define VEGA_FFI_ABI_VERSION 2"), "{}", header);
-        assert!(header.contains("typedef struct lg_str_view { const char *ptr; int64_t len; } lg_str_view;"), "{}", header);
-        assert!(header.contains("extern int64_t vega_store_view_len(const lg_str_view a0_value);"), "{}", header);
+        assert!(
+            header.contains("#define VEGA_FFI_ABI_VERSION 2"),
+            "{}",
+            header
+        );
+        assert!(
+            header.contains(
+                "typedef struct lg_str_view { const char *ptr; int64_t len; } lg_str_view;"
+            ),
+            "{}",
+            header
+        );
+        assert!(
+            header.contains("extern int64_t vega_store_view_len(const lg_str_view a0_value);"),
+            "{}",
+            header
+        );
         assert!(header.contains("lg_store_Row"), "{}", header);
         assert!(header.contains("vega_store_create"), "{}", header);
         assert!(header.contains("vega_store_identity__Int"), "{}", header);
@@ -5173,10 +5661,8 @@ __attribute__((destructor)) static void verify_dynamic_element_ids(void) {
         let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
             .unwrap_or_else(|errors| panic!("lowering verificado: {errors:#?}"));
 
-        let generated = generate_verified_ir(
-            &module,
-            &std::collections::BTreeMap::new(),
-        ).unwrap_or_else(|errors| panic!("backend C AST-free: {errors:#?}"));
+        let generated = generate_verified_ir(&module, &std::collections::BTreeMap::new())
+            .unwrap_or_else(|errors| panic!("backend C AST-free: {errors:#?}"));
         assert!(generated.contains("int main(void)"), "{generated}");
         assert!(generated.contains("printf(\"%lld\\n\""), "{generated}");
         assert!(!generated.contains("lg_drop_"), "{generated}");
@@ -5205,7 +5691,8 @@ fn main():
         let plans = crate::drop_glue::build_module_drop_plans(
             frontend,
             &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
-        ).unwrap_or_else(|errors| panic!("planes Drop FFI: {errors:#?}"));
+        )
+        .unwrap_or_else(|errors| panic!("planes Drop FFI: {errors:#?}"));
 
         let root = crate::verified_ir::LayoutType::Named {
             name: "store.Buffer".into(),
@@ -5219,16 +5706,30 @@ fn main():
             ) if symbol == "vega_store_Buffer_drop"
         )));
 
-        let generated = generate_verified(&program, &module, &plans)
+        let generated = generate_verified(&module, &plans)
             .unwrap_or_else(|errors| panic!("backend C verificado: {errors:#?}"));
-        assert!(generated.contains("extern void vega_store_Buffer_drop(void *)"), "{}", generated);
-        assert!(generated.contains("static inline void lg_drop_store_Buffer("), "{}", generated);
-        assert!(generated.contains("lg_runtime_drop_external(&v->ptr, vega_store_Buffer_drop)"), "{}", generated);
+        assert!(
+            generated.contains("extern void vega_store_Buffer_drop(void *)"),
+            "{}",
+            generated
+        );
+        assert!(
+            generated.contains("static inline void lg_drop_store_Buffer("),
+            "{}",
+            generated
+        );
+        assert!(
+            generated.contains("lg_runtime_drop_external(&v->ptr, vega_store_Buffer_drop)"),
+            "{}",
+            generated
+        );
 
-        let error = generate_verified(&program, &module, &std::collections::BTreeMap::new())
+        let error = generate_verified(&module, &std::collections::BTreeMap::new())
             .expect_err("el backend C no debe emitir un recurso FFI sin su plan Drop");
         assert!(
-            error.iter().any(|diagnostic| diagnostic.msg.contains("falta DropGluePlan concreto")),
+            error
+                .iter()
+                .any(|diagnostic| diagnostic.msg.contains("falta DropGluePlan concreto")),
             "{error:#?}"
         );
 
@@ -5255,10 +5756,8 @@ __attribute__((destructor)) static void verify_ffi_drop_count(void) {
 }
 "#,
             );
-            let directory = std::env::temp_dir().join(format!(
-                "vega_verified_ffi_drop_{}",
-                std::process::id(),
-            ));
+            let directory = std::env::temp_dir()
+                .join(format!("vega_verified_ffi_drop_{}", std::process::id(),));
             std::fs::create_dir_all(&directory).unwrap();
             let c_path = directory.join("ffi_drop.c");
             let executable = directory.join("ffi_drop");
@@ -5280,10 +5779,7 @@ __attribute__((destructor)) static void verify_ffi_drop_count(void) {
                 "la ejecución FFI falló:\\n{}",
                 String::from_utf8_lossy(&run.stderr),
             );
-            assert_eq!(
-                String::from_utf8_lossy(&run.stdout),
-                "ffi_drop_count=1\\n",
-            );
+            assert_eq!(String::from_utf8_lossy(&run.stdout), "ffi_drop_count=1\\n",);
         }
     }
 
@@ -5292,7 +5788,9 @@ __attribute__((destructor)) static void verify_ffi_drop_count(void) {
         let src = "import store\n\nextern store:\n    type Row:\n        name: String\n    fn inspect(value: store.Row) -> Int\n\nfn main():\n    print(\"no debe llegar\")\n";
         let errors = genera(src).expect_err("read de registro propietario debe rechazarse");
         assert!(
-            errors.iter().any(|e| e.msg.contains("vista ABI no propietaria")),
+            errors
+                .iter()
+                .any(|e| e.msg.contains("vista ABI no propietaria")),
             "{:?}",
             errors
         );
@@ -5303,7 +5801,9 @@ __attribute__((destructor)) static void verify_ffi_drop_count(void) {
         let src = "import store\n\nextern store:\n    type Row:\n        name: String\n    fn modify(value: mut store.Row) -> Unit\n\nfn main():\n    print(\"no debe llegar\")\n";
         let errors = genera(src).expect_err("mut de registro propietario debe rechazarse");
         assert!(
-            errors.iter().any(|e| e.msg.contains("vista ABI no propietaria")),
+            errors
+                .iter()
+                .any(|e| e.msg.contains("vista ABI no propietaria")),
             "{:?}",
             errors
         );
@@ -5314,7 +5814,9 @@ __attribute__((destructor)) static void verify_ffi_drop_count(void) {
         let src = "import store\n\nextern store:\n    fn mutate(value: mut String) -> Unit\n\nfn main():\n    print(\"no debe llegar\")\n";
         let errors = genera(src).expect_err("mut String debe rechazarse hasta tener vista mutable");
         assert!(
-            errors.iter().any(|e| e.msg.contains("vista ABI no propietaria")),
+            errors
+                .iter()
+                .any(|e| e.msg.contains("vista ABI no propietaria")),
             "{:?}",
             errors
         );
@@ -5325,7 +5827,9 @@ __attribute__((destructor)) static void verify_ffi_drop_count(void) {
         let src = "import store\n\nextern store:\n    type Buffer\n    fn create() -> store.Buffer\n\nfn main():\n    a = store.create()\n    b = a.clone()\n    print(\"no debe llegar\")\n";
         let errors = genera(src).expect_err("handle FFI no clonable");
         assert!(
-            errors.iter().any(|e| e.msg.contains("recursos no clonables")),
+            errors
+                .iter()
+                .any(|e| e.msg.contains("recursos no clonables")),
             "{:?}",
             errors
         );
@@ -5385,6 +5889,67 @@ __attribute__((destructor)) static void verify_ffi_drop_count(void) {
             assert!(ok, "{}", stderr);
             assert!(!stderr.contains("Sanitizer"), "{}", stderr);
         }
+    }
+
+    #[test]
+    fn c_backend_rejects_string_program_outside_resource_subset_without_ast_fallback() {
+        let source = r#"
+struct Wrapper:
+    text: String
+
+fn main():
+    print("Resource SSA only")
+"#;
+        let program = parse(source);
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            crate::checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+        let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
+            .unwrap_or_else(|errors| panic!("verified IR: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificada");
+        let resources = crate::resource_ir::lower_and_verify(frontend)
+            .unwrap_or_else(|errors| panic!("Resource SSA: {errors:#?}"));
+        let plans = crate::drop_glue::build_module_drop_plans(
+            frontend,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        )
+        .unwrap_or_else(|errors| panic!("Drop plans: {errors:#?}"));
+
+        assert!(
+            resources
+                .functions
+                .iter()
+                .any(|function| function.blocks.iter().any(|block| {
+                    block.instructions.iter().any(|instruction| {
+                        matches!(
+                            instruction,
+                            crate::resource_ir::ResourceInstruction::AllocateString { .. }
+                        )
+                    })
+                })),
+            "fixture debe contener AllocateString canónico"
+        );
+        assert!(
+            crate::resource_c_codegen::support_error(frontend, &resources).is_some(),
+            "la declaración struct debe permanecer fuera del subconjunto implementado"
+        );
+        let direct_error = crate::resource_c_codegen::generate(frontend, &resources)
+            .expect_err("el emisor directo también debe rechazar módulos no soportados");
+        assert!(
+            direct_error.message.contains("sin lowering C completo"),
+            "el emisor directo no debe permitir saltarse supports: {direct_error:#?}"
+        );
+
+        let errors = generate_verified_with_resources(&module, &resources, &plans)
+            .expect_err("un módulo no soportado debe rechazarse, nunca compilarse desde AST");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.msg.contains("sin fallback al AST")),
+            "rechazo explícito requerido: {errors:#?}"
+        );
     }
 
     #[test]

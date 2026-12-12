@@ -48,6 +48,14 @@ def preserve_failure(
         json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+    emitted = subprocess.run(
+        [str(COMPILER), "--emit-c", str(source)], cwd=ROOT,
+        capture_output=True, text=True, timeout=15, check=False,
+    )
+    if emitted.returncode == 0:
+        (corpus / f"backend-{safe}.generated.c").write_text(
+            emitted.stdout, encoding="utf-8"
+        )
 
 
 

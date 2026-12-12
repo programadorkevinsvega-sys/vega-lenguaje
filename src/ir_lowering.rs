@@ -9,11 +9,11 @@ use crate::ast::{
 use crate::checker::{OwnershipAccess, OwnershipFacts};
 use crate::typeck::{Type as CheckedType, TypeFacts, VarKind};
 use crate::verified_ir::{
-    self, FrontendAccess, FrontendBinaryOp, FrontendCallable, FrontendExpression, FrontendExpressionKind,
-    FrontendFunction, FrontendLocal, FrontendModule, FrontendParameter, FrontendPattern,
-    FrontendStatement, FrontendStatementKind, LocalId, ParamMode, Type, ValueId, ValueOwnership,
+    self, FrontendAccess, FrontendBinaryOp, FrontendCallable, FrontendExpression,
+    FrontendExpressionKind, FrontendFunction, FrontendLocal, FrontendModule, FrontendParameter,
+    FrontendPattern, FrontendStatement, FrontendStatementKind, LocalId, ParamMode, Type, ValueId,
+    ValueOwnership,
 };
-
 
 fn register_statement_expr_pairs(
     original: &[Stmt],
@@ -26,15 +26,30 @@ fn register_statement_expr_pairs(
                 register_expr_pair(a, b, origins);
             }
             (
-                StmtKind::Assign { target: at, value: av },
-                StmtKind::Assign { target: bt, value: bv },
+                StmtKind::Assign {
+                    target: at,
+                    value: av,
+                },
+                StmtKind::Assign {
+                    target: bt,
+                    value: bv,
+                },
             ) => {
                 register_expr_pair(at, bt, origins);
                 register_expr_pair(av, bv, origins);
             }
             (StmtKind::Return(Some(a)), StmtKind::Return(Some(b)))
             | (StmtKind::Expr(a), StmtKind::Expr(b)) => register_expr_pair(a, b, origins),
-            (StmtKind::If { branches: ab, else_body: ae }, StmtKind::If { branches: bb, else_body: be }) => {
+            (
+                StmtKind::If {
+                    branches: ab,
+                    else_body: ae,
+                },
+                StmtKind::If {
+                    branches: bb,
+                    else_body: be,
+                },
+            ) => {
                 for ((ac, abody), (bc, bbody)) in ab.iter().zip(bb) {
                     register_expr_pair(ac, bc, origins);
                     register_statement_expr_pairs(abody, bbody, origins);
@@ -47,11 +62,27 @@ fn register_statement_expr_pairs(
                 register_expr_pair(ac, bc, origins);
                 register_statement_expr_pairs(ab, bb, origins);
             }
-            (StmtKind::For { iter: ai, body: ab, .. }, StmtKind::For { iter: bi, body: bb, .. }) => {
+            (
+                StmtKind::For {
+                    iter: ai, body: ab, ..
+                },
+                StmtKind::For {
+                    iter: bi, body: bb, ..
+                },
+            ) => {
                 register_expr_pair(ai, bi, origins);
                 register_statement_expr_pairs(ab, bb, origins);
             }
-            (StmtKind::Match { scrutinee: ae, arms: aa }, StmtKind::Match { scrutinee: be, arms: ba }) => {
+            (
+                StmtKind::Match {
+                    scrutinee: ae,
+                    arms: aa,
+                },
+                StmtKind::Match {
+                    scrutinee: be,
+                    arms: ba,
+                },
+            ) => {
                 register_expr_pair(ae, be, origins);
                 for (a, b) in aa.iter().zip(ba) {
                     register_statement_expr_pairs(&a.body, &b.body, origins);
@@ -65,11 +96,7 @@ fn register_statement_expr_pairs(
     }
 }
 
-fn register_expr_pair(
-    original: &Expr,
-    lowered: &Expr,
-    origins: &mut HashMap<usize, usize>,
-) {
+fn register_expr_pair(original: &Expr, lowered: &Expr, origins: &mut HashMap<usize, usize>) {
     origins.insert(
         lowered as *const Expr as usize,
         original as *const Expr as usize,
@@ -79,13 +106,26 @@ fn register_expr_pair(
         | (Expr::Try(a), Expr::Try(b))
         | (Expr::Await(a), Expr::Await(b)) => register_expr_pair(a, b, origins),
         (
-            Expr::Binary { lhs: al, rhs: ar, .. },
-            Expr::Binary { lhs: bl, rhs: br, .. },
+            Expr::Binary {
+                lhs: al, rhs: ar, ..
+            },
+            Expr::Binary {
+                lhs: bl, rhs: br, ..
+            },
         ) => {
             register_expr_pair(al, bl, origins);
             register_expr_pair(ar, br, origins);
         }
-        (Expr::Call { callee: ac, args: aa }, Expr::Call { callee: bc, args: ba }) => {
+        (
+            Expr::Call {
+                callee: ac,
+                args: aa,
+            },
+            Expr::Call {
+                callee: bc,
+                args: ba,
+            },
+        ) => {
             register_expr_pair(ac, bc, origins);
             for (a, b) in aa.iter().zip(ba) {
                 register_expr_pair(&a.value, &b.value, origins);
@@ -94,10 +134,7 @@ fn register_expr_pair(
         (Expr::Field { obj: a, .. }, Expr::Field { obj: b, .. }) => {
             register_expr_pair(a, b, origins);
         }
-        (
-            Expr::Index { obj: ao, index: ai },
-            Expr::Index { obj: bo, index: bi },
-        ) => {
+        (Expr::Index { obj: ao, index: ai }, Expr::Index { obj: bo, index: bi }) => {
             register_expr_pair(ao, bo, origins);
             register_expr_pair(ai, bi, origins);
         }
@@ -200,19 +237,23 @@ pub fn lower(
     // Las plantillas genéricas no llegan a CFG ni a los backends. Primero
     // resolvemos cada llamada comprobada a una instancia concreta y luego
     // construimos ownership CFG para las funciones ya monomorfizadas.
-    let specialization_output =
-        crate::monomorphize::specialize_functions_with_metadata(functions).map_err(|messages| {
-            messages.into_iter().map(|message| verified_ir::Diagnostic {
-                function: "<monomorphization>".into(),
-                block: None,
-                instruction: None,
-                message,
-            }).collect::<Vec<_>>()
+    let specialization_output = crate::monomorphize::specialize_functions_with_metadata(functions)
+        .map_err(|messages| {
+            messages
+                .into_iter()
+                .map(|message| verified_ir::Diagnostic {
+                    function: "<monomorphization>".into(),
+                    block: None,
+                    instruction: None,
+                    message,
+                })
+                .collect::<Vec<_>>()
         })?;
     functions = specialization_output.functions;
 
     for index in 0..functions.len() {
-        match crate::ownership_cfg::lower_function(&functions[index], &functions, &borrow_contracts) {
+        match crate::ownership_cfg::lower_function(&functions[index], &functions, &borrow_contracts)
+        {
             Ok(cfg) => functions[index].ownership_cfg = cfg,
             Err(messages) => {
                 errors.extend(messages.into_iter().map(|message| verified_ir::Diagnostic {
@@ -241,25 +282,35 @@ pub fn lower(
         monomorphized_instances: Vec::new(),
     };
     let target = crate::drop_glue::TargetDataLayout::x86_64_sysv();
-    let drop_plans = crate::drop_glue::build_module_drop_plans(&frontend, &target)
-        .map_err(|messages| messages.into_iter().map(|message| verified_ir::Diagnostic {
-            function: "<Drop/layout>".into(),
-            block: None,
-            instruction: None,
-            message,
-        }).collect::<Vec<_>>())?;
-    frontend.monomorphized_instances =
-        crate::monomorphize::build_runtime_instances(
-            &specialization_output.instances,
-            &frontend,
-            &drop_plans,
-            &target,
-        ).map_err(|messages| messages.into_iter().map(|message| verified_ir::Diagnostic {
-            function: "<monomorphization>".into(),
-            block: None,
-            instruction: None,
-            message,
-        }).collect::<Vec<_>>())?;
+    let drop_plans =
+        crate::drop_glue::build_module_drop_plans(&frontend, &target).map_err(|messages| {
+            messages
+                .into_iter()
+                .map(|message| verified_ir::Diagnostic {
+                    function: "<Drop/layout>".into(),
+                    block: None,
+                    instruction: None,
+                    message,
+                })
+                .collect::<Vec<_>>()
+        })?;
+    frontend.monomorphized_instances = crate::monomorphize::build_runtime_instances(
+        &specialization_output.instances,
+        &frontend,
+        &drop_plans,
+        &target,
+    )
+    .map_err(|messages| {
+        messages
+            .into_iter()
+            .map(|message| verified_ir::Diagnostic {
+                function: "<monomorphization>".into(),
+                block: None,
+                instruction: None,
+                message,
+            })
+            .collect::<Vec<_>>()
+    })?;
 
     let module = verified_ir::Module {
         functions: Vec::new(),
@@ -268,32 +319,52 @@ pub fn lower(
     Ok(module)
 }
 
-
 fn collect_declarations(program: &Program) -> Vec<verified_ir::FrontendDeclaration> {
-    program.items.iter().filter_map(|item| {
-        use verified_ir::{FrontendDeclaration, FrontendDeclarationKind as Kind};
-        let (kind, name) = match item {
-            Item::Fn(_) => return None,
-            Item::Import(path) => (Kind::Import, path.join(".")),
-            Item::Struct(declaration) => (Kind::Struct, declaration.name.clone()),
-            Item::Enum(declaration) => (Kind::Enum, declaration.name.clone()),
-            Item::Trait(declaration) => (Kind::Trait, declaration.name.clone()),
-            Item::Impl(declaration) => (
-                Kind::Impl,
-                declaration.for_type.as_ref().unwrap_or(&declaration.target).name.clone(),
-            ),
-            Item::Extern(declaration) => (Kind::Extern, declaration.module.clone()),
-        };
-        Some(FrontendDeclaration { kind, name })
-    }).collect()
+    program
+        .items
+        .iter()
+        .filter_map(|item| {
+            use verified_ir::{FrontendAbi, FrontendDeclaration, FrontendDeclarationKind as Kind};
+            let (kind, name, abi) = match item {
+                Item::Fn(_) => return None,
+                Item::Import(path) => (Kind::Import, path.join("."), None),
+                Item::Struct(declaration) => (Kind::Struct, declaration.name.clone(), None),
+                Item::Enum(declaration) => (Kind::Enum, declaration.name.clone(), None),
+                Item::Trait(declaration) => (Kind::Trait, declaration.name.clone(), None),
+                Item::Impl(declaration) => (
+                    Kind::Impl,
+                    declaration
+                        .for_type
+                        .as_ref()
+                        .unwrap_or(&declaration.target)
+                        .name
+                        .clone(),
+                    None,
+                ),
+                Item::Extern(declaration) => (
+                    Kind::Extern,
+                    declaration.module.clone(),
+                    Some(match declaration.abi {
+                        crate::ast::ExternAbi::C => FrontendAbi::C,
+                        crate::ast::ExternAbi::Rust => FrontendAbi::Rust,
+                    }),
+                ),
+            };
+            Some(FrontendDeclaration { kind, name, abi })
+        })
+        .collect()
 }
 
 fn collect_external_calls(program: &Program) -> Vec<String> {
     let mut names = std::collections::BTreeSet::new();
     for item in &program.items {
-        let Item::Extern(external) = item else { continue; };
+        let Item::Extern(external) = item else {
+            continue;
+        };
         for function in &external.functions {
-            let receiver = function.params.iter()
+            let receiver = function
+                .params
+                .iter()
                 .find(|parameter| parameter.name == "self")
                 .and_then(|parameter| parameter.ty.as_ref());
             let name = match receiver {
@@ -334,16 +405,27 @@ fn collect_type_layouts(program: &Program) -> Vec<verified_ir::FrontendTypeLayou
             ("str" | "Slice", _) => LayoutType::View,
             _ => LayoutType::Named {
                 name: ty.name.clone(),
-                args: ty.args.iter().map(|argument| lower_type(argument, parameters)).collect(),
+                args: ty
+                    .args
+                    .iter()
+                    .map(|argument| lower_type(argument, parameters))
+                    .collect(),
             },
         }
     }
 
     fn generic_parameters(parameters: &[ast::GenericParam]) -> Vec<LayoutGenericParameter> {
-        parameters.iter().map(|parameter| LayoutGenericParameter {
-            name: parameter.name.clone(),
-            bounds: parameter.bounds.iter().map(|bound| bound.name.clone()).collect(),
-        }).collect()
+        parameters
+            .iter()
+            .map(|parameter| LayoutGenericParameter {
+                name: parameter.name.clone(),
+                bounds: parameter
+                    .bounds
+                    .iter()
+                    .map(|bound| bound.name.clone())
+                    .collect(),
+            })
+            .collect()
     }
 
     let mut layouts = Vec::new();
@@ -351,9 +433,10 @@ fn collect_type_layouts(program: &Program) -> Vec<verified_ir::FrontendTypeLayou
     // Builtin network Request is injected by typeck for import net and the
     // C backend already represents it as four owned lg_str fields. Preserve
     // the same verified layout unless the source explicitly defines Request.
-    let declares_request = program.items.iter().any(|item| {
-        matches!(item, Item::Struct(declaration) if declaration.name == "Request")
-    });
+    let declares_request = program
+        .items
+        .iter()
+        .any(|item| matches!(item, Item::Struct(declaration) if declaration.name == "Request"));
     if !declares_request {
         layouts.push(FrontendTypeLayout {
             name: "Request".to_string(),
@@ -375,64 +458,94 @@ fn collect_type_layouts(program: &Program) -> Vec<verified_ir::FrontendTypeLayou
         match item {
             Item::Struct(declaration) => {
                 let parameters = generic_parameters(&declaration.generics);
-                let parameter_names = parameters.iter().map(|parameter| parameter.name.clone()).collect::<HashSet<_>>();
+                let parameter_names = parameters
+                    .iter()
+                    .map(|parameter| parameter.name.clone())
+                    .collect::<HashSet<_>>();
                 layouts.push(FrontendTypeLayout {
                     name: declaration.name.clone(),
                     generic_params: parameters,
                     derives_copy: derives_copy(&declaration.attrs),
                     kind: FrontendTypeLayoutKind::Struct {
-                        fields: declaration.fields.iter().map(|field| LayoutField {
-                            name: field.name.clone(),
-                            ty: lower_type(&field.ty, &parameter_names),
-                        }).collect(),
+                        fields: declaration
+                            .fields
+                            .iter()
+                            .map(|field| LayoutField {
+                                name: field.name.clone(),
+                                ty: lower_type(&field.ty, &parameter_names),
+                            })
+                            .collect(),
                     },
                 });
             }
             Item::Enum(declaration) => {
                 let parameters = generic_parameters(&declaration.generics);
-                let parameter_names = parameters.iter().map(|parameter| parameter.name.clone()).collect::<HashSet<_>>();
+                let parameter_names = parameters
+                    .iter()
+                    .map(|parameter| parameter.name.clone())
+                    .collect::<HashSet<_>>();
                 layouts.push(FrontendTypeLayout {
                     name: declaration.name.clone(),
                     generic_params: parameters,
                     derives_copy: derives_copy(&declaration.attrs),
                     kind: FrontendTypeLayoutKind::Enum {
-                        variants: declaration.variants.iter().map(|variant| LayoutVariant {
-                            name: variant.name.clone(),
-                            fields: variant.fields.iter().enumerate().map(|(index, field)| LayoutField {
-                                name: field.name.clone().unwrap_or_else(|| format!("f{index}")),
-                                ty: lower_type(&field.ty, &parameter_names),
-                            }).collect(),
-                        }).collect(),
+                        variants: declaration
+                            .variants
+                            .iter()
+                            .map(|variant| LayoutVariant {
+                                name: variant.name.clone(),
+                                fields: variant
+                                    .fields
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(index, field)| LayoutField {
+                                        name: field
+                                            .name
+                                            .clone()
+                                            .unwrap_or_else(|| format!("f{index}")),
+                                        ty: lower_type(&field.ty, &parameter_names),
+                                    })
+                                    .collect(),
+                            })
+                            .collect(),
                     },
                 });
             }
             Item::Extern(external) => {
                 for declaration in &external.types {
                     let name = format!("{}.{}", external.module, declaration.name);
-                    let kind = if external.abi == ast::ExternAbi::Rust || declaration.fields.is_empty() {
-                        // Rust ABI layouts belong to rustc even when the source
-                        // contract documents fields; never reinterpret them as C.
-                        let destructor = match external.abi {
-                            ast::ExternAbi::C => DestructorContract::C {
-                                symbol: crate::ffi_manifest::ffi_drop_symbol(&format!(
-                                    "{}.{}",
-                                    external.module,
-                                    declaration.name,
-                                )),
-                            },
-                            ast::ExternAbi::Rust => DestructorContract::RustNative {
-                                type_path: format!("{}::{}", external.module.replace('.', "::"), declaration.name),
-                            },
+                    let kind =
+                        if external.abi == ast::ExternAbi::Rust || declaration.fields.is_empty() {
+                            // Rust ABI layouts belong to rustc even when the source
+                            // contract documents fields; never reinterpret them as C.
+                            let destructor = match external.abi {
+                                ast::ExternAbi::C => DestructorContract::C {
+                                    symbol: crate::ffi_manifest::ffi_drop_symbol(&format!(
+                                        "{}.{}",
+                                        external.module, declaration.name,
+                                    )),
+                                },
+                                ast::ExternAbi::Rust => DestructorContract::RustNative {
+                                    type_path: format!(
+                                        "{}::{}",
+                                        external.module.replace('.', "::"),
+                                        declaration.name
+                                    ),
+                                },
+                            };
+                            FrontendTypeLayoutKind::Opaque { destructor }
+                        } else {
+                            FrontendTypeLayoutKind::Struct {
+                                fields: declaration
+                                    .fields
+                                    .iter()
+                                    .map(|field| LayoutField {
+                                        name: field.name.clone(),
+                                        ty: lower_type(&field.ty, &HashSet::new()),
+                                    })
+                                    .collect(),
+                            }
                         };
-                        FrontendTypeLayoutKind::Opaque { destructor }
-                    } else {
-                        FrontendTypeLayoutKind::Struct {
-                            fields: declaration.fields.iter().map(|field| LayoutField {
-                                name: field.name.clone(),
-                                ty: lower_type(&field.ty, &HashSet::new()),
-                            }).collect(),
-                        }
-                    };
                     layouts.push(FrontendTypeLayout {
                         name,
                         generic_params: Vec::new(),
@@ -451,11 +564,23 @@ fn collect_type_layouts(program: &Program) -> Vec<verified_ir::FrontendTypeLayou
 fn collect_borrow_contracts(program: &Program) -> Vec<verified_ir::FrontendBorrowContract> {
     let mut contracts = Vec::new();
     for item in &program.items {
-        let Item::Extern(external) = item else { continue };
+        let Item::Extern(external) = item else {
+            continue;
+        };
         for function in &external.functions {
-            let Some(return_origin) = function.from.as_ref() else { continue };
-            let params: Vec<String> = function.params.iter().map(|parameter| parameter.name.clone()).collect();
-            if let Some(receiver) = function.params.iter().find(|parameter| parameter.name == "self") {
+            let Some(return_origin) = function.from.as_ref() else {
+                continue;
+            };
+            let params: Vec<String> = function
+                .params
+                .iter()
+                .map(|parameter| parameter.name.clone())
+                .collect();
+            if let Some(receiver) = function
+                .params
+                .iter()
+                .find(|parameter| parameter.name == "self")
+            {
                 if let Some(receiver_ty) = receiver.ty.as_ref() {
                     let base = receiver_ty.name.clone();
                     for callee in [
@@ -508,8 +633,8 @@ fn collect_module_names(program: &Program) -> HashSet<String> {
 
 fn collect_copy_types(program: &Program) -> HashSet<String> {
     let mut names: HashSet<String> = [
-        "Unit", "Bool", "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8",
-        "UInt16", "UInt32", "UInt64", "Float", "Float32", "Float64", "Char",
+        "Unit", "Bool", "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16",
+        "UInt32", "UInt64", "Float", "Float32", "Float64", "Char",
     ]
     .into_iter()
     .map(str::to_string)
@@ -659,11 +784,7 @@ impl<'a> FunctionLowerer<'a> {
             self.params.push(FrontendParameter { local, mode });
         }
 
-        let body = self.lower_statements_with_tail(
-            &source_body,
-            false,
-            return_type != Type::Unit,
-        );
+        let body = self.lower_statements_with_tail(&source_body, false, return_type != Type::Unit);
         if !self.errors.is_empty() {
             return Err(self.errors);
         }
@@ -690,7 +811,11 @@ impl<'a> FunctionLowerer<'a> {
                 .map(|generic| {
                     (
                         generic.name.clone(),
-                        generic.bounds.iter().map(|bound| bound.name.clone()).collect(),
+                        generic
+                            .bounds
+                            .iter()
+                            .map(|bound| bound.name.clone())
+                            .collect(),
                     )
                 })
                 .collect(),
@@ -774,14 +899,21 @@ impl<'a> FunctionLowerer<'a> {
                 ownership: ValueOwnership::View,
             };
         }
-        let args = ty.args.iter().map(|arg| self.type_ref(arg)).collect::<Vec<_>>();
+        let args = ty
+            .args
+            .iter()
+            .map(|arg| self.type_ref(arg))
+            .collect::<Vec<_>>();
         self.named_type(&ty.name, args)
     }
 
     fn checked_type(&self, ty: &CheckedType) -> Type {
         match ty {
             CheckedType::Con(name, args) => {
-                let args = args.iter().map(|arg| self.checked_type(arg)).collect::<Vec<_>>();
+                let args = args
+                    .iter()
+                    .map(|arg| self.checked_type(arg))
+                    .collect::<Vec<_>>();
                 if name == "str" {
                     Type::Ref {
                         kind: verified_ir::BorrowKind::Shared,
@@ -798,7 +930,10 @@ impl<'a> FunctionLowerer<'a> {
                 }
             }
             CheckedType::Fn(params, result) => Type::Function {
-                params: params.iter().map(|param| self.checked_type(param)).collect(),
+                params: params
+                    .iter()
+                    .map(|param| self.checked_type(param))
+                    .collect(),
                 result: Box::new(self.checked_type(result)),
             },
             CheckedType::Never => Type::Unit,
@@ -817,8 +952,7 @@ impl<'a> FunctionLowerer<'a> {
             _ => {
                 let ownership = if self.copy_types.contains(name)
                     || self.copy_generics.contains(name)
-                    || ((name == "Option" || name == "Result")
-                        && args.iter().all(Type::is_copy))
+                    || ((name == "Option" || name == "Result") && args.iter().all(Type::is_copy))
                 {
                     ValueOwnership::Copy
                 } else {
@@ -873,12 +1007,7 @@ impl<'a> FunctionLowerer<'a> {
         }
     }
 
-    fn checked_argument_type(
-        &self,
-        ty: &CheckedType,
-        mode: ParamMode,
-        kind: VarKind,
-    ) -> Type {
+    fn checked_argument_type(&self, ty: &CheckedType, mode: ParamMode, kind: VarKind) -> Type {
         let checked = match ty {
             CheckedType::Dyn if mode == ParamMode::Read => Type::AnyRead,
             _ => self.checked_type(ty),
@@ -914,11 +1043,7 @@ impl<'a> FunctionLowerer<'a> {
         }
     }
 
-    fn lower_statements(
-        &mut self,
-        statements: &[Stmt],
-        scoped: bool,
-    ) -> Vec<FrontendStatement> {
+    fn lower_statements(&mut self, statements: &[Stmt], scoped: bool) -> Vec<FrontendStatement> {
         self.lower_statements_with_tail(statements, scoped, false)
     }
 
@@ -988,10 +1113,8 @@ impl<'a> FunctionLowerer<'a> {
                         }
                     },
                     _ => {
-                        let target_id = self.lower_expression(
-                            target,
-                            Some(OwnershipAccess::Mut),
-                        )?;
+                        let target_id =
+                            self.lower_expression(target, Some(OwnershipAccess::Mut))?;
                         FrontendStatementKind::AssignPlace {
                             target: target_id,
                             value: value_id,
@@ -999,12 +1122,10 @@ impl<'a> FunctionLowerer<'a> {
                     }
                 }
             }
-            StmtKind::Return(value) => {
-                FrontendStatementKind::Return(match value {
-                    Some(expression) => Some(self.lower_expression(expression, None)?),
-                    None => None,
-                })
-            }
+            StmtKind::Return(value) => FrontendStatementKind::Return(match value {
+                Some(expression) => Some(self.lower_expression(expression, None)?),
+                None => None,
+            }),
             StmtKind::If {
                 branches,
                 else_body,
@@ -1067,13 +1188,15 @@ impl<'a> FunctionLowerer<'a> {
             }
             StmtKind::Break => {
                 if self.loop_depth == 0 {
-                    self.errors.push(self.diagnostic("break fuera de un bucle durante lowering"));
+                    self.errors
+                        .push(self.diagnostic("break fuera de un bucle durante lowering"));
                 }
                 FrontendStatementKind::Break
             }
             StmtKind::Continue => {
                 if self.loop_depth == 0 {
-                    self.errors.push(self.diagnostic("continue fuera de un bucle durante lowering"));
+                    self.errors
+                        .push(self.diagnostic("continue fuera de un bucle durante lowering"));
                 }
                 FrontendStatementKind::Continue
             }
@@ -1154,7 +1277,8 @@ impl<'a> FunctionLowerer<'a> {
         let ty = match self.expression_type(expression) {
             Some(ty) => ty,
             None => match expression {
-                Expr::Name(name) => self.lookup_local(name)
+                Expr::Name(name) => self
+                    .lookup_local(name)
                     .and_then(|local| self.locals.get(local.0 as usize))
                     .map(|local| local.ty.clone())
                     .unwrap_or_else(|| Type::Unknown(format!("símbolo {name}"))),
@@ -1220,24 +1344,22 @@ impl<'a> FunctionLowerer<'a> {
                 let (callable, receiver_mode) = match &**callee {
                     Expr::Name(name) => match self.lookup_local(name) {
                         Some(_) => (
-                            FrontendCallable::Value(self.lower_expression(
-                                callee,
-                                Some(OwnershipAccess::Read),
-                            )?),
+                            FrontendCallable::Value(
+                                self.lower_expression(callee, Some(OwnershipAccess::Read))?,
+                            ),
                             None,
                         ),
                         None => (FrontendCallable::Named(name.clone()), None),
                     },
-                    Expr::Field { obj: namespace, name }
-                        if matches!(&**namespace, Expr::Name(module) if self.module_names.contains(module) && self.lookup_local(module).is_none()) =>
+                    Expr::Field {
+                        obj: namespace,
+                        name,
+                    } if matches!(&**namespace, Expr::Name(module) if self.module_names.contains(module) && self.lookup_local(module).is_none()) =>
                     {
                         let Expr::Name(module) = &**namespace else {
                             unreachable!("la guarda anterior exige un nombre de módulo");
                         };
-                        (
-                            FrontendCallable::Named(format!("{module}::{name}")),
-                            None,
-                        )
+                        (FrontendCallable::Named(format!("{module}::{name}")), None)
                     }
                     Expr::Field { obj, name } => {
                         let receiver = self.lower_expression(obj, None)?;
@@ -1248,7 +1370,13 @@ impl<'a> FunctionLowerer<'a> {
                                 return None;
                             }
                         };
-                        (FrontendCallable::Method { receiver, name: name.clone() }, Some(mode))
+                        (
+                            FrontendCallable::Method {
+                                receiver,
+                                name: name.clone(),
+                            },
+                            Some(mode),
+                        )
                     }
                     other => (
                         FrontendCallable::Value(self.lower_expression(other, None)?),
@@ -1272,9 +1400,7 @@ impl<'a> FunctionLowerer<'a> {
                         self.type_facts.expected_argument_types.get(&argument_key),
                         self.type_facts.expected_argument_kinds.get(&argument_key),
                     ) {
-                        (Some(ty), Some(kind)) => {
-                            self.checked_argument_type(ty, mode, *kind)
-                        }
+                        (Some(ty), Some(kind)) => self.checked_argument_type(ty, mode, *kind),
                         _ => {
                             self.errors.push(self.diagnostic(
                                 "typeck no conservó el tipo y la clasificación del argumento de llamada",
@@ -1307,7 +1433,9 @@ impl<'a> FunctionLowerer<'a> {
                 FrontendExpressionKind::Index { base, index }
             }
             Expr::Try(inner) => FrontendExpressionKind::Try(self.lower_expression(inner, None)?),
-            Expr::Await(inner) => FrontendExpressionKind::Await(self.lower_expression(inner, None)?),
+            Expr::Await(inner) => {
+                FrontendExpressionKind::Await(self.lower_expression(inner, None)?)
+            }
             Expr::Lambda { params, body } => {
                 self.push_scope();
                 for parameter in params {
@@ -1389,7 +1517,6 @@ impl<'a> FunctionLowerer<'a> {
                 ))
             })
     }
-
 }
 
 #[cfg(test)]
@@ -1412,18 +1539,24 @@ mod tests {
         let (ownership_errors, ownership_facts) =
             checker::check_program_with_facts(&program, type_facts.clone());
         if !ownership_errors.is_empty() {
-            return Err(ownership_errors.into_iter().map(|error| error.msg).collect());
+            return Err(ownership_errors
+                .into_iter()
+                .map(|error| error.msg)
+                .collect());
         }
 
-        let module = lower(&program, &type_facts, &ownership_facts)
-            .map_err(|errors| {
-                errors
-                    .into_iter()
-                    .map(|error| error.message)
-                    .collect::<Vec<String>>()
-            })?;
-        verified_ir::verify(&module)
-            .map_err(|errors| errors.into_iter().map(|error| error.message).collect::<Vec<String>>())?;
+        let module = lower(&program, &type_facts, &ownership_facts).map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|error| error.message)
+                .collect::<Vec<String>>()
+        })?;
+        verified_ir::verify(&module).map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|error| error.message)
+                .collect::<Vec<String>>()
+        })?;
         Ok(module)
     }
 
@@ -1441,6 +1574,38 @@ fn main():
     print(answer())
 "#;
         verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
+
+    #[test]
+    fn resource_ssa_preserves_scalar_local_assignments_across_loop_backedges() {
+        let source = r#"
+fn main():
+    var i = 0
+    while i < 2:
+        i = i + 1
+    print(i)
+"#;
+        let module = lower_and_verify_source(source)
+            .unwrap_or_else(|errors| panic!("lowering escalar: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificada");
+        let resource = crate::resource_ir::lower_and_verify(frontend)
+            .unwrap_or_else(|errors| panic!("Resource SSA: {errors:#?}"));
+        let assignments = resource
+            .functions
+            .iter()
+            .flat_map(|function| &function.blocks)
+            .flat_map(|block| &block.instructions)
+            .filter(|instruction| {
+                matches!(
+                    instruction,
+                    crate::resource_ir::ResourceInstruction::AssignLocal { .. }
+                )
+            })
+            .count();
+        assert!(
+            assignments >= 2,
+            "Resource SSA debe conservar inicialización y actualización del local; obtuvo {assignments}"
+        );
     }
 
     #[test]
@@ -1468,6 +1633,241 @@ fn main():
         verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
     }
 
+    #[test]
+    fn owner_identities_are_distinct_from_locals_ssa_values_and_allocations_in_pipeline() {
+        let source = r#"
+fn consume(value: own String):
+    print(value)
+
+fn main():
+    print(1)
+    var greeting = "Vega"
+    var items = ["allocation"]
+    consume(greeting)
+"#;
+        let module = lower_and_verify_source(source)
+            .unwrap_or_else(|errors| panic!("pipeline rechazó el programa válido: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificado");
+        let resource = crate::resource_ir::lower_and_verify(frontend)
+            .unwrap_or_else(|errors| panic!("Resource SSA/OwnerModel: {errors:#?}"));
+
+        let mut identities = std::collections::BTreeSet::new();
+        let mut kinds = std::collections::BTreeSet::new();
+        let mut saw_ssa_identity_independent_of_value_id = false;
+        let mut direct_value_bindings = 0usize;
+        let mut location_alias_bindings = 0usize;
+        for function in &resource.functions {
+            for definition in &function.owner_model.definitions {
+                assert_eq!(definition.id.function, function.owner_model.function_index);
+                assert!(definition.ty.is_resource());
+                assert!(
+                    identities.insert(definition.id),
+                    "identidad repetida: {:?}",
+                    definition.id
+                );
+                kinds.insert(definition.id.kind);
+                match &definition.origin {
+                    crate::owner_model::OwnerOrigin::OwnParameter { .. } => {
+                        assert_eq!(
+                            definition.id.kind,
+                            crate::owner_model::OwnerIdentityKind::Parameter
+                        );
+                    }
+                    crate::owner_model::OwnerOrigin::SsaValue { value } => {
+                        assert_eq!(
+                            definition.id.kind,
+                            crate::owner_model::OwnerIdentityKind::SsaValue
+                        );
+                        saw_ssa_identity_independent_of_value_id |= definition.id.index != value.0;
+                        assert!(frontend.functions.iter().any(|candidate| {
+                            candidate
+                                .expressions
+                                .iter()
+                                .any(|expression| expression.id == *value)
+                        }));
+                    }
+                    crate::owner_model::OwnerOrigin::Field { value, parent, .. } => {
+                        assert_eq!(
+                            definition.id.kind,
+                            crate::owner_model::OwnerIdentityKind::SsaValue
+                        );
+                        saw_ssa_identity_independent_of_value_id |= definition.id.index != value.0;
+                        assert!(frontend.functions.iter().any(|candidate| {
+                            candidate.expressions.iter().any(|expression| {
+                                expression.id == *value || expression.id == *parent
+                            })
+                        }));
+                    }
+                    crate::owner_model::OwnerOrigin::LocalStorage { .. } => {
+                        assert_eq!(
+                            definition.id.kind,
+                            crate::owner_model::OwnerIdentityKind::LocalStorage
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(kinds.contains(&crate::owner_model::OwnerIdentityKind::Parameter));
+        assert!(kinds.contains(&crate::owner_model::OwnerIdentityKind::SsaValue));
+        assert!(kinds.contains(&crate::owner_model::OwnerIdentityKind::LocalStorage));
+        for function in &resource.functions {
+            for binding in &function.owner_model.value_bindings {
+                assert!(binding.ty.is_resource());
+                if let Some(owner) = binding.owner {
+                    direct_value_bindings += 1;
+                    let definition = function
+                        .owner_model
+                        .definitions
+                        .iter()
+                        .find(|definition| definition.id == owner)
+                        .expect("binding directo tiene definición");
+                    assert_eq!(definition.location, binding.location);
+                    assert_eq!(definition.ty, binding.ty);
+                } else {
+                    location_alias_bindings += 1;
+                    assert!(matches!(
+                        binding.location,
+                        crate::owner_model::OwnerLocation::Local(_)
+                    ));
+                }
+            }
+        }
+        assert!(
+            direct_value_bindings > 0,
+            "faltan asociaciones SSA -> OwnerId"
+        );
+        assert!(
+            location_alias_bindings > 0,
+            "faltan asociaciones SSA -> ubicación propietaria"
+        );
+        assert!(
+            saw_ssa_identity_independent_of_value_id,
+            "OwnerId no debe reutilizar el índice de ValueId"
+        );
+        assert!(resource
+            .functions
+            .iter()
+            .flat_map(|function| &function.blocks)
+            .flat_map(|block| &block.instructions)
+            .any(|instruction| matches!(
+                instruction,
+                crate::resource_ir::ResourceInstruction::Allocate { .. }
+            )));
+    }
+
+    #[test]
+    fn invalid_owner_identity_is_rejected_before_both_backends() {
+        let source = r#"
+fn consume(value: own String):
+    print(value)
+
+fn main():
+    var greeting = "Vega"
+    consume(greeting)
+"#;
+        let tokens = Lexer::new(source).tokenize().expect("tokens");
+        let program = Parser::new(tokens).parse_program().expect("AST");
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+        let module = lower(&program, &type_facts, &ownership_facts)
+            .unwrap_or_else(|errors| panic!("lowering: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend");
+        let mut resources = crate::resource_ir::lower_and_verify(frontend)
+            .unwrap_or_else(|errors| panic!("Resource SSA: {errors:#?}"));
+        let owner_function = resources
+            .functions
+            .iter_mut()
+            .find(|function| function.name == "consume")
+            .expect("consume OwnerModel");
+        let duplicate = owner_function
+            .owner_model
+            .definitions
+            .first()
+            .expect("own parameter identity")
+            .clone();
+        owner_function.owner_model.definitions.push(duplicate);
+
+        let verified = verified_ir::verify_with_resources(&module, &resources);
+        assert!(
+            verified.is_err(),
+            "el verificador aceptó un OwnerId duplicado"
+        );
+        let c = crate::codegen::generate_verified_with_resources(
+            &module,
+            &resources,
+            &std::collections::BTreeMap::new(),
+        );
+        assert!(c.is_err(), "backend C aceptó un OwnerId inválido");
+        let asm = crate::asm_codegen::generate_verified_with_resources(
+            &module,
+            &resources,
+            &std::collections::BTreeMap::new(),
+        );
+        assert!(asm.is_err(), "backend ASM aceptó un OwnerId inválido");
+    }
+
+    #[test]
+    fn c_backend_emits_the_canonical_owner_identity_manifest() {
+        let source = r#"
+fn consume(value: own String):
+    print(value)
+
+fn main():
+    var greeting = "Vega"
+    consume(greeting)
+"#;
+        let tokens = Lexer::new(source).tokenize().expect("tokens");
+        let program = Parser::new(tokens).parse_program().expect("AST");
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+        let module = lower(&program, &type_facts, &ownership_facts)
+            .unwrap_or_else(|errors| panic!("lowering: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend");
+        let resources = crate::resource_ir::lower_and_verify(frontend)
+            .unwrap_or_else(|errors| panic!("Resource SSA: {errors:#?}"));
+        let plans = crate::drop_glue::build_module_drop_plans(
+            frontend,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        )
+        .unwrap_or_else(|errors| panic!("Drop plans: {errors:#?}"));
+        let generated =
+            crate::codegen::generate_verified_with_resources(&module, &resources, &plans)
+                .unwrap_or_else(|errors| panic!("C backend: {errors:#?}"));
+        assert!(generated.contains("vega_owner_identity_manifest"));
+        assert!(
+            generated.contains("{0u, 0u, 0u}"),
+            "el OwnerId del parámetro own debe conservarse"
+        );
+    }
+
+    #[test]
+    fn resource_ssa_c_backend_transfers_string_own_parameters_and_returns() {
+        let source = include_str!("../tests/seguridad/positivos/resource_ssa_string_transfer.lang");
+        let module = lower_and_verify_source(source)
+            .unwrap_or_else(|errors| panic!("lowering String own/return: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificado");
+        let resources = crate::resource_ir::lower_and_verify(frontend)
+            .unwrap_or_else(|errors| panic!("Resource SSA String: {errors:#?}"));
+        let plans = crate::drop_glue::build_module_drop_plans(
+            frontend,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        )
+        .unwrap_or_else(|errors| panic!("Drop plans String: {errors:#?}"));
+        let generated =
+            crate::codegen::generate_verified_with_resources(&module, &resources, &plans)
+                .unwrap_or_else(|errors| panic!("C Resource SSA String: {errors:#?}"));
+        assert!(generated.contains("C generado directamente desde Resource SSA verificada"));
+        assert!(generated.contains("lg_owned_str_init"));
+        assert!(generated.contains("lg_owned_str_move"));
+        assert!(generated.contains("lg_owned_str_drop"));
+    }
 
     #[test]
     fn lowers_the_repository_option_result_example_with_copy_receivers() {
@@ -1482,12 +1882,18 @@ fn main():
         let frontend = module.frontend.expect("frontend module");
         assert!(frontend.functions.iter().any(|function| {
             function.ownership_cfg.blocks.iter().any(|block| {
-                matches!(&block.terminator, crate::ownership_cfg::OwnershipTerminator::Try { .. })
+                matches!(
+                    &block.terminator,
+                    crate::ownership_cfg::OwnershipTerminator::Try { .. }
+                )
             })
         }));
         assert!(frontend.functions.iter().any(|function| {
             function.ownership_cfg.blocks.iter().any(|block| {
-                matches!(&block.terminator, crate::ownership_cfg::OwnershipTerminator::Propagate { .. })
+                matches!(
+                    &block.terminator,
+                    crate::ownership_cfg::OwnershipTerminator::Propagate { .. }
+                )
             })
         }));
     }
@@ -1504,14 +1910,28 @@ fn main():
 "#;
         let module = lower_and_verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
         let frontend = module.frontend.expect("frontend module");
-        let main = frontend.functions.iter().find(|function| function.name == "main").expect("main");
+        let main = frontend
+            .functions
+            .iter()
+            .find(|function| function.name == "main")
+            .expect("main");
         assert!(!main.temporary_values.is_empty());
-        let temporary_locals: std::collections::BTreeSet<_> =
-            main.temporary_values.iter().map(|(_, local)| *local).collect();
+        let temporary_locals: std::collections::BTreeSet<_> = main
+            .temporary_values
+            .iter()
+            .map(|(_, local)| *local)
+            .collect();
         assert!(temporary_locals.iter().any(|local| {
-            main.locals.get(local.0 as usize).is_some_and(|decl| decl.name.starts_with("$tmp_"))
+            main.locals
+                .get(local.0 as usize)
+                .is_some_and(|decl| decl.name.starts_with("$tmp_"))
         }));
-        let events: Vec<_> = main.ownership_cfg.blocks.iter().flat_map(|block| block.events()).collect();
+        let events: Vec<_> = main
+            .ownership_cfg
+            .blocks
+            .iter()
+            .flat_map(|block| block.events())
+            .collect();
         assert!(events.iter().any(|event| matches!(
             event,
             crate::ownership_cfg::OwnershipEvent::Move { place }
@@ -1548,12 +1968,26 @@ fn main():
             .unwrap_or_else(|errors| panic!("{errors:#?}"));
         let frontend = module.frontend.expect("frontend module");
 
-        assert!(frontend.functions.iter().all(|function| function.generic_params.is_empty()));
-        assert!(frontend.functions.iter().any(|function| function.name.starts_with("intercambiar__")));
-        assert!(frontend.functions.iter().any(|function| function.name.starts_with("primero__")));
-        assert!(frontend.functions.iter().any(|function| function.name.starts_with("valor_o__")));
+        assert!(frontend
+            .functions
+            .iter()
+            .all(|function| function.generic_params.is_empty()));
+        assert!(frontend
+            .functions
+            .iter()
+            .any(|function| function.name.starts_with("intercambiar__")));
+        assert!(frontend
+            .functions
+            .iter()
+            .any(|function| function.name.starts_with("primero__")));
+        assert!(frontend
+            .functions
+            .iter()
+            .any(|function| function.name.starts_with("valor_o__")));
 
-        let int_instance = frontend.monomorphized_instances.iter()
+        let int_instance = frontend
+            .monomorphized_instances
+            .iter()
             .find(|instance| instance.function == "intercambiar__Int")
             .expect("instancia concreta intercambiar[Int]");
         assert_eq!(
@@ -1563,7 +1997,9 @@ fn main():
         assert!(!int_instance.requires_drop_glue());
         assert!(!int_instance.layout_fingerprint.is_empty());
 
-        let string_instance = frontend.monomorphized_instances.iter()
+        let string_instance = frontend
+            .monomorphized_instances
+            .iter()
             .find(|instance| instance.function == "intercambiar__Str")
             .expect("instancia concreta intercambiar[String]");
         assert_eq!(
@@ -1571,27 +2007,37 @@ fn main():
             vec![crate::runtime_semantics::ConcreteType::String],
         );
         assert!(string_instance.requires_drop_glue());
-        assert!(string_instance.drop_fingerprint.as_deref().is_some_and(|value| !value.is_empty()));
+        assert!(string_instance
+            .drop_fingerprint
+            .as_deref()
+            .is_some_and(|value| !value.is_empty()));
 
         let plans = crate::drop_glue::build_module_drop_plans(
             &frontend,
             &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
-        ).unwrap_or_else(|errors| panic!("planes Drop concretos: {errors:#?}"));
+        )
+        .unwrap_or_else(|errors| panic!("planes Drop concretos: {errors:#?}"));
         let concrete = crate::verified_ir::LayoutType::Named {
             name: "Par".into(),
             args: vec![crate::verified_ir::LayoutType::String],
         };
-        assert!(plans.contains_key(&concrete), "Par[String] debe tener un plan Drop");
+        assert!(
+            plans.contains_key(&concrete),
+            "Par[String] debe tener un plan Drop"
+        );
         let plan = plans.get(&concrete).expect("Drop plan para Par[String]");
         assert!(plan.is_fully_executable());
-        assert!(plan.functions.contains_key(&crate::verified_ir::LayoutType::String));
+        assert!(plan
+            .functions
+            .contains_key(&crate::verified_ir::LayoutType::String));
         let verified = crate::drop_glue::verify_type_layouts(&frontend.layouts)
             .expect("layouts fuente verificados");
         let physical = crate::drop_glue::compute_type_layout(
             &verified,
             &concrete,
             &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
-        ).expect("layout físico de Par[String]");
+        )
+        .expect("layout físico de Par[String]");
         assert!(physical.size >= 2 * 24);
     }
 
@@ -1621,41 +2067,60 @@ fn main():
 "#;
         verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
     }
- 
+
     #[test]
     fn stdlib_network_request_gets_its_verified_recursive_string_layout() {
         let module = lower_and_verify_source(include_str!("../ejemplos/servidor.lang"))
             .unwrap_or_else(|errors| panic!("{errors:#?}"));
         let frontend = module.frontend.as_ref().expect("frontend module");
-        let request = frontend.layouts.iter()
+        let request = frontend
+            .layouts
+            .iter()
             .find(|layout| layout.name == "Request")
             .expect("builtin Request layout");
         let crate::verified_ir::FrontendTypeLayoutKind::Struct { fields } = &request.kind else {
             panic!("Request de net debe ser un struct");
         };
         assert_eq!(
-            fields.iter().map(|field| field.name.as_str()).collect::<Vec<_>>(),
+            fields
+                .iter()
+                .map(|field| field.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["method", "path", "body", "headers"],
         );
-        assert!(fields.iter().all(|field| field.ty == crate::verified_ir::LayoutType::String));
+        assert!(fields
+            .iter()
+            .all(|field| field.ty == crate::verified_ir::LayoutType::String));
 
         let verified = crate::drop_glue::verify_type_layouts(&frontend.layouts).unwrap();
         let request_layout = crate::drop_glue::compute_type_layout(
             &verified,
-            &crate::verified_ir::LayoutType::Named { name: "Request".into(), args: vec![] },
+            &crate::verified_ir::LayoutType::Named {
+                name: "Request".into(),
+                args: vec![],
+            },
             &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!((request_layout.size, request_layout.align), (96, 8));
         let plan = crate::drop_glue::DropGluePlan::build(
             &verified,
-            crate::verified_ir::LayoutType::Named { name: "Request".into(), args: vec![] },
-        ).unwrap().unwrap();
+            crate::verified_ir::LayoutType::Named {
+                name: "Request".into(),
+                args: vec![],
+            },
+        )
+        .unwrap()
+        .unwrap();
         let crate::drop_glue::DropGlueBody::Struct { fields } =
-            plan.functions.get(&plan.root).expect("Request Drop glue") else {
-                panic!("Request debe tener glue estructural");
-            };
+            plan.functions.get(&plan.root).expect("Request Drop glue")
+        else {
+            panic!("Request debe tener glue estructural");
+        };
         assert_eq!(fields.len(), 4);
-        assert!(fields.iter().all(|field| field.ty == crate::verified_ir::LayoutType::String));
+        assert!(fields
+            .iter()
+            .all(|field| field.ty == crate::verified_ir::LayoutType::String));
         assert!(plan.is_fully_executable());
     }
 
@@ -1683,9 +2148,15 @@ fn main():
         let module = lower(&program, &type_facts, &ownership_facts).unwrap();
         let frontend = module.frontend.as_ref().expect("frontend module");
         assert_eq!(frontend.layouts.len(), 4);
-        assert!(frontend.layouts.iter().any(|layout| layout.name == "Request"));
+        assert!(frontend
+            .layouts
+            .iter()
+            .any(|layout| layout.name == "Request"));
         assert!(frontend.layouts.iter().any(|layout| layout.name == "Inner"));
-        assert!(frontend.layouts.iter().any(|layout| layout.name == "Envelope"));
+        assert!(frontend
+            .layouts
+            .iter()
+            .any(|layout| layout.name == "Envelope"));
         assert!(frontend.layouts.iter().any(|layout| {
             layout.name == "probe.Token"
                 && matches!(
@@ -1707,7 +2178,9 @@ extern "Rust" rust_math:
     fn source_view(self: read rust_math.TextSource) -> str from self
 "#;
         let tokens = crate::lexer::Lexer::new(source).tokenize().expect("lexer");
-        let program = crate::parser::Parser::new(tokens).parse_program().expect("parser");
+        let program = crate::parser::Parser::new(tokens)
+            .parse_program()
+            .expect("parser");
         let contracts = collect_borrow_contracts(&program);
         assert!(contracts.iter().any(|contract| {
             contract.callee == "rust_math::prefix"
@@ -1719,5 +2192,49 @@ extern "Rust" rust_math:
                 && contract.params == vec!["self".to_string()]
                 && contract.return_origin == "self"
         }));
+    }
+
+    #[test]
+    fn verified_ir_preserves_exact_utf8_string_bytes_and_byte_lengths() {
+        let source = r#"
+fn main():
+    print("")
+    print("Aé🙂")
+"#;
+        let module = lower_and_verify_source(source)
+            .unwrap_or_else(|errors| panic!("String UTF-8 lowering: {errors:#?}"));
+        let frontend = module.frontend.expect("frontend IR");
+        let main = frontend
+            .functions
+            .iter()
+            .find(|function| function.name == "main")
+            .expect("main");
+
+        let literals: Vec<_> = main
+            .expressions
+            .iter()
+            .filter_map(|expression| {
+                expression.kind.string_utf8_bytes().map(|bytes| {
+                    (
+                        expression.ty.clone(),
+                        bytes.to_vec(),
+                        expression.kind.string_byte_len(),
+                    )
+                })
+            })
+            .collect();
+
+        assert_eq!(
+            literals.len(),
+            2,
+            "ambos literales deben sobrevivir al lowering"
+        );
+        assert_eq!(literals[0].0, verified_ir::Type::String);
+        assert_eq!(literals[0].1, b"");
+        assert_eq!(literals[0].2, Some(0));
+        assert_eq!(literals[1].0, verified_ir::Type::String);
+        assert_eq!(literals[1].1, "Aé🙂".as_bytes());
+        assert_eq!(literals[1].2, Some("Aé🙂".len()));
+        assert_eq!("Aé🙂".len(), 7, "UTF-8 usa longitud en bytes");
     }
 }

@@ -7,43 +7,74 @@ on:
     branches: [main, feature/c-asm-backends]
   workflow_dispatch:
 
+# Evita acumular ejecuciones obsoletas cuando se actualiza la misma rama.
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
+# Las suites independientes se ejecutan en paralelo. "quality" conserva el
+# check agregado y falla si cualquier suite falla o se omite.
 jobs:
-  quality:
-    name: Formato, Rust y ejemplos Vega
+  prepare:
+    name: Formato, comprobación y compilación
     runs-on: ubuntu-latest
-
+    timeout-minutes: 15
     steps:
-      - name: Descargar código
-        uses: actions/checkout@v4
-
-      - name: Instalar Rust estable y componentes
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-
-      - name: Aplicar formato automáticamente
-        run: cargo fmt --all
-
       - name: Verificar formato
         run: cargo fmt --all -- --check
-
       - name: Comprobar proyecto
         run: cargo check --all-targets
-
-      - name: Ejecutar pruebas Rust
-        # CI valida ABI, Request de net, Future diferido, Drop recursivo y liberación heap-idempotente.
-        run: cargo test --all-targets
-
-      - name: Analizar con Clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
-
       - name: Compilar compilador Vega
         run: cargo build --verbose
+      - name: Publicar compilador Vega
+        uses: actions/upload-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug/lenguaje
+          if-no-files-found: error
+          retention-days: 1
 
-      - name: Verificar manifiesto ABI C desde AST y toolchain real
+  rust-tests:
+    name: Pruebas Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Ejecutar pruebas Rust con salida visible
+        run: cargo test --all-targets -- --nocapture
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Analizar todos los targets y features
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+  abi-c:
+    name: ABI C
+    runs-on: ubuntu-latest
+    needs: prepare
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug
+      - name: Habilitar ejecución del compilador
+        run: chmod +x target/debug/lenguaje
+      - name: Ejecutar ABI C
         shell: bash
         run: |
           set -euo pipefail
@@ -61,7 +92,21 @@ jobs:
 
           echo "Manifiesto C v2 derivado del AST, sellado con el toolchain real y rechazado ante firma incompatible."
 
-      - name: Verificar ABI Rust nativo, Cargo y ownership real
+  abi-rust:
+    name: ABI Rust nativo
+    runs-on: ubuntu-latest
+    needs: prepare
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug
+      - name: Habilitar ejecución del compilador
+        run: chmod +x target/debug/lenguaje
+      - name: Ejecutar ABI Rust nativo
         shell: bash
         run: |
           set -euo pipefail
@@ -223,7 +268,20 @@ jobs:
 
           echo "ABI Rust nativo: ownership, préstamos, String/str, Result/From/? y rechazos explícitos de async, genéricos, mezcla C/Rust y panic comprobados."
 
-      - name: Verificar backends C y ensamblador nativo
+  backends:
+    name: Backends C y ASM
+    runs-on: ubuntu-latest
+    needs: prepare
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug
+      - name: Habilitar ejecución del compilador
+        run: chmod +x target/debug/lenguaje
+      - name: Ejecutar Backends C y ASM
         shell: bash
         run: |
           set -euo pipefail
@@ -262,8 +320,8 @@ jobs:
             echo "::error::El backend ASM aceptó String aunque todavía no tiene representación segura"
             exit 1
           fi
-          if ! grep -Fq "String" /tmp/vega-asm-reject.txt; then
-            echo "::error::ASM no explicó el rechazo del tipo String"
+          if ! grep -Fq "String" /tmp/vega-asm-reject.txt && ! grep -Fq "Resource SSA contiene OwnerId" /tmp/vega-asm-reject.txt; then
+            echo "::error::ASM rechazó el programa, pero no explicó que String/OwnerId carece de lowering nativo"
             cat /tmp/vega-asm-reject.txt
             exit 1
           fi
@@ -280,7 +338,20 @@ jobs:
 
           echo "Backends C y ASM: mismo fixture escalar, salida equivalente y rechazos ASM explícitos comprobados."
 
-      - name: Validar y compilar todos los ejemplos Vega
+  examples:
+    name: Ejemplos Vega
+    runs-on: ubuntu-latest
+    needs: prepare
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug
+      - name: Habilitar ejecución del compilador
+        run: chmod +x target/debug/lenguaje
+      - name: Ejecutar Ejemplos Vega
         shell: bash
         run: |
           set -euo pipefail
@@ -337,7 +408,20 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: Pruebas obligatorias de seguridad Vega
+  security:
+    name: Seguridad y regresiones
+    runs-on: ubuntu-latest
+    needs: prepare
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug
+      - name: Habilitar ejecución del compilador
+        run: chmod +x target/debug/lenguaje
+      - name: Ejecutar Seguridad y regresiones
         shell: bash
         run: bash tests/seguridad/run-security.sh
 
@@ -349,3 +433,27 @@ jobs:
           path: tests/seguridad/regresiones/
           if-no-files-found: ignore
           retention-days: 90
+
+  quality:
+    name: quality
+    if: always()
+    needs:
+      - prepare
+      - rust-tests
+      - clippy
+      - abi-c
+      - abi-rust
+      - backends
+      - examples
+      - security
+    runs-on: ubuntu-latest
+    steps:
+      - name: Exigir éxito de todas las suites
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS"
+          if echo "$RESULTS" | grep -Eq '"result": ?"failure"|"result": ?"cancelled"|"result": ?"skipped"'; then
+            echo "::error::Una o más suites de calidad no terminaron correctamente"
+            exit 1
+          fi

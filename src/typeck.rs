@@ -404,7 +404,10 @@ impl Tc {
                 args.iter().map(|arg| self.resolve_deep(arg)).collect(),
             ),
             Type::Fn(params, result) => Type::Fn(
-                params.iter().map(|param| self.resolve_deep(param)).collect(),
+                params
+                    .iter()
+                    .map(|param| self.resolve_deep(param))
+                    .collect(),
                 Box::new(self.resolve_deep(&result)),
             ),
             other => other,
@@ -541,8 +544,12 @@ impl Tc {
                     }
                     return VarKind::Owned;
                 }
-                if self.external_types.contains(&n) { return VarKind::Owned; }
-                if n.contains('.') { return VarKind::Unknown; }
+                if self.external_types.contains(&n) {
+                    return VarKind::Owned;
+                }
+                if n.contains('.') {
+                    return VarKind::Unknown;
+                }
                 if args.is_empty() && self.cur_generics.contains(&n) {
                     let is_copy = self
                         .bounds
@@ -611,7 +618,8 @@ impl Tc {
         self.facts.expression_types = resolved;
 
         let resolved = self
-            .facts.expected_argument_types
+            .facts
+            .expected_argument_types
             .iter()
             .map(|(key, ty)| (*key, self.resolve_deep(ty)))
             .collect();
@@ -640,25 +648,48 @@ impl Tc {
         None
     }
 
-    fn ffi_has_owned_resources(&self, ty: &Type, generics: &[String], seen: &mut HashSet<String>) -> bool {
+    fn ffi_has_owned_resources(
+        &self,
+        ty: &Type,
+        generics: &[String],
+        seen: &mut HashSet<String>,
+    ) -> bool {
         match ty {
             Type::Con(name, args) => {
-                if args.is_empty() && generics.iter().any(|g| g == name) { return false; }
+                if args.is_empty() && generics.iter().any(|g| g == name) {
+                    return false;
+                }
                 match name.as_str() {
-                    "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "UInt" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "Float" | "Float32" | "Float64" | "Bool" | "Char" | "Unit" => false,
+                    "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "UInt" | "UInt8" | "UInt16"
+                    | "UInt32" | "UInt64" | "Float" | "Float32" | "Float64" | "Bool" | "Char"
+                    | "Unit" => false,
                     "String" | "str" | "Error" | "List" | "Map" => true,
-                    "Option" | "Result" => args.iter().any(|arg| self.ffi_has_owned_resources(arg, generics, seen)),
+                    "Option" | "Result" => args
+                        .iter()
+                        .any(|arg| self.ffi_has_owned_resources(arg, generics, seen)),
                     _ => {
-                        if self.external_opaque_types.contains(name) { return true; }
+                        if self.external_opaque_types.contains(name) {
+                            return true;
+                        }
                         if let Some(info) = self.structs.get(name) {
-                            if !seen.insert(name.clone()) { return true; }
-                            let found = info.fields.iter().any(|(_, field)| self.ffi_has_owned_resources(field, generics, seen));
+                            if !seen.insert(name.clone()) {
+                                return true;
+                            }
+                            let found = info.fields.iter().any(|(_, field)| {
+                                self.ffi_has_owned_resources(field, generics, seen)
+                            });
                             seen.remove(name);
                             return found;
                         }
                         if let Some(info) = self.enums.get(name) {
-                            if !seen.insert(name.clone()) { return true; }
-                            let found = info.variants.iter().any(|(_, fs)| fs.iter().any(|field| self.ffi_has_owned_resources(field, generics, seen)));
+                            if !seen.insert(name.clone()) {
+                                return true;
+                            }
+                            let found = info.variants.iter().any(|(_, fs)| {
+                                fs.iter().any(|field| {
+                                    self.ffi_has_owned_resources(field, generics, seen)
+                                })
+                            });
                             seen.remove(name);
                             return found;
                         }
@@ -676,7 +707,9 @@ impl Tc {
             self.cur_fn = format!("{}::{}", external.module, function.name);
             let generics = names_of(&function.generics);
             for param in &function.params {
-                let Some(type_ref) = &param.ty else { continue; };
+                let Some(type_ref) = &param.ty else {
+                    continue;
+                };
                 let ty = self.lower(type_ref, &generics);
                 let direct_string = matches!(&ty, Type::Con(name, args) if args.is_empty() && (name == "String" || name == "str"));
                 let opaque = matches!(&ty, Type::Con(name, args) if args.is_empty() && self.external_opaque_types.contains(name));
@@ -690,7 +723,9 @@ impl Tc {
                     continue;
                 }
                 let mut seen = HashSet::new();
-                if matches!(param.mode, Mode::Read | Mode::Mut) && self.ffi_has_owned_resources(&ty, &generics, &mut seen) {
+                if matches!(param.mode, Mode::Read | Mode::Mut)
+                    && self.ffi_has_owned_resources(&ty, &generics, &mut seen)
+                {
                     self.err(format!("el parámetro externo `{}` usa {:?} sobre un tipo con recursos; no existe una vista ABI no propietaria recursiva para esa firma", param.name, param.mode));
                 }
             }
@@ -699,7 +734,7 @@ impl Tc {
 
     // ---------- declaraciones ----------
 
-fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
+    fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
         if t.args.iter().any(type_ref_contains_view) {
             self.err(format!(
                 "una vista no puede almacenarse dentro del tipo propietario {}",
@@ -714,9 +749,13 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
         if t.name.contains('.') {
             let head = t.name.split('.').next().unwrap_or("").to_string();
             if !self.modules.contains(&head)
-                || (!self.external_types.contains(&t.name) && !self.contracts.has_receiver_type(&t.name))
+                || (!self.external_types.contains(&t.name)
+                    && !self.contracts.has_receiver_type(&t.name))
             {
-                self.err(format!("tipo externo `{}` sin declaración verificable en un bloque `extern`", t.name));
+                self.err(format!(
+                    "tipo externo `{}` sin declaración verificable en un bloque `extern`",
+                    t.name
+                ));
                 return Type::Dyn;
             }
             return Type::Con(t.name.clone(), args);
@@ -737,15 +776,20 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
         self.cur_fn = f.name.clone();
         if f.is_async
             && (f.ret.as_ref().is_some_and(type_ref_contains_view)
-                || f.params.iter().any(|param| {
-                    param.ty.as_ref().is_some_and(type_ref_contains_view)
-                }))
+                || f.params
+                    .iter()
+                    .any(|param| param.ty.as_ref().is_some_and(type_ref_contains_view)))
         {
             self.err("una función async no puede recibir ni retornar vistas".to_string());
         }
-        let returns_view = f.ret.as_ref().is_some_and(|ret| ret.name == "str" || ret.name == "Slice");
+        let returns_view = f
+            .ret
+            .as_ref()
+            .is_some_and(|ret| ret.name == "str" || ret.name == "Slice");
         match (returns_view, f.from.as_deref()) {
-            (true, None) => self.err("una función que retorna una vista debe declarar su origen con `from`".to_string()),
+            (true, None) => self.err(
+                "una función que retorna una vista debe declarar su origen con `from`".to_string(),
+            ),
             (true, Some("self")) => {
                 let receiver = f.params.first().filter(|param| param.name == "self");
                 if !receiver.is_some_and(|param| param.mode == Mode::Read) {
@@ -761,14 +805,17 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                             !requires_text_source || ty.name == "String" || ty.name == "str"
                         })
                 }) {
-                    let expected = if requires_text_source { "read String o read str" } else { "un parámetro read" };
-                    self.err(format!(
-                        "el origen `from {}` debe ser {}",
-                        origin, expected
-                    ));
+                    let expected = if requires_text_source {
+                        "read String o read str"
+                    } else {
+                        "un parámetro read"
+                    };
+                    self.err(format!("el origen `from {}` debe ser {}", origin, expected));
                 }
             }
-            (false, Some(_)) => self.err("`from` solo puede declararse cuando la función retorna una vista".to_string()),
+            (false, Some(_)) => self.err(
+                "`from` solo puede declararse cuando la función retorna una vista".to_string(),
+            ),
             (false, None) => {}
         }
         let generics = names_of(&f.generics);
@@ -824,7 +871,9 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                         self.copy_types.insert(e.name.clone());
                     }
                 }
-                Item::Trait(t) => { self.traits.entry(t.name.clone()).or_default(); }
+                Item::Trait(t) => {
+                    self.traits.entry(t.name.clone()).or_default();
+                }
                 Item::Extern(external) => {
                     if !self.modules.contains(&external.module) {
                         self.err(format!("el módulo externo `{}` debe importarse antes de declarar sus contratos", external.module));
@@ -834,8 +883,12 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                         if !self.external_types.insert(full_name.clone()) {
                             self.err(format!("tipo externo duplicado `{}`", full_name));
                         }
-                        if external_type.fields.is_empty() { self.external_opaque_types.insert(full_name.clone()); }
-                        if external.abi == ExternAbi::Rust { self.external_rust_types.insert(full_name.clone()); }
+                        if external_type.fields.is_empty() {
+                            self.external_opaque_types.insert(full_name.clone());
+                        }
+                        if external.abi == ExternAbi::Rust {
+                            self.external_rust_types.insert(full_name.clone());
+                        }
                         self.type_names.insert(full_name);
                     }
                 }
@@ -853,7 +906,10 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                             self.errors.push(TypeError {
                                 func: structure.name.clone(),
                                 line: 0,
-                                msg: format!("el campo {} no puede almacenar una vista", field.name),
+                                msg: format!(
+                                    "el campo {} no puede almacenar una vista",
+                                    field.name
+                                ),
                             });
                         }
                     }
@@ -865,7 +921,10 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                                 self.errors.push(TypeError {
                                     func: enumeration.name.clone(),
                                     line: 0,
-                                    msg: format!("la variante {} no puede almacenar vistas", variant.name),
+                                    msg: format!(
+                                        "la variante {} no puede almacenar vistas",
+                                        variant.name
+                                    ),
                                 });
                             }
                         }
@@ -967,21 +1026,45 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                         for field in &external_type.fields {
                             fields.push((field.name.clone(), self.lower(&field.ty, &[])));
                         }
-                        self.structs.insert(full_name, StructInfo { generics: Vec::new(), fields });
+                        self.structs.insert(
+                            full_name,
+                            StructInfo {
+                                generics: Vec::new(),
+                                fields,
+                            },
+                        );
                     }
                     for function in &external.functions {
                         let info = self.fn_info(function);
                         if let Some(receiver) = function.params.iter().find(|p| p.name == "self") {
                             let Some(receiver_ty) = &receiver.ty else {
-                                self.err(format!("el receptor externo `self` de `{}` requiere tipo explícito", function.name));
+                                self.err(format!(
+                                    "el receptor externo `self` de `{}` requiere tipo explícito",
+                                    function.name
+                                ));
                                 continue;
                             };
                             match self.lower(receiver_ty, &[]) {
-                                Type::Con(head, _) => { self.methods.entry(head).or_default().insert(function.name.clone(), info); }
-                                _ => self.err(format!("receptor no válido en el contrato externo `{}::{}`", external.module, function.name)),
+                                Type::Con(head, _) => {
+                                    self.methods
+                                        .entry(head)
+                                        .or_default()
+                                        .insert(function.name.clone(), info);
+                                }
+                                _ => self.err(format!(
+                                    "receptor no válido en el contrato externo `{}::{}`",
+                                    external.module, function.name
+                                )),
                             }
-                        } else if self.external_fns.insert((external.module.clone(), function.name.clone()), info).is_some() {
-                            self.err(format!("función externa duplicada `{}::{}`", external.module, function.name));
+                        } else if self
+                            .external_fns
+                            .insert((external.module.clone(), function.name.clone()), info)
+                            .is_some()
+                        {
+                            self.err(format!(
+                                "función externa duplicada `{}::{}`",
+                                external.module, function.name
+                            ));
                         }
                     }
                 }
@@ -1068,7 +1151,10 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
             .map(|g| {
                 (
                     g.name.clone(),
-                    g.bounds.iter().map(|b| b.name.clone()).collect::<Vec<String>>(),
+                    g.bounds
+                        .iter()
+                        .map(|b| b.name.clone())
+                        .collect::<Vec<String>>(),
                 )
             })
             .collect();
@@ -1091,7 +1177,9 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
         }
         let tail = self.block(body);
         let ret = self.ret.clone();
-        self.facts.return_kinds.insert(label.clone(), self.classify(&ret));
+        self.facts
+            .return_kinds
+            .insert(label.clone(), self.classify(&ret));
         if !self.is_unit(&ret) && !self.unify(&tail, &ret) {
             let msg = if self.is_unit(&tail) {
                 format!(
@@ -1283,7 +1371,10 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
         let (en, idx) = match found {
             Some(x) => x,
             None => {
-                self.err(format!("variante desconocida o ambigua en el patrón: `{}`", name));
+                self.err(format!(
+                    "variante desconocida o ambigua en el patrón: `{}`",
+                    name
+                ));
                 for a in args {
                     self.check_pattern(a, &Type::Dyn);
                 }
@@ -1401,7 +1492,10 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                 }
             }
             if vals.len() < 2 {
-                self.err("`match` sobre `Bool` debe cubrir `true` y `false` o tener un brazo `_`".to_string());
+                self.err(
+                    "`match` sobre `Bool` debe cubrir `true` y `false` o tener un brazo `_`"
+                        .to_string(),
+                );
             }
         } else if !arms.is_empty() {
             self.err(format!("`match` sobre `{}` necesita un brazo `_`", n));
@@ -1420,7 +1514,9 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
         let inferred = self.infer_inner(e);
         let key = e as *const Expr as usize;
         self.facts.expression_types.insert(key, inferred.clone());
-        self.facts.expression_kinds.insert(key, self.classify(&inferred));
+        self.facts
+            .expression_kinds
+            .insert(key, self.classify(&inferred));
         inferred
     }
 
@@ -1633,13 +1729,19 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                     if n.contains('.') {
                         Type::Dyn
                     } else {
-                        self.err(format!("el tipo `{}` no tiene campos (se accedió a `{}`)", n, name));
+                        self.err(format!(
+                            "el tipo `{}` no tiene campos (se accedió a `{}`)",
+                            n, name
+                        ));
                         Type::Dyn
                     }
                 }
             },
             Type::Fn(..) => {
-                self.err(format!("una función no tiene campos (se accedió a `{}`)", name));
+                self.err(format!(
+                    "una función no tiene campos (se accedió a `{}`)",
+                    name
+                ));
                 Type::Dyn
             }
         }
@@ -1718,15 +1820,32 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
         match self.resolve(ty) {
             Type::Fn(_, _) | Type::Never => true,
             Type::Con(name, args) => {
-                if matches!(name.as_str(), "str" | "Slice" | "Shared" | "Weak" | "Mutex" | "Future") {
+                if matches!(
+                    name.as_str(),
+                    "str" | "Slice" | "Shared" | "Weak" | "Mutex" | "Future"
+                ) {
                     return false;
                 }
                 if matches!(
                     name.as_str(),
-                    "Int" | "Int8" | "Int16" | "Int32" | "Int64"
-                        | "UInt" | "UInt8" | "UInt16" | "UInt32" | "UInt64"
-                        | "Float" | "Float32" | "Float64" | "Bool" | "Char"
-                        | "Unit" | "String" | "Error"
+                    "Int"
+                        | "Int8"
+                        | "Int16"
+                        | "Int32"
+                        | "Int64"
+                        | "UInt"
+                        | "UInt8"
+                        | "UInt16"
+                        | "UInt32"
+                        | "UInt64"
+                        | "Float"
+                        | "Float32"
+                        | "Float64"
+                        | "Bool"
+                        | "Char"
+                        | "Unit"
+                        | "String"
+                        | "Error"
                 ) {
                     return true;
                 }
@@ -1735,9 +1854,7 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                     return true;
                 }
                 let result = match name.as_str() {
-                    "List" | "Option" => {
-                        args.len() == 1 && self.is_send_type(&args[0], seen)
-                    }
+                    "List" | "Option" => args.len() == 1 && self.is_send_type(&args[0], seen),
                     "Map" | "Result" => {
                         args.len() == 2
                             && self.is_send_type(&args[0], seen)
@@ -1805,7 +1922,10 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                     if !self.traits.contains_key(tr) {
                         continue;
                     }
-                    let own = self.bounds.get(&name).is_some_and(|bounds| bounds.contains(tr));
+                    let own = self
+                        .bounds
+                        .get(&name)
+                        .is_some_and(|bounds| bounds.contains(tr));
                     if !own && !self.trait_impls.contains(&(tr.clone(), name.clone())) {
                         self.err(format!(
                             "el tipo `{}` no implementa el trait `{}` requerido por `{}`",
@@ -1833,7 +1953,9 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
             self.facts.expected_argument_types.insert(key, p.clone());
             let at = self.infer(&a.value);
             self.expect(&at, p, &format!("argumento {} de `{}`", i + 1, what));
-            self.facts.expected_argument_kinds.insert(key, self.classify(p));
+            self.facts
+                .expected_argument_kinds
+                .insert(key, self.classify(p));
         }
         ret
     }
@@ -1922,7 +2044,10 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                     return match t {
                         Type::Fn(ps, r) => self.apply(f, &ps, *r, args),
                         other => {
-                            self.err(format!("la variante `{}` no tiene datos y no se puede llamar", f));
+                            self.err(format!(
+                                "la variante `{}` no tiene datos y no se puede llamar",
+                                f
+                            ));
                             self.infer_args(args);
                             other
                         }
@@ -1950,7 +2075,10 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                     return match self.variant_value(name, Some(o.as_str())) {
                         Some(Type::Fn(ps, r)) => self.apply(name, &ps, *r, args),
                         Some(other) => {
-                            self.err(format!("la variante `{}` no tiene datos y no se puede llamar", name));
+                            self.err(format!(
+                                "la variante `{}` no tiene datos y no se puede llamar",
+                                name
+                            ));
                             self.infer_args(args);
                             other
                         }
@@ -1962,7 +2090,11 @@ fn lower(&mut self, t: &TypeRef, generics: &[String]) -> Type {
                     };
                 }
                 if self.modules.contains(o) {
-                    if let Some(info) = self.external_fns.get(&(o.clone(), name.to_string())).cloned() {
+                    if let Some(info) = self
+                        .external_fns
+                        .get(&(o.clone(), name.to_string()))
+                        .cloned()
+                    {
                         return self.call_fn(name, &info, args);
                     }
                     if let Some(contract) =
@@ -2077,22 +2209,17 @@ fn builtin_method(n: &str, targs: &[Type], name: &str) -> Option<(Vec<Type>, Typ
         ("Map", "clear") => Some((vec![], unit())),
         ("String", "len") | ("str", "len") => Some((vec![], con0("Int"))),
         ("String", "is_empty") | ("str", "is_empty") => Some((vec![], con0("Bool"))),
-        ("String", "to_int") | ("str", "to_int") => Some((
-            vec![],
-            con("Result", vec![con0("Int"), con0("Error")]),
-        )),
+        ("String", "to_int") | ("str", "to_int") => {
+            Some((vec![], con("Result", vec![con0("Int"), con0("Error")])))
+        }
         ("Option", "is_some") | ("Option", "is_none") => Some((vec![], con0("Bool"))),
         ("Option", "unwrap") => Some((vec![], t0)),
         ("Result", "is_ok") | ("Result", "is_err") => Some((vec![], con0("Bool"))),
         ("Result", "unwrap") => Some((vec![], t0)),
-        ("Listener", "accept") => Some((
-            vec![],
-            con("Result", vec![con0("Conn"), con0("Error")]),
-        )),
-        ("Conn", "read_request") => Some((
-            vec![],
-            con("Result", vec![con0("Request"), con0("Error")]),
-        )),
+        ("Listener", "accept") => Some((vec![], con("Result", vec![con0("Conn"), con0("Error")]))),
+        ("Conn", "read_request") => {
+            Some((vec![], con("Result", vec![con0("Request"), con0("Error")])))
+        }
         ("Conn", "respond") => Some((
             vec![con0("Int"), con0("String")],
             con("Result", vec![unit(), con0("Error")]),
@@ -2116,10 +2243,7 @@ mod tests {
     fn tipos(src: &str) -> Vec<String> {
         let tokens = Lexer::new(src).tokenize().expect("lexer");
         let programa = Parser::new(tokens).parse_program().expect("parser");
-        check_types(&programa)
-            .into_iter()
-            .map(|e| e.msg)
-            .collect()
+        check_types(&programa).into_iter().map(|e| e.msg).collect()
     }
 
     fn contiene(errs: &[String], trozo: &str) -> bool {
@@ -2130,13 +2254,18 @@ mod tests {
     fn rechaza_vistas_en_campos_de_struct_y_enum() {
         let src = "struct Caja:\n    texto: str\n\nenum Dato:\n    Vacio\n    Texto(str)\n";
         let errs = tipos(src);
-        assert!(contiene(&errs, "no puede almacenar una vista"), "{:?}", errs);
+        assert!(
+            contiene(&errs, "no puede almacenar una vista"),
+            "{:?}",
+            errs
+        );
         assert!(contiene(&errs, "no puede almacenar vistas"), "{:?}", errs);
     }
 
     #[test]
     fn rechaza_vistas_anidadas_en_contenedores_propietarios() {
-        let src = "struct Caja:\n    textos: List[str]\n\nfn f(xs: Option[Slice[Int]]):\n    return\n";
+        let src =
+            "struct Caja:\n    textos: List[str]\n\nfn f(xs: Option[Slice[Int]]):\n    return\n";
         let errs = tipos(src);
         assert!(contiene(&errs, "vista"), "{:?}", errs);
     }
@@ -2159,12 +2288,18 @@ mod tests {
     fn rechaza_parametros_y_retornos_de_vista_en_async() {
         let src = "async fn tarea(texto: str) -> str:\n    return texto\n";
         let errs = tipos(src);
-        assert!(contiene(&errs, "async no puede recibir ni retornar vistas"), "{:?}", errs);
+        assert!(
+            contiene(&errs, "async no puede recibir ni retornar vistas"),
+            "{:?}",
+            errs
+        );
     }
 
     #[test]
     fn los_errores_llevan_la_linea() {
-        let tokens = Lexer::new("fn f():\n    x = 1\n    y = z\n").tokenize().expect("lexer");
+        let tokens = Lexer::new("fn f():\n    x = 1\n    y = z\n")
+            .tokenize()
+            .expect("lexer");
         let programa = Parser::new(tokens).parse_program().expect("parser");
         let errs = check_types(&programa);
         assert_eq!(errs.len(), 1, "{:?}", errs);
@@ -2214,7 +2349,11 @@ mod tests {
     fn aridad_y_tipos_de_argumentos() {
         let src = "fn suma(a: Int, b: Int) -> Int:\n    return a + b\n\nfn f():\n    suma(1)\n    suma(1, \"x\")\n";
         let e = tipos(src);
-        assert!(contiene(&e, "espera 2 argumento(s), pero recibió 1"), "{:?}", e);
+        assert!(
+            contiene(&e, "espera 2 argumento(s), pero recibió 1"),
+            "{:?}",
+            e
+        );
         assert!(contiene(&e, "argumento 2 de `suma`"), "{:?}", e);
     }
 
@@ -2228,14 +2367,22 @@ mod tests {
     fn interrogacion_exige_funcion_con_result() {
         let src = "fn g() -> Result[Int, Error]:\n    return Ok(1)\n\nfn f():\n    x = g()?\n";
         let e = tipos(src);
-        assert!(contiene(&e, "solo se puede usar en funciones que devuelven Result"), "{:?}", e);
+        assert!(
+            contiene(&e, "solo se puede usar en funciones que devuelven Result"),
+            "{:?}",
+            e
+        );
     }
 
     #[test]
     fn interrogacion_convierte_errores_con_from() {
         let base = "enum DbError:\n    Falla\n\nenum ApiError:\n    Db(DbError)\n\nfn a() -> Result[Int, DbError]:\n    return Ok(1)\n\nfn b() -> Result[Int, ApiError]:\n    x = a()?\n    return Ok(x)\n";
         let mal = tipos(base);
-        assert!(contiene(&mal, "falta `impl From[DbError] for ApiError`"), "{:?}", mal);
+        assert!(
+            contiene(&mal, "falta `impl From[DbError] for ApiError`"),
+            "{:?}",
+            mal
+        );
         let con_from = format!(
             "{}\nimpl From[DbError] for ApiError:\n    fn from(e: DbError) -> ApiError:\n        return ApiError.Db(e)\n",
             base
@@ -2266,7 +2413,10 @@ mod tests {
         assert!(contiene(&e1, "no tiene el campo `nombre`"), "{:?}", e1);
         let e2 = tipos(&format!("{}fn f():\n    u = User(\"a\")\n", base));
         assert!(contiene(&e2, "argumento 1 de `User`"), "{:?}", e2);
-        let ok = tipos(&format!("{}fn f():\n    u = User(1)\n    x: Int = u.id\n", base));
+        let ok = tipos(&format!(
+            "{}fn f():\n    u = User(1)\n    x: Int = u.id\n",
+            base
+        ));
         assert!(ok.is_empty(), "{:?}", ok);
     }
 
@@ -2283,7 +2433,11 @@ mod tests {
         let src = "trait Describible:\n    fn describir(self) -> String\n\nstruct User:\n    name: String\n\nimpl Describible for User:\n    fn describir(self) -> String:\n        return self.name\n\nstruct Otro:\n    x: Int\n\nfn imprimir[T: Describible](x: T) -> String:\n    return x.describir()\n\nfn f(u: User, o: Otro):\n    imprimir(u)\n    imprimir(o)\n";
         let e = tipos(src);
         assert_eq!(e.len(), 1, "{:?}", e);
-        assert!(contiene(&e, "`Otro` no implementa el trait `Describible`"), "{:?}", e);
+        assert!(
+            contiene(&e, "`Otro` no implementa el trait `Describible`"),
+            "{:?}",
+            e
+        );
     }
 
     #[test]
@@ -2308,9 +2462,15 @@ mod tests {
     #[test]
     fn async_y_await() {
         let base = "async fn g() -> Int:\n    return 1\n\n";
-        let bien = tipos(&format!("{}async fn f() -> Int:\n    x = await g()\n    return x\n", base));
+        let bien = tipos(&format!(
+            "{}async fn f() -> Int:\n    x = await g()\n    return x\n",
+            base
+        ));
         assert!(bien.is_empty(), "{:?}", bien);
-        let mal = tipos(&format!("{}async fn f() -> Int:\n    x: Int = g()\n    return x\n", base));
+        let mal = tipos(&format!(
+            "{}async fn f() -> Int:\n    x: Int = g()\n    return x\n",
+            base
+        ));
         assert!(contiene(&mal, "declaración de `x`"), "{:?}", mal);
     }
 
@@ -2324,13 +2484,22 @@ mod tests {
     #[test]
     fn typeck_rechaza_read_de_registro_externo_con_string() {
         let errors = tipos("import store\n\nextern store:\n    type Row:\n        name: String\n    fn inspect(value: store.Row) -> Int\n");
-        assert!(contiene(&errors, "vista ABI no propietaria recursiva"), "{:?}", errors);
+        assert!(
+            contiene(&errors, "vista ABI no propietaria recursiva"),
+            "{:?}",
+            errors
+        );
     }
 
     #[test]
     fn typeck_rechaza_mut_string_en_contrato_externo() {
-        let errors = tipos("import store\n\nextern store:\n    fn mutate(value: mut String) -> Unit\n");
-        assert!(contiene(&errors, "vista ABI no propietaria recursiva"), "{:?}", errors);
+        let errors =
+            tipos("import store\n\nextern store:\n    fn mutate(value: mut String) -> Unit\n");
+        assert!(
+            contiene(&errors, "vista ABI no propietaria recursiva"),
+            "{:?}",
+            errors
+        );
     }
 
     #[test]
@@ -2366,7 +2535,11 @@ fn main() -> Result[Unit, rust_math.OtherFailure]:
         let missing = tipos(
             "import rust_math\nextern \"Rust\" rust_math:\n    fn prefix(text: read String) -> str\n"
         );
-        assert!(contiene(&missing, "debe declarar su origen"), "{:?}", missing);
+        assert!(
+            contiene(&missing, "debe declarar su origen"),
+            "{:?}",
+            missing
+        );
 
         let moved_origin = tipos(
             "import rust_math\nextern \"Rust\" rust_math:\n    fn prefix(text: own String) -> str from text\n"
@@ -2386,7 +2559,7 @@ extern "Rust" rust_math:
 fn main() -> Result[Unit, rust_math.OtherFailure]:
     rust_math.fail()?
     return Ok(unit)
-"#
+"#,
         );
         assert!(accepted.is_empty(), "{:?}", accepted);
     }
@@ -2397,7 +2570,12 @@ fn main() -> Result[Unit, rust_math.OtherFailure]:
         let tokens = Lexer::new(src).tokenize().expect("lexer");
         let program = Parser::new(tokens).parse_program().expect("parser");
         let errors = check_types(&program);
-        assert!(errors.iter().any(|e| e.msg.contains("sin declaración verificable")), "{:?}", errors);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.msg.contains("sin declaración verificable")),
+            "{:?}",
+            errors
+        );
     }
-
 }

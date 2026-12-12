@@ -46,9 +46,11 @@ Es importante separar la arquitectura aprobada del código que existe hoy:
 - `src/ir_lowering.rs` conserva tipos, modos de acceso, declaraciones del módulo y expresiones tipadas en `verified_ir::Module.frontend`.
 - `verified_ir::verify` es un gate obligatorio antes de cualquier generación C, ASM, Rust o cabecera FFI. Para el CFG frontend reconstruye el grafo, contrasta eventos/operaciones/terminadores y verifica los estados de ownership por caminos.
 - El CLI llama a `asm_codegen::generate_verified(&verified_module)`: ASM consume expresiones tipadas, operaciones y bloques del CFG verificado. No vuelve a bajar el AST ni usa la IR escalar histórica. `src/ir.rs` y el generador anterior se compilan solo para tests de regresión.
-- El backend C sigue generando desde el AST verificado. Por tanto, **ASM ya consume la IR frontend verificada, pero C todavía no consume esa misma representación**. Tampoco se ha conectado aún el lowering fuente a la IR low-level SSA de `Module.functions`.
+- La generación de programas C de producción consume exclusivamente la `ResourceSsaModule` canónica derivada del CFG frontend verificado. `generate_verified_with_resources` no recibe `Program` ni puede reconstruir ownership desde AST; el generador AST histórico está limitado a pruebas de regresión. La generación de cabeceras FFI sigue siendo una operación separada.
+- `resource_c_codegen` solo admite el subconjunto que implementa de forma completa. Declaraciones de tipos, colecciones, FFI y operaciones sin lowering Resource SSA C se rechazan antes de emitir código; no existe fallback al generador AST. Por tanto, quitar el fallback no significa que ya exista paridad con el soporte histórico C.
+- La IR low-level SSA de `Module.functions` todavía no recibe el lowering de programas fuente. ASM consume el CFG frontend para su subconjunto escalar; C consume Resource SSA. Ambos siguen sin compartir todavía una IR low-level común.
 
-El backend ASM sigue independiente de C y no realiza fallback. La migración del generador C a la IR será una etapa separada: debe conservar el soporte actual de tipos, colecciones, FFI y destrucción, y no puede simularse convirtiendo de nuevo el CFG a AST.
+El backend ASM sigue independiente de C y no realiza fallback. La ampliación del backend C debe implementar las operaciones y layouts faltantes directamente desde IR verificada, preservando el soporte previo de tipos, colecciones, FFI y destrucción sin convertir el CFG a AST.
 
 ## Subconjunto inicial del backend ASM
 

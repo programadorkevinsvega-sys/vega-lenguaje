@@ -34,6 +34,41 @@ echo "::group::Oráculo independiente de movimientos, préstamos y Drop"
 python3 tests/seguridad/oracle_resources.py
 echo "::endgroup::"
 
+echo "::group::Contabilidad de String Resource SSA entre funciones"
+string_source="tests/seguridad/positivos/resource_ssa_string_transfer.lang"
+string_c="$work/resource-ssa-string.c"
+string_wrapper="$work/resource-ssa-string-wrapper.c"
+string_binary="$work/resource-ssa-string-accounted"
+"$compiler" --emit-c "$string_source" > "$string_c"
+cat > "$string_wrapper" <<EOF
+#define LG_TEST_MEMORY_ACCOUNTING
+#define main vega_resource_string_main
+#include "$string_c"
+#undef main
+int main(void) {
+    int status = vega_resource_string_main();
+    long long live = (long long)lg_test_allocations - (long long)lg_test_frees;
+    printf("MEMORY_ALLOCATIONS=%zu\\n", lg_test_allocations);
+    printf("MEMORY_FREES=%zu\\n", lg_test_frees);
+    printf("MEMORY_LIVE=%lld\\n", live);
+    return status;
+}
+EOF
+cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -g "$string_wrapper" -o "$string_binary"
+timeout 30s "$string_binary" > "$work/resource-ssa-string.out"
+if ! grep -Fxq "MEMORY_ALLOCATIONS=3" "$work/resource-ssa-string.out" || ! grep -Fxq "MEMORY_FREES=3" "$work/resource-ssa-string.out" || ! grep -Fxq "MEMORY_LIVE=0" "$work/resource-ssa-string.out"; then
+  echo "::error::Resource SSA String no liberó exactamente una vez cada buffer asignado"
+  cat "$work/resource-ssa-string.out"
+  exit 1
+fi
+grep -v '^MEMORY_' "$work/resource-ssa-string.out" > "$work/resource-ssa-string.program.out"
+if ! diff -u tests/seguridad/positivos/resource_ssa_string_transfer.expected "$work/resource-ssa-string.program.out"; then
+  echo "::error::Salida incorrecta en transferencia String entre funciones"
+  exit 1
+fi
+echo "OwnerId, own/return y Drop balanceados en C generado desde Resource SSA."
+echo "::endgroup::"
+
 echo "::group::Auditoría generativa de programas aceptados en C y ASM"
 python3 tests/seguridad/audit_accepted_backends.py
 echo "::endgroup::"
@@ -96,6 +131,8 @@ done
 }
 echo "::endgroup::"
 
+
+
 echo "::group::Pruebas positivas de préstamos, Option, Result y colecciones"
 positive_count=0
 for source in tests/seguridad/positivos/*.lang; do
@@ -123,6 +160,8 @@ done
   exit 1
 }
 echo "::endgroup::"
+
+
 
 echo "::group::Contabilidad exacta de asignaciones y liberaciones"
 accounted_source="tests/seguridad/positivos/destruccion_caminos.lang"
@@ -185,6 +224,11 @@ cc -std=gnu11 -Wall -Wextra -Werror \
   tests/seguridad/runtime.c -o "$work/runtime-security"
 "$work/runtime-security"
 echo "Pruebas del runtime C superadas."
+cc -std=gnu11 -Wall -Wextra -Werror \
+  -fsanitize=address,undefined -fno-omit-frame-pointer -g \
+  tests/seguridad/runtime_owned_string.c -o "$work/runtime-owned-string"
+"$work/runtime-owned-string"
+echo "Transferencia lg_owned_str/OwnerId correcta bajo ASan y UBSan."
 echo "::endgroup::"
 
 echo "::group::Frontera FFI C: ABI, movimientos y destructores externos"

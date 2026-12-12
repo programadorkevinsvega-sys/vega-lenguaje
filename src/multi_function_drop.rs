@@ -14,12 +14,12 @@ use crate::drop_glue::{
     DropPathExit, DropPathSlots, DropRuntime, DropValue,
 };
 use crate::ownership_cfg::{
-    self, OwnershipEvent, OwnershipInstruction, OwnershipOperation, OwnershipTerminator,
-    PlacePath, Projection,
+    self, OwnershipEvent, OwnershipInstruction, OwnershipOperation, OwnershipTerminator, PlacePath,
+    Projection,
 };
 use crate::verified_ir::{
-    FrontendCallable, FrontendExpression, FrontendExpressionKind, FrontendFunction,
-    FrontendModule, LayoutType, LocalId, ParamMode, Type, ValueId,
+    FrontendCallable, FrontendExpression, FrontendExpressionKind, FrontendFunction, FrontendModule,
+    LayoutType, LocalId, ParamMode, Type, ValueId,
 };
 
 const MAX_CALL_DEPTH: usize = 64;
@@ -108,7 +108,9 @@ struct ExecutionState {
 impl ExecutionState {
     fn new_id(&mut self) -> DropOwnerId {
         let id = DropOwnerId(self.next_owner_id);
-        self.next_owner_id = self.next_owner_id.checked_add(1)
+        self.next_owner_id = self
+            .next_owner_id
+            .checked_add(1)
             .expect("DropOwnerId exhausted");
         id
     }
@@ -134,12 +136,16 @@ impl ExecutionState {
         match value {
             DropValue::Struct(fields) => {
                 for (name, child) in fields {
-                    let Some(child) = child.as_deref() else { continue };
+                    let Some(child) = child.as_deref() else {
+                        continue;
+                    };
                     if !drop_value_contains_owner(child) {
                         continue;
                     }
                     let mut child_place = place.clone();
-                    child_place.projections.push(Projection::Field(name.clone()));
+                    child_place
+                        .projections
+                        .push(Projection::Field(name.clone()));
                     let id = self.new_id();
                     self.active.insert(id);
                     owners.insert(child_place.clone(), id);
@@ -148,7 +154,9 @@ impl ExecutionState {
             }
             DropValue::Enum { variant, fields } => {
                 for (index, child) in fields.iter().enumerate() {
-                    let Some(child) = child.as_deref() else { continue };
+                    let Some(child) = child.as_deref() else {
+                        continue;
+                    };
                     if !drop_value_contains_owner(child) {
                         continue;
                     }
@@ -188,17 +196,15 @@ impl ExecutionState {
         source: &PlacePath,
         owners: &mut BTreeMap<PlacePath, DropOwnerId>,
     ) -> Result<BTreeMap<Vec<Projection>, DropOwnerId>, String> {
-        let matching: Vec<(PlacePath, DropOwnerId)> = owners.iter()
+        let matching: Vec<(PlacePath, DropOwnerId)> = owners
+            .iter()
             .filter(|(place, _)| place_is_within(place, source))
             .map(|(place, id)| (place.clone(), *id))
             .collect();
         let mut relative = BTreeMap::new();
         for (place, id) in &matching {
             owners.remove(place);
-            relative.insert(
-                place.projections[source.projections.len()..].to_vec(),
-                *id,
-            );
+            relative.insert(place.projections[source.projections.len()..].to_vec(), *id);
         }
         if let std::collections::btree_map::Entry::Vacant(entry) = relative.entry(Vec::new()) {
             let id = self.new_id();
@@ -258,6 +264,12 @@ impl ExecutionState {
         place: &PlacePath,
         owners: &mut BTreeMap<PlacePath, DropOwnerId>,
     ) -> Result<(), String> {
+        // A Drop must consume an existing owner identity. Unlike a move into
+        // a fresh destination, destruction must never synthesize a new owner
+        // for an already-moved or already-destroyed place.
+        if !owners.contains_key(place) {
+            return Err(format!("Drop sin propietario activo para {:?}", place));
+        }
         let relative = self.take_owner_subtree(place, owners)?;
         for id in relative.values() {
             if !self.in_transit.remove(id) {
@@ -298,9 +310,11 @@ fn drop_value_contains_owner(value: &DropValue) -> bool {
         | DropValue::Map(_)
         | DropValue::ListBuffer { .. }
         | DropValue::MapBuffer { .. } => true,
-        DropValue::Struct(fields) => fields.values()
+        DropValue::Struct(fields) => fields
+            .values()
             .any(|value| value.as_deref().is_some_and(drop_value_contains_owner)),
-        DropValue::Enum { fields, .. } => fields.iter()
+        DropValue::Enum { fields, .. } => fields
+            .iter()
             .any(|value| value.as_deref().is_some_and(drop_value_contains_owner)),
         DropValue::Option(value) => value.as_deref().is_some_and(drop_value_contains_owner),
         DropValue::Result(value) => match value {
@@ -320,48 +334,61 @@ fn local_declaration(
     function: &FrontendFunction,
     local: LocalId,
 ) -> Result<&crate::verified_ir::FrontendLocal, String> {
-    function.locals.get(local.0 as usize)
+    function
+        .locals
+        .get(local.0 as usize)
         .filter(|declaration| declaration.id == local)
-        .ok_or_else(|| format!(
-            "la función '{}' no declara LocalId {}",
-            function.name, local.0
-        ))
+        .ok_or_else(|| {
+            format!(
+                "la función '{}' no declara LocalId {}",
+                function.name, local.0
+            )
+        })
 }
 
 fn empty_frame_slots(function: &FrontendFunction) -> DropPathSlots {
-    function.locals.iter().map(|local| (local.id, None)).collect()
+    function
+        .locals
+        .iter()
+        .map(|local| (local.id, None))
+        .collect()
 }
 
 fn pending_root_identity(value: &PendingValue) -> Result<DropOwnerId, String> {
-    value.owners.get(&Vec::new()).copied()
-        .ok_or_else(|| format!(
+    value.owners.get(&Vec::new()).copied().ok_or_else(|| {
+        format!(
             "la transferencia desde {:?} no conserva una identidad raíz",
             value.source
-        ))
+        )
+    })
 }
 
 fn pending_child_identities(value: &PendingValue) -> DropOwnerPathIds {
-    value.owners.iter()
+    value
+        .owners
+        .iter()
         .filter(|(path, _)| !path.is_empty())
         .map(|(path, id)| (path.clone(), *id))
         .collect()
 }
 
-
-fn type_of_place(
-    function: &FrontendFunction,
-    place: &PlacePath,
-) -> Result<Type, String> {
+fn type_of_place(function: &FrontendFunction, place: &PlacePath) -> Result<Type, String> {
     if place.projections.is_empty() {
         return Ok(local_declaration(function, place.local)?.ty.clone());
     }
-    function.expressions.iter().find_map(|expression| {
-        (crate::drop_glue::drop_path_place_of(function, expression.id).as_ref() == Some(place))
-            .then(|| expression.ty.clone())
-    }).ok_or_else(|| format!(
-        "no se pudo resolver el tipo de la proyección propietaria {:?} en '{}'",
-        place, function.name
-    ))
+    function
+        .expressions
+        .iter()
+        .find_map(|expression| {
+            (crate::drop_glue::drop_path_place_of(function, expression.id).as_ref() == Some(place))
+                .then(|| expression.ty.clone())
+        })
+        .ok_or_else(|| {
+            format!(
+                "no se pudo resolver el tipo de la proyección propietaria {:?} en '{}'",
+                place, function.name
+            )
+        })
 }
 
 fn take_pending(
@@ -372,13 +399,18 @@ fn take_pending(
     state: &mut ExecutionState,
 ) -> Result<PendingValue, String> {
     let ty = type_of_place(function, source)?;
-    let slot = slots.get_mut(&source.local).ok_or_else(|| {
-        format!("falta el slot origen LocalId {}", source.local.0)
-    })?;
+    let slot = slots
+        .get_mut(&source.local)
+        .ok_or_else(|| format!("falta el slot origen LocalId {}", source.local.0))?;
     let value = take_drop_value_at_path(slot, &source.projections)?
         .ok_or_else(|| format!("Move sin valor vivo en {:?}", source))?;
     let owners = state.take_owner_subtree(source, owners)?;
-    Ok(PendingValue { source: source.clone(), ty, value, owners })
+    Ok(PendingValue {
+        source: source.clone(),
+        ty,
+        value,
+        owners,
+    })
 }
 
 fn install_pending(
@@ -388,9 +420,9 @@ fn install_pending(
     owners: &mut BTreeMap<PlacePath, DropOwnerId>,
     state: &mut ExecutionState,
 ) -> Result<(), String> {
-    let slot = slots.get_mut(&destination.local).ok_or_else(|| {
-        format!("falta el slot de destino LocalId {}", destination.local.0)
-    })?;
+    let slot = slots
+        .get_mut(&destination.local)
+        .ok_or_else(|| format!("falta el slot de destino LocalId {}", destination.local.0))?;
     if destination.projections.is_empty() {
         if slot.is_some() {
             return Err(format!(
@@ -415,34 +447,39 @@ fn resolve_function<'a>(
     };
     match callee {
         FrontendCallable::Named(name) => {
-            let mut matches = module.functions.iter()
+            let mut matches = module
+                .functions
+                .iter()
                 .filter(|function| function.name == *name);
-            let function = matches.next().ok_or_else(|| format!(
-                "la llamada '{}' no tiene un cuerpo Vega verificable",
-                name
-            ))?;
+            let function = matches.next().ok_or_else(|| {
+                format!("la llamada '{}' no tiene un cuerpo Vega verificable", name)
+            })?;
             if matches.next().is_some() {
                 return Err(format!("la llamada '{}' es ambigua", name));
             }
             Ok((function, None))
         }
         FrontendCallable::Method { receiver, name } => {
-            let receiver_type = caller.expressions.get(receiver.0 as usize)
+            let receiver_type = caller
+                .expressions
+                .get(receiver.0 as usize)
                 .filter(|expression| expression.id == *receiver)
                 .map(|expression| &expression.ty)
                 .ok_or_else(|| format!("receptor ValueId {} inexistente", receiver.0))?;
             let mut candidates = module.functions.iter().filter(|function| {
                 function.name.rsplit("::").next() == Some(name.as_str())
                     && function.params.first().is_some_and(|parameter| {
-                        local_declaration(function, parameter.local).is_ok_and(|local| {
-                            local.name == "self" && &local.ty == receiver_type
-                        })
+                        local_declaration(function, parameter.local)
+                            .is_ok_and(|local| local.name == "self" && &local.ty == receiver_type)
                     })
             });
-            let function = candidates.next().ok_or_else(|| format!(
-                "el método '{}::{}' no tiene cuerpo Vega compatible",
-                receiver_type_name(receiver_type), name
-            ))?;
+            let function = candidates.next().ok_or_else(|| {
+                format!(
+                    "el método '{}::{}' no tiene cuerpo Vega compatible",
+                    receiver_type_name(receiver_type),
+                    name
+                )
+            })?;
             if candidates.next().is_some() {
                 return Err(format!("el método '{}' es ambiguo", name));
             }
@@ -494,29 +531,36 @@ fn validate_call_shape(
         expected_argument_types,
         receiver_mode,
         ..
-    } = &call.kind else {
+    } = &call.kind
+    else {
         return Err("Invoke no referencia una expresión Call".into());
     };
-    if arguments.len() != argument_modes.len()
-        || arguments.len() != expected_argument_types.len()
-    {
-        return Err(format!("metadata de argumentos incompleta en ValueId {}", call.id.0));
+    if arguments.len() != argument_modes.len() || arguments.len() != expected_argument_types.len() {
+        return Err(format!(
+            "metadata de argumentos incompleta en ValueId {}",
+            call.id.0
+        ));
     }
 
     let offset = usize::from(receiver.is_some());
     if callee.params.len() != arguments.len() + offset {
         return Err(format!(
             "la llamada a '{}' pasa {} parámetros, pero la firma requiere {}",
-            callee.name, arguments.len() + offset, callee.params.len()
+            callee.name,
+            arguments.len() + offset,
+            callee.params.len()
         ));
     }
 
     if let Some(receiver) = receiver {
-        let parameter = callee.params.first().ok_or_else(|| {
-            format!("el método '{}' no declara self", callee.name)
-        })?;
+        let parameter = callee
+            .params
+            .first()
+            .ok_or_else(|| format!("el método '{}' no declara self", callee.name))?;
         let declaration = local_declaration(callee, parameter.local)?;
-        let expression = caller.expressions.get(receiver.0 as usize)
+        let expression = caller
+            .expressions
+            .get(receiver.0 as usize)
             .filter(|expression| expression.id == receiver)
             .ok_or_else(|| "receptor ausente al validar método".to_string())?;
         if declaration.name != "self"
@@ -538,7 +582,9 @@ fn validate_call_shape(
     for (index, argument) in arguments.iter().enumerate() {
         let parameter = &callee.params[index + offset];
         let declaration = local_declaration(callee, parameter.local)?;
-        let expression = caller.expressions.get(argument.0 as usize)
+        let expression = caller
+            .expressions
+            .get(argument.0 as usize)
             .filter(|expression| expression.id == *argument)
             .ok_or_else(|| format!("argumento ValueId {} inexistente", argument.0))?;
         if parameter.mode != argument_modes[index]
@@ -601,10 +647,12 @@ fn prepare_callee_frame(
             ));
         }
         if parameter.mode == ParamMode::Own && declaration.ty.is_resource() {
-            let pending = transfer.ok_or_else(|| format!(
-                "falta transferencia own para '{}.{}'",
-                callee.name, declaration.name
-            ))?;
+            let pending = transfer.ok_or_else(|| {
+                format!(
+                    "falta transferencia own para '{}.{}'",
+                    callee.name, declaration.name
+                )
+            })?;
             let id = pending_root_identity(&pending)?;
             let child_ids = pending_child_identities(&pending);
             install_pending(
@@ -661,7 +709,8 @@ fn finish_frame(
     if !owners.is_empty() {
         return Err(format!(
             "la función '{}' termina con {} propietarios locales vivos",
-            function.name, owners.len()
+            function.name,
+            owners.len()
         ));
     }
     let returns_owner = function.return_type.is_resource()
@@ -670,7 +719,8 @@ fn finish_frame(
         if outgoing.len() != 1 {
             return Err(format!(
                 "'{}' debe transferir exactamente un propietario al salir; encontró {}",
-                function.name, outgoing.len()
+                function.name,
+                outgoing.len()
             ));
         }
         return Ok(FrameOutcome {
@@ -684,9 +734,11 @@ fn finish_frame(
             function.name
         ));
     }
-    Ok(FrameOutcome { exit, returned: None })
+    Ok(FrameOutcome {
+        exit,
+        returned: None,
+    })
 }
-
 
 enum UnwindCleanupTarget {
     Local(LocalId),
@@ -723,7 +775,9 @@ fn destroy_pending_during_unwind<R: DropRuntime>(
     context: &mut ExecutionContext<'_, R>,
     pending: PendingValue,
 ) -> Result<(), String> {
-    let PendingValue { ty, value, owners, .. } = pending;
+    let PendingValue {
+        ty, value, owners, ..
+    } = pending;
     for id in owners.values() {
         if !context.state.in_transit.remove(id) {
             return Err(format!(
@@ -759,7 +813,12 @@ fn unwind_frame<R: DropRuntime>(
 
     let mut cleanup = Vec::new();
     for (place, pending) in pending_local.drain(..).rev() {
-        let order = pending.owners.values().copied().max().unwrap_or(DropOwnerId(0));
+        let order = pending
+            .owners
+            .values()
+            .copied()
+            .max()
+            .unwrap_or(DropOwnerId(0));
         cleanup.push(UnwindCleanup {
             order,
             target: UnwindCleanupTarget::Pending(pending),
@@ -768,14 +827,24 @@ fn unwind_frame<R: DropRuntime>(
     }
     for (_, mut transfers) in std::mem::take(pending_calls).into_iter().rev() {
         for (_, pending) in std::mem::take(&mut transfers.arguments).into_iter().rev() {
-            let order = pending.owners.values().copied().max().unwrap_or(DropOwnerId(0));
+            let order = pending
+                .owners
+                .values()
+                .copied()
+                .max()
+                .unwrap_or(DropOwnerId(0));
             cleanup.push(UnwindCleanup {
                 order,
                 target: UnwindCleanupTarget::Pending(pending),
             });
         }
         if let Some(pending) = transfers.receiver.take() {
-            let order = pending.owners.values().copied().max().unwrap_or(DropOwnerId(0));
+            let order = pending
+                .owners
+                .values()
+                .copied()
+                .max()
+                .unwrap_or(DropOwnerId(0));
             cleanup.push(UnwindCleanup {
                 order,
                 target: UnwindCleanupTarget::Pending(pending),
@@ -785,7 +854,8 @@ fn unwind_frame<R: DropRuntime>(
 
     for local in function.locals.iter().rev() {
         let place = PlacePath::root(local.id);
-        let order = owners.iter()
+        let order = owners
+            .iter()
             .filter(|(owner_place, _)| place_is_within(owner_place, &place))
             .map(|(_, id)| *id)
             .max();
@@ -854,17 +924,18 @@ fn execute_frame<R: DropRuntime>(
             function.name
         ));
     }
-    ownership_cfg::verify(function, &function.ownership_cfg)
-        .map_err(|errors| format!(
+    ownership_cfg::verify(function, &function.ownership_cfg).map_err(|errors| {
+        format!(
             "CFG de '{}' no verificado: {}",
             function.name,
             errors.join("; ")
-        ))?;
+        )
+    })?;
 
-    let path = context.paths.get(&function.name).ok_or_else(|| format!(
-        "falta la ruta CFG seleccionada para '{}'",
-        function.name
-    ))?;
+    let path = context
+        .paths
+        .get(&function.name)
+        .ok_or_else(|| format!("falta la ruta CFG seleccionada para '{}'", function.name))?;
     let cfg = &function.ownership_cfg;
     if path.is_empty() || path[0] != cfg.entry {
         return Err(format!(
@@ -878,19 +949,27 @@ fn execute_frame<R: DropRuntime>(
     let mut outgoing = Vec::new();
 
     for (position, block_id) in path.iter().copied().enumerate() {
-        let block = cfg.blocks.get(block_id as usize)
+        let block = cfg
+            .blocks
+            .get(block_id as usize)
             .filter(|block| block.id == block_id)
-            .ok_or_else(|| format!(
-                "la ruta de '{}' referencia el bloque inexistente {}",
-                function.name, block_id
-            ))?;
+            .ok_or_else(|| {
+                format!(
+                    "la ruta de '{}' referencia el bloque inexistente {}",
+                    function.name, block_id
+                )
+            })?;
 
         for (instruction_index, instruction) in block.instructions.iter().enumerate() {
             match instruction {
                 OwnershipInstruction::Event(OwnershipEvent::Move { place }) => {
-                    let pending = take_pending(function, place, &mut slots, &mut owners, context.state)?;
+                    let pending =
+                        take_pending(function, place, &mut slots, &mut owners, context.state)?;
                     match infer_drop_path_move_destination(
-                        function, block, instruction_index, place
+                        function,
+                        block,
+                        instruction_index,
+                        place,
                     ) {
                         Some(DropPathDestination::Place(destination)) => {
                             if crate::drop_glue::drop_path_places_overlap(place, &destination) {
@@ -931,12 +1010,17 @@ fn execute_frame<R: DropRuntime>(
                     }
                 }
                 OwnershipInstruction::Event(OwnershipEvent::Init { place }) => {
-                    if let Some(index) = pending_local.iter().rposition(
-                        |(destination, _)| destination == place
-                    ) {
+                    if let Some(index) = pending_local
+                        .iter()
+                        .rposition(|(destination, _)| destination == place)
+                    {
                         let (destination, pending) = pending_local.remove(index);
                         install_pending(
-                            pending, &destination, &mut slots, &mut owners, context.state
+                            pending,
+                            &destination,
+                            &mut slots,
+                            &mut owners,
+                            context.state,
                         )?;
                     }
                 }
@@ -948,7 +1032,10 @@ fn execute_frame<R: DropRuntime>(
                         )
                     })?;
                     let Some(value) = take_drop_value_at_path(slot, &place.projections)? else {
-                        if owners.keys().any(|owner_place| place_is_within(owner_place, place)) {
+                        if owners
+                            .keys()
+                            .any(|owner_place| place_is_within(owner_place, place))
+                        {
                             return Err(format!(
                                 "Drop condicional de {:?} dejó identidades de propietario huérfanas",
                                 place
@@ -965,12 +1052,13 @@ fn execute_frame<R: DropRuntime>(
                 // documenta la transferencia que el executor ya registró.
                 OwnershipInstruction::Operation(OwnershipOperation::BindPattern { .. }) => {}
                 OwnershipInstruction::Operation(OwnershipOperation::Invoke { call }) => {
-                    let expression = function.expressions.get(call.0 as usize)
+                    let expression = function
+                        .expressions
+                        .get(call.0 as usize)
                         .filter(|expression| expression.id == *call)
-                        .ok_or_else(|| format!(
-                            "Invoke ValueId {} no existe en '{}'",
-                            call.0, function.name
-                        ))?;
+                        .ok_or_else(|| {
+                            format!("Invoke ValueId {} no existe en '{}'", call.0, function.name)
+                        })?;
                     let (callee, receiver) =
                         resolve_function(context.module, function, expression)?;
                     let transfers = pending_calls.remove(call).unwrap_or_default();
@@ -1004,13 +1092,8 @@ fn execute_frame<R: DropRuntime>(
                         returned_child_owners: Vec::new(),
                     });
 
-                    let outcome = execute_frame(
-                        context,
-                        callee,
-                        depth + 1,
-                        callee_slots,
-                        callee_owners,
-                    )?;
+                    let outcome =
+                        execute_frame(context, callee, depth + 1, callee_slots, callee_owners)?;
                     if outcome.exit == DropPathExit::Unreachable {
                         unwind_frame(
                             context,
@@ -1053,7 +1136,11 @@ fn execute_frame<R: DropRuntime>(
                             ));
                         }
                         install_pending(
-                            returned, &destination, &mut slots, &mut owners, context.state
+                            returned,
+                            &destination,
+                            &mut slots,
+                            &mut owners,
+                            context.state,
                         )?;
                         context.state.calls[trace_index].returned_owner = Some(id);
                         context.state.calls[trace_index].returned_child_owners = child_ids;
@@ -1063,7 +1150,7 @@ fn execute_frame<R: DropRuntime>(
                     OwnershipOperation::Declare { .. }
                     | OwnershipOperation::AssignLocal { .. }
                     | OwnershipOperation::AssignPlace { .. }
-                    | OwnershipOperation::Evaluate(_)
+                    | OwnershipOperation::Evaluate(_),
                 ) => {}
             }
         }
@@ -1093,28 +1180,33 @@ fn execute_frame<R: DropRuntime>(
                 )?;
             }
             return finish_frame(
-                function, exit, outgoing, &owners, &pending_local, &pending_calls
+                function,
+                exit,
+                outgoing,
+                &owners,
+                &pending_local,
+                &pending_calls,
             );
         }
 
-        let next = path.get(position + 1).copied().ok_or_else(|| format!(
-            "la ruta de '{}' termina antes del terminador del bloque {}",
-            function.name, block_id
-        ))?;
+        let next = path.get(position + 1).copied().ok_or_else(|| {
+            format!(
+                "la ruta de '{}' termina antes del terminador del bloque {}",
+                function.name, block_id
+            )
+        })?;
         let valid_edge = match &block.terminator {
             OwnershipTerminator::Jump(target) => *target == next,
-            OwnershipTerminator::Branch { then_block, else_block, .. } => {
-                *then_block == next || *else_block == next
-            }
-            OwnershipTerminator::Match { arms, otherwise, .. } => {
-                *otherwise == next || arms.iter().any(|(_, target)| *target == next)
-            }
-            OwnershipTerminator::ForNext { body, exit, .. } => {
-                *body == next || *exit == next
-            }
-            OwnershipTerminator::Try { success, error, .. } => {
-                *success == next || *error == next
-            }
+            OwnershipTerminator::Branch {
+                then_block,
+                else_block,
+                ..
+            } => *then_block == next || *else_block == next,
+            OwnershipTerminator::Match {
+                arms, otherwise, ..
+            } => *otherwise == next || arms.iter().any(|(_, target)| *target == next),
+            OwnershipTerminator::ForNext { body, exit, .. } => *body == next || *exit == next,
+            OwnershipTerminator::Try { success, error, .. } => *success == next || *error == next,
             OwnershipTerminator::Return(_)
             | OwnershipTerminator::Propagate { .. }
             | OwnershipTerminator::Unreachable => false,
@@ -1127,7 +1219,10 @@ fn execute_frame<R: DropRuntime>(
         }
     }
 
-    Err(format!("la ruta de '{}' no alcanzó un terminador", function.name))
+    Err(format!(
+        "la ruta de '{}' no alcanzó un terminador",
+        function.name
+    ))
 }
 
 /// Runs a selected CFG path per function and orchestrates direct Vega calls,
@@ -1141,11 +1236,13 @@ pub fn execute_verified_drop_program_path(
     plans: &BTreeMap<LayoutType, DropGluePlan>,
     runtime: &mut impl DropRuntime,
 ) -> Result<DropProgramResult, String> {
-    let mut matches = module.functions.iter().filter(|function| function.name == entry);
-    let function = matches.next().ok_or_else(|| format!(
-        "no existe la función de entrada Vega '{}'",
-        entry
-    ))?;
+    let mut matches = module
+        .functions
+        .iter()
+        .filter(|function| function.name == entry);
+    let function = matches
+        .next()
+        .ok_or_else(|| format!("no existe la función de entrada Vega '{}'", entry))?;
     if matches.next().is_some() {
         return Err(format!("la función de entrada '{}' es ambigua", entry));
     }
@@ -1153,9 +1250,11 @@ pub fn execute_verified_drop_program_path(
     let mut slots = empty_frame_slots(function);
     for (local, value) in entry_slots {
         let declaration = local_declaration(function, local)?;
-        if !function.params.iter().any(|parameter| {
-            parameter.local == local && parameter.mode == ParamMode::Own
-        }) {
+        if !function
+            .params
+            .iter()
+            .any(|parameter| parameter.local == local && parameter.mode == ParamMode::Own)
+        {
             return Err(format!(
                 "LocalId {} no es un parámetro own de entrada",
                 local.0
@@ -1206,7 +1305,9 @@ pub fn execute_verified_drop_program_path(
         Some(value) => {
             let identity = pending_root_identity(&value)?;
             state.escape_returned(&value)?;
-            let child_identities = value.owners.iter()
+            let child_identities = value
+                .owners
+                .iter()
                 .filter(|(path, _)| !path.is_empty())
                 .map(|(path, id)| (path.clone(), *id))
                 .collect::<Vec<_>>();
@@ -1219,7 +1320,8 @@ pub fn execute_verified_drop_program_path(
         None => None,
     };
 
-    let returned_identity_count = returned.as_ref()
+    let returned_identity_count = returned
+        .as_ref()
         .map_or(0, |value| 1 + value.child_identities.len());
     if state.escaped.len() != returned_identity_count {
         return Err("las identidades escapadas no coinciden con el propietario retornado".into());
@@ -1247,16 +1349,14 @@ pub fn execute_verified_drop_program_path(
     })
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::drop_glue::{verify_type_layouts, ContainerKind};
     use crate::ownership_cfg::OwnershipCfg;
     use crate::verified_ir::{
-        DestructorContract, FrontendAccess, FrontendExpression, FrontendLocal,
-        FrontendParameter, FrontendStatement, FrontendStatementKind,
-        FrontendTypeLayout, FrontendTypeLayoutKind,
+        DestructorContract, FrontendAccess, FrontendExpression, FrontendLocal, FrontendParameter,
+        FrontendStatement, FrontendStatementKind, FrontendTypeLayout, FrontendTypeLayoutKind,
     };
 
     #[derive(Default)]
@@ -1293,8 +1393,7 @@ mod tests {
     }
 
     fn token_plan() -> (LayoutType, DropGluePlan) {
-        let verified = verify_type_layouts(&[token_layout()])
-            .expect("layout Token verificable");
+        let verified = verify_type_layouts(&[token_layout()]).expect("layout Token verificable");
         let ty = LayoutType::Named {
             name: "Token".into(),
             args: Vec::new(),
@@ -1305,12 +1404,29 @@ mod tests {
         (ty, plan)
     }
 
-    fn local(
-        id: u32,
-        name: &str,
-        ty: Type,
-        parameter: Option<ParamMode>,
-    ) -> FrontendLocal {
+    #[test]
+    fn drop_rejects_a_second_destruction_of_the_same_place() {
+        let mut state = ExecutionState::default();
+        let place = PlacePath {
+            local: LocalId(0),
+            projections: Vec::new(),
+        };
+        let value = DropValue::External(77);
+        let mut owners = BTreeMap::new();
+
+        state.register_owner_tree(&place, &value, &mut owners);
+        state
+            .mark_destroyed(&place, &mut owners)
+            .expect("el primer Drop consume el propietario activo");
+
+        let error = state
+            .mark_destroyed(&place, &mut owners)
+            .expect_err("el segundo Drop debe rechazarse");
+        assert!(error.contains("Drop sin propietario activo"));
+        assert_eq!(state.destroyed.len(), 1);
+    }
+
+    fn local(id: u32, name: &str, ty: Type, parameter: Option<ParamMode>) -> FrontendLocal {
         FrontendLocal {
             id: LocalId(id),
             name: name.into(),
@@ -1359,9 +1475,8 @@ mod tests {
     fn lower_all(mut functions: Vec<FrontendFunction>) -> Vec<FrontendFunction> {
         let signatures = functions.clone();
         for function in &mut functions {
-            function.ownership_cfg = ownership_cfg::lower_function(
-                function, &signatures, &[]
-            ).expect("CFG ownership válido");
+            function.ownership_cfg = ownership_cfg::lower_function(function, &signatures, &[])
+                .expect("CFG ownership válido");
         }
         functions
     }
@@ -1378,7 +1493,8 @@ mod tests {
     }
 
     fn selected_paths(functions: &[FrontendFunction]) -> DropProgramPaths {
-        functions.iter()
+        functions
+            .iter()
             .map(|function| {
                 assert_eq!(function.ownership_cfg.blocks.len(), 1);
                 (function.name.clone(), vec![function.ownership_cfg.entry])
@@ -1452,7 +1568,8 @@ mod tests {
             &paths,
             &plans,
             &mut runtime,
-        ).expect("ejecución inter-función own");
+        )
+        .expect("ejecución inter-función own");
 
         assert_eq!(result.exit, DropPathExit::Return);
         assert_eq!(runtime.dropped, vec![77]);
@@ -1541,7 +1658,8 @@ mod tests {
             &paths,
             &plans,
             &mut runtime,
-        ).expect("retorno y transferencia automática");
+        )
+        .expect("retorno y transferencia automática");
 
         assert_eq!(result.exit, DropPathExit::Return);
         assert_eq!(runtime.dropped, vec![88]);
@@ -1664,7 +1782,8 @@ mod tests {
             &paths,
             &plans,
             &mut runtime,
-        ).expect("la identidad debe sobrevivir a dos llamadas y dos retornos");
+        )
+        .expect("la identidad debe sobrevivir a dos llamadas y dos retornos");
 
         assert_eq!(result.exit, DropPathExit::Return);
         assert_eq!(result.max_call_depth, 3);
@@ -1809,7 +1928,8 @@ mod tests {
             &paths,
             &plans,
             &mut runtime,
-        ).expect("el agregado y sus campos deben conservar identidad en el retorno");
+        )
+        .expect("el agregado y sus campos deben conservar identidad en el retorno");
 
         assert_eq!(runtime.dropped, vec![211, 212]);
         assert_eq!(result.calls.len(), 1);
@@ -1906,14 +2026,17 @@ mod tests {
             &paths,
             &plans,
             &mut runtime,
-        ).expect("el receptor own self debe transferirse al método");
+        )
+        .expect("el receptor own self debe transferirse al método");
 
         assert_eq!(runtime.dropped, vec![111]);
         assert_eq!(result.calls.len(), 1);
         let trace = &result.calls[0];
         assert_eq!(trace.callee, "Token::consume");
         assert!(trace.argument_owners.is_empty());
-        let owner = trace.receiver_owner.expect("el receptor conserva identidad");
+        let owner = trace
+            .receiver_owner
+            .expect("el receptor conserva identidad");
         assert_eq!(result.destroyed_owners, vec![owner]);
     }
 
@@ -1961,7 +2084,8 @@ mod tests {
         );
 
         let mut functions = lower_all(vec![entry, explode]);
-        let panicking = functions.iter_mut()
+        let panicking = functions
+            .iter_mut()
             .find(|function| function.name == "explode")
             .expect("función panic");
         panicking.ownership_cfg.blocks[0].terminator =
@@ -1980,7 +2104,8 @@ mod tests {
             &paths,
             &plans,
             &mut runtime,
-        ).expect("panic debe limpiar el frame caller");
+        )
+        .expect("panic debe limpiar el frame caller");
 
         assert_eq!(result.exit, DropPathExit::Unreachable);
         assert_eq!(runtime.dropped, vec![301]);
@@ -2003,13 +2128,29 @@ mod tests {
         let outer = function(
             "outer",
             vec![
-                FrontendParameter { local: LocalId(0), mode: ParamMode::Own },
-                FrontendParameter { local: LocalId(1), mode: ParamMode::Own },
+                FrontendParameter {
+                    local: LocalId(0),
+                    mode: ParamMode::Own,
+                },
+                FrontendParameter {
+                    local: LocalId(1),
+                    mode: ParamMode::Own,
+                },
             ],
             Type::Unit,
             vec![
-                local(0, "first", Type::Resource("Token".into()), Some(ParamMode::Own)),
-                local(1, "second", Type::Resource("Token".into()), Some(ParamMode::Own)),
+                local(
+                    0,
+                    "first",
+                    Type::Resource("Token".into()),
+                    Some(ParamMode::Own),
+                ),
+                local(
+                    1,
+                    "second",
+                    Type::Resource("Token".into()),
+                    Some(ParamMode::Own),
+                ),
             ],
             Vec::new(),
             Vec::new(),
@@ -2045,13 +2186,29 @@ mod tests {
         let entry = function(
             "entry",
             vec![
-                FrontendParameter { local: LocalId(0), mode: ParamMode::Own },
-                FrontendParameter { local: LocalId(1), mode: ParamMode::Own },
+                FrontendParameter {
+                    local: LocalId(0),
+                    mode: ParamMode::Own,
+                },
+                FrontendParameter {
+                    local: LocalId(1),
+                    mode: ParamMode::Own,
+                },
             ],
             Type::Unit,
             vec![
-                local(0, "first", Type::Resource("Token".into()), Some(ParamMode::Own)),
-                local(1, "second", Type::Resource("Token".into()), Some(ParamMode::Own)),
+                local(
+                    0,
+                    "first",
+                    Type::Resource("Token".into()),
+                    Some(ParamMode::Own),
+                ),
+                local(
+                    1,
+                    "second",
+                    Type::Resource("Token".into()),
+                    Some(ParamMode::Own),
+                ),
                 local(2, "$tmp_explode", Type::Resource("Token".into()), None),
             ],
             vec![
@@ -2067,7 +2224,8 @@ mod tests {
         );
 
         let mut functions = lower_all(vec![entry, outer, explode]);
-        let panicking = functions.iter_mut()
+        let panicking = functions
+            .iter_mut()
             .find(|function| function.name == "explode")
             .expect("función panic");
         panicking.ownership_cfg.blocks[0].terminator =
@@ -2089,7 +2247,8 @@ mod tests {
             &paths,
             &plans,
             &mut runtime,
-        ).expect("unwind debe destruir pending own y locales vivos");
+        )
+        .expect("unwind debe destruir pending own y locales vivos");
 
         assert_eq!(result.exit, DropPathExit::Unreachable);
         assert_eq!(runtime.dropped, vec![402, 401]);
@@ -2164,7 +2323,8 @@ mod tests {
             &paths,
             &plans,
             &mut runtime,
-        ).expect_err("no se debe adivinar una especialización genérica");
+        )
+        .expect_err("no se debe adivinar una especialización genérica");
         assert!(error.contains("genéricos"));
         assert!(runtime.dropped.is_empty());
     }

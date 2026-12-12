@@ -52,7 +52,10 @@ pub fn resolve_c_toolchain(override_command: Option<&str>) -> Result<ResolvedCTo
 
     let lower = diagnostic.to_ascii_lowercase();
     let (compiler, version) = if lower.contains("clang version") {
-        ("clang".to_string(), parse_version_after(&diagnostic, "clang version")?)
+        (
+            "clang".to_string(),
+            parse_version_after(&diagnostic, "clang version")?,
+        )
     } else if lower.contains("gcc version") || lower.contains("free software foundation") {
         let version = match parse_version_after(&diagnostic, "gcc version") {
             Ok(version) => version,
@@ -67,13 +70,18 @@ pub fn resolve_c_toolchain(override_command: Option<&str>) -> Result<ResolvedCTo
     };
 
     let target_output = run(&command, &["-dumpmachine"])?;
-    let target = String::from_utf8_lossy(&target_output.stdout).trim().to_string();
+    let target = String::from_utf8_lossy(&target_output.stdout)
+        .trim()
+        .to_string();
     validate_target(&target)?;
 
     let host = host_triple()?;
     let abi_options = match env::var("VEGA_C_ABI_OPTIONS") {
         Ok(value) => {
-            let options = value.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+            let options = value
+                .split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>();
             validate_abi_options(&options)?;
             options
         }
@@ -112,7 +120,9 @@ fn run(command: &[String], args: &[&str]) -> Result<Output, String> {
 }
 
 fn first_line(text: &str) -> &str {
-    text.lines().find(|line| !line.trim().is_empty()).unwrap_or("(sin salida)")
+    text.lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("(sin salida)")
 }
 
 fn parse_version_after(text: &str, marker: &str) -> Result<String, String> {
@@ -127,7 +137,9 @@ fn parse_version_after(text: &str, marker: &str) -> Result<String, String> {
         .unwrap_or("")
         .trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '.' && ch != '-');
     if version.is_empty() || !version.chars().any(|ch| ch.is_ascii_digit()) {
-        return Err(format!("no se pudo interpretar la versión del compilador: {rest}"));
+        return Err(format!(
+            "no se pudo interpretar la versión del compilador: {rest}"
+        ));
     }
     Ok(version.to_string())
 }
@@ -136,9 +148,7 @@ fn parse_last_version(text: &str) -> Result<String, String> {
     text.split_whitespace()
         .rev()
         .map(|token| {
-            token.trim_matches(|ch: char| {
-                !ch.is_ascii_alphanumeric() && ch != '.' && ch != '-'
-            })
+            token.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '.' && ch != '-')
         })
         .find(|token| token.contains('.') && token.chars().any(|ch| ch.is_ascii_digit()))
         .map(str::to_string)
@@ -151,7 +161,9 @@ fn validate_target(target: &str) -> Result<(), String> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
     {
-        return Err(format!("el compilador devolvió un target triple inválido: {target}"));
+        return Err(format!(
+            "el compilador devolvió un target triple inválido: {target}"
+        ));
     }
     Ok(())
 }
@@ -164,7 +176,11 @@ fn host_triple() -> Result<String, String> {
         "arm" => "arm",
         "riscv64" => "riscv64",
         "powerpc64" => "powerpc64",
-        other => return Err(format!("arquitectura host no reconocida para ABI C: {other}")),
+        other => {
+            return Err(format!(
+                "arquitectura host no reconocida para ABI C: {other}"
+            ))
+        }
     };
     let triple = match env::consts::OS {
         "linux" => {

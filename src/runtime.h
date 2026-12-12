@@ -40,12 +40,15 @@ static size_t lg_test_allocations = 0;
 static size_t lg_test_frees = 0;
 static uint64_t lg_test_dynamic_ids_created = 0;
 static uint64_t lg_test_dynamic_ids_retired = 0;
+static bool lg_test_fail_next_allocation = false;
 #define LG_TEST_ALLOC_HIT() (++lg_test_allocations)
+#define LG_TEST_FAIL_ALLOCATION() (lg_test_fail_next_allocation ? (lg_test_fail_next_allocation = false, true) : false)
 #define LG_TEST_FREE_HIT() (++lg_test_frees)
 #define LG_TEST_DYNAMIC_ID_CREATED() (++lg_test_dynamic_ids_created)
 #define LG_TEST_DYNAMIC_ID_RETIRED() (++lg_test_dynamic_ids_retired)
 #else
 #define LG_TEST_ALLOC_HIT() ((void)0)
+#define LG_TEST_FAIL_ALLOCATION() (false)
 #define LG_TEST_FREE_HIT() ((void)0)
 #define LG_TEST_DYNAMIC_ID_CREATED() ((void)0)
 #define LG_TEST_DYNAMIC_ID_RETIRED() ((void)0)
@@ -76,6 +79,16 @@ static inline void *lg_alloc(size_t n) {
     void *p = malloc(n ? n : 1);
     if (!p) lg_panic("sin memoria");
     LG_TEST_ALLOC_HIT();
+    return p;
+}
+
+/* Variante recuperable del asignador: no altera el estado del llamador
+ * cuando malloc falla. Las operaciones de ownership pueden preparar primero
+ * el nuevo buffer y publicar el nuevo propietario solo tras el éxito. */
+static inline void *lg_try_alloc(size_t n) {
+    if (LG_TEST_FAIL_ALLOCATION()) return NULL;
+    void *p = malloc(n ? n : 1);
+    if (p) LG_TEST_ALLOC_HIT();
     return p;
 }
 
@@ -124,12 +137,39 @@ static inline void lg_runtime_drop_external(void **handle, void (*drop)(void *))
     }
 }
 
+/* Valida la forma física antes de cualquier lectura, copia o liberación.
+ * No puede probar la validez de una dirección arbitraria, pero evita que una
+ * longitud negativa, un puntero nulo o un flag de ownership corrupto lleguen
+ * a memcpy/free. */
+static inline void lg_str_validate(lg_str s) {
+    if (s.len < 0 || s.heap > 1 || (s.len > 0 && s.ptr == NULL) || (s.heap == 1 && s.ptr == NULL)) {
+        lg_panic("representacion lg_str invalida");
+    }
+    if ((uint64_t)s.len >= (uint64_t)SIZE_MAX) {
+        lg_panic("longitud lg_str fuera de rango");
+    }
+}
+
+/* Transferencia física de ownership: el origen queda inerte y nunca vuelve
+ * a liberar el buffer transferido. */
+static inline lg_str lg_move_str(lg_str *source) {
+    if (source == NULL) lg_panic("origen lg_str nulo");
+    lg_str_validate(*source);
+    lg_str moved = *source;
+    source->ptr = NULL;
+    source->len = 0;
+    source->heap = 0;
+    return moved;
+}
+
 static inline void lg_drop_str(lg_str *s) {
+    if (s == NULL) lg_panic("destino lg_str nulo");
+    lg_str_validate(*s);
     if (s->heap) {
+        if (s->ptr == NULL) lg_panic("String propietario sin buffer");
         lg_runtime_free((void *)s->ptr);
     }
-    /* Deja el valor inerte: el Drop recursivo puede ser invocado de nuevo
-     * sobre una ruta ya consumida sin volver a liberar el buffer. */
+    /* Drop idempotente sobre el slot ya consumido. */
     s->ptr = NULL;
     s->len = 0;
     s->heap = 0;
@@ -137,7 +177,11 @@ static inline void lg_drop_str(lg_str *s) {
 
 /* Copia profunda: una vista estática se comparte; un buffer propio se duplica. */
 static inline lg_str lg_clone_str(lg_str s) {
+    lg_str_validate(s);
     if (!s.heap) return s;
+    if ((uint64_t)s.len + 1u > (uint64_t)SIZE_MAX) {
+        lg_panic("String demasiado grande para clonar");
+    }
     char *p = (char *)lg_alloc((size_t)s.len + 1);
     if (s.len) memcpy(p, s.ptr, (size_t)s.len);
     p[s.len] = 0;
@@ -146,19 +190,50 @@ static inline lg_str lg_clone_str(lg_str s) {
 }
 
 static inline lg_str lg_str_concat(lg_str a, lg_str b) {
-    char *p = (char *)lg_alloc((size_t)(a.len + b.len) + 1);
+    lg_str_validate(a);
+    lg_str_validate(b);
+    if (a.len > INT64_MAX - b.len ||
+        (uint64_t)a.len + (uint64_t)b.len + 1u > (uint64_t)SIZE_MAX) {
+        lg_panic("String demasiado grande para concatenar");
+    }
+    int64_t len = a.len + b.len;
+    char *p = (char *)lg_alloc((size_t)len + 1);
     if (a.len) memcpy(p, a.ptr, (size_t)a.len);
     if (b.len) memcpy(p + a.len, b.ptr, (size_t)b.len);
-    p[a.len + b.len] = 0;
-    lg_str s = { p, a.len + b.len, 1 };
+    p[len] = 0;
+    lg_str s = { p, len, 1 };
     return s;
 }
 
+/* Concat recuperable: *out queda inerte ante cualquier error y los
+ * operandos conservan intactos sus propietarios. Nunca publica medio valor. */
+static inline bool lg_try_str_concat(lg_str a, lg_str b, lg_str *out) {
+    if (out == NULL) return false;
+    *out = (lg_str){ NULL, 0, 0 };
+    lg_str_validate(a);
+    lg_str_validate(b);
+    if (a.len > INT64_MAX - b.len ||
+        (uint64_t)a.len + (uint64_t)b.len + 1u > (uint64_t)SIZE_MAX) {
+        return false;
+    }
+    int64_t len = a.len + b.len;
+    char *buffer = (char *)lg_try_alloc((size_t)len + 1);
+    if (buffer == NULL) return false;
+    if (a.len) memcpy(buffer, a.ptr, (size_t)a.len);
+    if (b.len) memcpy(buffer + a.len, b.ptr, (size_t)b.len);
+    buffer[len] = 0;
+    *out = (lg_str){ buffer, len, 1 };
+    return true;
+}
+
 static inline bool lg_str_eq(lg_str a, lg_str b) {
+    lg_str_validate(a);
+    lg_str_validate(b);
     return a.len == b.len && (a.len == 0 || memcmp(a.ptr, b.ptr, (size_t)a.len) == 0);
 }
 
 static inline lg_unit lg_print_str(lg_str s) {
+    lg_str_validate(s);
     if (s.len) fwrite(s.ptr, 1, (size_t)s.len, stdout);
     fputc('\n', stdout);
     return 0;
@@ -206,6 +281,7 @@ static inline uint64_t lg_hash_int(int64_t v) {
     return x;
 }
 static inline uint64_t lg_hash_str(lg_str s) {
+    lg_str_validate(s);
     uint64_t h = 1469598103934665603ULL;
     for (int64_t i = 0; i < s.len; i++) {
         h ^= (unsigned char)s.ptr[i];
@@ -231,6 +307,7 @@ static inline lg_Error lg_clone_Error(lg_Error e) {
 /* Copia con NUL final para pasar a la libc. NULL si el texto contiene un NUL
  * interno (evita rutas truncadas silenciosamente). */
 static inline char *lg_cstr(lg_str s) {
+    lg_str_validate(s);
     if (s.len && memchr(s.ptr, 0, (size_t)s.len)) return NULL;
     char *p = (char *)lg_alloc((size_t)s.len + 1);
     if (s.len) memcpy(p, s.ptr, (size_t)s.len);
@@ -677,4 +754,81 @@ static inline bool lg_net_respond_with(lg_Conn c, int64_t status, lg_str ctype, 
 
 static inline bool lg_net_respond(lg_Conn c, int64_t status, lg_str body, lg_Error *err) {
     return lg_net_respond_with(c, status, lg_lit("text/plain; charset=utf-8", 25), body, err);
+}
+
+
+/* OwnerId físico para el backend Resource SSA. A diferencia de lg_str, este
+ * contenedor lleva la identidad verificada a través de parámetros own y
+ * retornos C por valor. El estado active impide consumir dos veces el token. */
+typedef struct lg_owner_id {
+    uint32_t function;
+    uint32_t index;
+    uint32_t kind;
+} lg_owner_id;
+
+typedef struct lg_owned_str {
+    lg_str value;
+    lg_owner_id owner;
+    uint8_t active;
+} lg_owned_str;
+
+static inline bool lg_owner_id_equal(lg_owner_id left, lg_owner_id right) {
+    return left.function == right.function
+        && left.index == right.index
+        && left.kind == right.kind;
+}
+
+static inline lg_owned_str lg_owned_str_init(
+    lg_str value, uint32_t function, uint32_t index, uint32_t kind
+) {
+    lg_str_validate(value);
+    lg_owned_str result = {
+        .value = value,
+        .owner = { function, index, kind },
+        .active = 1
+    };
+    return result;
+}
+
+static inline void lg_owned_str_validate(const lg_owned_str *value) {
+    if (value == NULL || value->active > 1) {
+        lg_panic("estado lg_owned_str invalido");
+    }
+    if (value->active) {
+        lg_str_validate(value->value);
+    } else if (value->value.ptr != NULL || value->value.len != 0 || value->value.heap != 0
+        || value->owner.function != 0 || value->owner.index != 0 || value->owner.kind != 0) {
+        lg_panic("lg_owned_str inactivo conserva buffer o OwnerId");
+    }
+}
+
+/* La transferencia conserva los tres componentes de OwnerId sin regenerarlos. */
+static inline lg_owned_str lg_owned_str_move(lg_owned_str *source) {
+    lg_owned_str_validate(source);
+    if (!source->active) {
+        lg_panic("transferencia de lg_owned_str inactivo");
+    }
+    lg_owned_str result = *source;
+    source->value = (lg_str){ NULL, 0, 0 };
+    source->owner = (lg_owner_id){ 0, 0, 0 };
+    source->active = 0;
+    return result;
+}
+
+/* read produce una vista lg_str sin copiar ni transferir el propietario. */
+static inline lg_str lg_owned_str_borrow(const lg_owned_str *source) {
+    lg_owned_str_validate(source);
+    if (!source->active) {
+        lg_panic("prestamo de lg_owned_str inactivo");
+    }
+    return source->value;
+}
+
+static inline void lg_owned_str_drop(lg_owned_str *value) {
+    lg_owned_str_validate(value);
+    if (value->active) {
+        lg_drop_str(&value->value);
+        value->owner = (lg_owner_id){ 0, 0, 0 };
+        value->active = 0;
+    }
 }

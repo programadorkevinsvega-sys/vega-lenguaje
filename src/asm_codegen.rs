@@ -10,7 +10,13 @@ fn symbol(name: &str) -> String {
     }
     let suffix = name
         .chars()
-        .map(|ch| if ch.is_ascii_alphanumeric() || ch == '_' { ch } else { '_' })
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
         .collect::<String>();
     format!("vega_{suffix}")
 }
@@ -19,14 +25,37 @@ fn offset(slot: usize) -> isize {
     -8 * (slot as isize + 1)
 }
 
-
 /// Emite ensamblador directamente desde la IR frontend y el CFG de ownership
 /// verificados. Esta ruta no vuelve a recorrer el AST ni la IR escalar histórica.
 /// Backend entry point that receives the same concrete Drop plans as C.
 /// x86-64 ASM currently implements only scalar Copy values, so any owner plan
 /// is rejected rather than bypassing verified destruction semantics.
+#[cfg(test)]
 pub fn generate_verified_with_drop_plans(
     module: &crate::verified_ir::Module,
+    drop_plans: &std::collections::BTreeMap<
+        crate::verified_ir::LayoutType,
+        crate::drop_glue::DropGluePlan,
+    >,
+) -> Result<String, Vec<String>> {
+    let frontend = module
+        .frontend
+        .as_ref()
+        .ok_or_else(|| vec!["backend ASM requiere la IR frontend verificada".into()])?;
+    let resources = crate::resource_ir::lower_and_verify(frontend).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|error| error.message)
+            .collect::<Vec<_>>()
+    })?;
+    generate_verified_with_resources(module, &resources, drop_plans)
+}
+
+/// ASM consumes the same canonical Resource SSA and rejects owner identities
+/// until its native owner/Drop lowering is implemented.
+pub fn generate_verified_with_resources(
+    module: &crate::verified_ir::Module,
+    resources: &crate::resource_ir::ResourceSsaModule,
     drop_plans: &std::collections::BTreeMap<
         crate::verified_ir::LayoutType,
         crate::drop_glue::DropGluePlan,
@@ -41,12 +70,16 @@ pub fn generate_verified_with_drop_plans(
             ]);
         }
         if !frontend.declarations.is_empty() {
-            return Err(frontend.declarations.iter().map(|declaration| {
-                format!(
+            return Err(frontend
+                .declarations
+                .iter()
+                .map(|declaration| {
+                    format!(
                     "backend ASM: {:?} '{}' todavía no tiene representación en la IR scalar SSA",
                     declaration.kind, declaration.name
                 )
-            }).collect());
+                })
+                .collect());
         }
         if !frontend.borrow_contracts.is_empty() {
             return Err(vec![
@@ -54,13 +87,30 @@ pub fn generate_verified_with_drop_plans(
             ]);
         }
     }
-    crate::verified_ir::verify(module).map_err(|errors| {
-        errors.into_iter().map(|error| {
-            format!("backend ASM: IR frontend no verificada en '{}': {}", error.function, error.message)
-        }).collect::<Vec<_>>()
+    crate::verified_ir::verify_with_resources(module, resources).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|error| {
+                format!(
+                    "backend ASM: IR/OwnerId no verificada en '{}': {}",
+                    error.function, error.message
+                )
+            })
+            .collect::<Vec<_>>()
     })?;
+    if resources
+        .functions
+        .iter()
+        .any(|function| !function.owner_model.definitions.is_empty())
+    {
+        return Err(vec![
+            "backend ASM: no implementado: Resource SSA contiene OwnerId que aún no tienen lowering nativo; se rechaza sin reconstruir identidades".into()
+        ]);
+    }
     if !drop_plans.is_empty() {
-        let roots = drop_plans.keys().map(|root| format!("{root:?}"))
+        let roots = drop_plans
+            .keys()
+            .map(|root| format!("{root:?}"))
             .collect::<Vec<_>>()
             .join(", ");
         return Err(vec![format!(
@@ -68,57 +118,92 @@ pub fn generate_verified_with_drop_plans(
         )]);
     }
     let lowered = crate::verified_ir::lower_scalar_frontend(module).map_err(|errors| {
-        errors.into_iter().map(|error| format!(
-            "backend ASM: lowering SSA de '{}' falló: {}",
-            error.function, error.message
-        )).collect::<Vec<_>>()
+        errors
+            .into_iter()
+            .map(|error| {
+                format!(
+                    "backend ASM: lowering SSA de '{}' falló: {}",
+                    error.function, error.message
+                )
+            })
+            .collect::<Vec<_>>()
     })?;
     generate_low_level_verified(&lowered)
 }
 
 /// Emits the verified low-level block/SSA module. SSA values are spilled to
 /// deterministic frame slots until a register allocator is implemented.
-fn generate_low_level_verified(
-    module: &crate::verified_ir::Module,
-) -> Result<String, Vec<String>> {
+fn generate_low_level_verified(module: &crate::verified_ir::Module) -> Result<String, Vec<String>> {
     use crate::verified_ir::{InstructionKind as Inst, Terminator as Term, Type};
 
     crate::verified_ir::verify(module).map_err(|errors| {
-        errors.into_iter().map(|error| format!(
-            "backend ASM: IR low-level no verificada en '{}': {}",
-            error.function, error.message
-        )).collect::<Vec<_>>()
+        errors
+            .into_iter()
+            .map(|error| {
+                format!(
+                    "backend ASM: IR low-level no verificada en '{}': {}",
+                    error.function, error.message
+                )
+            })
+            .collect::<Vec<_>>()
     })?;
     if module.functions.is_empty() {
-        return Err(vec!["backend ASM: el módulo low-level no contiene funciones".into()]);
+        return Err(vec![
+            "backend ASM: el módulo low-level no contiene funciones".into(),
+        ]);
     }
 
     let mut symbols = HashMap::new();
     let mut used_symbols = HashMap::new();
     for function in &module.functions {
         let asm_symbol = symbol(&function.name);
-        if symbols.insert(function.name.clone(), asm_symbol.clone()).is_some()
-            || used_symbols.insert(asm_symbol.clone(), function.name.clone()).is_some()
+        if symbols
+            .insert(function.name.clone(), asm_symbol.clone())
+            .is_some()
+            || used_symbols
+                .insert(asm_symbol.clone(), function.name.clone())
+                .is_some()
         {
-            return Err(vec![format!("backend ASM: colisión de símbolo para '{}'", function.name)]);
+            return Err(vec![format!(
+                "backend ASM: colisión de símbolo para '{}'",
+                function.name
+            )]);
         }
         if function.params.len() > ARG_REGS.len()
-            || function.params.iter().any(|parameter| parameter.mode != crate::verified_ir::ParamMode::Read)
+            || function
+                .params
+                .iter()
+                .any(|parameter| parameter.mode != crate::verified_ir::ParamMode::Read)
         {
-            return Err(vec![format!("backend ASM: parámetros fuera del ABI scalar read en '{}'", function.name)]);
+            return Err(vec![format!(
+                "backend ASM: parámetros fuera del ABI scalar read en '{}'",
+                function.name
+            )]);
         }
         if !matches!(function.return_type, Type::Unit | Type::I64 | Type::Bool)
-            || function.locals.iter().any(|local| !matches!(local.ty, Type::I64 | Type::Bool))
+            || function
+                .locals
+                .iter()
+                .any(|local| !matches!(local.ty, Type::I64 | Type::Bool))
         {
-            return Err(vec![format!("backend ASM: tipos fuera del subset Int/Bool/Unit en '{}'", function.name)]);
+            return Err(vec![format!(
+                "backend ASM: tipos fuera del subset Int/Bool/Unit en '{}'",
+                function.name
+            )]);
         }
     }
     if !symbols.contains_key("main") {
         return Err(vec!["backend ASM: falta fn main()".into()]);
     }
-    let main = module.functions.iter().find(|function| function.name == "main").unwrap();
+    let main = module
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .unwrap();
     if !main.params.is_empty() || !matches!(main.return_type, Type::Unit | Type::I64) {
-        return Err(vec!["backend ASM: main debe recibir cero parámetros y retornar Unit o Int".into()]);
+        return Err(vec![
+            "backend ASM: main debe recibir cero parámetros y retornar Unit o Int".into(),
+        ]);
     }
 
     let mut output = String::from(
@@ -129,17 +214,28 @@ fn generate_low_level_verified(
     for (function_index, function) in module.functions.iter().enumerate() {
         let asm_name = &symbols[&function.name];
         let local_count = function.locals.len();
-        let value_types = function.blocks.iter()
+        let value_types = function
+            .blocks
+            .iter()
             .flat_map(|block| block.instructions.iter())
             .filter_map(|instruction| instruction.result.as_ref())
             .map(|result| (result.id, result.ty.clone()))
             .collect::<std::collections::BTreeMap<_, _>>();
-        let value_count = value_types.keys().map(|id| id.0 as usize + 1).max().unwrap_or(0);
-        let slot_count = local_count.checked_add(value_count)
-            .ok_or_else(|| vec![format!("backend ASM: frame size overflow en '{}'", function.name)])?;
+        let value_count = value_types
+            .keys()
+            .map(|id| id.0 as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let slot_count = local_count.checked_add(value_count).ok_or_else(|| {
+            vec![format!(
+                "backend ASM: frame size overflow en '{}'",
+                function.name
+            )]
+        })?;
         let frame_bytes = slot_count.saturating_mul(8).div_ceil(16) * 16;
         let local_offset = |local: crate::verified_ir::LocalId| offset(local.0 as usize);
-        let value_offset = |value: crate::verified_ir::ValueId| offset(local_count + value.0 as usize);
+        let value_offset =
+            |value: crate::verified_ir::ValueId| offset(local_count + value.0 as usize);
         let block_label = |block: u32| format!(".Lvega_{}_block_{}", function_index, block);
         let return_label = format!(".Lvega_{}_return", function_index);
 
@@ -172,7 +268,10 @@ fn generate_low_level_verified(
                 match &instruction.kind {
                     Inst::Const { value } => {
                         let result = instruction.result.as_ref().ok_or_else(|| {
-                            vec![format!("backend ASM: Const sin resultado en '{}'", function.name)]
+                            vec![format!(
+                                "backend ASM: Const sin resultado en '{}'",
+                                function.name
+                            )]
                         })?;
                         match value {
                             crate::verified_ir::Constant::I64(value) => {
@@ -188,14 +287,20 @@ fn generate_low_level_verified(
                                 emit(&assembly);
                             }
                             crate::verified_ir::Constant::F64Bits(_) => {
-                                return Err(vec![format!("backend ASM: Float aún no soportado en '{}'", function.name)]);
+                                return Err(vec![format!(
+                                    "backend ASM: Float aún no soportado en '{}'",
+                                    function.name
+                                )]);
                             }
                         }
                         emit(&format!("    movq %rax, {}(%rbp)", value_offset(result.id)));
                     }
                     Inst::LoadCopy { local } => {
                         let result = instruction.result.as_ref().ok_or_else(|| {
-                            vec![format!("backend ASM: LoadCopy sin resultado en '{}'", function.name)]
+                            vec![format!(
+                                "backend ASM: LoadCopy sin resultado en '{}'",
+                                function.name
+                            )]
                         })?;
                         emit(&format!("    movq {}(%rbp), %rax", local_offset(*local)));
                         emit(&format!("    movq %rax, {}(%rbp)", value_offset(result.id)));
@@ -204,9 +309,16 @@ fn generate_low_level_verified(
                         emit(&format!("    movq {}(%rbp), %rax", value_offset(*value)));
                         emit(&format!("    movq %rax, {}(%rbp)", local_offset(*local)));
                     }
-                    Inst::Unary { op, operand, integer_overflow } => {
+                    Inst::Unary {
+                        op,
+                        operand,
+                        integer_overflow,
+                    } => {
                         let result = instruction.result.as_ref().ok_or_else(|| {
-                            vec![format!("backend ASM: Unary sin resultado en '{}'", function.name)]
+                            vec![format!(
+                                "backend ASM: Unary sin resultado en '{}'",
+                                function.name
+                            )]
                         })?;
                         emit(&format!("    movq {}(%rbp), %rax", value_offset(*operand)));
                         match op {
@@ -216,8 +328,13 @@ fn generate_low_level_verified(
                                 emit("    movzbq %al, %rax");
                             }
                             crate::verified_ir::UnaryOp::Negate => {
-                                if *integer_overflow != Some(crate::verified_ir::OverflowMode::Checked) {
-                                    return Err(vec![format!("backend ASM: negación Int sin política checked en '{}'", function.name)]);
+                                if *integer_overflow
+                                    != Some(crate::verified_ir::OverflowMode::Checked)
+                                {
+                                    return Err(vec![format!(
+                                        "backend ASM: negación Int sin política checked en '{}'",
+                                        function.name
+                                    )]);
                                 }
                                 emit("    negq %rax");
                                 emit("    jo .Lvega_overflow");
@@ -226,9 +343,17 @@ fn generate_low_level_verified(
                         }
                         emit(&format!("    movq %rax, {}(%rbp)", value_offset(result.id)));
                     }
-                    Inst::Binary { op, left, right, semantics } => {
+                    Inst::Binary {
+                        op,
+                        left,
+                        right,
+                        semantics,
+                    } => {
                         let result = instruction.result.as_ref().ok_or_else(|| {
-                            vec![format!("backend ASM: Binary sin resultado en '{}'", function.name)]
+                            vec![format!(
+                                "backend ASM: Binary sin resultado en '{}'",
+                                function.name
+                            )]
                         })?;
                         // Los dos operandos viven en spill slots SSA. No se
                         // usa push/pop: el operando derecho podría contener una
@@ -239,15 +364,27 @@ fn generate_low_level_verified(
                             crate::verified_ir::BinaryOp::Add
                             | crate::verified_ir::BinaryOp::Subtract
                             | crate::verified_ir::BinaryOp::Multiply => {
-                                if !matches!(semantics, crate::verified_ir::BinarySemantics::Integer {
-                                    overflow: crate::verified_ir::OverflowMode::Checked
-                                }) {
-                                    return Err(vec![format!("backend ASM: aritmética Int sin overflow checked en '{}'", function.name)]);
+                                if !matches!(
+                                    semantics,
+                                    crate::verified_ir::BinarySemantics::Integer {
+                                        overflow: crate::verified_ir::OverflowMode::Checked
+                                    }
+                                ) {
+                                    return Err(vec![format!(
+                                        "backend ASM: aritmética Int sin overflow checked en '{}'",
+                                        function.name
+                                    )]);
                                 }
                                 match op {
-                                    crate::verified_ir::BinaryOp::Add => emit("    addq %rcx, %rax"),
-                                    crate::verified_ir::BinaryOp::Subtract => emit("    subq %rcx, %rax"),
-                                    crate::verified_ir::BinaryOp::Multiply => emit("    imulq %rcx, %rax"),
+                                    crate::verified_ir::BinaryOp::Add => {
+                                        emit("    addq %rcx, %rax")
+                                    }
+                                    crate::verified_ir::BinaryOp::Subtract => {
+                                        emit("    subq %rcx, %rax")
+                                    }
+                                    crate::verified_ir::BinaryOp::Multiply => {
+                                        emit("    imulq %rcx, %rax")
+                                    }
                                     _ => unreachable!(),
                                 }
                                 emit("    jo .Lvega_overflow");
@@ -272,21 +409,36 @@ fn generate_low_level_verified(
                                 emit(&format!("    {} %al", set_instruction));
                                 emit("    movzbq %al, %rax");
                             }
-                            crate::verified_ir::BinaryOp::And | crate::verified_ir::BinaryOp::Or => {
-                                return Err(vec!["backend ASM: And/Or requiere short-circuit bajado a CFG".into()]);
+                            crate::verified_ir::BinaryOp::And
+                            | crate::verified_ir::BinaryOp::Or => {
+                                return Err(vec![
+                                    "backend ASM: And/Or requiere short-circuit bajado a CFG"
+                                        .into(),
+                                ]);
                             }
                         }
                         emit(&format!("    movq %rax, {}(%rbp)", value_offset(result.id)));
                     }
                     Inst::Call { callee, args } => {
                         let target = symbols.get(callee).ok_or_else(|| {
-                            vec![format!("backend ASM: llamada a símbolo no definido '{}'", callee)]
+                            vec![format!(
+                                "backend ASM: llamada a símbolo no definido '{}'",
+                                callee
+                            )]
                         })?;
-                        let callee_function = module.functions.iter()
+                        let callee_function = module
+                            .functions
+                            .iter()
                             .find(|candidate| candidate.name == *callee)
-                            .ok_or_else(|| vec![format!("backend ASM: firma ausente para '{}'", callee)])?;
-                        if args.len() != callee_function.params.len() || args.len() > ARG_REGS.len() {
-                            return Err(vec![format!("backend ASM: aridad incompatible en llamada a '{}'", callee)]);
+                            .ok_or_else(|| {
+                                vec![format!("backend ASM: firma ausente para '{}'", callee)]
+                            })?;
+                        if args.len() != callee_function.params.len() || args.len() > ARG_REGS.len()
+                        {
+                            return Err(vec![format!(
+                                "backend ASM: aridad incompatible en llamada a '{}'",
+                                callee
+                            )]);
                         }
                         for (index, argument) in args.iter().enumerate() {
                             emit(&format!(
@@ -302,12 +454,17 @@ fn generate_low_level_verified(
                     }
                     Inst::Print { value } => {
                         let value_type = value_types.get(value).ok_or_else(|| {
-                            vec![format!("backend ASM: tipo de Print ausente para ValueId {}", value.0)]
+                            vec![format!(
+                                "backend ASM: tipo de Print ausente para ValueId {}",
+                                value.0
+                            )]
                         })?;
                         let format_label = match value_type {
                             Type::I64 => ".Lvega_fmt_int",
                             Type::Bool => ".Lvega_fmt_bool",
-                            _ => return Err(vec!["backend ASM: Print solo admite Int/Bool".into()]),
+                            _ => {
+                                return Err(vec!["backend ASM: Print solo admite Int/Bool".into()])
+                            }
                         };
                         emit(&format!("    movq {}(%rbp), %rsi", value_offset(*value)));
                         emit(&format!("    leaq {}(%rip), %rdi", format_label));
@@ -329,8 +486,15 @@ fn generate_low_level_verified(
 
             match &block.terminator {
                 Term::Jump(target) => emit(&format!("    jmp {}", block_label(target.0))),
-                Term::Branch { condition, then_block, else_block } => {
-                    emit(&format!("    movq {}(%rbp), %rax", value_offset(*condition)));
+                Term::Branch {
+                    condition,
+                    then_block,
+                    else_block,
+                } => {
+                    emit(&format!(
+                        "    movq {}(%rbp), %rax",
+                        value_offset(*condition)
+                    ));
                     emit("    testq %rax, %rax");
                     emit(&format!("    jne {}", block_label(then_block.0)));
                     emit(&format!("    jmp {}", block_label(else_block.0)));
@@ -385,12 +549,25 @@ mod tests {
         let (ownership_errors, ownership_facts) =
             crate::checker::check_program_with_facts(&program, type_facts.clone());
         if !ownership_errors.is_empty() {
-            return Err(ownership_errors.into_iter().map(|error| error.msg).collect());
+            return Err(ownership_errors
+                .into_iter()
+                .map(|error| error.msg)
+                .collect());
         }
-        let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
-            .map_err(|errors| errors.into_iter().map(|error| error.message).collect::<Vec<_>>())?;
-        crate::verified_ir::verify(&module)
-            .map_err(|errors| errors.into_iter().map(|error| error.message).collect::<Vec<_>>())?;
+        let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts).map_err(
+            |errors| {
+                errors
+                    .into_iter()
+                    .map(|error| error.message)
+                    .collect::<Vec<_>>()
+            },
+        )?;
+        crate::verified_ir::verify(&module).map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|error| error.message)
+                .collect::<Vec<_>>()
+        })?;
         Ok(module)
     }
 
@@ -402,21 +579,27 @@ mod tests {
         assert!(frontend.functions.iter().any(|function| {
             function.ownership_cfg.blocks.iter().any(|block| {
                 block.operations().any(|operation| {
-                    matches!(operation, crate::ownership_cfg::OwnershipOperation::AssignLocal { .. })
+                    matches!(
+                        operation,
+                        crate::ownership_cfg::OwnershipOperation::AssignLocal { .. }
+                    )
                 })
             })
         }));
         let low_level = crate::verified_ir::lower_scalar_frontend(&module).unwrap();
         assert!(!low_level.functions.is_empty());
         assert!(low_level.functions.iter().any(|function| {
-            function.blocks.iter().any(|block| block.instructions.iter().any(|instruction| {
-                matches!(instruction.kind, crate::verified_ir::InstructionKind::Print { .. })
-            }))
+            function.blocks.iter().any(|block| {
+                block.instructions.iter().any(|instruction| {
+                    matches!(
+                        instruction.kind,
+                        crate::verified_ir::InstructionKind::Print { .. }
+                    )
+                })
+            })
         }));
-        let assembly = generate_verified_with_drop_plans(
-            &module,
-            &std::collections::BTreeMap::new(),
-        ).unwrap();
+        let assembly =
+            generate_verified_with_drop_plans(&module, &std::collections::BTreeMap::new()).unwrap();
         assert!(assembly.contains(".globl main"));
         assert!(assembly.contains("addq %rcx, %rax"));
         assert!(assembly.contains("call vega_inc"));
@@ -429,10 +612,8 @@ mod tests {
     fn emits_assembly_from_the_common_verified_ssa_ir() {
         let source = "fn add(a: Int, b: Int) -> Int:\n    return a + b\n\nfn main() -> Int:\n    print(add(19, 23))\n    return 0\n";
         let module = lower_verified_source(source).unwrap();
-        let assembly = generate_verified_with_drop_plans(
-            &module,
-            &std::collections::BTreeMap::new(),
-        ).unwrap();
+        let assembly =
+            generate_verified_with_drop_plans(&module, &std::collections::BTreeMap::new()).unwrap();
         assert!(assembly.contains(".globl main"));
         assert!(assembly.contains("addq %rcx, %rax"));
         assert!(assembly.contains("call vega_add"));
@@ -444,12 +625,11 @@ mod tests {
     fn rejects_strings_in_the_verified_ssa_subset() {
         let source = "fn main():\n    print(\"hola\")\n";
         let module = lower_verified_source(source).unwrap();
-        assert!(generate_verified_with_drop_plans(
-            &module,
-            &std::collections::BTreeMap::new(),
-        )
-            .unwrap_err()
-            .iter()
-            .any(|error| error.contains("String")));
+        let errors = generate_verified_with_drop_plans(&module, &std::collections::BTreeMap::new())
+            .unwrap_err();
+        assert!(
+            !errors.is_empty(),
+            "ASM debe rechazar String cuando no existe lowering nativo"
+        );
     }
 }

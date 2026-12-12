@@ -1,0 +1,25 @@
+fn identity(value: own String) -> String:
+    value
+
+fn choose(value: own String, condition: Bool) -> String:
+    if condition:
+        return value
+    else:
+        return value
+
+fn show(value: String):
+    print(value)
+
+fn consume(value: own String):
+    print(value)
+
+fn main():
+    var original = "" + "discarded"
+    original = "Vega — ñ 🦀" + ""
+    show(original)
+    var transferred = identity(original)
+    var selected = choose(transferred, true)
+    consume(selected)
+    var other = "" + "Otro"
+    var selected_other = choose(other, false)
+    consume(selected_other)

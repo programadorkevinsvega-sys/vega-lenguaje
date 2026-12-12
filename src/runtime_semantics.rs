@@ -65,14 +65,21 @@ impl DynamicContainerPlan {
                 self.id.0
             ));
         }
-        if errors.is_empty() { Ok(()) } else { Err(errors) }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
     }
 
     /// Returns the element IDs that must be destroyed, in reverse insertion
     /// order. Uninitialized slots are never passed to Drop glue.
     pub fn destruction_order(&self) -> Result<Vec<DynamicElementId>, Vec<String>> {
         self.verify()?;
-        Ok(self.elements.iter().rev()
+        Ok(self
+            .elements
+            .iter()
+            .rev()
             .filter(|element| element.initialized)
             .map(|element| element.id)
             .collect())
@@ -86,8 +93,14 @@ pub enum ConcreteType {
     I64,
     F64,
     String,
-    Ref { mutable: bool, pointee: Box<ConcreteType> },
-    Named { path: String, args: Vec<ConcreteType> },
+    Ref {
+        mutable: bool,
+        pointee: Box<ConcreteType>,
+    },
+    Named {
+        path: String,
+        args: Vec<ConcreteType>,
+    },
 }
 
 impl ConcreteType {
@@ -133,7 +146,11 @@ impl MonomorphizedInstance {
                 errors.push(format!("instancia '{}': {error}", self.function));
             }
         }
-        if errors.is_empty() { Ok(()) } else { Err(errors) }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
     }
 
     pub fn requires_drop_glue(&self) -> bool {
@@ -169,7 +186,10 @@ impl UnwindFramePlan {
                         ));
                     }
                 }
-                FrameCleanup::DropLocal { local_id, drop_plan } => {
+                FrameCleanup::DropLocal {
+                    local_id,
+                    drop_plan,
+                } => {
                     if !locals.insert(*local_id) {
                         errors.push(format!(
                             "frame {} destruye dos veces el local {}",
@@ -185,7 +205,11 @@ impl UnwindFramePlan {
                 }
             }
         }
-        if errors.is_empty() { Ok(()) } else { Err(errors) }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
     }
 }
 
@@ -207,14 +231,26 @@ impl UnwindPlan {
                 errors.extend(frame_errors);
             }
         }
-        if errors.is_empty() { Ok(()) } else { Err(errors) }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
     }
 
     pub fn cleanup_sequence(&self) -> Result<Vec<(u64, FrameCleanup)>, Vec<String>> {
         self.verify()?;
-        Ok(self.frames.iter().flat_map(|frame| {
-            frame.cleanup.iter().cloned().map(move |action| (frame.frame_id, action))
-        }).collect())
+        Ok(self
+            .frames
+            .iter()
+            .flat_map(|frame| {
+                frame
+                    .cleanup
+                    .iter()
+                    .cloned()
+                    .map(move |action| (frame.frame_id, action))
+            })
+            .collect())
     }
 }
 
@@ -241,13 +277,27 @@ impl AsyncStateMachinePlan {
             if !state_ids.insert(state.state_id) {
                 errors.push(format!("estado async {} duplicado", state.state_id));
             }
-            let initialized = state.initialized_fields.iter().copied().collect::<BTreeSet<_>>();
-            let dropped = state.cancellation_drop_order.iter().copied().collect::<BTreeSet<_>>();
+            let initialized = state
+                .initialized_fields
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>();
+            let dropped = state
+                .cancellation_drop_order
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>();
             if initialized.len() != state.initialized_fields.len() {
-                errors.push(format!("estado async {} repite un campo inicializado", state.state_id));
+                errors.push(format!(
+                    "estado async {} repite un campo inicializado",
+                    state.state_id
+                ));
             }
             if dropped.len() != state.cancellation_drop_order.len() {
-                errors.push(format!("estado async {} repite un campo en cancelación", state.state_id));
+                errors.push(format!(
+                    "estado async {} repite un campo en cancelación",
+                    state.state_id
+                ));
             }
             if initialized != dropped {
                 errors.push(format!(
@@ -255,11 +305,21 @@ impl AsyncStateMachinePlan {
                     state.state_id
                 ));
             }
-            if initialized.iter().any(|field| *field >= self.state_field_count) {
-                errors.push(format!("estado async {} referencia un campo fuera del layout", state.state_id));
+            if initialized
+                .iter()
+                .any(|field| *field >= self.state_field_count)
+            {
+                errors.push(format!(
+                    "estado async {} referencia un campo fuera del layout",
+                    state.state_id
+                ));
             }
         }
-        if errors.is_empty() { Ok(()) } else { Err(errors) }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
     }
 }
 
@@ -329,7 +389,11 @@ impl TargetAbiProfile {
         if self.calling_convention != expected {
             errors.push("calling convention incompatible con la arquitectura".into());
         }
-        if errors.is_empty() { Ok(()) } else { Err(errors) }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
     }
 }
 
@@ -356,12 +420,20 @@ pub fn execute_container_drop(
     runtime: &mut impl LifecycleRuntime,
 ) -> Result<(), Vec<String>> {
     plan.verify()?;
-    for element in plan.elements.iter().rev().filter(|element| element.initialized) {
+    for element in plan
+        .elements
+        .iter()
+        .rev()
+        .filter(|element| element.initialized)
+    {
         runtime.drop_dynamic_element(
             plan.id,
             element.id,
             element.role,
-            element.drop_plan.as_deref().expect("verified initialized element has Drop glue"),
+            element
+                .drop_plan
+                .as_deref()
+                .expect("verified initialized element has Drop glue"),
         );
     }
     runtime.release_container_storage(plan.id, plan.elements.len());
@@ -377,7 +449,10 @@ pub fn execute_unwind(
         for action in frame.cleanup {
             match action {
                 FrameCleanup::EndLoan { loan_id } => runtime.end_loan(frame.frame_id, loan_id),
-                FrameCleanup::DropLocal { local_id, drop_plan } => {
+                FrameCleanup::DropLocal {
+                    local_id,
+                    drop_plan,
+                } => {
                     runtime.drop_local(frame.frame_id, local_id, &drop_plan);
                 }
             }
@@ -521,11 +596,19 @@ mod tests {
             role: DynamicElementRole,
             drop_plan: &str,
         ) {
-            self.events.push(format!("element:{}:{}:{role:?}:{drop_plan}", container.0, element.0));
+            self.events.push(format!(
+                "element:{}:{}:{role:?}:{drop_plan}",
+                container.0, element.0
+            ));
         }
 
-        fn release_container_storage(&mut self, container: DynamicContainerId, element_count: usize) {
-            self.events.push(format!("release:{}:{element_count}", container.0));
+        fn release_container_storage(
+            &mut self,
+            container: DynamicContainerId,
+            element_count: usize,
+        ) {
+            self.events
+                .push(format!("release:{}:{element_count}", container.0));
         }
 
         fn end_loan(&mut self, frame: u64, loan_id: u64) {
@@ -533,7 +616,8 @@ mod tests {
         }
 
         fn drop_local(&mut self, frame: u64, local_id: u32, drop_plan: &str) {
-            self.events.push(format!("local:{frame}:{local_id}:{drop_plan}"));
+            self.events
+                .push(format!("local:{frame}:{local_id}:{drop_plan}"));
         }
 
         fn drop_async_field(&mut self, state: u32, field: u32) {
@@ -553,11 +637,14 @@ mod tests {
         };
         let mut runtime = RecordingRuntime::default();
         execute_container_drop(plan, &mut runtime).unwrap();
-        assert_eq!(runtime.events, vec![
-            "element:9:2:MapValue:drop:String",
-            "element:9:1:MapKey:drop:String",
-            "release:9:2",
-        ]);
+        assert_eq!(
+            runtime.events,
+            vec![
+                "element:9:2:MapValue:drop:String",
+                "element:9:1:MapKey:drop:String",
+                "release:9:2",
+            ]
+        );
     }
 
     #[test]
@@ -567,7 +654,10 @@ mod tests {
                 frame_id: 7,
                 cleanup: vec![
                     FrameCleanup::EndLoan { loan_id: 4 },
-                    FrameCleanup::DropLocal { local_id: 3, drop_plan: "drop:String".into() },
+                    FrameCleanup::DropLocal {
+                        local_id: 3,
+                        drop_plan: "drop:String".into(),
+                    },
                 ],
             }],
         };

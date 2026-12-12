@@ -176,7 +176,7 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
                 output.push_str(&format!("struct {} {{ void *ptr; }};\n", cty));
                 output.push_str(&format!("extern void {}(void *);\n", symbol));
                 output.push_str(&format!(
-                    "static inline {} {}({} *source) {{ if (source == NULL || source->ptr == NULL) lg_panic(\\\"move de handle opaco inactivo\\\"); {} moved = *source; source->ptr = NULL; return moved; }}\n",
+                    "static inline {} {}({} *source) {{ if (source == NULL || source->ptr == NULL) lg_panic(\"move de handle opaco inactivo\"); {} moved = *source; source->ptr = NULL; return moved; }}\n",
                     cty, layout_move_name(&layout.name), cty, cty
                 ));
                 output.push_str(&format!(
@@ -196,7 +196,7 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
                 }
                 output.push_str("};\n");
                 output.push_str(&format!(
-                    "static inline {} {}({} *source) {{ if (source == NULL) lg_panic(\\\"move de struct nulo\\\"); {} moved = *source; memset(source, 0, sizeof(*source)); return moved; }}\n",
+                    "static inline {} {}({} *source) {{ if (source == NULL) lg_panic(\"move de struct nulo\"); {} moved = *source; memset(source, 0, sizeof(*source)); return moved; }}\n",
                     cty, layout_move_name(&layout.name), cty, cty
                 ));
                 output.push_str(&format!(
@@ -223,7 +223,7 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
                 }
                 output.push_str("} as;\n};\n");
                 output.push_str(&format!(
-                    "static inline {} {}({} *source) {{ if (source == NULL) lg_panic(\\\"move de enum nulo\\\"); {} moved = *source; memset(source, 0, sizeof(*source)); source->tag = -1; return moved; }}\n",
+                    "static inline {} {}({} *source) {{ if (source == NULL) lg_panic(\"move de enum nulo\"); {} moved = *source; memset(source, 0, sizeof(*source)); source->tag = -1; return moved; }}\n",
                     cty, layout_move_name(&layout.name), cty, cty
                 ));
                 output.push_str(&format!(

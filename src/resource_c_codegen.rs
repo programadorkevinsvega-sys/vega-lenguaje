@@ -609,10 +609,13 @@ impl<'a> FunctionEmitter<'a> {
             for instruction in &block.instructions { self.emit_instruction(instruction)?; }
             self.emit_terminator(&block.terminator)?;
         }
-        if self.pending_moves.values().any(|moves| !moves.is_empty()) {
+        if self.pending_moves.values().any(|moves| !moves.is_empty())
+            || self.completed_moves.values().any(|count| *count != 0)
+            || self.remaining_move_events.values().any(|count| *count != 0)
+        {
             return Err(err(&self.source.name, format!(
-                "MoveOwner sin consumidor propietario en Resource SSA C: pending={:?}; expressions={:#?}",
-                self.pending_moves, self.source.expressions
+                "MoveOwner sin correspondencia de consumo en Resource SSA C: pending={:?}, completed={:?}, remaining={:?}",
+                self.pending_moves, self.completed_moves, self.remaining_move_events
             )));
         }
         self.output.push_str("}\n\n");

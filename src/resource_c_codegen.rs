@@ -856,11 +856,8 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
     // bypass the capability check and obtain partially emitted C. This is an
     // AST-free backend; unsupported declarations/instructions are never
     // reconstructed from the source tree.
-    if !supports(frontend, resources) {
-        return Err(err(
-            "<Resource SSA C>",
-            "el módulo contiene declaraciones, tipos o instrucciones sin lowering C completo desde Resource SSA",
-        ));
+    if let Some(reason) = support_error(frontend, resources) {
+        return Err(err("<Resource SSA C>", reason));
     }
     crate::resource_ir::verify(resources).map_err(|errors| {
         err("<Resource SSA>", errors.into_iter().map(|e| format!("{}: {}", e.function, e.message)).collect::<Vec<_>>().join("; "))

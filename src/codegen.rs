@@ -177,6 +177,7 @@ pub fn generate(program: &Program) -> Result<String, Vec<CodegenError>> {
 /// scalar Copy subset already represented completely in low-level SSA. Owned
 /// values, FFI layouts and containers fail closed until their operations and
 /// type declarations are represented in the common IR as well.
+#[cfg(test)]
 pub fn generate_verified_ir(
     module: &crate::verified_ir::Module,
     plans: &std::collections::BTreeMap<
@@ -280,16 +281,6 @@ pub fn generate_verified_with_resources(
             func: "<layouts>".into(),
             msg: message,
         }).collect::<Vec<_>>())?;
-
-    // The scalar Copy subset is emitted from the same low-level SSA module
-    // consumed by ASM. Every other module must pass the Resource SSA backend.
-    if plans.is_empty()
-        && frontend.declarations.is_empty()
-        && frontend.borrow_contracts.is_empty()
-        && resources.functions.iter().all(|function| function.owner_model.definitions.is_empty())
-    {
-        return generate_verified_ir(module, plans);
-    }
 
     // String allocations are part of the verified resource contract. Do not
     // let the C resource route silently fall back to AST-only ownership when

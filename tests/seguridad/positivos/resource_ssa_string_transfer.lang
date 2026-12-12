@@ -7,12 +7,16 @@ fn choose(value: own String, condition: Bool) -> String:
     else:
         return value
 
+fn show(value: String):
+    print(value)
+
 fn consume(value: own String):
     print(value)
 
 fn main():
     var original = "" + "discarded"
     original = "Vega — ñ 🦀" + ""
+    show(original)
     var transferred = identity(original)
     var selected = choose(transferred, true)
     consume(selected)

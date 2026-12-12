@@ -11,7 +11,7 @@ Vega ofrece tipos habituales para escribir la mayoría de los programas con una 
 
 **Tipos explícitos:** `Int8`…`Int128`, `UInt8`…`UInt128`, `IntPtr`, `UIntPtr`, `Float32`, `Float64`, `Box[T]`, `Shared[T]`, `Weak[T]` y `Mutex[T]`. Se utilizan cuando el programa necesita anchuras exactas, interoperabilidad ABI, almacenamiento indirecto, propiedad compartida explícita o sincronización.
 
-El compilador puede inferir tipos locales y analiza/verifica las reglas de propiedad, movimientos y préstamos. Esa inferencia no introduce silenciosamente `Box`, compartición, conteo de referencias, locks ni asignaciones que cambien la semántica, el coste observable, la identidad, la destrucción o el ABI. `Box[T]` se expresa explícitamente; compartir requiere `Shared[T]`/`Weak[T]`; el acceso sincronizado requiere `Mutex[T]`.
+El sistema de tipos y el análisis de propiedad son propios de Vega. El modelo de propietario único y movimientos está inspirado en Rust, pero sus reglas, contratos y límites los define esta especificación; no se afirma equivalencia completa con Rust. Los préstamos y vidas útiles se analizan estáticamente con las reglas de Vega, incluyendo duración/último uso y flujo de control. El compilador puede inferir tipos locales y analiza/verifica las reglas de propiedad, movimientos y préstamos. Esa inferencia no introduce silenciosamente `Box`, compartición, conteo de referencias, locks ni asignaciones que cambien la semántica, el coste observable, la identidad, la destrucción o el ABI. `Box[T]` se expresa explícitamente; compartir requiere `Shared[T]`/`Weak[T]`; el acceso sincronizado requiere `Mutex[T]`.
 
 Vega no adopta automáticamente tipos ni semánticas de otros lenguajes por similitud de nombres. En particular, `Rc`, `Arc`, `RefCell` y `RwLock` no forman parte del conjunto aprobado por esta especificación. `Unit` y `Never` son tipos especiales con funciones distintas, documentados junto a los tipos primitivos.
 
@@ -30,6 +30,8 @@ Este apartado fija la dirección del lenguaje; no adelanta fases de implementaci
 
 ### Texto, colecciones y tipos compuestos
 
+- El literal `"Hola"` es la forma directa de escribir texto; al materializarse como valor `String` tiene propiedad del buffer y destrucción propia. En un contexto prestado puede exponerse como `str` sin transferir propiedad.
+- `String("Hola")` no es un constructor especial ni una conversión implícita definida por Vega. No se fija `String::from`/`String::new` como API del lenguaje hasta definir e implementar explícitamente sus firmas en la biblioteca estándar.
 - `String` es propietario e inmutable por defecto; `str` es una vista prestada e inmutable, sin propiedad ni destrucción del buffer.
 - `Array[T, N]` es un arreglo de longitud fija conocida en el tipo; `Slice[T]` es una vista prestada sobre una secuencia y nunca posee sus elementos.
 - `Tuple[T1, ...]` agrupa una cantidad fija y ordenada de valores, con layout y movimientos por campo.
@@ -49,6 +51,14 @@ Este apartado fija la dirección del lenguaje; no adelanta fases de implementaci
 ### APIs estándar y FFI
 
 Las APIs usan tipos que reflejan su dominio: longitudes/capacidades/índices con `UIntPtr`; tamaños de archivo con el tipo definido por el contrato (habitualmente `UInt64`); códigos de protocolo con anchura explícita; `Int` para contadores generales cuando corresponda. FFI resuelve tipos C como `c_long` según target/ABI concreto, nunca mediante una suposición universal. Ninguna conveniencia de API puede debilitar los contratos de ownership o seguridad.
+
+### Operaciones inseguras y FFI
+
+- Vega v0 no ofrece `unsafe` en el código fuente. El rechazo conservador y el análisis común de tipos, ownership, préstamos, vidas útiles, aliasing, layout y Drop siguen siendo obligatorios.
+- `extern`, los manifiestos y los contratos describen obligaciones de interoperabilidad; no prueban que una biblioteca externa las cumpla.
+- No usar `trusted` ni `extern_verified` como anotaciones que conviertan una implementación externa en segura/verificada por declaración.
+- Un posible `unsafe` futuro deberá ser explícito y limitado a operaciones enumeradas, con obligaciones para validez de punteros, alineamiento, aliasing, duración, inicialización, asignadores, concurrencia y destrucción. Los wrappers seguros deberán encapsular y probar esas obligaciones.
+- Esta nota documenta criterios futuros; no habilita sintaxis ni adelanta la fase de implementación v0.
 
 ### Estado de implementación
 

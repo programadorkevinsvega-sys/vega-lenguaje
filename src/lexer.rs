@@ -93,7 +93,11 @@ pub struct LexError {
 
 impl fmt::Display for LexError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "error léxico en {}:{}: {}", self.line, self.col, self.msg)
+        write!(
+            f,
+            "error léxico en {}:{}: {}",
+            self.line, self.col, self.msg
+        )
     }
 }
 
@@ -391,10 +395,7 @@ impl Lexer {
                 self.advance();
             } else if c == '_' {
                 self.advance();
-            } else if c == '.'
-                && !is_float
-                && self.peek_at(1).is_some_and(|d| d.is_ascii_digit())
-            {
+            } else if c == '.' && !is_float && self.peek_at(1).is_some_and(|d| d.is_ascii_digit()) {
                 is_float = true;
                 text.push(c);
                 self.advance();

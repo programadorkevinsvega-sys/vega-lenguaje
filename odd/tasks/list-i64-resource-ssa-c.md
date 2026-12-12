@@ -28,7 +28,7 @@ Preservar las pruebas y diagnósticos existentes. No eliminar tests, relajar fil
 
 ## Tasks
 
-- T1 — S1-S3: Implementar List[Int] en Resource SSA C, runtime, pruebas y documentación; route: inline; status: done; risk: item 2 (transferencias de ownership y destrucción afectan la seguridad de memoria); commit: pendiente.
+- T1 — S1-S3: Implementar List[Int] en Resource SSA C, runtime, pruebas y documentación; route: inline; status: done; risk: item 2 (transferencias de ownership y destrucción afectan la seguridad de memoria); commit: `a6d2efc`.
 
 ## Log
 
@@ -37,3 +37,4 @@ Preservar las pruebas y diagnósticos existentes. No eliminar tests, relajar fil
 - L3 (2026-12-12): "si algun tipo no es soportado me avisas no vas a eliminar nada ni a tapar ni ocultar nada"
 - L4 (2026-12-12): El audit existente falla primero en `List[I64]`; el fixture también incluye `Map[String, Int]`, que queda fuera de este alcance. La prueba de String Resource SSA C y la regresión sin fallback pasaron antes de iniciar este trabajo.
 - L5 (2026-12-12): Implementado el subconjunto acordado y corregida la transferencia de una List local a SSA al retornar desde `relay`. Pasaron `cargo fmt --all -- --check`, `cargo check --all-targets`, `cargo clippy --all-targets --all-features -- -D warnings` y `cargo build --verbose`. El runner pasó las comprobaciones independientes de ownership, String Resource SSA, List[Int] con ASan/UBSan, contabilidad de IDs/almacenamiento y rechazo explícito de Map; luego terminó con código 1 al alcanzar el fixture generativo existente `Map[String, Int]`, que permanece fuera del alcance y rechazado sin fallback. La emisión C para String y un programa escalar fue idéntica a HEAD. Revisión independiente: sin bloqueos; confirmó S1-S3 y observó el mismo límite de Map.
+- L6 (2026-12-12): Commit de implementación y pruebas: `a6d2efc`.

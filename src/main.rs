@@ -553,7 +553,7 @@ fn main() {
     }
 
     // 4) Backend C ejecutable.
-    let c = match codegen::generate_verified_with_resources(&programa, &verified_module, &verified_resources, &verified_drop_plans) {
+    let c = match codegen::generate_verified_with_resources(&verified_module, &verified_resources, &verified_drop_plans) {
         Ok(c) => c,
         Err(errs) => {
             for e in &errs {

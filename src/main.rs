@@ -2,6 +2,7 @@ mod ast;
 mod asm_codegen;
 mod checker;
 mod codegen;
+mod resource_c_codegen;
 mod contracts;
 pub mod drop_glue;
 pub mod multi_function_drop;

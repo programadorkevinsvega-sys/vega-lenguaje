@@ -11,13 +11,16 @@ Este apartado fija la dirección del lenguaje; no adelanta fases de implementaci
 - `Float` es siempre binary64; `Float32` es binary32 y `Float64` es el nombre explícito de binary64.
 - Se ofrecen `Int8/16/32/64/128` y `UInt8/16/32/64/128` para anchuras explícitas.
 - `IntPtr` y `UIntPtr` siguen la anchura del puntero del target y se reservan para tamaños/offsets/plataforma/ABI; no se usan para formatos binarios portables.
-- `Bool`, `Char` (escalar Unicode válido) y `Unit` son tipos distintos.
+- `Bool`, `Char` (escalar Unicode válido), `Unit` y `Never` son tipos distintos. `Never` representa una expresión que no produce un valor ni retorna normalmente; debe ser compatible con el análisis de flujo y no confundirse con `Unit`.
 - No hay conversiones numéricas implícitas peligrosas. `as` solo para conversiones demostrablemente totales; las potencialmente fallidas usan conversión comprobada como `.try_into()?`. Los backends comparten idéntica semántica.
 
 ### Texto, colecciones y tipos compuestos
 
 - `String` es propietario e inmutable por defecto; `str` es una vista prestada e inmutable, sin propiedad ni destrucción del buffer.
+- `Array[T, N]` es un arreglo de longitud fija conocida en el tipo; `Slice[T]` es una vista prestada sobre una secuencia y nunca posee sus elementos.
+- `Tuple[T1, ...]` agrupa una cantidad fija y ordenada de valores, con layout y movimientos por campo.
 - `List[T]`, `Map[K,V]`, `Set[T]`, `SortedMap[K,V]`, `SortedSet[T]` y `Deque[T]` son las colecciones previstas. No se incluye `LinkedList` en la biblioteca estándar inicial.
+- `Future[T]` es el tipo de resultado de `async fn`; su representación, polling, cancelación y destrucción deben quedar definidos antes de certificar async.
 - `Option[T]` y `Result[T,E]` representan ausencia y error explícitos.
 - La implementación de cada tipo exige typeck, representación/layout, lowering/IR, ownership y Drop cuando corresponda, soporte real de backend y pruebas positivas/negativas. Un nombre registrado no equivale a soporte de extremo a extremo.
 
@@ -93,7 +96,7 @@ Certificación: cadenas vacías, UTF-8, concatenación, movimientos, retornos, p
 Criterio de salida: String funciona realmente en ambos backends.
 
 Fase 2. Completar todos los tipos escalares
-Tipos: Int (i64 fijo), UInt (u64 fijo), Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128, IntPtr, UIntPtr, Float (binary64), Float32, Float64, Bool, Char y Unit.
+Tipos: Int (i64 fijo), UInt (u64 fijo), Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128, IntPtr, UIntPtr, Float (binary64), Float32, Float64, Bool, Char, Unit y Never.
 
 Actualmente el subconjunto común de los backends no cubre todos estos tipos.
 Resource SSA
@@ -117,8 +120,8 @@ Char debe representar un valor Unicode válido, no confundirse con un byte UTF-8
 
 Criterio de salida: cada tipo escalar tiene representación, operaciones, conversiones y ejecución equivalente en C y ASM.
 
-Fase 3. Struct y Enum completos
-Tipos: estructuras y enumeraciones, incluidos tipos con campos propietarios.
+Fase 3. Tipos agregados: Struct, Enum, Tuple y Array
+Tipos: estructuras y enumeraciones, tuplas y arreglos de longitud fija, incluidos agregados con campos o elementos propietarios.
 
 Esta fase es fundamental para que los tipos genéricos y los resultados puedan destruirse correctamente.
 Resource SSA
@@ -136,9 +139,14 @@ Backend C
 - Destrucción recursiva de campos.
 - Destrucción específica de variantes.
 - Gestión de campos parcialmente movidos.
+Tuple y Array
+- Layout contiguo verificado, tamaño y alineación.
+- Acceso por índice/posición con límites comprobados cuando corresponda.
+- Movimiento parcial de campos de tuplas y elementos de arreglos solo donde el modelo de inicialización pueda representarlo.
+- Drop recursivo de elementos inicializados, incluidos arreglos parcialmente inicializados.
 Backend ASM
 - Layout físico conforme al ABI.
-- Acceso a campos y variantes.
+- Acceso a campos, índices, tuplas y variantes.
 - Movimiento de valores compuestos.
 - Drop glue nativo.
 - Paso de valores compuestos entre funciones.
@@ -179,8 +187,8 @@ Implementar
 - Conversión de errores mediante From.
 Criterio de salida: Option y Result funcionan con valores escalares y propietarios, incluyendo String, structs, enums y colecciones. La destrucción del payload debe ser exactamente una vez.
 
-Fase 6. List y Map completos
-Tipos: List[T] y Map[K,V].
+Fase 6. Colecciones dinámicas completas
+Tipos: List[T], Map[K,V], Set[T], SortedMap[K,V], SortedSet[T] y Deque[T].
 
 Resource SSA ya contiene operaciones iniciales y modelos de identidad dinámica. Falta conectarlos a una implementación completa y ejecutable.
 List
@@ -201,10 +209,21 @@ Map
 - clear.
 - Identidad independiente de claves y valores.
 - Destrucción recursiva de entradas.
+Set
+- Inserción, búsqueda, eliminación y contains.
+- Unicidad según la semántica de Eq/Hash.
+- Destrucción de cada elemento exactamente una vez.
+SortedMap y SortedSet
+- Orden total definido por el contrato de comparación.
+- Inserción, búsqueda, iteración ordenada y eliminación.
+- Layout/runtime y destrucción de nodos o almacenamiento interno.
+Deque[T]
+- push_front, push_back, pop_front, pop_back, acceso e iteración.
+- Crecimiento, wrap-around y destrucción de elementos.
 Resource SSA
 Cada elemento debe tener identidad verificable, estado de inicialización y propietario. La reasignación y la eliminación deben generar las transiciones correctas.
 Backends
-Ambos deberán tener runtime y generación nativa, sin reconstruir la semántica desde AST.
+Ambos deberán tener runtime y generación nativa, sin reconstruir la semántica desde AST. Las colecciones ordenadas y no ordenadas deben conservar su contrato de orden, igualdad y hash en ambos backends.
 
 Criterio de salida: colecciones escalares, propietarias, anidadas y genéricas funcionan con destrucción comprobada de cada elemento.
 
@@ -227,10 +246,15 @@ Para str, la vista no libera memoria. Para Slice[T], tampoco puede convertirse e
 
 Criterio de salida: ningún backend puede generar código que permita que una vista sobreviva a su propietario o que viole las reglas de aliasing.
 
-Fase 8. Shared, Weak y Mutex
-Tipos: Shared[T], Weak[T] y Mutex[T].
+Fase 8. Indirección, propiedad compartida y concurrencia
+Tipos: Box[T], Shared[T], Weak[T] y Mutex[T].
 
 Es la fase que completa los fundamentos de gestión de memoria compartida y concurrencia.
+Box[T]
+- Almacenamiento indirecto con propietario único.
+- Asignación, acceso, movimiento y liberación.
+- Drop del contenido exactamente una vez.
+- Contrato de asignación fallida y alineación.
 Shared[T]
 - Conteo de referencias.
 - Clonación incrementando referencias.
@@ -266,7 +290,11 @@ Se deben construir pruebas combinadas como:
 - Map[String, List[Int]].
 - Option[String].
 - Result[List[User], Error].
+- Box[String].
 - Shared[List[String]].
+- Set[String], SortedMap[Int, String], SortedSet[Int] y Deque[String].
+- Array[String, 4] y tuplas con campos propietarios.
+- Future[Result[String, Error]] con cancelación y destrucción verificadas.
 - Mutex[Map[Int, String]].
 - Structs que contienen Option, Result y colecciones.
 - Enums con payloads propietarios.
@@ -294,25 +322,25 @@ Secuencia de implementación
    Cerrar PR #10 y propiedad nativa en C/ASM.
 2. Fase 2 — Escalares
 
-   Anchuras enteras, flotantes y Char.
-3. Fase 3 — Struct y Enum
+   Anchuras enteras y sin signo (incluidos UInt e Int128/UInt128), flotantes, Bool, Char, Unit y Never.
+3. Fase 3 — Agregados
 
-   Layouts, movimientos parciales y Drop recursivo.
+   Struct, Enum, Tuple y Array; layouts, movimientos parciales y Drop recursivo.
 4. Fase 4 — Genéricos y Traits
 
    Monomorfización real en la IR y los backends.
 5. Fase 5 — Option y Result
 
    Payloads, match, From y propagación ?.
-6. Fase 6 — List y Map
+6. Fase 6 — Colecciones dinámicas
 
-   Elementos dinámicos y destrucción individual.
+   List, Map, Set, SortedMap, SortedSet y Deque; elementos dinámicos y destrucción individual.
 7. Fase 7 — str y Slice
 
    Préstamos y duración de vistas.
-8. Fase 8 — Shared, Weak y Mutex
+8. Fase 8 — Box, Shared, Weak y Mutex
 
-   Referencias compartidas y concurrencia segura.
+   Indirección, referencias compartidas y concurrencia segura.
 9. Fase 9 — Certificación integral
 
    Paridad y garantías de extremo a extremo.

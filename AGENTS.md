@@ -262,3 +262,13 @@ Cada cambio de memoria, ownership, préstamos, IR, backend, runtime, FFI, colecc
 - Procurar que archivos nuevos no superen 200 líneas cuando sea viable, dividiendo por responsabilidad; nunca omitir verificaciones por ese límite.
 - No iniciar el siguiente punto de una fase hasta que el activo esté implementado, conectado a producción, documentado, probado positiva y negativamente, auditado y con CI verde.
 - La entrega indica rama/PR, archivos, commit, pruebas realmente ejecutadas, resultados CI y limitaciones pendientes. Nunca afirmar una prueba o garantía sin evidencia observable.
+
+
+### Catálogo ampliado de tipos y estructuras de datos
+
+- Consultar `docs/tipos.md` para el catálogo numérico ampliado y `docs/coleciones_estructuras.md` para colecciones, estructuras, tensores, Unicode y autodiferenciación.
+- Tratar cada entrada nueva como planificada hasta que exista una decisión normativa, implementación completa y certificación. No habilitar sintaxis ni afirmar soporte solo por documentarla.
+- No renombrar los tipos vigentes: `List`, `Map`, `Set`, `SortedMap`, `SortedSet` y `Deque`. Los nombres Vec/HashMap/BTreeMap/VecDeque son referencias o posibles alias futuros, no sustituciones aprobadas.
+- Preservar las decisiones actuales: `String` propietario/`str` prestado; `Shared[T]`/`Weak[T]` explícitos; `Mutex[T]`; sin `Rc`, `Arc`, `RefCell`, `RwLock` ni `unsafe` en v0.
+- Nuevas familias numéricas deben fijar overflow, redondeo, precisión, layout y conversiones. Las colecciones y tensores deben modelar IDs de asignación/elemento, vistas, reallocation y Drop en Resource SSA.
+- Ninguna entrada de esos catálogos altera el orden de PR #10 ni autoriza a cambiar IR, ownership, runtime, backends o criterios de certificación vigentes.

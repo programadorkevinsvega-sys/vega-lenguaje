@@ -659,6 +659,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn collection_allocation_requires_a_canonical_owner_identity() {
+        let value = ValueId(3);
+        let owner = crate::owner_model::OwnerId {
+            function: 0,
+            index: 0,
+            kind: crate::owner_model::OwnerIdentityKind::SsaValue,
+        };
+        let location = crate::owner_model::OwnerLocation::Temporary(value);
+        let mut function = ResourceSsaFunction {
+            name: "main".into(),
+            owner_model: crate::owner_model::OwnerFunction {
+                name: "main".into(),
+                function_index: 0,
+                return_type: Type::Unit,
+                parameters: Vec::new(),
+                temporary_values: Vec::new(),
+                value_bindings: vec![crate::owner_model::OwnerValueBinding {
+                    value,
+                    ty: Type::Resource("List".into()),
+                    location: location.clone(),
+                    owner: Some(owner),
+                }],
+                definitions: vec![crate::owner_model::OwnerDefinition {
+                    id: owner,
+                    ty: Type::Resource("List".into()),
+                    origin: crate::owner_model::OwnerOrigin::SsaValue { value },
+                    location,
+                }],
+                tracked_locations: Vec::new(),
+                tracked_loans: Vec::new(),
+                external_calls: Vec::new(),
+                blocks: Vec::new(),
+                entry: 0,
+            },
+            locals: Vec::new(),
+            blocks: Vec::new(),
+            entry: 0,
+        };
+
+        assert!(verify_container_owner(&function, value, None, ContainerKind::List).is_ok());
+        assert!(verify_container_owner(&function, value, None, ContainerKind::Map).is_err());
+
+        function.owner_model.value_bindings[0].owner = None;
+        assert!(verify_container_owner(&function, value, None, ContainerKind::List).is_err());
+    }
+
+    #[test]
     fn string_allocation_requires_its_canonical_owner_identity() {
         let value = ValueId(4);
         let owner = crate::owner_model::OwnerId {

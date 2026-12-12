@@ -376,7 +376,7 @@ pub fn generate_verified_with_resources(
             }]);
         }
     }
-    if has_string_resources {
+    if has_string_resources && crate::resource_c_codegen::supports(frontend, resources) {
         let body = crate::resource_c_codegen::generate(frontend, resources)
             .map_err(|error| vec![CodegenError { func: error.function, msg: error.message }])?;
         let mut generated = String::from(RUNTIME);
@@ -386,6 +386,7 @@ pub fn generate_verified_with_resources(
         return Ok(generated);
     }
     let generated = generate(program)?;
+    verify_resource_string_literals(resources, &generated)?;
     let mut generated = apply_verified_drop_plans(generated, plans)?;
     generated.push_str(&owner_identity_manifest(resources));
     Ok(generated)

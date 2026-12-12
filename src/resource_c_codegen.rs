@@ -357,19 +357,42 @@ impl<'a> FunctionEmitter<'a> {
                 } else if left_expr.ty == Type::I64 && right_expr.ty == Type::I64 {
                     self.emit_expression(left)?;
                     self.emit_expression(right)?;
-                    let operator = match op {
-                        FrontendBinaryOp::Add => "+", FrontendBinaryOp::Sub => "-",
-                        FrontendBinaryOp::Mul => "*", FrontendBinaryOp::Div => "/",
-                        FrontendBinaryOp::Rem => "%",
-                        FrontendBinaryOp::Eq => "==", FrontendBinaryOp::Ne => "!=",
-                        FrontendBinaryOp::Lt => "<", FrontendBinaryOp::Le => "<=",
-                        FrontendBinaryOp::Gt => ">", FrontendBinaryOp::Ge => ">=",
+                    match op {
+                        FrontendBinaryOp::Add | FrontendBinaryOp::Sub | FrontendBinaryOp::Mul => {
+                            let builtin = match op {
+                                FrontendBinaryOp::Add => "__builtin_add_overflow",
+                                FrontendBinaryOp::Sub => "__builtin_sub_overflow",
+                                FrontendBinaryOp::Mul => "__builtin_mul_overflow",
+                                _ => unreachable!(),
+                            };
+                            self.output.push_str(&format!(
+                                "    if ({}(ssa_{}, ssa_{}, &{})) lg_panic(\\\"desbordamiento aritmetico Int\\\");\\n",
+                                builtin, left.0, right.0, ssa_name(id)
+                            ));
+                        }
+                        FrontendBinaryOp::Div | FrontendBinaryOp::Rem => {
+                            let operator = if op == FrontendBinaryOp::Div { "/" } else { "%" };
+                            self.output.push_str(&format!(
+                                "    if (ssa_{} == 0 || (ssa_{} == INT64_MIN && ssa_{} == -1)) lg_panic(\\\"division Int invalida\\\");\\n    {} = ssa_{} {} ssa_{};\\n",
+                                right.0, left.0, right.0, ssa_name(id), left.0, operator, right.0
+                            ));
+                        }
+                        FrontendBinaryOp::Eq | FrontendBinaryOp::Ne
+                        | FrontendBinaryOp::Lt | FrontendBinaryOp::Le
+                        | FrontendBinaryOp::Gt | FrontendBinaryOp::Ge => {
+                            let operator = match op {
+                                FrontendBinaryOp::Eq => "==", FrontendBinaryOp::Ne => "!=",
+                                FrontendBinaryOp::Lt => "<", FrontendBinaryOp::Le => "<=",
+                                FrontendBinaryOp::Gt => ">", FrontendBinaryOp::Ge => ">=",
+                                _ => unreachable!(),
+                            };
+                            self.output.push_str(&format!(
+                                "    {} = ssa_{} {} ssa_{};\\n",
+                                ssa_name(id), left.0, operator, right.0
+                            ));
+                        }
                         _ => return Err(err(&self.source.name, "operador Int no soportado en Resource SSA C")),
-                    };
-                    self.output.push_str(&format!(
-                        "    {} = ssa_{} {} ssa_{};\n",
-                        ssa_name(id), left.0, operator, right.0
-                    ));
+                    }
                 } else {
                     return Err(err(&self.source.name, "operación Binary no soportada en Resource SSA C"));
                 }
@@ -435,14 +458,19 @@ impl<'a> FunctionEmitter<'a> {
             }
             FrontendExpressionKind::Unary { op, operand } => {
                 self.emit_expression(operand)?;
-                let operator = match op {
-                    crate::verified_ir::UnaryOp::Negate => "-",
-                    crate::verified_ir::UnaryOp::Not => "!",
-                };
                 if c_type(&expression.ty, None).is_none() {
                     return Err(err(&self.source.name, "tipo Unary no soportado"));
                 }
-                self.output.push_str(&format!("    {} = {}ssa_{};\n", ssa_name(id), operator, operand.0));
+                match (op, expression.ty) {
+                    (crate::verified_ir::UnaryOp::Negate, Type::I64) => self.output.push_str(&format!(
+                        "    if (__builtin_sub_overflow(INT64_C(0), ssa_{}, &{})) lg_panic(\\\"desbordamiento aritmetico Int\\\");\\n",
+                        operand.0, ssa_name(id)
+                    )),
+                    (crate::verified_ir::UnaryOp::Not, Type::Bool) => self.output.push_str(&format!(
+                        "    {} = !ssa_{};\\n", ssa_name(id), operand.0
+                    )),
+                    _ => return Err(err(&self.source.name, "combinación Unary no soportada")),
+                }
             }
             _ => return Err(err(&self.source.name, format!("expresión no soportada en Resource SSA C: {:?}", expression.kind))),
         }

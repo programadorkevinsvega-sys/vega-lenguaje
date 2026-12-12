@@ -141,12 +141,12 @@ int main(void) {
     printf("MEMORY_ALLOCATIONS=%zu\\n", lg_test_allocations);
     printf("MEMORY_FREES=%zu\\n", lg_test_frees);
     printf("MEMORY_LIVE=%lld\\n", live);
-    return status ? status : (live == 0 && lg_test_allocations == 2 && lg_test_frees == 2 ? 0 : 92);
+    return status ? status : (live == 0 && lg_test_allocations == 3 && lg_test_frees == 3 ? 0 : 92);
 }
 EOF
 cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -g "$string_wrapper" -o "$string_binary"
 timeout 30s "$string_binary" > "$work/resource-ssa-string.out"
-if ! grep -Fxq "MEMORY_ALLOCATIONS=2" "$work/resource-ssa-string.out" || ! grep -Fxq "MEMORY_FREES=2" "$work/resource-ssa-string.out" || ! grep -Fxq "MEMORY_LIVE=0" "$work/resource-ssa-string.out"; then
+if ! grep -Fxq "MEMORY_ALLOCATIONS=3" "$work/resource-ssa-string.out" || ! grep -Fxq "MEMORY_FREES=3" "$work/resource-ssa-string.out" || ! grep -Fxq "MEMORY_LIVE=0" "$work/resource-ssa-string.out"; then
   echo "::error::Resource SSA String no liberó exactamente una vez cada buffer asignado"
   cat "$work/resource-ssa-string.out"
   exit 1

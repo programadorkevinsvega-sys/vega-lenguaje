@@ -161,6 +161,40 @@ fn string_payload(value: &str) -> Result<(Vec<u8>, u32), String> {
     Ok((bytes, byte_len))
 }
 
+fn verify_string_owner(
+    function: &ResourceSsaFunction,
+    value: ValueId,
+    owner_slot: Option<LocalId>,
+) -> Result<(), String> {
+    let binding = function.owner_model.value_bindings.iter()
+        .find(|binding| binding.value == value)
+        .ok_or_else(|| format!("String ValueId {} no tiene binding de propietario", value.0))?;
+    if binding.ty != Type::String {
+        return Err(format!("String ValueId {} tiene binding de tipo incompatible", value.0));
+    }
+    let owner = binding.owner.ok_or_else(|| {
+        format!("String ValueId {} perdió su OwnerId en Resource SSA", value.0)
+    })?;
+    let definition = function.owner_model.definitions.iter()
+        .find(|definition| definition.id == owner)
+        .ok_or_else(|| format!("String ValueId {} referencia OwnerId inexistente", value.0))?;
+    if definition.ty != Type::String
+        || definition.origin != crate::owner_model::OwnerOrigin::SsaValue { value }
+    {
+        return Err(format!("String ValueId {} no conserva su definición propietaria canónica", value.0));
+    }
+    let expected = owner_slot
+        .map(crate::owner_model::OwnerLocation::Local)
+        .unwrap_or(crate::owner_model::OwnerLocation::Temporary(value));
+    if binding.location != expected || definition.location != expected {
+        return Err(format!(
+            "String ValueId {} no conserva la ubicación del propietario {:?}",
+            value.0, expected
+        ));
+    }
+    Ok(())
+}
+
 fn mutation_element_id(container: ValueId, call: ValueId, role: ElementRole) -> DynamicElementId {
     DynamicElementId { container, ordinal: call.0, role }
 }
@@ -483,11 +517,16 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                         if !allocation_ids.insert(*allocation) || !value_ids.insert(*value) {
                             errors.push(ResourceIrError { function: function.name.clone(), message: "allocation o ValueId duplicado".into() });
                         }
-                        if usize::try_from(*byte_len).ok() != Some(bytes.len()) {
-                            errors.push(ResourceIrError { function: function.name.clone(), message: "longitud String no coincide con sus bytes UTF-8".into() });
+                        if usize::try_from(*byte_len).ok() != Some(bytes.len())
+                            || std::str::from_utf8(bytes).is_err()
+                        {
+                            errors.push(ResourceIrError { function: function.name.clone(), message: "payload String no conserva una secuencia UTF-8 válida con longitud exacta".into() });
                         }
                         if owner_slot.is_some_and(|slot| slot.0 as usize >= local_count) {
                             errors.push(ResourceIrError { function: function.name.clone(), message: "slot String inexistente".into() });
+                        }
+                        if let Err(message) = verify_string_owner(function, *value, *owner_slot) {
+                            errors.push(ResourceIrError { function: function.name.clone(), message });
                         }
                     }
                     ResourceInstruction::ListInsert { container, id, .. } => {

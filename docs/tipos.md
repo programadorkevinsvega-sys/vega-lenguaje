@@ -1,6 +1,42 @@
 Roadmap maestro de implementación completa de tipos en Vega
 Objetivo: que todos los tipos incorporados de Vega estén completamente soportados por Resource SSA, backend C y backend ASM, manteniendo una sola semántica, propiedad segura y destrucción determinista.
 
+## Modelo de tipos aprobado y reglas de diseño
+
+Este apartado fija la dirección del lenguaje; no adelanta fases de implementación ni declara soporte completo. La especificación normativa es [ESPECIFICACION_V0.md](ESPECIFICACION_V0.md).
+
+### Tipos numéricos predeterminados y exactos
+
+- `Int` es siempre entero con signo de 64 bits; `UInt` es siempre entero sin signo de 64 bits.
+- `Float` es siempre binary64; `Float32` es binary32 y `Float64` es el nombre explícito de binary64.
+- Se ofrecen `Int8/16/32/64/128` y `UInt8/16/32/64/128` para anchuras explícitas.
+- `IntPtr` y `UIntPtr` siguen la anchura del puntero del target y se reservan para tamaños/offsets/plataforma/ABI; no se usan para formatos binarios portables.
+- `Bool`, `Char` (escalar Unicode válido) y `Unit` son tipos distintos.
+- No hay conversiones numéricas implícitas peligrosas. `as` solo para conversiones demostrablemente totales; las potencialmente fallidas usan conversión comprobada como `.try_into()?`. Los backends comparten idéntica semántica.
+
+### Texto, colecciones y tipos compuestos
+
+- `String` es propietario e inmutable por defecto; `str` es una vista prestada e inmutable, sin propiedad ni destrucción del buffer.
+- `List[T]`, `Map[K,V]`, `Set[T]`, `SortedMap[K,V]`, `SortedSet[T]` y `Deque[T]` son las colecciones previstas. No se incluye `LinkedList` en la biblioteca estándar inicial.
+- `Option[T]` y `Result[T,E]` representan ausencia y error explícitos.
+- La implementación de cada tipo exige typeck, representación/layout, lowering/IR, ownership y Drop cuando corresponda, soporte real de backend y pruebas positivas/negativas. Un nombre registrado no equivale a soporte de extremo a extremo.
+
+### Propiedad, memoria y concurrencia
+
+- Se conserva el modelo Vega: un propietario por valor no-`Copy`, movimientos para transferir, `.clone()` explícito para duplicar y vistas prestadas con reglas de lifetimes.
+- `Box[T]` representa propiedad única indirecta; cualquier elección física optimizada debe preservar semántica, identidad, destrucción y ABI.
+- `Shared[T]`/`Weak[T]` son explícitos. No se infiere conteo de referencias ni se crea sharing silencioso al asignar un valor movido.
+- `Mutex[T]` ofrece mutabilidad sincronizada con guards verificados. No se importan automáticamente `Cell`, `RefCell` o `RwLock` como semánticas de Rust.
+- La concurrencia debe respetar transferencia segura, aliasing, exclusividad y ausencia de data races.
+
+### APIs estándar y FFI
+
+Las APIs usan tipos que reflejan su dominio: longitudes/capacidades/índices con `UIntPtr`; tamaños de archivo con el tipo definido por el contrato (habitualmente `UInt64`); códigos de protocolo con anchura explícita; `Int` para contadores generales cuando corresponda. FFI resuelve tipos C como `c_long` según target/ABI concreto, nunca mediante una suposición universal. Ninguna conveniencia de API puede debilitar los contratos de ownership o seguridad.
+
+### Estado de implementación
+
+Este modelo es una decisión de diseño y un objetivo de implementación. Las fases siguientes del roadmap siguen siendo obligatorias: tipos escalares, agregados, genéricos, Option/Result, colecciones, vistas, memoria compartida y certificación. No declarar una familia terminada hasta que funcione en Resource SSA, C y ASM con pruebas de ejecución y rechazo.
+
 Este roadmap conserva la arquitectura aprobada:
 Frontend común
 

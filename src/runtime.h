@@ -129,7 +129,7 @@ static inline void lg_runtime_drop_external(void **handle, void (*drop)(void *))
  * longitud negativa, un puntero nulo o un flag de ownership corrupto lleguen
  * a memcpy/free. */
 static inline void lg_str_validate(lg_str s) {
-    if (s.len < 0 || s.heap > 1 || (s.len > 0 && s.ptr == NULL)) {
+    if (s.len < 0 || s.heap > 1 || (s.len > 0 && s.ptr == NULL) || (s.heap == 1 && s.ptr == NULL)) {
         lg_panic("representacion lg_str invalida");
     }
     if ((uint64_t)s.len >= (uint64_t)SIZE_MAX) {

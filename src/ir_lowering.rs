@@ -324,13 +324,13 @@ fn collect_declarations(program: &Program) -> Vec<verified_ir::FrontendDeclarati
         .items
         .iter()
         .filter_map(|item| {
-            use verified_ir::{FrontendDeclaration, FrontendDeclarationKind as Kind};
-            let (kind, name) = match item {
+            use verified_ir::{FrontendAbi, FrontendDeclaration, FrontendDeclarationKind as Kind};
+            let (kind, name, abi) = match item {
                 Item::Fn(_) => return None,
-                Item::Import(path) => (Kind::Import, path.join(".")),
-                Item::Struct(declaration) => (Kind::Struct, declaration.name.clone()),
-                Item::Enum(declaration) => (Kind::Enum, declaration.name.clone()),
-                Item::Trait(declaration) => (Kind::Trait, declaration.name.clone()),
+                Item::Import(path) => (Kind::Import, path.join("."), None),
+                Item::Struct(declaration) => (Kind::Struct, declaration.name.clone(), None),
+                Item::Enum(declaration) => (Kind::Enum, declaration.name.clone(), None),
+                Item::Trait(declaration) => (Kind::Trait, declaration.name.clone(), None),
                 Item::Impl(declaration) => (
                     Kind::Impl,
                     declaration
@@ -339,10 +339,18 @@ fn collect_declarations(program: &Program) -> Vec<verified_ir::FrontendDeclarati
                         .unwrap_or(&declaration.target)
                         .name
                         .clone(),
+                    None,
                 ),
-                Item::Extern(declaration) => (Kind::Extern, declaration.module.clone()),
+                Item::Extern(declaration) => (
+                    Kind::Extern,
+                    declaration.module.clone(),
+                    Some(match declaration.abi {
+                        crate::ast::ExternAbi::C => FrontendAbi::C,
+                        crate::ast::ExternAbi::Rust => FrontendAbi::Rust,
+                    }),
+                ),
             };
-            Some(FrontendDeclaration { kind, name })
+            Some(FrontendDeclaration { kind, name, abi })
         })
         .collect()
 }

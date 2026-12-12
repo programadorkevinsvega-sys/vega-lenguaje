@@ -102,6 +102,70 @@ fn local_name(local: crate::verified_ir::LocalId) -> String {
     format!("local_{}", local.0)
 }
 
+fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
+    let mut output = String::new();
+    for layout in &frontend.layouts {
+        if !layout.generic_params.is_empty() {
+            return Err(err("<layouts>", format!("tipo opaco genérico no soportado en C: {}", layout.name)));
+        }
+        if let crate::verified_ir::FrontendTypeLayoutKind::Opaque { destructor } = &layout.kind {
+            let crate::verified_ir::DestructorContract::C { symbol } = destructor else {
+                return Err(err("<layouts>", format!("tipo opaco {} requiere destructor Rust nativo y no puede emitirse en C", layout.name)));
+            };
+            let name = ident(&layout.name);
+            let cty = format!("lg_{}", name);
+            output.push_str(&format!("typedef struct {} {{ void *ptr; }} {};\n", cty, cty));
+            output.push_str(&format!("extern void {}(void *);\n", symbol));
+            output.push_str(&format!(
+                "static inline {} lg_move_{}({} *source) {{ if (source == NULL || source->ptr == NULL) lg_panic(\\\"move de handle opaco inactivo\\\"); {} moved = *source; source->ptr = NULL; return moved; }}\n",
+                cty, name, cty, cty
+            ));
+            output.push_str(&format!(
+                "static inline void lg_drop_{}({} *value) {{ if (value != NULL) lg_runtime_drop_external(&value->ptr, {}); }}\n",
+                name, cty, symbol
+            ));
+        }
+    }
+    Ok(output)
+}
+
+fn emit_external_prototypes(frontend: &FrontendModule) -> Result<String> {
+    let mut signatures = BTreeMap::<String, String>::new();
+    for function in &frontend.functions {
+        for expression in &function.expressions {
+            let FrontendExpressionKind::Call {
+                callee: FrontendCallable::Named(name),
+                arguments,
+                argument_modes,
+                expected_argument_types,
+                ..
+            } = &expression.kind else { continue; };
+            if !frontend.external_calls.contains(name) { continue; }
+            if arguments.len() != expected_argument_types.len() || arguments.len() != argument_modes.len() {
+                return Err(err(&function.name, format!("firma externa incompleta para {}", name)));
+            }
+            let mut params = Vec::new();
+            for (ty, mode) in expected_argument_types.iter().zip(argument_modes) {
+                let cty = c_owned_type(ty, Some(*mode))
+                    .ok_or_else(|| err(&function.name, format!("tipo de parámetro externo no soportado: {:?}", ty)))?;
+                params.push(cty);
+            }
+            let ret = c_owned_type(&expression.ty, None)
+                .ok_or_else(|| err(&function.name, format!("retorno externo no soportado: {:?}", expression.ty)))?;
+            let symbol = format!("vega_{}", ident(name));
+            let signature = format!("extern {} {}({});\n", ret, symbol,
+                if params.is_empty() { "void".into() } else { params.join(", ") });
+            if let Some(previous) = signatures.insert(symbol.clone(), signature.clone()) {
+                if previous != signature {
+                    return Err(err(&function.name, format!("firmas externas incompatibles para {}", name)));
+                }
+            }
+        }
+    }
+    Ok(signatures.into_values().collect())
+}
+
+
 fn ssa_name(value: ValueId) -> String {
     format!("ssa_{}", value.0)
 }
@@ -484,6 +548,38 @@ impl<'a> FunctionEmitter<'a> {
                         _ => return Err(err(&self.source.name, "tipo de print no soportado en Resource SSA C")),
                     };
                     self.output.push_str(&format!("    {};\n", call));
+                } else if self.external_calls.contains(&name) {
+                    let FrontendExpressionKind::Call { argument_modes, expected_argument_types, .. } =
+                        &self.expression(id)?.kind else { unreachable!() };
+                    if arguments.len() != expected_argument_types.len() || arguments.len() != argument_modes.len() {
+                        return Err(err(&self.source.name, format!("firma externa incompleta para {}", name)));
+                    }
+                    let mut args = Vec::new();
+                    for ((argument, expected), mode) in arguments.iter().zip(expected_argument_types).zip(argument_modes) {
+                        let actual = &self.expression(*argument)?.ty;
+                        if *actual == Type::String {
+                            args.push(match mode {
+                                ParamMode::Own => self.owned_expression(*argument)?,
+                                ParamMode::Read => self.view_expression(*argument)?,
+                                ParamMode::Mut => return Err(err(&self.source.name, "parámetro externo String mut no soportado")),
+                            });
+                        } else if actual.is_resource() && *mode == ParamMode::Own {
+                            args.push(self.owned_expression(*argument)?);
+                        } else {
+                            if c_owned_type(expected, Some(*mode)).is_none() {
+                                return Err(err(&self.source.name, format!("tipo de argumento externo no soportado: {:?}", expected)));
+                            }
+                            self.emit_expression(*argument)?;
+                            args.push(ssa_name(*argument));
+                        }
+                    }
+                    let symbol = format!("vega_{}", ident(&name));
+                    let invocation = format!("{}({})", symbol, args.join(", "));
+                    if expression.ty == Type::Unit {
+                        self.output.push_str(&format!("    {};\\n", invocation));
+                    } else {
+                        self.output.push_str(&format!("    {} = {};\\n", ssa_name(id), invocation));
+                    }
                 } else {
                     let callee = self.functions.get(&name)
                         .ok_or_else(|| err(&self.source.name, format!("llamada sin cuerpo Vega verificable: {}", name)))?;
@@ -628,7 +724,7 @@ impl<'a> FunctionEmitter<'a> {
 
     fn value_returns_from_local(&self, value: ValueId, local: crate::verified_ir::LocalId) -> bool {
         let Ok(expression) = self.expression(value) else { return false; };
-        if expression.ty != Type::String {
+        if !expression.ty.is_resource() {
             return false;
         }
         match &expression.kind {
@@ -720,8 +816,13 @@ impl<'a> FunctionEmitter<'a> {
                 Type::Bool => self.output.push_str(&format!("    bool {} = false;\n", ssa_name(expression.id))),
                 Type::I64 => self.output.push_str(&format!("    int64_t {} = 0;\n", ssa_name(expression.id))),
                 Type::Unit => {}
+                other if other.is_resource() => {
+                    let cty = c_owned_type(other, None)
+                        .ok_or_else(|| err(&self.source.name, format!("tipo SSA propietario sin C type: {:?}", other)))?;
+                    self.output.push_str(&format!("    {} {} = {{0}};\\n", cty, ssa_name(expression.id)));
+                }
                 other => return Err(err(&self.source.name, format!(
-                    "ValueId {} con tipo fuera del subconjunto String C: {:?}", expression.id.0, other
+                    "ValueId {} con tipo fuera del subconjunto Resource SSA C: {:?}", expression.id.0, other
                 ))),
             }
             if expression.ty == Type::String
@@ -778,7 +879,8 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
         symbols.insert(function.name.clone(), symbol);
     }
 
-    let mut output = String::new();
+    let mut output = emit_opaque_layouts(frontend)?;
+    output.push_str(&emit_external_prototypes(frontend)?);
     for function in &frontend.functions {
         let resource = resources.functions.iter().find(|candidate| candidate.name == function.name)
             .ok_or_else(|| err(&function.name, "función ausente en Resource SSA"))?;

@@ -773,7 +773,7 @@ impl<'a> FunctionEmitter<'a> {
         for parameter in &self.source.params { parameter_locals.insert(parameter.local); }
         let return_type = c_owned_type(&self.resource.owner_model.return_type, None)
             .ok_or_else(|| err(&self.source.name, "tipo de retorno fuera del subconjunto Resource SSA C"))?;
-        let c_return = if self.source.name == "main" { "int" } else { return_type };
+        let c_return = if self.source.name == "main" { "int".to_string() } else { return_type };
         let mut parameters = Vec::new();
         for parameter in &self.source.params {
             let (ty, _mode) = self.local_type(parameter.local)?;
@@ -886,7 +886,7 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
             .ok_or_else(|| err(&function.name, "función ausente en Resource SSA"))?;
         let return_type = c_owned_type(&resource.owner_model.return_type, None)
             .ok_or_else(|| err(&function.name, "tipo de retorno no soportado por Resource SSA C"))?;
-        let c_return = if function.name == "main" { "int" } else { return_type };
+        let c_return = if function.name == "main" { "int".to_string() } else { return_type };
         let mut params = Vec::new();
         for parameter in &function.params {
             let local = resource.locals.get(parameter.local.0 as usize)

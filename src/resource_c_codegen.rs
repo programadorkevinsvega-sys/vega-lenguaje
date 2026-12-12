@@ -633,9 +633,9 @@ pub fn supports(frontend: &FrontendModule, resources: &ResourceSsaModule) -> boo
             if !matches!(block.terminator, Term::Jump(_) | Term::Branch { .. } | Term::Return(_) | Term::Unreachable) {
                 return false;
             }
-            if let Term::Return(Some(value)) = block.terminator {
+            if let Term::Return(Some(value)) = &block.terminator {
                 if resource.owner_model.return_type == Type::String {
-                    if let Some(expression) = source.expressions.iter().find(|expression| expression.id == value) {
+                    if let Some(expression) = source.expressions.iter().find(|expression| expression.id == *value) {
                         if matches!(&expression.kind, FrontendExpressionKind::Local(_))
                             && expression.access != FrontendAccess::Own
                         {

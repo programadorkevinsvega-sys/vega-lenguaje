@@ -451,3 +451,19 @@ La especificación de estas representaciones debe fijar orden de bits, endianess
 5. C y ASM consumen las mismas operaciones verificadas. Si un target no soporta una operación, se rechaza antes de emitir código; no se permite aproximación semántica ni fallback.
 6. Cada familia requiere pruebas positivas y negativas, pruebas de límites y overflow, ejecución diferencial C/ASM en el subconjunto soportado y sanitizadores aplicables.
 7. La presencia en este catálogo significa plan de diseño, no disponibilidad en v0 ni soporte completo.
+
+
+## Magnitudes físicas y cantidades dimensionales (planificadas)
+
+El subsistema de fórmulas nativas podrá ofrecer cantidades físicas con magnitud y dimensión verificadas en compilación. La propuesta inicial usa las siete dimensiones base SI (longitud, masa, tiempo, corriente eléctrica, temperatura termodinámica, cantidad de sustancia e intensidad luminosa) y tipos/metadatos dimensionales para cantidades derivadas. Los nombres de unidades como `m`, `kg`, `s`, `A`, `K`, `mol` y `cd` representan unidades, no tipos numéricos independientes: unidades distintas de una misma dimensión deberán convertirse mediante factores definidos y verificables.
+
+Tipos conceptuales previstos (no habilitados en v0): `Quantity[T, Dimension]`, `Vector[T, Dimension]`, `Point[T, Dimension]` y `Angle`. La magnitud numérica subyacente y su representación/precisión deben quedar definidas por el tipo numérico y el target; `Dimension` es metadato de compilación y no debe imponer un coste runtime si el programa no solicita comprobaciones dinámicas.
+
+Reglas dimensionales previstas:
+- multiplicar cantidades suma sus exponentes dimensionales;
+- dividir cantidades resta sus exponentes;
+- sumar/restar requiere dimensiones compatibles y conversión de unidad definida;
+- potencias y raíces solo se aceptan cuando el resultado dimensional sea representable según la política exacta que se especifique;
+- puntos geométricos y vectores no son intercambiables: restar dos puntos puede producir un vector, pero sumar dos puntos no se habilita automáticamente.
+
+La implementación debe definir representación exacta de exponentes, unidades derivadas, factores de conversión, precisión/redondeo y comportamiento de overflow. No asumir que `double` es la representación universal ni introducir conversiones silenciosas. Véase [formulas_nativas.md](formulas_nativas.md). Todo este apartado es diseño planificado, no soporte implementado.

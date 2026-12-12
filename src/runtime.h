@@ -13,6 +13,7 @@
 #include <ctype.h>
 #include <signal.h>
 #include <unistd.h>
+#include <sys/random.h>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -112,6 +113,31 @@ static inline void lg_free(void *p) {
 static inline void *lg_runtime_alloc(size_t n) { return lg_alloc(n); }
 static inline void *lg_runtime_realloc(void *p, size_t n) { return lg_realloc(p, n); }
 static inline void lg_runtime_free(void *p) { lg_free(p); }
+
+static inline uint64_t lg_runtime_hash_seed(void) {
+    uint64_t seed = 0;
+    size_t offset = 0;
+    while (offset < sizeof seed) {
+        ssize_t count = getrandom((unsigned char *)&seed + offset, sizeof seed - offset, 0);
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        if (count <= 0) {
+            lg_panic("no se pudo obtener una semilla aleatoria para Map");
+        }
+        offset += (size_t)count;
+    }
+    return seed;
+}
+
+static inline uint64_t lg_hash_mix(uint64_t seed, uint64_t hash) {
+    uint64_t value = hash ^ seed;
+    value ^= value >> 30;
+    value *= UINT64_C(0xbf58476d1ce4e5b9);
+    value ^= value >> 27;
+    value *= UINT64_C(0x94d049bb133111eb);
+    return value ^ (value >> 31);
+}
 
 /* Todas las rutas de destrucción pasan por esta interfaz de runtime. Los
  * backends no manipulan directamente el registro de IDs ni liberan buffers
@@ -766,6 +792,21 @@ typedef struct lg_owner_id {
     uint32_t kind;
 } lg_owner_id;
 
+#define LG_OWNER_ID_DYNAMIC_KIND UINT32_MAX
+static uint64_t lg_dynamic_owner_counter = 1;
+
+static inline lg_owner_id lg_dynamic_owner_id_next(void) {
+    uint64_t id = __atomic_fetch_add(&lg_dynamic_owner_counter, 1, __ATOMIC_RELAXED);
+    if (id == 0 || id == UINT64_MAX) {
+        lg_panic("se agotaron los OwnerId dinamicos");
+    }
+    return (lg_owner_id){
+        .function = (uint32_t)(id >> 32),
+        .index = (uint32_t)id,
+        .kind = LG_OWNER_ID_DYNAMIC_KIND
+    };
+}
+
 typedef struct lg_owned_str {
     lg_str value;
     lg_owner_id owner;
@@ -831,4 +872,18 @@ static inline void lg_owned_str_drop(lg_owned_str *value) {
         value->owner = (lg_owner_id){ 0, 0, 0 };
         value->active = 0;
     }
+}
+
+static inline lg_owned_str lg_owned_str_clone_dynamic(const lg_owned_str *source) {
+    lg_owned_str_validate(source);
+    if (!source->active) {
+        lg_panic("clonacion de lg_owned_str inactivo");
+    }
+    lg_owner_id owner = lg_dynamic_owner_id_next();
+    return lg_owned_str_init(
+        lg_clone_str(source->value),
+        owner.function,
+        owner.index,
+        owner.kind
+    );
 }

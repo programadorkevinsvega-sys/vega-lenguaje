@@ -1564,6 +1564,56 @@ mod tests {
         lower_and_verify_source(source).map(|_| ())
     }
 
+    fn compile_and_run_verified_c(
+        c_source: &str,
+        name: &str,
+    ) -> Result<(String, String, bool), String> {
+        static NEXT_TEMP_ID: std::sync::atomic::AtomicUsize =
+            std::sync::atomic::AtomicUsize::new(0);
+
+        let directory = std::env::temp_dir().join(format!(
+            "vega_{name}_{}_{}",
+            std::process::id(),
+            NEXT_TEMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&directory).map_err(|error| error.to_string())?;
+        let result = (|| {
+            let source_path = directory.join("generated.c");
+            let executable = directory.join("generated");
+            std::fs::write(&source_path, c_source).map_err(|error| error.to_string())?;
+            let compile = std::process::Command::new("cc")
+                .args(["-std=gnu11", "-g", "-fsanitize=address,undefined", "-o"])
+                .arg(&executable)
+                .arg(&source_path)
+                .output()
+                .map_err(|error| format!("no se pudo ejecutar cc: {error}"))?;
+            if !compile.status.success() {
+                return Err(format!(
+                    "cc falló al compilar C generado:\n{}",
+                    String::from_utf8_lossy(&compile.stderr)
+                ));
+            }
+            let run = std::process::Command::new(&executable)
+                .env("ASAN_OPTIONS", "detect_leaks=1")
+                .env("UBSAN_OPTIONS", "halt_on_error=1")
+                .output()
+                .map_err(|error| format!("no se pudo ejecutar C generado: {error}"))?;
+            Ok((
+                String::from_utf8_lossy(&run.stdout).into_owned(),
+                String::from_utf8_lossy(&run.stderr).into_owned(),
+                run.status.success(),
+            ))
+        })();
+        let cleanup = std::fs::remove_dir_all(&directory)
+            .map_err(|error| format!("no se pudo limpiar {}: {error}", directory.display()));
+        match (result, cleanup) {
+            (Ok(output), Ok(())) => Ok(output),
+            (Err(error), Ok(())) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+            (Err(error), Err(cleanup_error)) => Err(format!("{error}; además, {cleanup_error}")),
+        }
+    }
+
     #[test]
     fn lowers_calls_and_implicit_scalar_returns() {
         let source = r#"
@@ -1605,6 +1655,286 @@ fn main():
         assert!(
             assignments >= 2,
             "Resource SSA debe conservar inicialización y actualización del local; obtuvo {assignments}"
+        );
+    }
+
+    #[test]
+    fn resource_ssa_models_map_accesses_and_mutations_explicitly() {
+        let source = r#"
+fn main():
+    var values: Map[Int, Int] = {1: 2}
+    values.insert(1, 3)
+    present = values.contains_key(1)
+    found = values.get(1)
+    removed = values.remove(1)
+    keys = values.keys()
+    copied_values = values.values()
+    length = values.len()
+    empty = values.is_empty()
+    values.clear()
+    print(present)
+"#;
+        let module = lower_and_verify_source(source)
+            .unwrap_or_else(|errors| panic!("lowering de Map: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificada");
+        let resource = crate::resource_ir::lower_and_verify(frontend)
+            .unwrap_or_else(|errors| panic!("Resource SSA Map: {errors:#?}"));
+        let function = &frontend.functions[0];
+        let resource_function = resource
+            .functions
+            .iter()
+            .find(|candidate| candidate.name == function.name)
+            .expect("Resource SSA de main");
+        let instructions = resource_function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .collect::<Vec<_>>();
+        let call_id = |method: &str| {
+            function.expressions.iter().find_map(|expression| {
+                matches!(
+                    &expression.kind,
+                    verified_ir::FrontendExpressionKind::Call {
+                        callee: verified_ir::FrontendCallable::Method { name, .. },
+                        ..
+                    } if name == method
+                )
+                .then_some(expression.id)
+            })
+        };
+
+        for (method, operation) in [
+            (
+                "contains_key",
+                crate::resource_ir::MapReadOperation::ContainsKey,
+            ),
+            ("get", crate::resource_ir::MapReadOperation::Get),
+            ("keys", crate::resource_ir::MapReadOperation::Keys),
+            ("values", crate::resource_ir::MapReadOperation::Values),
+            ("len", crate::resource_ir::MapReadOperation::Len),
+            ("is_empty", crate::resource_ir::MapReadOperation::IsEmpty),
+        ] {
+            let call = call_id(method).unwrap_or_else(|| panic!("falta llamada {method}"));
+            assert!(
+                instructions.iter().any(|instruction| matches!(
+                    instruction,
+                    crate::resource_ir::ResourceInstruction::MapRead {
+                        call: lowered_call,
+                        operation: lowered_operation,
+                        ..
+                    } if *lowered_call == call && *lowered_operation == operation
+                )),
+                "Map Resource SSA no modela {method} como {operation:?}"
+            );
+        }
+        for (method, operation) in [
+            ("insert", crate::resource_ir::MapOperation::Insert),
+            ("remove", crate::resource_ir::MapOperation::Remove),
+            ("clear", crate::resource_ir::MapOperation::Clear),
+        ] {
+            let call = call_id(method).unwrap_or_else(|| panic!("falta llamada {method}"));
+            assert!(
+                instructions.iter().any(|instruction| matches!(
+                    instruction,
+                    crate::resource_ir::ResourceInstruction::MapMutate {
+                        call: lowered_call,
+                        operation: lowered_operation,
+                        ..
+                    } if *lowered_call == call && *lowered_operation == operation
+                )),
+                "Map Resource SSA no modela {method} como {operation:?}"
+            );
+        }
+        assert!(
+            instructions.iter().any(|instruction| matches!(
+                instruction,
+                crate::resource_ir::ResourceInstruction::MapInsert {
+                    key_id,
+                    value_id,
+                    ..
+                } if key_id.container == value_id.container
+                    && key_id.ordinal == value_id.ordinal
+                    && key_id.role == crate::resource_ir::ElementRole::MapKey
+                    && value_id.role == crate::resource_ir::ElementRole::MapValue
+                    && key_id != value_id
+            )),
+            "Map literal must keep distinct key and value element identities"
+        );
+        let insert_call = call_id("insert").expect("insert call");
+        assert!(
+            instructions.iter().any(|instruction| matches!(
+                instruction,
+                crate::resource_ir::ResourceInstruction::MapMutate {
+                    call,
+                    inserted_key_id: Some(key_id),
+                    inserted_value_id: Some(value_id),
+                    ..
+                } if *call == insert_call
+                    && key_id.ordinal == insert_call.0
+                    && value_id.ordinal == insert_call.0
+                    && key_id.role == crate::resource_ir::ElementRole::MapKey
+                    && value_id.role == crate::resource_ir::ElementRole::MapValue
+                    && key_id != value_id
+            )),
+            "Map insert must retain distinct key and value identities"
+        );
+    }
+
+    #[test]
+    fn resource_ssa_c_backend_emits_and_runs_map_operations() {
+        let source = r#"
+fn main():
+    var values: Map[Int, Int] = {1: 10, 2: 20}
+    values.insert(3, 30)
+    values.insert(4, 40)
+    values.insert(5, 50)
+    values.insert(6, 60)
+    values.insert(7, 70)
+    values.insert(8, 80)
+    values.insert(9, 90)
+    values.insert(10, 100)
+    values.insert(1, 11)
+    found = values.get(1)
+    removed = values.remove(2)
+    keys = values.keys()
+    copied_values = values.values()
+    print(values.len())
+    print(values.contains_key(2))
+    print(found.is_some())
+    print(found.unwrap())
+    print(keys.len())
+    print(copied_values.len())
+    print(removed.is_some())
+    print(removed.unwrap())
+    values.clear()
+    print(values.is_empty())
+"#;
+        let module = lower_and_verify_source(source)
+            .unwrap_or_else(|errors| panic!("lowering de Map: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificada");
+        let plans = crate::drop_glue::build_module_drop_plans(
+            frontend,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        )
+        .unwrap_or_else(|errors| panic!("Drop plans Map: {errors:#?}"));
+        let generated = crate::codegen::generate_verified(&module, &plans)
+            .unwrap_or_else(|errors| panic!("C desde Resource SSA Map: {errors:#?}"));
+        let generated = format!(
+            "#define LG_TEST_MEMORY_ACCOUNTING\n{generated}\n\
+             static void __attribute__((destructor)) verify_map_runtime_accounting(void) {{\n\
+                 if (lg_test_allocations != lg_test_frees || lg_test_dynamic_ids_created != lg_test_dynamic_ids_retired) {{\n\
+                     fprintf(stderr, \"Map runtime accounting mismatch: allocations=%zu frees=%zu ids_created=%llu ids_retired=%llu\\n\", lg_test_allocations, lg_test_frees, (unsigned long long)lg_test_dynamic_ids_created, (unsigned long long)lg_test_dynamic_ids_retired);\n\
+                     _Exit(2);\n\
+                 }}\n\
+             }}\n"
+        );
+
+        assert!(generated.contains("C generado directamente desde Resource SSA verificada"));
+        let (stdout, stderr, success) = compile_and_run_verified_c(&generated, "map_resource_ssa")
+            .unwrap_or_else(|error| panic!("C runtime Map: {error}"));
+        assert!(success, "C generado falló:\n{stderr}");
+        assert_eq!(stdout, "9\nfalse\ntrue\n11\n9\n9\ntrue\n20\ntrue\n");
+    }
+
+    #[test]
+    fn resource_ssa_c_backend_owns_string_map_keys_and_keys_results() {
+        let source = r#"
+fn main():
+    var values: Map[String, Int] = {}
+    values.insert("uno", 1)
+    values.insert("dos", 2)
+    values.insert("uno", 11)
+    found = values.get("uno")
+    removed = values.remove("dos")
+    keys = values.keys()
+    copied_values = values.values()
+    print(values.len())
+    print(values.contains_key("dos"))
+    print(found.unwrap())
+    print(keys.len())
+    print(keys.contains("uno"))
+    print(keys.contains("dos"))
+    print(copied_values.len())
+    print(copied_values.contains(11))
+    print(removed.unwrap())
+    values.clear()
+    print(values.is_empty())
+"#;
+        let module = lower_and_verify_source(source)
+            .unwrap_or_else(|errors| panic!("lowering de Map[String, Int]: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificada");
+        let plans = crate::drop_glue::build_module_drop_plans(
+            frontend,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        )
+        .unwrap_or_else(|errors| panic!("Drop plans Map[String, Int]: {errors:#?}"));
+        let generated = crate::codegen::generate_verified(&module, &plans)
+            .unwrap_or_else(|errors| panic!("C desde Resource SSA Map[String, Int]: {errors:#?}"));
+        let generated = format!(
+            "#define LG_TEST_MEMORY_ACCOUNTING\n{generated}\n\
+             static void __attribute__((destructor)) verify_string_map_runtime_accounting(void) {{\n\
+                 if (lg_test_allocations != lg_test_frees || lg_test_dynamic_ids_created != lg_test_dynamic_ids_retired) {{\n\
+                     fprintf(stderr, \"String Map accounting mismatch: allocations=%zu frees=%zu ids_created=%llu ids_retired=%llu\\n\", lg_test_allocations, lg_test_frees, (unsigned long long)lg_test_dynamic_ids_created, (unsigned long long)lg_test_dynamic_ids_retired);\n\
+                     _Exit(2);\n\
+                 }}\n\
+             }}\n"
+        );
+        assert!(generated.contains("lg_Map_Str_Int_set"));
+        let (stdout, stderr, success) =
+            compile_and_run_verified_c(&generated, "map_string_keys_resource_ssa")
+                .unwrap_or_else(|error| panic!("C runtime Map[String, Int]: {error}"));
+        assert!(success, "C generado falló:\n{stderr}");
+        assert_eq!(stdout, "1\nfalse\n11\n1\ntrue\nfalse\n1\ntrue\n2\ntrue\n");
+    }
+
+    #[test]
+    fn canonical_gate_rejects_mismatched_map_calls_or_containers() {
+        let source = r#"
+fn main():
+    var values: Map[Int, Int] = {1: 2}
+    found = values.get(1)
+    values.insert(2, 3)
+"#;
+        let module = lower_and_verify_source(source)
+            .unwrap_or_else(|errors| panic!("lowering de Map: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificada");
+        let resource = crate::resource_ir::lower_and_verify(frontend)
+            .unwrap_or_else(|errors| panic!("Resource SSA Map: {errors:#?}"));
+
+        let mut wrong_read_call = resource.clone();
+        let read = wrong_read_call.functions[0]
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.instructions)
+            .find_map(|instruction| match instruction {
+                crate::resource_ir::ResourceInstruction::MapRead { call, .. } => Some(call),
+                _ => None,
+            })
+            .expect("MapRead");
+        *read = ValueId(u32::MAX);
+        assert!(
+            verified_ir::verify_with_resources(&module, &wrong_read_call).is_err(),
+            "el gate canónico debe rechazar un call MapRead inexistente"
+        );
+
+        let mut wrong_mutation_container = resource;
+        let mutation = wrong_mutation_container.functions[0]
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.instructions)
+            .find_map(|instruction| match instruction {
+                crate::resource_ir::ResourceInstruction::MapMutate {
+                    container,
+                    operation: crate::resource_ir::MapOperation::Insert,
+                    ..
+                } => Some(container),
+                _ => None,
+            })
+            .expect("MapMutate Insert");
+        *mutation = ValueId(0);
+        assert!(
+            verified_ir::verify_with_resources(&module, &wrong_mutation_container).is_err(),
+            "el gate canónico debe rechazar un contenedor MapMutate alterado"
         );
     }
 

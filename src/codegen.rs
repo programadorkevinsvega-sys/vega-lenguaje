@@ -61,6 +61,8 @@ use crate::ast::*;
 const RUNTIME: &str = include_str!("runtime.h");
 const RUNTIME_LIST_I64: &str = include_str!("runtime_list_i64.h");
 const RUNTIME_OWNED_LIST_I64: &str = include_str!("runtime_owned_list_i64.h");
+const RUNTIME_LIST_OWNED_STR: &str = include_str!("runtime_list_owned_str.h");
+const RUNTIME_OWNED_LIST_OWNED_STR: &str = include_str!("runtime_owned_list_owned_str.h");
 const MAP_TEMPLATE: &str = include_str!("map_template.h");
 
 #[derive(Debug, Clone, PartialEq)]
@@ -460,9 +462,44 @@ pub fn generate_verified_with_resources(
                     } | crate::resource_ir::ResourceInstruction::ListClone { .. }
                         | crate::resource_ir::ResourceInstruction::ListInsert { .. }
                         | crate::resource_ir::ResourceInstruction::ListMutate { .. }
+                        | crate::resource_ir::ResourceInstruction::Allocate {
+                            kind: crate::resource_ir::ContainerKind::Map,
+                            ..
+                        }
+                        | crate::resource_ir::ResourceInstruction::MapInsert { .. }
+                        | crate::resource_ir::ResourceInstruction::MapRead { .. }
+                        | crate::resource_ir::ResourceInstruction::MapMutate { .. }
                 )
             })
         })
+    });
+    let has_list_owned_str = frontend.functions.iter().any(|function| {
+        function.expressions.iter().any(|expression| {
+            matches!(
+                &expression.ty,
+                crate::verified_ir::Type::Vega { head, args, .. }
+                    if (head == "List" && args.as_slice() == [crate::verified_ir::Type::String])
+                        || (head == "Map"
+                            && args.as_slice()
+                                == [crate::verified_ir::Type::String, crate::verified_ir::Type::I64])
+            )
+        }) || function.locals.iter().any(|local| {
+            matches!(
+                &local.ty,
+                crate::verified_ir::Type::Vega { head, args, .. }
+                    if (head == "List" && args.as_slice() == [crate::verified_ir::Type::String])
+                        || (head == "Map"
+                            && args.as_slice()
+                                == [crate::verified_ir::Type::String, crate::verified_ir::Type::I64])
+            )
+        }) || matches!(
+            &function.return_type,
+            crate::verified_ir::Type::Vega { head, args, .. }
+                if (head == "List" && args.as_slice() == [crate::verified_ir::Type::String])
+                    || (head == "Map"
+                        && args.as_slice()
+                            == [crate::verified_ir::Type::String, crate::verified_ir::Type::I64])
+        )
     });
     let mut generated = String::new();
     if has_list_i64 {
@@ -473,6 +510,12 @@ pub fn generate_verified_with_resources(
         generated.push_str(RUNTIME_OWNED_LIST_I64);
     } else {
         generated.push_str(RUNTIME);
+    }
+    if has_list_owned_str {
+        generated.push('\n');
+        generated.push_str(RUNTIME_LIST_OWNED_STR);
+        generated.push('\n');
+        generated.push_str(RUNTIME_OWNED_LIST_OWNED_STR);
     }
     generated.push_str("\n/* C generado directamente desde Resource SSA verificada. */\n");
     generated.push_str(&body);
@@ -1235,6 +1278,10 @@ fn apply_verified_drop_plans(
                             || name == "Listener"
                             || name == "Conn"))
                         || (name == "List" && args.as_slice() == [LayoutType::I64])
+                        || (name == "List" && args.as_slice() == [LayoutType::String])
+                        || (name == "Map"
+                            && (args.as_slice() == [LayoutType::I64, LayoutType::I64]
+                                || args.as_slice() == [LayoutType::String, LayoutType::I64]))
                 }
                 _ => false,
             };
@@ -1884,6 +1931,9 @@ impl Gen {
             });
         let mut s = String::new();
         s.push_str(&format!(
+            "static inline {kc} {n}_key_view({kc} k) {{ return k; }}\n"
+        ));
+        s.push_str(&format!(
             "static inline uint64_t {n}_hash({kc} k) {{ {hash} }}\n"
         ));
         s.push_str(&format!(
@@ -1905,6 +1955,7 @@ impl Gen {
             .replace("@N@", n)
             .replace("@M@", &mangle(ty))
             .replace("@K@", kc)
+            .replace("@KV@", kc)
             .replace("@V@", vc)
             .replace("@OPT@", oc)
             .replace("@LK@", lk)

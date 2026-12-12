@@ -8,6 +8,8 @@ use crate::verified_ir::{
     FrontendFunction, FrontendModule, ParamMode, Type, ValueId,
 };
 
+const MAP_TEMPLATE: &str = include_str!("map_template.h");
+
 #[derive(Debug, Clone)]
 pub struct Error {
     pub function: String,
@@ -77,12 +79,72 @@ fn is_list_i64(ty: &Type) -> bool {
     )
 }
 
+fn is_list_string(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Vega {
+            head,
+            args,
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        } if head == "List" && args.as_slice() == [Type::String]
+    )
+}
+
 fn is_option_i64(ty: &Type) -> bool {
     matches!(
         ty,
         Type::Vega { head, args, .. }
             if head == "Option" && args.as_slice() == [Type::I64]
     )
+}
+
+fn is_map_i64_i64(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Vega {
+            head,
+            args,
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        } if head == "Map" && args.as_slice() == [Type::I64, Type::I64]
+    )
+}
+
+fn is_map_string_i64(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Vega {
+            head,
+            args,
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        } if head == "Map" && args.as_slice() == [Type::String, Type::I64]
+    )
+}
+
+fn is_supported_map(ty: &Type) -> bool {
+    is_map_i64_i64(ty) || is_map_string_i64(ty)
+}
+
+fn map_key_type(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Vega { head, args, .. } if head == "Map" && args.len() == 2 => args.first(),
+        _ => None,
+    }
+}
+
+fn map_mangle(ty: &Type) -> Option<String> {
+    match ty {
+        ty if is_map_i64_i64(ty) => Some("Map_Int_Int".into()),
+        ty if is_map_string_i64(ty) => Some("Map_Str_Int".into()),
+        _ => None,
+    }
+}
+
+fn map_storage_type(ty: &Type) -> Option<String> {
+    map_mangle(ty).map(|name| format!("lg_{name}"))
+}
+
+fn owned_map_type(ty: &Type) -> Option<String> {
+    map_mangle(ty).map(|name| format!("lg_owned_{name}"))
 }
 
 fn c_type(ty: &Type, mode: Option<ParamMode>) -> Option<&'static str> {
@@ -100,29 +162,47 @@ fn c_type(ty: &Type, mode: Option<ParamMode>) -> Option<&'static str> {
         } else {
             "lg_owned_list_i64"
         }),
+        ty if is_list_string(ty) => Some(if mode == Some(ParamMode::Read) {
+            "lg_list_owned_str_view"
+        } else {
+            "lg_owned_list_owned_str"
+        }),
         ty if is_option_i64(ty) => Some("lg_option_i64"),
         _ => None,
     }
 }
 
 fn c_owned_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
-    c_type(ty, mode).map(str::to_owned).or_else(|| match ty {
-        Type::Resource(name) => Some(format!("lg_{}", ident(name))),
-        Type::Vega {
-            head,
-            args,
-            ownership,
-            ..
-        } if args.is_empty() && *ownership != crate::verified_ir::ValueOwnership::Unknown => {
-            Some(format!("lg_{}", ident(head)))
-        }
-        _ => None,
-    })
+    map_storage_type(ty)
+        .and_then(|storage| match mode {
+            Some(ParamMode::Read) => Some(storage),
+            _ => owned_map_type(ty),
+        })
+        .or_else(|| c_type(ty, mode).map(str::to_owned))
+        .or_else(|| match ty {
+            ty if is_list_string(ty) => Some(if mode == Some(ParamMode::Read) {
+                "lg_list_owned_str_view".into()
+            } else {
+                "lg_owned_list_owned_str".into()
+            }),
+            Type::Resource(name) => Some(format!("lg_{}", ident(name))),
+            Type::Vega {
+                head,
+                args,
+                ownership,
+                ..
+            } if args.is_empty() && *ownership != crate::verified_ir::ValueOwnership::Unknown => {
+                Some(format!("lg_{}", ident(head)))
+            }
+            _ => None,
+        })
 }
 
 fn c_owned_drop(ty: &Type) -> Option<String> {
     match ty {
+        ty if is_supported_map(ty) => Some(format!("lg_owned_{}_drop", map_mangle(ty)?)),
         ty if is_list_i64(ty) => Some("lg_owned_list_i64_drop".into()),
+        ty if is_list_string(ty) => Some("lg_owned_list_owned_str_drop".into()),
         Type::Resource(name) => Some(format!("lg_drop_{}", ident(name))),
         Type::Vega {
             head,
@@ -138,7 +218,9 @@ fn c_owned_drop(ty: &Type) -> Option<String> {
 
 fn c_move_symbol(ty: &Type) -> Option<String> {
     match ty {
+        ty if is_supported_map(ty) => Some(format!("lg_owned_{}_move", map_mangle(ty)?)),
         ty if is_list_i64(ty) => Some("lg_owned_list_i64_move".into()),
+        ty if is_list_string(ty) => Some("lg_owned_list_owned_str_move".into()),
         Type::Resource(name) => Some(format!("lg_move_{}", ident(name))),
         Type::Vega {
             head,
@@ -395,6 +477,125 @@ fn emit_external_prototypes(frontend: &FrontendModule) -> Result<String> {
     Ok(signatures.into_values().collect())
 }
 
+fn emit_map_instance(ty: &Type) -> String {
+    let Some(mangle) = map_mangle(ty) else {
+        return String::new();
+    };
+    let name = format!("lg_{mangle}");
+    let (key, key_view, key_view_body, hash, eq, drop_key, clone_key, key_list) =
+        if is_map_i64_i64(ty) {
+            (
+                "int64_t",
+                "int64_t",
+                "return key;",
+                "return lg_hash_int(key);",
+                "return left == right;",
+                "(void)key;",
+                "return key;",
+                "lg_list_i64",
+            )
+        } else {
+            (
+                "lg_owned_str",
+                "lg_str",
+                "return lg_owned_str_borrow(&key);",
+                "return lg_hash_str(key);",
+                "return lg_str_eq(lg_owned_str_borrow(&left), right);",
+                "lg_owned_str_drop(key);",
+                "return lg_owned_str_clone_dynamic(&key);",
+                "lg_list_owned_str",
+            )
+        };
+    let mut output = format!(
+        "static inline {key_view} {name}_key_view({key} key) {{ {key_view_body} }}\n\
+         static inline uint64_t {name}_hash({key_view} key) {{ {hash} }}\n\
+         static inline bool {name}_eq({key} left, {key_view} right) {{ {eq} }}\n\
+         static inline void {name}_dropk({key} *key) {{ {drop_key} }}\n\
+         static inline {key} {name}_clonek({key} key) {{ {clone_key} }}\n\
+         static inline void {name}_dropv(int64_t *value) {{ (void)value; }}\n\
+         static inline int64_t {name}_clonev(int64_t value) {{ return value; }}\n"
+    );
+    output.push_str(
+        &MAP_TEMPLATE
+            .replace("@N@", &name)
+            .replace("@M@", &mangle)
+            .replace("@K@", key)
+            .replace("@KV@", key_view)
+            .replace("@V@", "int64_t")
+            .replace("@OPT@", "lg_option_i64")
+            .replace("@LK@", key_list)
+            .replace("@LV@", "lg_list_i64"),
+    );
+    output.push_str(&format!(
+        "\ntypedef struct {{ {name} value; lg_owner_id owner; uint8_t active; }} lg_owned_{mangle};\n\
+         static inline void lg_owned_{mangle}_validate(const lg_owned_{mangle} *source) {{\n\
+             if (source == NULL || source->active > 1) lg_panic(\"estado de Map propietario invalido\");\n\
+             if (source->active) {name}_validate(&source->value);\n\
+             else if (source->value.ents != NULL || source->value.idx != NULL || source->value.n != 0 || source->value.ecap != 0 || source->value.icap != 0 || source->value.len != 0 || source->value.seed != 0 || source->owner.function != 0 || source->owner.index != 0 || source->owner.kind != 0) lg_panic(\"Map inactivo conserva almacenamiento u OwnerId\");\n\
+         }}\n\
+         static inline lg_owned_{mangle} lg_owned_{mangle}_init({name} value, uint32_t function, uint32_t index, uint32_t kind) {{\n\
+             {name}_validate(&value);\n\
+             return (lg_owned_{mangle}){{ .value = value, .owner = {{ function, index, kind }}, .active = 1 }};\n\
+         }}\n\
+         static inline lg_owned_{mangle} lg_owned_{mangle}_move(lg_owned_{mangle} *source) {{\n\
+             lg_owned_{mangle}_validate(source);\n\
+             if (!source->active) lg_panic(\"transferencia de Map inactivo\");\n\
+             lg_owned_{mangle} moved = *source;\n\
+             *source = (lg_owned_{mangle}){{ 0 }};\n\
+             return moved;\n\
+         }}\n\
+         static inline void lg_owned_{mangle}_drop(lg_owned_{mangle} *source) {{\n\
+             lg_owned_{mangle}_validate(source);\n\
+             if (source->active) {{\n\
+                 {name}_clear(&source->value);\n\
+                 *source = (lg_owned_{mangle}){{ 0 }};\n\
+             }}\n\
+         }}\n"
+    ));
+    output
+}
+
+fn emit_map_helpers(frontend: &FrontendModule) -> String {
+    let mut output = String::new();
+    let map_i64_i64 = frontend.functions.iter().any(|function| {
+        function
+            .expressions
+            .iter()
+            .any(|expression| is_map_i64_i64(&expression.ty))
+            || function
+                .locals
+                .iter()
+                .any(|local| is_map_i64_i64(&local.ty))
+            || is_map_i64_i64(&function.return_type)
+    });
+    let map_string_i64 = frontend.functions.iter().any(|function| {
+        function
+            .expressions
+            .iter()
+            .any(|expression| is_map_string_i64(&expression.ty))
+            || function
+                .locals
+                .iter()
+                .any(|local| is_map_string_i64(&local.ty))
+            || is_map_string_i64(&function.return_type)
+    });
+    if map_i64_i64 {
+        output.push_str(&emit_map_instance(&Type::Vega {
+            head: "Map".into(),
+            args: vec![Type::I64, Type::I64],
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        }));
+    }
+    if map_string_i64 {
+        output.push_str(&emit_map_instance(&Type::Vega {
+            head: "Map".into(),
+            args: vec![Type::String, Type::I64],
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        }));
+    }
+    output
+}
+
 fn ssa_name(value: ValueId) -> String {
     format!("ssa_{}", value.0)
 }
@@ -643,6 +844,83 @@ impl<'a> FunctionEmitter<'a> {
         ))
     }
 
+    fn list_string_source(&self, value: ValueId) -> Result<String> {
+        let expression = self.expression(value)?;
+        if !is_list_string(&expression.ty) {
+            return Err(err(
+                &self.source.name,
+                format!("ValueId {} no es List[String]", value.0),
+            ));
+        }
+        let local = self
+            .value_slots
+            .get(&value)
+            .copied()
+            .or(match &expression.kind {
+                FrontendExpressionKind::Local(local) => Some(*local),
+                _ => None,
+            });
+        Ok(local.map(local_name).unwrap_or_else(|| ssa_name(value)))
+    }
+
+    fn list_string_view_expression(&mut self, value: ValueId) -> Result<String> {
+        self.emit_expression(value)?;
+        let expression = self.expression(value)?;
+        if let FrontendExpressionKind::Local(local) = &expression.kind {
+            if self.local_type(*local)?.1 == Some(ParamMode::Read) {
+                return Ok(local_name(*local));
+            }
+        }
+        Ok(format!(
+            "lg_owned_list_owned_str_borrow(&{})",
+            self.list_string_source(value)?
+        ))
+    }
+
+    fn map_source(&self, value: ValueId) -> Result<String> {
+        let expression = self.expression(value)?;
+        if !is_supported_map(&expression.ty) {
+            return Err(err(
+                &self.source.name,
+                format!("ValueId {} no es un Map admitido", value.0),
+            ));
+        }
+        let local = self
+            .value_slots
+            .get(&value)
+            .copied()
+            .or(match &expression.kind {
+                FrontendExpressionKind::Local(local) => Some(*local),
+                _ => None,
+            });
+        Ok(local.map(local_name).unwrap_or_else(|| ssa_name(value)))
+    }
+
+    fn map_view_expression(&mut self, value: ValueId) -> Result<String> {
+        self.emit_expression(value)?;
+        let expression = self.expression(value)?;
+        let source = self.map_source(value)?;
+        if let FrontendExpressionKind::Local(local) = &expression.kind {
+            if self.local_type(*local)?.1 == Some(ParamMode::Read) {
+                return Ok(source);
+            }
+        }
+        Ok(format!("{}.value", source))
+    }
+
+    fn map_mut_expression(&self, value: ValueId) -> Result<String> {
+        let expression = self.expression(value)?;
+        if let FrontendExpressionKind::Local(local) = &expression.kind {
+            if self.local_type(*local)?.1 == Some(ParamMode::Read) {
+                return Err(err(
+                    &self.source.name,
+                    "no se puede mutar un parámetro Map read",
+                ));
+            }
+        }
+        Ok(format!("&{}.value", self.map_source(value)?))
+    }
+
     fn emit_list_allocation(&mut self, instruction: &ResourceInstruction) -> Result<bool> {
         let ResourceInstruction::Allocate {
             value,
@@ -680,6 +958,56 @@ impl<'a> FunctionEmitter<'a> {
         self.output.push_str(&format!(
             "    {} = lg_owned_list_i64_init(lg_list_i64_new(INT64_C({})), {}u, {}u, {}u);\n",
             destination,
+            capacity,
+            owner.function,
+            owner.index,
+            owner_kind(owner.kind)
+        ));
+        Ok(true)
+    }
+
+    fn emit_map_allocation(&mut self, instruction: &ResourceInstruction) -> Result<bool> {
+        let ResourceInstruction::Allocate {
+            value,
+            owner_slot,
+            kind: crate::resource_ir::ContainerKind::Map,
+            capacity,
+            ..
+        } = instruction
+        else {
+            return Ok(false);
+        };
+        let ty = &self.expression(*value)?.ty;
+        if !is_supported_map(ty) {
+            return Err(err(
+                &self.source.name,
+                format!(
+                    "Allocate Map para ValueId {} con tipo no admitido {:?}",
+                    value.0, ty
+                ),
+            ));
+        }
+        let owner = self.owner_for(*value, ty)?;
+        if !self.emitted.insert(*value) {
+            return Err(err(
+                &self.source.name,
+                format!("ValueId {} asignado más de una vez", value.0),
+            ));
+        }
+        if let Some(slot) = owner_slot {
+            self.value_slots.insert(*value, *slot);
+        }
+        let destination = self
+            .value_slots
+            .get(value)
+            .copied()
+            .map(local_name)
+            .unwrap_or_else(|| ssa_name(*value));
+        self.output.push_str(&format!(
+            "    {} = lg_owned_{}_init(lg_{}_new_with_capacity(INT64_C({})), {}u, {}u, {}u);\n",
+            destination,
+            map_mangle(ty).expect("supported Map has a generated name"),
+            map_mangle(ty).expect("supported Map has a generated name"),
             capacity,
             owner.function,
             owner.index,
@@ -897,6 +1225,410 @@ impl<'a> FunctionEmitter<'a> {
                     format!(
                         "llamada List[Int].{} no soportada con firma {:?} -> {:?}",
                         name, arguments, return_type
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_list_string_method(
+        &mut self,
+        call: ValueId,
+        receiver: ValueId,
+        name: &str,
+        arguments: &[ValueId],
+        return_type: &Type,
+    ) -> Result<()> {
+        if !is_list_string(&self.expression(receiver)?.ty) {
+            return Err(err(
+                &self.source.name,
+                format!("método `{}` requiere List[String]", name),
+            ));
+        }
+        let view = self.list_string_view_expression(receiver)?;
+        match name {
+            "len" if arguments.is_empty() && *return_type == Type::I64 => {
+                self.output
+                    .push_str(&format!("    {} = {}.len;\n", ssa_name(call), view));
+            }
+            "is_empty" if arguments.is_empty() && *return_type == Type::Bool => {
+                self.output
+                    .push_str(&format!("    {} = ({}.len == 0);\n", ssa_name(call), view));
+            }
+            "contains"
+                if arguments.len() == 1
+                    && self.expression(arguments[0])?.ty == Type::String
+                    && *return_type == Type::Bool =>
+            {
+                let key = self.view_expression(arguments[0])?;
+                self.output.push_str(&format!(
+                    "    {} = lg_list_owned_str_contains({}, {});\n",
+                    ssa_name(call),
+                    view,
+                    key
+                ));
+            }
+            _ => {
+                return Err(err(
+                    &self.source.name,
+                    format!(
+                        "llamada List[String].{} no soportada con firma {:?} -> {:?}",
+                        name, arguments, return_type
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_map_insert(
+        &mut self,
+        container: ValueId,
+        key: ValueId,
+        value: ValueId,
+        key_id: crate::resource_ir::DynamicElementId,
+        value_id: crate::resource_ir::DynamicElementId,
+    ) -> Result<()> {
+        let map_type = self.expression(container)?.ty.clone();
+        let key_type = map_key_type(&map_type).cloned();
+        if !is_supported_map(&map_type)
+            || key_type.as_ref() != Some(&self.expression(key)?.ty)
+            || self.expression(value)?.ty != Type::I64
+            || key_id.container != container
+            || value_id.container != container
+            || key_id.role != crate::resource_ir::ElementRole::MapKey
+            || value_id.role != crate::resource_ir::ElementRole::MapValue
+            || key_id == value_id
+        {
+            return Err(err(
+                &self.source.name,
+                "MapInsert no conserva tipos o identidades independientes de clave y valor",
+            ));
+        }
+        let key_value = if key_type == Some(Type::String) {
+            self.owned_expression(key)?
+        } else {
+            self.emit_expression(key)?;
+            ssa_name(key)
+        };
+        self.emit_expression(value)?;
+        let target = self.map_mut_expression(container)?;
+        let name = map_mangle(&map_type).expect("supported Map has a generated name");
+        self.output.push_str(&format!(
+            "    lg_{}_set({}, {}, ssa_{});\n",
+            name, target, key_value, value.0
+        ));
+        Ok(())
+    }
+
+    fn emit_map_read(
+        &mut self,
+        call: ValueId,
+        container: ValueId,
+        operation: crate::resource_ir::MapReadOperation,
+        arguments: &[ValueId],
+    ) -> Result<()> {
+        let expression = self.expression(call)?;
+        let FrontendExpressionKind::Call {
+            callee: FrontendCallable::Method { receiver, name },
+            arguments: call_arguments,
+            ..
+        } = &expression.kind
+        else {
+            return Err(err(
+                &self.source.name,
+                format!(
+                    "MapRead ValueId {} no referencia una llamada de método",
+                    call.0
+                ),
+            ));
+        };
+        let map_type = self.expression(container)?.ty.clone();
+        let key_type = map_key_type(&map_type).cloned();
+        if *receiver != container || call_arguments != arguments || !is_supported_map(&map_type) {
+            return Err(err(
+                &self.source.name,
+                format!(
+                    "MapRead ValueId {} no coincide con su receptor o argumentos",
+                    call.0
+                ),
+            ));
+        }
+        let map = self.map_view_expression(container)?;
+        let map_name = map_mangle(&map_type).expect("supported Map has a generated name");
+        match operation {
+            crate::resource_ir::MapReadOperation::Get
+                if name == "get"
+                    && arguments.len() == 1
+                    && key_type.as_ref() == Some(&self.expression(arguments[0])?.ty)
+                    && is_option_i64(&expression.ty) =>
+            {
+                let key = if key_type == Some(Type::String) {
+                    self.view_expression(arguments[0])?
+                } else {
+                    self.emit_expression(arguments[0])?;
+                    ssa_name(arguments[0])
+                };
+                self.output.push_str(&format!(
+                    "    {} = lg_{}_get({}, {});\n",
+                    ssa_name(call),
+                    map_name,
+                    map,
+                    key
+                ));
+            }
+            crate::resource_ir::MapReadOperation::ContainsKey
+                if name == "contains_key"
+                    && arguments.len() == 1
+                    && key_type.as_ref() == Some(&self.expression(arguments[0])?.ty)
+                    && expression.ty == Type::Bool =>
+            {
+                let key = if key_type == Some(Type::String) {
+                    self.view_expression(arguments[0])?
+                } else {
+                    self.emit_expression(arguments[0])?;
+                    ssa_name(arguments[0])
+                };
+                self.output.push_str(&format!(
+                    "    {} = lg_{}_contains_key({}, {});\n",
+                    ssa_name(call),
+                    map_name,
+                    map,
+                    key
+                ));
+            }
+            crate::resource_ir::MapReadOperation::Keys
+                if name == "keys"
+                    && arguments.is_empty()
+                    && ((key_type == Some(Type::String) && is_list_string(&expression.ty))
+                        || (key_type == Some(Type::I64) && is_list_i64(&expression.ty))) =>
+            {
+                let owner = self.owner_for(call, &expression.ty)?;
+                let destination = self
+                    .value_slots
+                    .get(&call)
+                    .copied()
+                    .map(local_name)
+                    .unwrap_or_else(|| ssa_name(call));
+                if key_type == Some(Type::String) {
+                    self.output.push_str(&format!(
+                        "    {} = lg_owned_list_owned_str_init(lg_{}_keys({}), {}u, {}u, {}u);\n",
+                        destination,
+                        map_name,
+                        map,
+                        owner.function,
+                        owner.index,
+                        owner_kind(owner.kind)
+                    ));
+                } else {
+                    self.output.push_str(&format!(
+                        "    {} = lg_owned_list_i64_init(lg_{}_keys({}), {}u, {}u, {}u);\n",
+                        destination,
+                        map_name,
+                        map,
+                        owner.function,
+                        owner.index,
+                        owner_kind(owner.kind)
+                    ));
+                }
+            }
+            crate::resource_ir::MapReadOperation::Values
+                if name == "values" && arguments.is_empty() && is_list_i64(&expression.ty) =>
+            {
+                let owner = self.owner_for(call, &expression.ty)?;
+                let destination = self
+                    .value_slots
+                    .get(&call)
+                    .copied()
+                    .map(local_name)
+                    .unwrap_or_else(|| ssa_name(call));
+                self.output.push_str(&format!(
+                    "    {} = lg_owned_list_i64_init(lg_{}_values({}), {}u, {}u, {}u);\n",
+                    destination,
+                    map_name,
+                    map,
+                    owner.function,
+                    owner.index,
+                    owner_kind(owner.kind)
+                ));
+            }
+            crate::resource_ir::MapReadOperation::Len
+                if name == "len" && arguments.is_empty() && expression.ty == Type::I64 =>
+            {
+                self.output
+                    .push_str(&format!("    {} = {}.len;\n", ssa_name(call), map));
+            }
+            crate::resource_ir::MapReadOperation::IsEmpty
+                if name == "is_empty" && arguments.is_empty() && expression.ty == Type::Bool =>
+            {
+                self.output
+                    .push_str(&format!("    {} = ({}.len == 0);\n", ssa_name(call), map));
+            }
+            _ => {
+                return Err(err(
+                    &self.source.name,
+                    format!(
+                        "operación Map[Int, Int] {:?} no soportada o incoherente para `{}`",
+                        operation, name
+                    ),
+                ));
+            }
+        }
+        self.emitted.insert(call);
+        Ok(())
+    }
+
+    fn emit_map_mutation(
+        &mut self,
+        call: ValueId,
+        container: ValueId,
+        operation: crate::resource_ir::MapOperation,
+        arguments: &[ValueId],
+        inserted_key_id: Option<crate::resource_ir::DynamicElementId>,
+        inserted_value_id: Option<crate::resource_ir::DynamicElementId>,
+    ) -> Result<()> {
+        let expression = self.expression(call)?;
+        let FrontendExpressionKind::Call {
+            callee: FrontendCallable::Method { receiver, name },
+            arguments: call_arguments,
+            argument_modes,
+            ..
+        } = &expression.kind
+        else {
+            return Err(err(
+                &self.source.name,
+                format!(
+                    "MapMutate ValueId {} no referencia una llamada de método",
+                    call.0
+                ),
+            ));
+        };
+        let map_type = self.expression(container)?.ty.clone();
+        let key_type = map_key_type(&map_type).cloned();
+        if *receiver != container || call_arguments != arguments || !is_supported_map(&map_type) {
+            return Err(err(
+                &self.source.name,
+                format!(
+                    "MapMutate ValueId {} no coincide con su receptor o argumentos",
+                    call.0
+                ),
+            ));
+        }
+        let target = self.map_mut_expression(container)?;
+        let map_name = map_mangle(&map_type).expect("supported Map has a generated name");
+        match operation {
+            crate::resource_ir::MapOperation::Insert
+                if name == "insert"
+                    && arguments.len() == 2
+                    && key_type.as_ref() == Some(&self.expression(arguments[0])?.ty)
+                    && self.expression(arguments[1])?.ty == Type::I64
+                    && expression.ty == Type::Unit
+                    && argument_modes.as_slice() == [ParamMode::Own, ParamMode::Own]
+                    && inserted_key_id.is_some_and(|id| {
+                        id.container == container
+                            && id.role == crate::resource_ir::ElementRole::MapKey
+                    })
+                    && inserted_value_id.is_some_and(|id| {
+                        id.container == container
+                            && id.role == crate::resource_ir::ElementRole::MapValue
+                    })
+                    && inserted_key_id != inserted_value_id =>
+            {
+                let key = if key_type == Some(Type::String) {
+                    self.owned_expression(arguments[0])?
+                } else {
+                    self.emit_expression(arguments[0])?;
+                    ssa_name(arguments[0])
+                };
+                self.emit_expression(arguments[1])?;
+                self.output.push_str(&format!(
+                    "    lg_{}_set({}, {}, ssa_{});\n",
+                    map_name, target, key, arguments[1].0
+                ));
+            }
+            crate::resource_ir::MapOperation::Remove
+                if name == "remove"
+                    && arguments.len() == 1
+                    && key_type.as_ref() == Some(&self.expression(arguments[0])?.ty)
+                    && is_option_i64(&expression.ty)
+                    && inserted_key_id.is_none()
+                    && inserted_value_id.is_none() =>
+            {
+                let key = if key_type == Some(Type::String) {
+                    self.view_expression(arguments[0])?
+                } else {
+                    self.emit_expression(arguments[0])?;
+                    ssa_name(arguments[0])
+                };
+                self.output.push_str(&format!(
+                    "    {} = lg_{}_remove({}, {});\n",
+                    ssa_name(call),
+                    map_name,
+                    target,
+                    key
+                ));
+            }
+            crate::resource_ir::MapOperation::Clear
+                if name == "clear"
+                    && arguments.is_empty()
+                    && expression.ty == Type::Unit
+                    && inserted_key_id.is_none()
+                    && inserted_value_id.is_none() =>
+            {
+                self.output
+                    .push_str(&format!("    lg_{}_clear({});\n", map_name, target));
+            }
+            _ => {
+                return Err(err(
+                    &self.source.name,
+                    format!(
+                        "operación Map admitido {:?} no soportada o incoherente para `{}`",
+                        operation, name
+                    ),
+                ));
+            }
+        }
+        self.emitted.insert(call);
+        Ok(())
+    }
+
+    fn emit_option_i64_method(
+        &mut self,
+        call: ValueId,
+        receiver: ValueId,
+        name: &str,
+        arguments: &[ValueId],
+        return_type: &Type,
+    ) -> Result<()> {
+        if !is_option_i64(&self.expression(receiver)?.ty) || !arguments.is_empty() {
+            return Err(err(
+                &self.source.name,
+                format!(
+                    "Option[Int].{} requiere un receptor válido y cero argumentos",
+                    name
+                ),
+            ));
+        }
+        self.emit_expression(receiver)?;
+        match name {
+            "is_some" if *return_type == Type::Bool => self.output.push_str(&format!(
+                "    {} = ssa_{}.is_some;\n",
+                ssa_name(call),
+                receiver.0
+            )),
+            "unwrap" if *return_type == Type::I64 => self.output.push_str(&format!(
+                "    if (!ssa_{}.is_some) lg_panic(\"unwrap de Option vacía\");\n    {} = ssa_{}.value;\n",
+                receiver.0,
+                ssa_name(call),
+                receiver.0
+            )),
+            _ => {
+                return Err(err(
+                    &self.source.name,
+                    format!(
+                        "método Option[Int].{} no soportado o con retorno {:?}",
+                        name, return_type
                     ),
                 ));
             }
@@ -1327,7 +2059,25 @@ impl<'a> FunctionEmitter<'a> {
                 callee, arguments, ..
             } => {
                 if let FrontendCallable::Method { receiver, name } = callee {
-                    self.emit_list_method(id, receiver, &name, &arguments, &expression.ty)?;
+                    if is_option_i64(&self.expression(receiver)?.ty) {
+                        self.emit_option_i64_method(
+                            id,
+                            receiver,
+                            &name,
+                            &arguments,
+                            &expression.ty,
+                        )?;
+                    } else if is_list_string(&self.expression(receiver)?.ty) {
+                        self.emit_list_string_method(
+                            id,
+                            receiver,
+                            &name,
+                            &arguments,
+                            &expression.ty,
+                        )?;
+                    } else {
+                        self.emit_list_method(id, receiver, &name, &arguments, &expression.ty)?;
+                    }
                 } else {
                     let FrontendCallable::Named(name) = callee else {
                         return Err(err(
@@ -1471,6 +2221,17 @@ impl<'a> FunctionEmitter<'a> {
                                         ))
                                     }
                                 });
+                            } else if is_supported_map(arg_ty) {
+                                args.push(match mode {
+                                    ParamMode::Own => self.owned_expression(*argument)?,
+                                    ParamMode::Read => self.map_view_expression(*argument)?,
+                                    ParamMode::Mut => {
+                                        return Err(err(
+                                            &self.source.name,
+                                            "parámetro Map[Int, Int] mut no soportado",
+                                        ))
+                                    }
+                                });
                             } else {
                                 self.emit_expression(*argument)?;
                                 args.push(ssa_name(*argument));
@@ -1489,6 +2250,16 @@ impl<'a> FunctionEmitter<'a> {
                                     .push_str(&format!("    {} = {};\n", destination, invocation));
                             }
                             ty if is_list_i64(ty) => {
+                                let destination = self
+                                    .value_slots
+                                    .get(&id)
+                                    .copied()
+                                    .map(local_name)
+                                    .unwrap_or_else(|| ssa_name(id));
+                                self.output
+                                    .push_str(&format!("    {} = {};\n", destination, invocation));
+                            }
+                            ty if is_supported_map(ty) => {
                                 let destination = self
                                     .value_slots
                                     .get(&id)
@@ -1557,6 +2328,9 @@ impl<'a> FunctionEmitter<'a> {
         if self.emit_list_allocation(instruction)? {
             return Ok(());
         }
+        if self.emit_map_allocation(instruction)? {
+            return Ok(());
+        }
         if self.emit_allocation(instruction)? {
             return Ok(());
         }
@@ -1618,6 +2392,34 @@ impl<'a> FunctionEmitter<'a> {
                 ));
                 Ok(())
             }
+            ResourceInstruction::MapInsert {
+                container,
+                key,
+                value,
+                key_id,
+                value_id,
+            } => self.emit_map_insert(*container, *key, *value, *key_id, *value_id),
+            ResourceInstruction::MapRead {
+                call,
+                container,
+                operation,
+                arguments,
+            } => self.emit_map_read(*call, *container, *operation, arguments),
+            ResourceInstruction::MapMutate {
+                call,
+                container,
+                operation,
+                arguments,
+                inserted_key_id,
+                inserted_value_id,
+            } => self.emit_map_mutation(
+                *call,
+                *container,
+                *operation,
+                arguments,
+                *inserted_key_id,
+                *inserted_value_id,
+            ),
             ResourceInstruction::AssignPlace { target, value } => {
                 let target_expression = self.expression(*target)?;
                 let FrontendExpressionKind::Index { base, index } = &target_expression.kind else {
@@ -1791,11 +2593,29 @@ impl<'a> FunctionEmitter<'a> {
                 replaces_owner,
             } => {
                 let (ty, mode) = self.local_type(*local)?;
-                if mode == Some(ParamMode::Read) || !ty.is_resource() {
+                if mode == Some(ParamMode::Read) {
                     return Err(err(
                         &self.source.name,
-                        "AssignOwner destino no es un slot propietario",
+                        format!(
+                            "AssignOwner no puede escribir el parámetro read local {} de tipo {:?}",
+                            local.0, ty
+                        ),
                     ));
+                }
+                if !ty.is_resource() {
+                    if self.expression(*value)?.ty != *ty {
+                        return Err(err(
+                            &self.source.name,
+                            "AssignOwner de valor Copy tiene tipos incompatibles",
+                        ));
+                    }
+                    self.emit_expression(*value)?;
+                    self.output.push_str(&format!(
+                        "    {} = {};\n",
+                        local_name(*local),
+                        ssa_name(*value)
+                    ));
+                    return Ok(());
                 }
                 let source = self.owned_expression(*value)?;
                 let transfer = format!("transfer_{}", self.next_transfer);
@@ -2229,7 +3049,15 @@ impl<'a> FunctionEmitter<'a> {
                     .push_str(&format!("    (void){};\n", local_name(*local)));
             }
             for expression in &self.source.expressions {
-                if expression.ty != Type::Unit {
+                let has_ssa_storage = match (&expression.ty, &expression.kind) {
+                    (Type::Unit, _) => false,
+                    (Type::String, FrontendExpressionKind::Local(_)) => {
+                        self.owned_values.contains(&expression.id)
+                    }
+                    (Type::String, _) => !self.value_slots.contains_key(&expression.id),
+                    _ => true,
+                };
+                if has_ssa_storage {
                     self.output
                         .push_str(&format!("    (void){};\n", ssa_name(expression.id)));
                 }
@@ -2299,6 +3127,7 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
     }
 
     let mut output = emit_opaque_layouts(frontend)?;
+    output.push_str(&emit_map_helpers(frontend));
     output.push_str(&emit_external_prototypes(frontend)?);
     for function in &frontend.functions {
         let resource = resources
@@ -2426,11 +3255,32 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 && head == "List"
                 && args.as_slice() == [Type::I64])
                 || (head == "Option" && args.as_slice() == [Type::I64])
+                || is_supported_map(ty)
+                || is_list_string(ty)
                 || (args.is_empty()
                     && *ownership == ValueOwnership::Owned
                     && opaque_names.contains(head.as_str()))
         }
         _ => false,
+    };
+    let map_rejection = |ty: &Type| match ty {
+        Type::Vega { head, args, .. } if head == "Map" && !is_supported_map(ty) => Some(
+            if args
+                .first()
+                .is_some_and(|key| *key != Type::I64 && *key != Type::String)
+            {
+                format!(
+                    "Map key type {:?} has no verified Hash/Eq implementation in Resource SSA C",
+                    args.first()
+                )
+            } else {
+                format!(
+                    "Map value type {:?} has no verified Resource SSA C lowering",
+                    args.get(1)
+                )
+            },
+        ),
+        _ => None,
     };
     let known_functions = frontend
         .functions
@@ -2445,6 +3295,23 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
         else {
             return Some(format!("función '{}' ausente en Resource SSA", source.name));
         };
+        if let Some((_, ty, _)) = resource
+            .locals
+            .iter()
+            .find(|(_, ty, _)| map_rejection(ty).is_some())
+        {
+            return map_rejection(ty);
+        }
+        if let Some(reason) = map_rejection(&resource.owner_model.return_type) {
+            return Some(reason);
+        }
+        if resource
+            .locals
+            .iter()
+            .any(|(_, ty, mode)| is_supported_map(ty) && *mode == Some(ParamMode::Mut))
+        {
+            return Some("parámetros Map[Int, Int] mut no tienen lowering C".into());
+        }
         if !allowed_type(&resource.owner_model.return_type) {
             return Some(format!(
                 "retorno no soportado en '{}': {:?}",
@@ -2480,6 +3347,25 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     {
                         return Some(format!(
                             "literal List ValueId {} no es List[Int]",
+                            expression.id.0
+                        ));
+                    }
+                }
+                FrontendExpressionKind::Map(entries) => {
+                    if !is_supported_map(&expression.ty)
+                        || entries.iter().any(|(key, value)| {
+                            source
+                                .expressions
+                                .get(key.0 as usize)
+                                .is_none_or(|key| map_key_type(&expression.ty) != Some(&key.ty))
+                                || source
+                                    .expressions
+                                    .get(value.0 as usize)
+                                    .is_none_or(|value| value.ty != Type::I64)
+                        })
+                    {
+                        return Some(format!(
+                            "literal Map ValueId {} no es Map[Int, Int]",
                             expression.id.0
                         ));
                     }
@@ -2568,11 +3454,13 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             source
                                 .expressions
                                 .get(argument.0 as usize)
-                                .is_some_and(|argument| is_list_i64(&argument.ty))
+                                .is_some_and(|argument| {
+                                    is_list_i64(&argument.ty) || is_supported_map(&argument.ty)
+                                })
                         })
                     {
                         return Some(format!(
-                            "List[Int] no se cruza por llamadas externas C en '{}'",
+                            "List[Int] y Map[Int, Int] no se cruzan por llamadas externas C en '{}'",
                             name
                         ));
                     }
@@ -2595,6 +3483,14 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             .get(argument.0 as usize)
                             .is_some_and(|argument| argument.ty == Type::I64)
                     });
+                    let map_key = map_key_type(&receiver.ty);
+                    let args_match_map_key = arguments.len() == 1
+                        && map_key.is_some_and(|key| {
+                            source
+                                .expressions
+                                .get(arguments[0].0 as usize)
+                                .is_some_and(|argument| &argument.ty == key)
+                        });
                     let supported = is_list_i64(&receiver.ty)
                         && match name.as_str() {
                             "len" => {
@@ -2642,9 +3538,102 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             }
                             _ => false,
                         };
-                    if !supported {
+                    let supported_list_string = is_list_string(&receiver.ty)
+                        && match name.as_str() {
+                            "len" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && arguments.is_empty()
+                                    && expression.ty == Type::I64
+                            }
+                            "is_empty" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && arguments.is_empty()
+                                    && expression.ty == Type::Bool
+                            }
+                            "contains" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && arguments.len() == 1
+                                    && source
+                                        .expressions
+                                        .get(arguments[0].0 as usize)
+                                        .is_some_and(|argument| argument.ty == Type::String)
+                                    && expression.ty == Type::Bool
+                            }
+                            _ => false,
+                        };
+                    let supported_map = is_supported_map(&receiver.ty)
+                        && match name.as_str() {
+                            "get" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && args_match_map_key
+                                    && is_option_i64(&expression.ty)
+                            }
+                            "contains_key" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && args_match_map_key
+                                    && expression.ty == Type::Bool
+                            }
+                            "keys" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && arguments.is_empty()
+                                    && if map_key == Some(&Type::String) {
+                                        is_list_string(&expression.ty)
+                                    } else {
+                                        is_list_i64(&expression.ty)
+                                    }
+                            }
+                            "values" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && arguments.is_empty()
+                                    && is_list_i64(&expression.ty)
+                            }
+                            "len" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && arguments.is_empty()
+                                    && expression.ty == Type::I64
+                            }
+                            "is_empty" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && arguments.is_empty()
+                                    && expression.ty == Type::Bool
+                            }
+                            "insert" => {
+                                matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
+                                    && arguments.len() == 2
+                                    && map_key.is_some_and(|key| {
+                                        source
+                                            .expressions
+                                            .get(arguments[0].0 as usize)
+                                            .is_some_and(|argument| &argument.ty == key)
+                                    })
+                                    && source
+                                        .expressions
+                                        .get(arguments[1].0 as usize)
+                                        .is_some_and(|argument| argument.ty == Type::I64)
+                                    && expression.ty == Type::Unit
+                            }
+                            "remove" => {
+                                matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
+                                    && args_match_map_key
+                                    && is_option_i64(&expression.ty)
+                            }
+                            "clear" => {
+                                matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
+                                    && arguments.is_empty()
+                                    && expression.ty == Type::Unit
+                            }
+                            _ => false,
+                        };
+                    let supported_option = is_option_i64(&receiver.ty)
+                        && arguments.is_empty()
+                        && match name.as_str() {
+                            "is_some" => expression.ty == Type::Bool,
+                            "unwrap" => expression.ty == Type::I64,
+                            _ => false,
+                        };
+                    if !supported && !supported_list_string && !supported_map && !supported_option {
                         return Some(format!(
-                            "método List[Int].{} no soportado o con firma incompatible",
+                            "método List/Map/Option del subconjunto C {} no soportado o con firma incompatible",
                             name
                         ));
                     }
@@ -2725,6 +3714,14 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         .expressions
                         .get(value.0 as usize)
                         .is_some_and(|value| is_list_i64(&value.ty)),
+                    ResourceInstruction::Allocate {
+                        value,
+                        kind: crate::resource_ir::ContainerKind::Map,
+                        ..
+                    } => source
+                        .expressions
+                        .get(value.0 as usize)
+                        .is_some_and(|value| is_supported_map(&value.ty)),
                     ResourceInstruction::AllocateString { .. }
                     | ResourceInstruction::InitializeOwner { .. }
                     | ResourceInstruction::ReadOwner { .. }
@@ -2782,6 +3779,68 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             | crate::resource_ir::ListOperation::Pop
                             | crate::resource_ir::ListOperation::Clear
                     ),
+                    ResourceInstruction::MapInsert {
+                        container,
+                        key,
+                        value,
+                        key_id,
+                        value_id,
+                    } => {
+                        key_id.container == *container
+                            && value_id.container == *container
+                            && key_id.role == crate::resource_ir::ElementRole::MapKey
+                            && value_id.role == crate::resource_ir::ElementRole::MapValue
+                            && key_id != value_id
+                            && source
+                                .expressions
+                                .get(container.0 as usize)
+                                .is_some_and(|map| is_supported_map(&map.ty))
+                            && source
+                                .expressions
+                                .get(key.0 as usize)
+                                .zip(
+                                    source
+                                        .expressions
+                                        .get(container.0 as usize)
+                                        .and_then(|map| map_key_type(&map.ty)),
+                                )
+                                .is_some_and(|(key, expected)| &key.ty == expected)
+                            && source
+                                .expressions
+                                .get(value.0 as usize)
+                                .is_some_and(|value| value.ty == Type::I64)
+                    }
+                    ResourceInstruction::MapRead { call, .. } => source
+                        .expressions
+                        .get(call.0 as usize)
+                        .is_some_and(|call| {
+                            matches!(
+                                &call.kind,
+                                FrontendExpressionKind::Call {
+                                    callee: FrontendCallable::Method { receiver, name },
+                                    ..
+                                } if source.expressions.get(receiver.0 as usize)
+                                    .is_some_and(|receiver| is_supported_map(&receiver.ty))
+                                    && matches!(
+                                        name.as_str(),
+                                        "get" | "contains_key" | "keys" | "values" | "len" | "is_empty"
+                                    )
+                            )
+                        }),
+                    ResourceInstruction::MapMutate { call, .. } => source
+                        .expressions
+                        .get(call.0 as usize)
+                        .is_some_and(|call| {
+                            matches!(
+                                &call.kind,
+                                FrontendExpressionKind::Call {
+                                    callee: FrontendCallable::Method { receiver, name },
+                                    ..
+                                } if source.expressions.get(receiver.0 as usize)
+                                    .is_some_and(|receiver| is_supported_map(&receiver.ty))
+                                    && matches!(name.as_str(), "insert" | "remove" | "clear")
+                            )
+                        }),
                     ResourceInstruction::AssignPlace { target, value } => {
                         source
                             .expressions

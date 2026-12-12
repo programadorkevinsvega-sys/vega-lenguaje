@@ -52,6 +52,16 @@ pub enum MapOperation {
     Clear,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MapReadOperation {
+    Get,
+    ContainsKey,
+    Keys,
+    Values,
+    Len,
+    IsEmpty,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResourceInstruction {
     Allocate {
@@ -88,6 +98,12 @@ pub enum ResourceInstruction {
         key_id: DynamicElementId,
         value_id: DynamicElementId,
     },
+    MapRead {
+        call: ValueId,
+        container: ValueId,
+        operation: MapReadOperation,
+        arguments: Vec<ValueId>,
+    },
     ListMutate {
         call: ValueId,
         container: ValueId,
@@ -96,6 +112,7 @@ pub enum ResourceInstruction {
         inserted_id: Option<DynamicElementId>,
     },
     MapMutate {
+        call: ValueId,
         container: ValueId,
         operation: MapOperation,
         arguments: Vec<ValueId>,
@@ -561,11 +578,12 @@ fn emit_value(
                     });
                 }
                 (Some("Map"), Some(ParamMode::Mut | ParamMode::Own), "insert") => {
-                    let ids = (arguments.len() >= 2).then_some((
+                    let ids = (arguments.len() == 2).then_some((
                         mutation_element_id(*receiver, id, ElementRole::MapKey),
                         mutation_element_id(*receiver, id, ElementRole::MapValue),
                     ));
                     output.push(ResourceInstruction::MapMutate {
+                        call: id,
                         container: *receiver,
                         operation: MapOperation::Insert,
                         arguments: arguments.clone(),
@@ -575,6 +593,7 @@ fn emit_value(
                 }
                 (Some("Map"), Some(ParamMode::Mut | ParamMode::Own), "remove") => {
                     output.push(ResourceInstruction::MapMutate {
+                        call: id,
                         container: *receiver,
                         operation: MapOperation::Remove,
                         arguments: arguments.clone(),
@@ -584,11 +603,60 @@ fn emit_value(
                 }
                 (Some("Map"), Some(ParamMode::Mut | ParamMode::Own), "clear") => {
                     output.push(ResourceInstruction::MapMutate {
+                        call: id,
                         container: *receiver,
                         operation: MapOperation::Clear,
                         arguments: arguments.clone(),
                         inserted_key_id: None,
                         inserted_value_id: None,
+                    });
+                }
+                (Some("Map"), Some(ParamMode::Read), "get") => {
+                    output.push(ResourceInstruction::MapRead {
+                        call: id,
+                        container: *receiver,
+                        operation: MapReadOperation::Get,
+                        arguments: arguments.clone(),
+                    });
+                }
+                (Some("Map"), Some(ParamMode::Read), "contains_key") => {
+                    output.push(ResourceInstruction::MapRead {
+                        call: id,
+                        container: *receiver,
+                        operation: MapReadOperation::ContainsKey,
+                        arguments: arguments.clone(),
+                    });
+                }
+                (Some("Map"), Some(ParamMode::Read), "keys") => {
+                    output.push(ResourceInstruction::MapRead {
+                        call: id,
+                        container: *receiver,
+                        operation: MapReadOperation::Keys,
+                        arguments: arguments.clone(),
+                    });
+                }
+                (Some("Map"), Some(ParamMode::Read), "values") => {
+                    output.push(ResourceInstruction::MapRead {
+                        call: id,
+                        container: *receiver,
+                        operation: MapReadOperation::Values,
+                        arguments: arguments.clone(),
+                    });
+                }
+                (Some("Map"), Some(ParamMode::Read), "len") => {
+                    output.push(ResourceInstruction::MapRead {
+                        call: id,
+                        container: *receiver,
+                        operation: MapReadOperation::Len,
+                        arguments: arguments.clone(),
+                    });
+                }
+                (Some("Map"), Some(ParamMode::Read), "is_empty") => {
+                    output.push(ResourceInstruction::MapRead {
+                        call: id,
+                        container: *receiver,
+                        operation: MapReadOperation::IsEmpty,
+                        arguments: arguments.clone(),
                     });
                 }
                 (Some("List"), Some(ParamMode::Mut | ParamMode::Own), _)

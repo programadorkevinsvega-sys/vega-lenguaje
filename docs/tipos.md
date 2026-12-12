@@ -93,7 +93,7 @@ Certificación: cadenas vacías, UTF-8, concatenación, movimientos, retornos, p
 Criterio de salida: String funciona realmente en ambos backends.
 
 Fase 2. Completar todos los tipos escalares
-Tipos: Int, Int8, Int16, Int32, Int64, UInt, UInt8, UInt16, UInt32, UInt64, Float, Float32, Float64, Bool, Char y Unit.
+Tipos: Int (i64 fijo), UInt (u64 fijo), Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128, IntPtr, UIntPtr, Float (binary64), Float32, Float64, Bool, Char y Unit.
 
 Actualmente el subconjunto común de los backends no cubre todos estos tipos.
 Resource SSA

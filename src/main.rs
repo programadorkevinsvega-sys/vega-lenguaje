@@ -1,4 +1,5 @@
 mod asm_codegen;
+mod asm_string_codegen;
 mod ast;
 mod checker;
 mod codegen;

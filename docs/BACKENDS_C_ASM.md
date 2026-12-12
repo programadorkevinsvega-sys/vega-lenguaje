@@ -45,12 +45,12 @@ Es importante separar la arquitectura aprobada del código que existe hoy:
 - El frontend común ejecuta typeck/contratos y ownership antes de cualquiera de los generadores.
 - `src/ir_lowering.rs` conserva tipos, modos de acceso, declaraciones del módulo y expresiones tipadas en `verified_ir::Module.frontend`.
 - `verified_ir::verify` es un gate obligatorio antes de cualquier generación C, ASM, Rust o cabecera FFI. Para el CFG frontend reconstruye el grafo, contrasta eventos/operaciones/terminadores y verifica los estados de ownership por caminos.
-- El CLI llama a `asm_codegen::generate_verified(&verified_module)`: ASM consume expresiones tipadas, operaciones y bloques del CFG verificado. No vuelve a bajar el AST ni usa la IR escalar histórica. `src/ir.rs` y el generador anterior se compilan solo para tests de regresión.
+- El CLI llama a `asm_codegen::generate_verified(&verified_module)`: ASM consume el CFG frontend verificado para escalares y enruta los programas con `String` a `asm_string_codegen`, que consume Resource SSA verificada. Ninguna ruta vuelve a bajar el AST ni genera C como paso intermedio. `src/ir.rs` y el generador anterior se compilan solo para tests de regresión.
 - La generación de programas C de producción consume exclusivamente la `ResourceSsaModule` canónica derivada del CFG frontend verificado. `generate_verified_with_resources` no recibe `Program` ni puede reconstruir ownership desde AST; el generador AST histórico está limitado a pruebas de regresión. La generación de cabeceras FFI sigue siendo una operación separada.
 - `resource_c_codegen` solo admite el subconjunto que implementa de forma completa. C soporta `String` y el subconjunto Resource SSA `List[Int]`: literales, lectura/indexación, asignación indexada, `len`, `is_empty`, `push`, `pop`, `get`, `contains`, `clear`, `clone`, iteración y `match` de `Option[Int]`. El runtime conserva los IDs dinámicos y ejecuta el Drop propietario. `Map`, otros tipos de `List`, declaraciones de tipos, FFI y operaciones sin lowering completo se rechazan antes de emitir código; no existe fallback al generador AST. Esto no implica paridad con todo el soporte histórico C ni certificación global de destrucción para construcciones no probadas.
 - La IR low-level SSA de `Module.functions` todavía no recibe el lowering de programas fuente. ASM consume el CFG frontend para su subconjunto escalar; C consume Resource SSA. Ambos siguen sin compartir todavía una IR low-level común.
 
-El backend ASM sigue independiente de C y no realiza fallback. Las ampliaciones del backend C deben implementar operaciones y layouts directamente desde IR verificada, preservando los soportes existentes y rechazando las capacidades aún no implementadas, sin convertir el CFG a AST.
+El backend ASM sigue independiente de C y no realiza fallback. Las ampliaciones de cualquiera de los backends deben implementar operaciones y layouts directamente desde IR verificada, preservando los soportes existentes y rechazando las capacidades aún no implementadas, sin convertir el CFG a AST.
 
 ## Subconjunto inicial del backend ASM
 
@@ -65,21 +65,31 @@ El generador ASM consume `Module.frontend` y el CFG verificado de ownership, sin
 
 El runtime mínimo de esta etapa usa `printf` de la libc para imprimir escalares. El backend emite instrucciones x86-64 directamente; no traduce a C ni usa el backend C como paso intermedio.
 
-Se rechazan explícitamente Float, String/str, tipos propietarios, structs, enums, traits, impl, colecciones, imports, FFI, genéricos, async/await, closures, lambdas, terminadores `ForNext`, `Match`, `Try` y `Propagate`, Result/Option, vistas prestadas, parámetros `mut`/`own`, argumentos mutables, división y módulo. También se rechazan funciones sin retorno explícito en todos los caminos cuando su retorno no es Unit. El rechazo es preferible a una traducción incompleta.
+Desde esta ruta escalar se rechazan explícitamente Float, String/str, tipos propietarios, structs, enums, traits, impl, colecciones, imports, FFI, genéricos, async/await, closures, lambdas, terminadores `ForNext`, `Match`, `Try` y `Propagate`, Result/Option, vistas prestadas, parámetros `mut`/`own`, argumentos mutables, división y módulo. También se rechazan funciones sin retorno explícito en todos los caminos cuando su retorno no es Unit. El rechazo es preferible a una traducción incompleta.
+
+## Subconjunto String nativo del backend ASM
+
+Cuando el programa contiene `String`, ASM selecciona un emisor separado que consume `ResourceSsaModule` y el CFG frontend verificados. El emisor admite literales UTF-8 (incluida la cadena vacía), concatenación, impresión, asignación y reemplazo de locales, movimientos, ramas, bucles, parámetros `own` y `read`, y retornos propietarios entre funciones.
+
+Cada String propietario usa un registro nativo de siete palabras: puntero, longitud, indicador heap y los campos de identidad `OwnerId` (función, índice y clase), además del estado activo. Los movimientos copian el registro completo y limpian el origen. Los parámetros `own` transfieren el registro; los parámetros `read` usan puntero y longitud sin tomar posesión. Los retornos `String` usan un puntero oculto de resultado. Estas convenciones son ABI internas de esta implementación, no una ABI pública estable.
+
+La concatenación reserva directamente con `malloc`; `DropOwner` libera con `free` solo un registro activo en heap y luego lo invalida. Si falla la reserva, ASM informa el error y termina con código 101. El ABI admite como máximo seis argumentos en registros enteros, contando el resultado oculto cuando corresponda; `main` debe recibir cero parámetros y retornar `Unit` o `Int`.
+
+No se declara paridad general con C. Este emisor rechaza explícitamente los tipos y operaciones que no implementa, incluidos Float, colecciones, structs/enums, FFI, métodos, async y parámetros `mut`; no convierte la entrada a C ni reconstruye ownership desde AST. El backend C conserva su propio subconjunto documentado arriba.
 
 ## Seguridad y memoria
 
-El frontend común comprueba tipos, contratos y ownership antes de llamar al backend, y el verificador de CFG comprueba de nuevo los estados y eventos de ownership. La ruta ASM admite solo escalares Copy almacenados en slots de pila; rechaza eventos `Move`, préstamos, `Drop` y proyecciones. No crea punteros Vega, buffers, handles, referencias ni recursos propietarios.
+El frontend común comprueba tipos, contratos y ownership antes de llamar al backend, y el verificador de CFG comprueba de nuevo los estados y eventos de ownership. La ruta ASM escalar admite solo escalares Copy y rechaza movimientos y préstamos. La ruta String ejecuta los `MoveOwner`, `AssignOwner` y `DropOwner` de Resource SSA para slots String raíz y conserva `OwnerId` en las transferencias; no habilita recursos compuestos ni proyecciones.
 
-El backend rechaza cualquier tipo o instrucción que requiera préstamos, aliasing, movimientos, destrucción o administración dinámica que todavía no tenga lowering verificado. No se convierten tipos desconocidos a enteros/punteros, no se inventan layouts y no se generan stubs para APIs no soportadas. Nunca hay fallback automático de ASM a C.
+El backend rechaza cualquier tipo o instrucción que requiera préstamos, aliasing, movimientos, destrucción o administración dinámica que todavía no tenga lowering verificado. No se convierten tipos desconocidos a enteros/punteros, no se inventan layouts y no se generan stubs para APIs no soportadas. Nunca hay fallback automático de ASM a C. El registro String nativo no habilita layouts de otros tipos.
 
-El subconjunto escalar evita recursos heap y préstamos, pero no constituye certificación global de seguridad del backend. Cada ampliación hacia String, colecciones, structs/enums o FFI exigirá representación explícita en IR, reglas de destrucción y pruebas positivas/negativas bajo los backends correspondientes.
+La certificación de String incluye ejecución diferencial, contabilidad de asignaciones/liberaciones, inyección de fallo de `malloc` en ambos backends y ASan/UBSan para el C generado. ASM también se enlaza con los runtimes de sanitización y se contabilizan sus llamadas a `malloc`/`free`; las instrucciones de memoria escritas a mano en ASM no quedan instrumentadas por ASan/UBSan. Esto no constituye una certificación global de seguridad ni habilita colecciones, structs/enums o FFI.
 
 ## Equivalencia entre backends y CI
 
-Durante la transición, CI compila y ejecuta fixtures equivalentes mediante C y ASM para el subconjunto que ambos soportan y compara sus salidas y códigos de salida. También comprueba que ASM rechaza programas con características no implementadas —por ejemplo String— en vez de emitir código parcial o recurrir al backend C.
+CI compila y ejecuta el fixture String mediante C y ASM y compara salida y código de salida. También verifica cinco asignaciones y cinco liberaciones, ausencia de memoria viva, la ruta de fallo de asignación y ASan/UBSan para C generado; para ASM verifica las llamadas reales a `malloc`/`free` y enlaza el fixture con los runtimes de sanitización. El código ASM generado no recibe instrumentación de accesos de memoria de esos sanitizadores.
 
-Cuando ambos backends consuman la IR semántica común, las pruebas diferenciales deberán ampliarse por familias de instrucciones y tipos. La equivalencia de comportamiento no sustituye las pruebas del verificador, ownership, destrucción, préstamos y diagnósticos negativos.
+La cobertura diferencial de String no implica que C y ASM consuman la misma IR low-level: C consume Resource SSA y ASM usa Resource SSA para String, mientras la ruta escalar ASM consume el CFG frontend. La equivalencia de comportamiento no sustituye las pruebas del verificador, ownership, destrucción, préstamos y diagnósticos negativos. ASM debe seguir rechazando los tipos y operaciones fuera del subconjunto documentado.
 
 ## Límites que permanecen separados
 

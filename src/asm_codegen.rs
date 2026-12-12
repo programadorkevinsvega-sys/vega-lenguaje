@@ -2,9 +2,9 @@
 //! desde la IR tipada; nunca genera ni analiza código C.
 use std::collections::HashMap;
 
-const ARG_REGS: [&str; 6] = ["%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"];
+pub(crate) const ARG_REGS: [&str; 6] = ["%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"];
 
-fn symbol(name: &str) -> String {
+pub(crate) fn symbol(name: &str) -> String {
     if name == "main" {
         return "main".into();
     }
@@ -98,6 +98,22 @@ pub fn generate_verified_with_resources(
             })
             .collect::<Vec<_>>()
     })?;
+    let has_string = module.frontend.as_ref().is_some_and(|frontend| {
+        frontend.functions.iter().any(|function| {
+            function.return_type == crate::verified_ir::Type::String
+                || function
+                    .locals
+                    .iter()
+                    .any(|local| local.ty == crate::verified_ir::Type::String)
+                || function
+                    .expressions
+                    .iter()
+                    .any(|expression| expression.ty == crate::verified_ir::Type::String)
+        })
+    });
+    if has_string {
+        return crate::asm_string_codegen::generate(module, resources, drop_plans);
+    }
     if resources
         .functions
         .iter()
@@ -622,14 +638,28 @@ mod tests {
     }
 
     #[test]
-    fn rejects_strings_in_the_verified_ssa_subset() {
-        let source = "fn main():\n    print(\"hola\")\n";
+    fn emits_string_from_verified_resource_ssa() {
+        let source = "fn main():\n    print(\"String ASM\")\n";
+        let module = lower_verified_source(source).unwrap();
+        let assembly =
+            generate_verified_with_drop_plans(&module, &std::collections::BTreeMap::new()).unwrap();
+        assert!(
+            assembly.contains("call fwrite@PLT"),
+            "ASM debe imprimir String desde su representación nativa"
+        );
+    }
+
+    #[test]
+    fn rejects_unimplemented_types_in_string_programs_without_fallback() {
+        let source = "fn main():\n    print(\"String ASM\")\n    print(1.25)\n";
         let module = lower_verified_source(source).unwrap();
         let errors = generate_verified_with_drop_plans(&module, &std::collections::BTreeMap::new())
             .unwrap_err();
         assert!(
-            !errors.is_empty(),
-            "ASM debe rechazar String cuando no existe lowering nativo"
+            errors
+                .join("\n")
+                .contains("Float no tiene lowering ASM String"),
+            "el backend debe rechazar Float explícitamente sin fallback: {errors:?}"
         );
     }
 }

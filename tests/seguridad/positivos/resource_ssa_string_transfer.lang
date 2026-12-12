@@ -13,6 +13,9 @@ fn show(value: String):
 fn consume(value: own String):
     print(value)
 
+fn make() -> String:
+    "A" + "B"
+
 fn main():
     var original = "" + "discarded"
     original = "Vega — ñ 🦀" + ""
@@ -23,3 +26,10 @@ fn main():
     var other = "" + "Otro"
     var selected_other = choose(other, false)
     consume(selected_other)
+    print(make())
+    var repeated = ""
+    var index = 0
+    while index < 2:
+        repeated = repeated + "x"
+        index = index + 1
+    print(repeated)

@@ -628,7 +628,7 @@ fn lower_function(
     let mut emitted = BTreeSet::new();
     for block in &function.ownership_cfg.blocks {
         let mut instructions = Vec::new();
-        for instruction in &block.instructions {
+        for (instruction_index, instruction) in block.instructions.iter().enumerate() {
             match instruction {
                 OwnershipInstruction::Event(event) => match event {
                     OwnershipEvent::Init { place } => {
@@ -663,6 +663,29 @@ fn lower_function(
                         instructions.push(ResourceInstruction::EndBorrow { loan: *loan })
                     }
                     OwnershipEvent::Drop { place, ty } => {
+                        if ty == &Type::String {
+                            let next_operation = block.instructions[instruction_index + 1..]
+                                .iter()
+                                .find_map(|instruction| match instruction {
+                                    OwnershipInstruction::Operation(operation) => Some(operation),
+                                    OwnershipInstruction::Event(_) => None,
+                                });
+                            if let Some(OwnershipOperation::AssignLocal { local, value }) =
+                                next_operation
+                            {
+                                if local == &place.local {
+                                    emit_value(
+                                        function,
+                                        function_index,
+                                        &owner_model,
+                                        *value,
+                                        &mut emitted,
+                                        &mut instructions,
+                                    )?;
+                                    instructions.push(ResourceInstruction::Evaluate(*value));
+                                }
+                            }
+                        }
                         instructions.push(ResourceInstruction::DropOwner {
                             place: place.clone(),
                             ty: ty.clone(),
@@ -838,6 +861,18 @@ fn lower_function(
                     function_index,
                     &owner_model,
                     *operand,
+                    &mut emitted,
+                    &mut instructions,
+                )?;
+            }
+            crate::ownership_cfg::OwnershipTerminator::Return(Some(value))
+                if expression(function, *value)?.ty == Type::String =>
+            {
+                emit_value(
+                    function,
+                    function_index,
+                    &owner_model,
+                    *value,
                     &mut emitted,
                     &mut instructions,
                 )?;

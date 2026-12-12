@@ -102,28 +102,130 @@ fn local_name(local: crate::verified_ir::LocalId) -> String {
     format!("local_{}", local.0)
 }
 
+fn layout_type_c(ty: &crate::verified_ir::LayoutType) -> Option<String> {
+    use crate::verified_ir::LayoutType;
+    match ty {
+        LayoutType::Unit => Some("lg_unit".into()),
+        LayoutType::Bool => Some("bool".into()),
+        LayoutType::I8 => Some("int8_t".into()),
+        LayoutType::I16 => Some("int16_t".into()),
+        LayoutType::I32 => Some("int32_t".into()),
+        LayoutType::I64 => Some("int64_t".into()),
+        LayoutType::U8 => Some("uint8_t".into()),
+        LayoutType::U16 => Some("uint16_t".into()),
+        LayoutType::U32 => Some("uint32_t".into()),
+        LayoutType::U64 => Some("uint64_t".into()),
+        LayoutType::F32 => Some("float".into()),
+        LayoutType::F64 => Some("double".into()),
+        LayoutType::Char => Some("uint32_t".into()),
+        LayoutType::String => Some("lg_str".into()),
+        LayoutType::Named { name, args } => {
+            if name == "String" && args.is_empty() {
+                Some("lg_str".into())
+            } else if args.is_empty() {
+                Some(format!("lg_{}", ident(name)))
+            } else {
+                let mut suffixes = Vec::new();
+                for arg in args {
+                    suffixes.push(match arg {
+                        LayoutType::String => "Str".into(),
+                        LayoutType::Bool => "Bool".into(),
+                        LayoutType::I64 => "Int".into(),
+                        LayoutType::F64 => "Float".into(),
+                        LayoutType::Named { name, args } if args.is_empty() => ident(name),
+                        _ => return None,
+                    });
+                }
+                Some(format!("lg_{}_{}", ident(name), suffixes.join("_")))
+            }
+        }
+        LayoutType::Parameter(_) | LayoutType::View => None,
+    }
+}
+
+fn layout_move_name(name: &str) -> String {
+    format!("lg_move_{}", ident(name))
+}
+
+fn layout_drop_name(name: &str) -> String {
+    format!("lg_drop_{}", ident(name))
+}
+
 fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
+    use crate::verified_ir::{DestructorContract, FrontendTypeLayoutKind};
     let mut output = String::new();
     for layout in &frontend.layouts {
         if !layout.generic_params.is_empty() {
-            return Err(err("<layouts>", format!("tipo opaco genérico no soportado en C: {}", layout.name)));
+            return Err(err("<layouts>", format!("layout genérico sin especialización C: {}", layout.name)));
         }
-        if let crate::verified_ir::FrontendTypeLayoutKind::Opaque { destructor } = &layout.kind {
-            let crate::verified_ir::DestructorContract::C { symbol } = destructor else {
-                return Err(err("<layouts>", format!("tipo opaco {} requiere destructor Rust nativo y no puede emitirse en C", layout.name)));
-            };
-            let name = ident(&layout.name);
-            let cty = format!("lg_{}", name);
-            output.push_str(&format!("typedef struct {} {{ void *ptr; }} {};\n", cty, cty));
-            output.push_str(&format!("extern void {}(void *);\n", symbol));
-            output.push_str(&format!(
-                "static inline {} lg_move_{}({} *source) {{ if (source == NULL || source->ptr == NULL) lg_panic(\"move de handle opaco inactivo\"); {} moved = *source; source->ptr = NULL; return moved; }}\n",
-                cty, name, cty, cty
-            ));
-            output.push_str(&format!(
-                "static inline void lg_drop_{}({} *value) {{ if (value != NULL) lg_runtime_drop_external(&value->ptr, {}); }}\n",
-                name, cty, symbol
-            ));
+        let name = ident(&layout.name);
+        let cty = format!("lg_{}", name);
+        output.push_str(&format!("typedef struct {} {};\n", cty, cty));
+    }
+    for layout in &frontend.layouts {
+        let name = ident(&layout.name);
+        let cty = format!("lg_{}", name);
+        match &layout.kind {
+            FrontendTypeLayoutKind::Opaque { destructor: DestructorContract::C { symbol } } => {
+                output.push_str(&format!("struct {} {{ void *ptr; }};\n", cty));
+                output.push_str(&format!("extern void {}(void *);\n", symbol));
+                output.push_str(&format!(
+                    "static inline {} {}({} *source) {{ if (source == NULL || source->ptr == NULL) lg_panic(\\\"move de handle opaco inactivo\\\"); {} moved = *source; source->ptr = NULL; return moved; }}\n",
+                    cty, layout_move_name(&layout.name), cty, cty
+                ));
+                output.push_str(&format!(
+                    "static inline void {}({} *value) {{ if (value != NULL) lg_runtime_drop_external(&value->ptr, {}); }}\n",
+                    layout_drop_name(&layout.name), cty, symbol
+                ));
+            }
+            FrontendTypeLayoutKind::Opaque { destructor: DestructorContract::RustNative { type_path } } => {
+                return Err(err("<layouts>", format!("el backend C no puede destruir el tipo Rust nativo '{}'", type_path)));
+            }
+            FrontendTypeLayoutKind::Struct { fields } => {
+                output.push_str(&format!("struct {} {{\n", cty));
+                for field in fields {
+                    let field_type = layout_type_c(&field.ty)
+                        .ok_or_else(|| err("<layouts>", format!("tipo de campo C no soportado: {}.{}: {:?}", layout.name, field.name, field.ty)))?;
+                    output.push_str(&format!("    {} f_{};\n", field_type, ident(&field.name)));
+                }
+                output.push_str("};\n");
+                output.push_str(&format!(
+                    "static inline {} {}({} *source) {{ if (source == NULL) lg_panic(\\\"move de struct nulo\\\"); {} moved = *source; memset(source, 0, sizeof(*source)); return moved; }}\n",
+                    cty, layout_move_name(&layout.name), cty, cty
+                ));
+                output.push_str(&format!(
+                    "static inline void {}({} *value) {{ (void)value; }}\n",
+                    layout_drop_name(&layout.name), cty
+                ));
+            }
+            FrontendTypeLayoutKind::Enum { variants } => {
+                output.push_str(&format!("struct {} {{ int tag; union {{\n", cty));
+                for variant in variants {
+                    output.push_str(&format!("    struct {{\n"));
+                    if variant.fields.is_empty() {
+                        output.push_str("        uint8_t _empty;\n");
+                    }
+                    for (index, field) in variant.fields.iter().enumerate() {
+                        let field_type = layout_type_c(&field.ty)
+                            .ok_or_else(|| err("<layouts>", format!("tipo de campo C no soportado: {}.{}: {:?}", layout.name, field.name, field.ty)))?;
+                        output.push_str(&format!("        {} f{};\n", field_type, index));
+                    }
+                    output.push_str(&format!("    }} {};\n", ident(&variant.name)));
+                }
+                output.push_str("} as;\n");
+                for (index, variant) in variants.iter().enumerate() {
+                    output.push_str(&format!("    enum {{ lg_{}_T_{} = {} }};\n", name, ident(&variant.name), index));
+                }
+                output.push_str("};\n");
+                output.push_str(&format!(
+                    "static inline {} {}({} *source) {{ if (source == NULL) lg_panic(\\\"move de enum nulo\\\"); {} moved = *source; memset(source, 0, sizeof(*source)); source->tag = -1; return moved; }}\n",
+                    cty, layout_move_name(&layout.name), cty, cty
+                ));
+                output.push_str(&format!(
+                    "static inline void {}({} *value) {{ (void)value; }}\n",
+                    layout_drop_name(&layout.name), cty
+                ));
+            }
         }
     }
     Ok(output)
@@ -921,14 +1023,12 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
     }
     if let Some(layout) = frontend.layouts.iter().find(|layout| {
         !layout.generic_params.is_empty()
-            || !matches!(
+            || matches!(
                 &layout.kind,
-                FrontendTypeLayoutKind::Opaque {
-                    destructor: DestructorContract::C { .. }
-                }
+                FrontendTypeLayoutKind::Opaque { destructor: DestructorContract::RustNative { .. } }
             )
     }) {
-        return Some(format!("layout '{}' no es un handle opaco C no genérico", layout.name));
+        return Some(format!("layout '{}' requiere especialización o destructor no ejecutable desde C", layout.name));
     }
     let opaque_names = frontend.layouts.iter().map(|layout| layout.name.as_str())
         .collect::<BTreeSet<_>>();

@@ -389,3 +389,65 @@ Una sola semántica para todos los tipos de Vega:
 - C ejecuta esas operaciones mediante su runtime.
 - ASM ejecuta esas mismas operaciones mediante instrucciones nativas.
 Ningún tipo se considerará terminado hasta funcionar en los tres niveles: Resource SSA, C y ASM.
+
+## Ampliación del catálogo numérico y de tipos especializados
+
+Esta ampliación registra las familias solicitadas para el diseño y roadmap de Vega. **No cambia los tipos ya aprobados, no los renombra y no declara que estén implementados.** Cada entrada queda planificada hasta completar typeck, layout, Verified IR/Resource SSA, ownership, Drop, runtime, backends C/ASM y certificación. Los nombres en PascalCase son los nombres canónicos de documentación; las formas abreviadas de estilo C/Rust se consideran posibles alias sintácticos y no se habilitan sin decisión e implementación explícitas.
+
+### Enteros de anchura fija y enteros arbitrarios
+
+| Tipo | Semántica prevista | Estado de diseño |
+|---|---|---|
+| `Int4` / `UInt4` | Enteros de 4 bits con y sin signo; el almacenamiento puede empaquetarse, pero el layout y acceso deben especificar cómo se representan. | Planificado; requiere reglas de empaquetado. |
+| `Int8`…`Int128` / `UInt8`…`UInt128` | Enteros de anchura fija, incluidos los de 128 bits. | Ya forman parte del catálogo aprobado; soporte integral se verifica por target/backend. |
+| `BigInt` / `BigUInt` | Enteros de precisión arbitraria con y sin signo; el tamaño crece según el valor y la memoria disponible. | Planificado como tipo de biblioteca/runtime, no primitivo de tamaño fijo. |
+
+Los nombres `i4`, `u4`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, `i128` y `u128` pueden evaluarse como alias de los nombres canónicos, pero no sustituyen la nomenclatura actual ni implican sintaxis soportada. Para todos los enteros debe especificarse el comportamiento de overflow: comprobado, saturado, wrapping o fallible, seleccionado de forma explícita y consistente. No se permite overflow silencioso indefinido ni que C y ASM difieran.
+
+### Tipos de punto flotante
+
+| Tipo | Semántica prevista |
+|---|---|
+| `Float16` | IEEE-754 binary16, con reglas de conversión y redondeo definidas. |
+| `BFloat16` | Formato bfloat16, distinto de IEEE binary16. |
+| `Float32` | IEEE-754 binary32. |
+| `Float64` | IEEE-754 binary64; `Float` conserva su equivalencia aprobada con binary64. |
+| `Float128` | Formato de 128 bits cuya representación y conformidad IEEE deben fijarse antes de implementarlo. |
+
+Un target sin instrucciones nativas puede usar lowering/software runtime solo si conserva exactamente la semántica especificada. No se debe asumir que Float16, BFloat16 o Float128 tienen soporte nativo en todos los targets. Las conversiones fijan redondeo, subnormales, NaN, infinitos, excepciones y pérdida de precisión.
+
+### Aritmética exacta, decimal y compleja
+
+- `Decimal32`, `Decimal64` y `Decimal128`: decimales de precisión/representación fija. Deben definir codificación, escala, precisión, redondeo, overflow, división y operaciones admitidas.
+- `BigDecimal`: decimal de precisión arbitraria, con escala y política de redondeo explícitas.
+- `Rational` y `BigRational`: fracciones exactas; la variante arbitraria no limita numerador/denominador a una anchura fija. Deben definirse normalización, signo, denominador cero y crecimiento de memoria.
+- `Complex32`, `Complex64` y `Complex128`: números complejos compuestos por componentes reales de precisión definida. Deben especificar layout, operaciones, comparación (no asumir orden total), conversiones y funciones matemáticas. Son relevantes para procesamiento de señales, DSP y cálculo científico.
+
+Estos tipos numéricos compuestos pueden depender de la biblioteca estándar/runtime; no deben presentarse como escalares primitivos si su representación es agregada o dinámica.
+
+### Bits, campos empaquetados y representación binaria
+
+- `Bit`: valor lógico de un bit, distinto de asumir que cada valor ocupa un byte.
+- `BitArray[N]`: secuencia de N bits de tamaño fijo.
+- `BitSet[N]`: conjunto de bits indexados en un dominio fijo.
+- `BitField`: vista/agrupación tipada de campos de bits con rangos y máscaras comprobados.
+- `PackedStruct`: struct con layout empaquetado solicitado explícitamente.
+- `Flags[T]`: conjunto tipado de flags cuando las operaciones y bits permitidos estén definidos.
+
+La especificación de estas representaciones debe fijar orden de bits, endianess, alineamiento, padding, cruces de palabra, accesos no alineados, atomicidad y comportamiento concurrente. Un campo empaquetado no autoriza accesos inseguros ni elimina la verificación de límites. `Int4`/`UInt4` podrán almacenarse empaquetados solo con reglas explícitas de layout y acceso.
+
+### Otros tipos y capacidades numéricas
+
+- `Gradient[T]`, `Variable[T]` y tipos de contexto/grafo de autodiferenciación son tipos de dominio para diferenciación automática; no son aliases de Float.
+- Los tensores y arreglos multidimensionales se documentan en [coleciones_estructuras.md](coleciones_estructuras.md), incluyendo `Tensor[T, N]`, `NDArray[T, N]`, matrices, vectores y variantes sparse.
+- Los tipos de texto Unicode avanzados, como `Rope` o vistas por grafemas, se documentan junto con las estructuras y APIs de texto en [coleciones_estructuras.md](coleciones_estructuras.md). `Char` sigue siendo un escalar Unicode y no equivale a un grafema.
+
+### Reglas de integración y aceptación
+
+1. Cada tipo debe tener semántica normativa: dominio de valores, layout, alineamiento, operaciones, conversiones, errores y comportamiento de overflow/redondeo.
+2. Los tipos con almacenamiento dinámico deben integrarse al modelo de recursos con identidad de asignación, propietario, inicialización, allocator compatible y Drop exactamente una vez.
+3. Los tipos compuestos deben preservar movimientos parciales, préstamos, aliasing y destrucción recursiva.
+4. Los genéricos deben especializarse en IR/backend sin perder identidad de propietario ni contratos de layout/Drop.
+5. C y ASM consumen las mismas operaciones verificadas. Si un target no soporta una operación, se rechaza antes de emitir código; no se permite aproximación semántica ni fallback.
+6. Cada familia requiere pruebas positivas y negativas, pruebas de límites y overflow, ejecución diferencial C/ASM en el subconjunto soportado y sanitizadores aplicables.
+7. La presencia en este catálogo significa plan de diseño, no disponibilidad en v0 ni soporte completo.

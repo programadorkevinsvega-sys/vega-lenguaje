@@ -70,9 +70,6 @@ fn ssa_name(value: ValueId) -> String {
     format!("ssa_{}", value.0)
 }
 
-fn view_name(value: ValueId) -> String {
-    format!("view_{}", value.0)
-}
 
 struct FunctionEmitter<'a> {
     source: &'a FrontendFunction,
@@ -636,9 +633,51 @@ pub fn supports(frontend: &FrontendModule, resources: &ResourceSsaModule) -> boo
             if !matches!(block.terminator, Term::Jump(_) | Term::Branch { .. } | Term::Return(_) | Term::Unreachable) {
                 return false;
             }
+            if let Term::Return(Some(value)) = block.terminator {
+                if resource.owner_model.return_type == Type::String {
+                    if let Some(expression) = source.expressions.iter().find(|expression| expression.id == value) {
+                        if matches!(&expression.kind, FrontendExpressionKind::Local(_))
+                            && expression.access != FrontendAccess::Own
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
             for instruction in &block.instructions {
+                match instruction {
+                    ResourceInstruction::AssignOwner { value, .. } => {
+                        if let Some(expression) = source.expressions.iter().find(|expression| expression.id == *value) {
+                            if expression.ty == Type::String
+                                && matches!(&expression.kind, FrontendExpressionKind::Local(_))
+                                && expression.access != FrontendAccess::Own
+                            {
+                                return false;
+                            }
+                        }
+                    }
+                    ResourceInstruction::Invoke { call } | ResourceInstruction::Evaluate(call) => {
+                        if let Some(FrontendExpression { kind: FrontendExpressionKind::Call { arguments, argument_modes, .. }, .. }) =
+                            source.expressions.iter().find(|expression| expression.id == *call)
+                        {
+                            for (argument, mode) in arguments.iter().zip(argument_modes) {
+                                if *mode == ParamMode::Own {
+                                    if let Some(expression) = source.expressions.iter().find(|expression| expression.id == *argument) {
+                                        if expression.ty == Type::String
+                                            && matches!(&expression.kind, FrontendExpressionKind::Local(_))
+                                            && expression.access != FrontendAccess::Own
+                                        {
+                                            return false;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
                 if !matches!(instruction,
-                    ResourceInstruction::AllocateString { .. }
+                    ResourceInstruction::AllocateString { ..
                     | ResourceInstruction::InitializeOwner { .. }
                     | ResourceInstruction::ReadOwner { .. }
                     | ResourceInstruction::MoveOwner { .. }

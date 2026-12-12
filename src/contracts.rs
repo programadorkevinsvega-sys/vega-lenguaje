@@ -74,8 +74,6 @@ impl ContractRegistry {
     pub fn has_receiver_type(&self, receiver: &str) -> bool {
         self.methods.keys().any(|(name, _)| name == receiver)
     }
-
-
 }
 
 fn parse_contract(line: &str) -> Result<ExternalContract, String> {
@@ -204,7 +202,10 @@ fn parse_modes(source: &str) -> Result<Vec<Mode>, String> {
     if source.trim().is_empty() {
         return Ok(Vec::new());
     }
-    source.split(',').map(|mode| parse_mode(mode.trim())).collect()
+    source
+        .split(',')
+        .map(|mode| parse_mode(mode.trim()))
+        .collect()
 }
 
 fn parse_mode(source: &str) -> Result<Mode, String> {
@@ -244,9 +245,15 @@ fn parse_type(source: &str) -> Result<TypeRef, String> {
         if args.is_empty() {
             return Err(format!("el tipo genérico '{}' no tiene argumentos", name));
         }
-        Ok(TypeRef { name: name.to_string(), args })
+        Ok(TypeRef {
+            name: name.to_string(),
+            args,
+        })
     } else if valid_type_name(source) {
-        Ok(TypeRef { name: source.to_string(), args: Vec::new() })
+        Ok(TypeRef {
+            name: source.to_string(),
+            args: Vec::new(),
+        })
     } else {
         Err(format!("nombre de tipo inválido '{}'", source))
     }
@@ -255,8 +262,7 @@ fn parse_type(source: &str) -> Result<TypeRef, String> {
 fn valid_type_name(name: &str) -> bool {
     !name.is_empty()
         && name.split('.').all(|part| {
-            !part.is_empty()
-                && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         })
 }
 
@@ -312,6 +318,8 @@ mod tests {
         assert!(ContractRegistry::parse("fn db.*(String) -> String ; modes=read").is_err());
         assert!(ContractRegistry::parse("fn db.save(String) -> String").is_err());
         assert!(ContractRegistry::parse("fn db.save(String) -> String ; modes=own,read").is_err());
-        assert!(ContractRegistry::parse("method db.Conn.view() -> str ; self=read ; modes=").is_err());
+        assert!(
+            ContractRegistry::parse("method db.Conn.view() -> str ; self=read ; modes=").is_err()
+        );
     }
 }

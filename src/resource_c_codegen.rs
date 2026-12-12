@@ -231,7 +231,7 @@ impl<'a> FunctionEmitter<'a> {
                             .and_then(|moves| moves.pop())
                             .unwrap_or_else(|| local_name(local));
                         self.output.push_str(&format!(
-                            "    lg_owned_str {} = lg_owned_str_move(&{});\n",
+                            "    {} = lg_owned_str_move(&{});\n",
                             ssa_name(id), source
                         ));
                     }
@@ -290,7 +290,6 @@ impl<'a> FunctionEmitter<'a> {
                         FrontendBinaryOp::Gt => ">", FrontendBinaryOp::Ge => ">=",
                         _ => return Err(err(&self.source.name, "operador Int no soportado en Resource SSA C")),
                     };
-                    let result_ty = if expression.ty == Type::Bool { "bool" } else { "int64_t" };
                     self.output.push_str(&format!(
                         "    {} = ssa_{} {} ssa_{};\n",
                         ssa_name(id), left.0, operator, right.0

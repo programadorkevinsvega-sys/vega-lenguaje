@@ -513,7 +513,10 @@ impl<'a> FunctionEmitter<'a> {
             self.emit_terminator(&block.terminator)?;
         }
         if self.pending_moves.values().any(|moves| !moves.is_empty()) {
-            return Err(err(&self.source.name, "MoveOwner sin consumidor propietario en Resource SSA C"));
+            return Err(err(&self.source.name, format!(
+                "MoveOwner sin consumidor propietario en Resource SSA C: pending={:?}; expressions={:#?}",
+                self.pending_moves, self.source.expressions
+            )));
         }
         self.output.push_str("}\n\n");
         Ok(self.output)

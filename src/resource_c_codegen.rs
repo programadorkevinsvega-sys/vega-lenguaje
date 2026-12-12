@@ -199,6 +199,9 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
                 ));
             }
             FrontendTypeLayoutKind::Enum { variants } => {
+                for (index, variant) in variants.iter().enumerate() {
+                    output.push_str(&format!("enum {{ lg_{}_T_{} = {} }};\n", name, ident(&variant.name), index));
+                }
                 output.push_str(&format!("struct {} {{ int tag; union {{\n", cty));
                 for variant in variants {
                     output.push_str(&format!("    struct {{\n"));
@@ -212,11 +215,7 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
                     }
                     output.push_str(&format!("    }} {};\n", ident(&variant.name)));
                 }
-                output.push_str("} as;\n");
-                for (index, variant) in variants.iter().enumerate() {
-                    output.push_str(&format!("    enum {{ lg_{}_T_{} = {} }};\n", name, ident(&variant.name), index));
-                }
-                output.push_str("};\n");
+                output.push_str("} as;\n};\n");
                 output.push_str(&format!(
                     "static inline {} {}({} *source) {{ if (source == NULL) lg_panic(\\\"move de enum nulo\\\"); {} moved = *source; memset(source, 0, sizeof(*source)); source->tag = -1; return moved; }}\n",
                     cty, layout_move_name(&layout.name), cty, cty

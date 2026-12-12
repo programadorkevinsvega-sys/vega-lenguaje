@@ -1,0 +1,303 @@
+Roadmap maestro de implementación completa de tipos en Vega
+Objetivo: que todos los tipos incorporados de Vega estén completamente soportados por Resource SSA, backend C y backend ASM, manteniendo una sola semántica, propiedad segura y destrucción determinista.
+
+Este roadmap conserva la arquitectura aprobada:
+Frontend común
+
+Lexer · Parser · Typeck · Ownership · Loans · Lifetimes
+
+
+Verified Vega IR + Resource SSA
+
+Tipos · ValueId · OwnerId · AllocationId · CFG · Move · Borrow · Drop
+
+
+Backend C
+
+Runtime C · GCC / Clang
+
+
+Backend ASM
+
+Runtime nativo · x86-64 SysV
+
+
+
+
+Los backends deben consumir las mismas decisiones semánticas verificadas. No se permite reconstruir ownership desde AST, recurrir a C desde ASM ni crear semánticas independientes.
+
+
+
+Fase 1. Cerrar propiedad y String
+Prioridad inmediata · Trabajo activo PR #10
+Esta fase continúa el trabajo de feature/phase-1-1-owner-model-completion. No hay que abrir otra línea de trabajo paralela que fragmente esos contratos.
+
+Resource SSA
+- Completar asignación de literales y concatenación de String.
+- Conservar OwnerId durante movimientos y transferencias.
+- Completar MoveOwner, AssignOwner y DropOwner.
+- Conectar temporales, locales, parámetros own y retornos entre funciones.
+- Resolver los estados de propietarios en ramas, bucles y retornos.
+- Garantizar destrucción exactamente una vez.
+Backend C
+- Terminar el generador directo desde Resource SSA.
+- Integrar el runtime lg_str.
+- Completar asignación, reemplazo, movimiento y destrucción.
+- Resolver préstamos read y las vistas str.
+- Eliminar las rutas incompletas que aceptan operaciones sin representarlas.
+Backend ASM
+- Implementar representación física de String.
+- ABI de parámetros y retornos propietarios.
+- Transferencias entre funciones.
+- Reserva y liberación de memoria.
+- Drop glue nativo.
+- Gestión de errores de asignación.
+Certificación: cadenas vacías, UTF-8, concatenación, movimientos, retornos, parámetros, reasignaciones, ramas, bucles y fallos de asignación. Comparación C/ASM con ASan, UBSan y contabilidad de memoria.
+
+Criterio de salida: String funciona realmente en ambos backends.
+
+Fase 2. Completar todos los tipos escalares
+Tipos: Int, Int8, Int16, Int32, Int64, UInt, UInt8, UInt16, UInt32, UInt64, Float, Float32, Float64, Bool, Char y Unit.
+
+Actualmente el subconjunto común de los backends no cubre todos estos tipos.
+Resource SSA
+- Ampliar los tipos físicos de la IR.
+- Preservar anchura, signo, precisión y alineamiento.
+- Definir explícitamente operaciones aritméticas y comparaciones.
+- Representar conversiones con reglas verificables.
+- Incorporar políticas de overflow.
+Backend C
+- Representación mediante los tipos enteros de anchura fija.
+- Operaciones de punto flotante.
+- Conversiones seguras.
+- Comparaciones y operaciones de caracteres.
+Backend ASM
+- Instrucciones enteras para las anchuras correspondientes.
+- Operaciones SSE para Float32 y Float64.
+- ABI de argumentos y retornos.
+- Conversiones y comparaciones.
+- Control de overflow.
+Char debe representar un valor Unicode válido, no confundirse con un byte UTF-8.
+
+Criterio de salida: cada tipo escalar tiene representación, operaciones, conversiones y ejecución equivalente en C y ASM.
+
+Fase 3. Struct y Enum completos
+Tipos: estructuras y enumeraciones, incluidos tipos con campos propietarios.
+
+Esta fase es fundamental para que los tipos genéricos y los resultados puedan destruirse correctamente.
+Resource SSA
+- Layout físico verificado.
+- Proyecciones de campos con identidad propia.
+- Identidad de padres y propietarios.
+- Movimiento parcial de campos.
+- Reinicialización individual.
+- Estados de variantes.
+- Construcción y extracción de payloads.
+- Drop recursivo.
+Backend C
+- Estructuras y uniones físicas.
+- Movimiento de estructuras.
+- Destrucción recursiva de campos.
+- Destrucción específica de variantes.
+- Gestión de campos parcialmente movidos.
+Backend ASM
+- Layout físico conforme al ABI.
+- Acceso a campos y variantes.
+- Movimiento de valores compuestos.
+- Drop glue nativo.
+- Paso de valores compuestos entre funciones.
+Criterio de salida: structs y enums propietarios funcionan sin doble liberación, pérdida de campos ni destrucción incompleta.
+
+Fase 4. Genéricos y monomorfización completa
+Dependencia de las fases posteriores
+Los genéricos no pueden quedar solamente en el verificador de tipos.
+Resource SSA
+- Especializar T con tipos concretos.
+- Conservar identidad de la instancia monomorfizada.
+- Resolver layouts genéricos.
+- Especializar operaciones de movimiento y destrucción.
+- Verificar constraints antes de generar código.
+Traits
+- Resolver implementaciones concretas.
+- Aplicar cotas como T: Copy, T: Send y traits definidos por el usuario.
+- Especializar métodos.
+- Preservar firmas y modos read, mut y own.
+Backends
+C y ASM deben recibir las mismas instancias concretas y generar las mismas operaciones semánticas.
+
+Criterio de salida: no existen genéricos que funcionen en typeck pero fallen durante lowering o generación de código por falta de especialización.
+
+Fase 5. Option y Result completos
+Tipos: Option[T] y Result[T,E].
+
+Estos tipos deben integrarse sobre el sistema de Enum de la fase 3 y la monomorfización de la fase 4.
+Implementar
+- Some, None, Ok y Err.
+- Construcción y extracción de valores.
+- is_some, is_none, is_ok, is_err.
+- unwrap con sus condiciones verificadas.
+- match exhaustivo.
+- Movimiento de payloads.
+- Destrucción del payload activo.
+- Propagación ?.
+- Conversión de errores mediante From.
+Criterio de salida: Option y Result funcionan con valores escalares y propietarios, incluyendo String, structs, enums y colecciones. La destrucción del payload debe ser exactamente una vez.
+
+Fase 6. List y Map completos
+Tipos: List[T] y Map[K,V].
+
+Resource SSA ya contiene operaciones iniciales y modelos de identidad dinámica. Falta conectarlos a una implementación completa y ejecutable.
+List
+- Asignación dinámica.
+- Capacidad y longitud.
+- Indexación con comprobación de límites.
+- push, insert, remove, pop.
+- clear y truncate.
+- Iteración.
+- Movimiento de elementos.
+- Reasignación.
+- Destrucción individual de cada elemento.
+Map
+- Asignación dinámica.
+- Insertar, buscar, actualizar y eliminar.
+- Validación de claves.
+- contains_key, keys, values.
+- clear.
+- Identidad independiente de claves y valores.
+- Destrucción recursiva de entradas.
+Resource SSA
+Cada elemento debe tener identidad verificable, estado de inicialización y propietario. La reasignación y la eliminación deben generar las transiciones correctas.
+Backends
+Ambos deberán tener runtime y generación nativa, sin reconstruir la semántica desde AST.
+
+Criterio de salida: colecciones escalares, propietarias, anidadas y genéricas funcionan con destrucción comprobada de cada elemento.
+
+Fase 7. Vistas y préstamos completos
+Tipos: str y Slice[T].
+
+Una vista nunca debe convertirse accidentalmente en propietario.
+Implementar
+- Representación física de vistas.
+- Dirección, longitud y límites.
+- Relación con el propietario original.
+- LoanId y origen del préstamo.
+- Duración del préstamo.
+- Liberación al último uso.
+- Préstamos en ramas y bucles.
+- Parámetros read y mut.
+- Retornos con from.
+- Restricciones de almacenamiento y escape.
+Para str, la vista no libera memoria. Para Slice[T], tampoco puede convertirse en una colección propietaria.
+
+Criterio de salida: ningún backend puede generar código que permita que una vista sobreviva a su propietario o que viole las reglas de aliasing.
+
+Fase 8. Shared, Weak y Mutex
+Tipos: Shared[T], Weak[T] y Mutex[T].
+
+Es la fase que completa los fundamentos de gestión de memoria compartida y concurrencia.
+Shared[T]
+- Conteo de referencias.
+- Clonación incrementando referencias.
+- Destrucción decrementando referencias.
+- Liberación final exactamente una vez.
+- Referencias compartidas entre funciones y estructuras.
+- Atomicidad cuando exista acceso entre hilos.
+Weak[T]
+- Referencias débiles.
+- Contador independiente.
+- Operación de actualización a Option[Shared[T]].
+- Liberación de referencias débiles.
+- Prevención de accesos a objetos destruidos.
+Mutex[T]
+- Primitivas de bloqueo y desbloqueo.
+- Acceso mutable exclusivo.
+- Guards con duración verificable.
+- Liberación automática ante salidas anticipadas.
+- Comportamiento definido frente a fallos y unwind.
+Concurrencia
+- Garantías de Send.
+- Seguridad de aliasing.
+- Sin carreras de datos.
+- Sin desbloqueos perdidos.
+- Sin referencias inválidas entre hilos.
+Criterio de salida: pruebas de ejecución concurrente con TSan, pruebas de destrucción y comprobaciones negativas de operaciones inseguras.
+
+Fase 9. Integración y certificación global
+Esta fase no consiste en añadir más tipos: consiste en demostrar que todos los anteriores funcionan juntos.
+
+Se deben construir pruebas combinadas como:
+- List[String].
+- Map[String, List[Int]].
+- Option[String].
+- Result[List[User], Error].
+- Shared[List[String]].
+- Mutex[Map[Int, String]].
+- Structs que contienen Option, Result y colecciones.
+- Enums con payloads propietarios.
+- Funciones genéricas que reciben y devuelven recursos mediante own.
+- Vistas str y Slice[T] con préstamos entre funciones.
+Certificación obligatoria
+Validación	Condición
+Resource SSA	IR canónica verificada
+OwnerId	Identidad conservada
+AllocationId	Asignaciones rastreables
+Drop	Exactamente una vez
+C	Ejecución real
+ASM	Ejecución real
+Diferencial	Resultados equivalentes
+ASan / UBSan	Sin errores
+TSan	Sin carreras
+Negativos	Operaciones inseguras rechazadas
+CI quality	Verde
+
+
+Resumen de fases y dependencias
+Secuencia de implementación
+1. Fase 1 — String y propiedad
+
+   Cerrar PR #10 y propiedad nativa en C/ASM.
+2. Fase 2 — Escalares
+
+   Anchuras enteras, flotantes y Char.
+3. Fase 3 — Struct y Enum
+
+   Layouts, movimientos parciales y Drop recursivo.
+4. Fase 4 — Genéricos y Traits
+
+   Monomorfización real en la IR y los backends.
+5. Fase 5 — Option y Result
+
+   Payloads, match, From y propagación ?.
+6. Fase 6 — List y Map
+
+   Elementos dinámicos y destrucción individual.
+7. Fase 7 — str y Slice
+
+   Préstamos y duración de vistas.
+8. Fase 8 — Shared, Weak y Mutex
+
+   Referencias compartidas y concurrencia segura.
+9. Fase 9 — Certificación integral
+
+   Paridad y garantías de extremo a extremo.
+
+Reglas para aceptar cada fase
+No se debe avanzar por el simple hecho de que el código compile.
+
+Cada fase debe cumplir estas condiciones:
+1. Resource SSA contiene las operaciones necesarias y su verificador valida las transiciones.
+2. C y ASM consumen las operaciones verificadas, no semántica reconstruida.
+3. El runtime ejecuta correctamente las operaciones y gestiona la memoria.
+4. Existen pruebas positivas y negativas del compilador y del programa ejecutado.
+5. La destrucción se comprueba por identidad de propietario, no solamente con un contador global.
+6. CI quality termina correctamente, con las suites ejecutadas en paralelo cuando sean independientes.
+Además, ASM mantendrá inicialmente el perfil x86-64 Linux/System V. Tener layouts para otra arquitectura no significará que ese backend ya esté implementado en ella.
+Resultado final que buscamos
+Objetivo de arquitectura
+Una sola semántica para todos los tipos de Vega:
+- El frontend determina qué operaciones son válidas.
+- Resource SSA registra qué debe suceder.
+- El verificador garantiza que las operaciones sean consistentes.
+- C ejecuta esas operaciones mediante su runtime.
+- ASM ejecuta esas mismas operaciones mediante instrucciones nativas.
+Ningún tipo se considerará terminado hasta funcionar en los tres niveles: Resource SSA, C y ASM.

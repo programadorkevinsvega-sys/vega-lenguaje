@@ -122,6 +122,12 @@ pub enum ResourceInstruction {
         value: ValueId,
         replaces_owner: bool,
     },
+    /// Store a verified Copy/scalar value into a local slot. Kept explicit in Resource SSA
+    /// so control-flow backedges cannot silently lose assignments.
+    AssignLocal {
+        local: LocalId,
+        value: ValueId,
+    },
     BindPattern {
         source: PlacePath,
         local: LocalId,

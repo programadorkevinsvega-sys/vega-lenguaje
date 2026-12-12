@@ -521,6 +521,9 @@ impl<'a> FunctionEmitter<'a> {
 
     fn value_returns_from_local(&self, value: ValueId, local: crate::verified_ir::LocalId) -> bool {
         let Ok(expression) = self.expression(value) else { return false; };
+        if expression.ty != Type::String {
+            return false;
+        }
         match &expression.kind {
             FrontendExpressionKind::Local(source) => *source == local,
             _ => self.value_slots.get(&value).copied() == Some(local),

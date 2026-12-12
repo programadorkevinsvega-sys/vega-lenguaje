@@ -5144,7 +5144,7 @@ fn main():
             ],
         }));
 
-        let mut generated = generate_verified(&program, &module, &plans)
+        let mut generated = generate_verified(&module, &plans)
             .unwrap_or_else(|errors| panic!("backend C verificado: {errors:#?}"));
         assert!(generated.contains("lg_runtime_retire_id(&v->ids[i]);"), "{generated}");
         assert!(generated.contains("lg_drop_List_Str(&v->ptr[i]);"), "{generated}");
@@ -5325,7 +5325,7 @@ fn main():
             ) if symbol == "vega_store_Buffer_drop"
         )));
 
-        let generated = generate_verified(&program, &module, &plans)
+        let generated = generate_verified(&module, &plans)
             .unwrap_or_else(|errors| panic!("backend C verificado: {errors:#?}"));
         assert!(generated.contains("extern void vega_store_Buffer_drop(void *)"), "{}", generated);
         assert!(generated.contains("static inline void lg_drop_store_Buffer("), "{}", generated);

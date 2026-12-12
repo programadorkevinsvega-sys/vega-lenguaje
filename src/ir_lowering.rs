@@ -1626,9 +1626,11 @@ fn main():
 
     #[test]
     fn resource_ssa_c_backend_transfers_string_own_parameters_and_returns() {
-        let module = lower_and_verify_source(include_str!(
-            "../tests/seguridad/positivos/resource_ssa_string_transfer.lang"
-        )).unwrap_or_else(|errors| panic!("lowering String own/return: {errors:#?}"));
+        let source = include_str!("../tests/seguridad/positivos/resource_ssa_string_transfer.lang");
+        let tokens = Lexer::new(source).tokenize().expect("tokens");
+        let program = Parser::new(tokens).parse_program().expect("AST");
+        let module = lower_and_verify_source(source)
+            .unwrap_or_else(|errors| panic!("lowering String own/return: {errors:#?}"));
         let frontend = module.frontend.as_ref().expect("frontend verificado");
         let resources = crate::resource_ir::lower_and_verify(frontend)
             .unwrap_or_else(|errors| panic!("Resource SSA String: {errors:#?}"));
@@ -1636,7 +1638,7 @@ fn main():
             frontend, &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
         ).unwrap_or_else(|errors| panic!("Drop plans String: {errors:#?}"));
         let generated = crate::codegen::generate_verified_with_resources(
-            &module.program, &module, &resources, &plans,
+            &program, &module, &resources, &plans,
         ).unwrap_or_else(|errors| panic!("C Resource SSA String: {errors:#?}"));
         assert!(generated.contains("C generado directamente desde Resource SSA verificada"));
         assert!(generated.contains("lg_owned_str_init"));

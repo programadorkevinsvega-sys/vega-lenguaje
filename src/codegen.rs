@@ -257,7 +257,7 @@ pub fn generate_verified(
 
 /// C consumes the same canonical Resource SSA and OwnerIds verified by the frontend.
 pub fn generate_verified_with_resources(
-    program: &Program,
+    _program: &Program,
     module: &crate::verified_ir::Module,
     resources: &crate::resource_ir::ResourceSsaModule,
     plans: &std::collections::BTreeMap<
@@ -376,18 +376,23 @@ pub fn generate_verified_with_resources(
             }]);
         }
     }
-    if has_string_resources && crate::resource_c_codegen::supports(frontend, resources) {
-        let body = crate::resource_c_codegen::generate(frontend, resources)
-            .map_err(|error| vec![CodegenError { func: error.function, msg: error.message }])?;
-        let mut generated = String::from(RUNTIME);
-        generated.push_str("\n/* C generado directamente desde Resource SSA verificada. */\n");
-        generated.push_str(&body);
-        generated.push_str(&owner_identity_manifest(resources));
-        return Ok(generated);
+    // No existe una segunda ruta semántica basada en AST. Todo módulo que no
+    // pertenezca al backend escalar low-level anterior debe ser emitido por
+    // Resource SSA. Si falta lowering para cualquier operación, se rechaza
+    // antes de producir C: nunca se reconstruyen moves, OwnerId ni Drop desde
+    // el árbol sintáctico.
+    if !crate::resource_c_codegen::supports(frontend, resources) {
+        return Err(vec![CodegenError {
+            func: "<Resource SSA C>".into(),
+            msg: "el programa contiene operaciones o declaraciones sin lowering completo en Resource SSA C; se rechaza sin fallback al AST".into(),
+        }]);
     }
-    let generated = generate(program)?;
-    verify_resource_string_literals(resources, &generated)?;
-    let mut generated = apply_verified_drop_plans(generated, plans)?;
+
+    let body = crate::resource_c_codegen::generate(frontend, resources)
+        .map_err(|error| vec![CodegenError { func: error.function, msg: error.message }])?;
+    let mut generated = String::from(RUNTIME);
+    generated.push_str("\n/* C generado directamente desde Resource SSA verificada. */\n");
+    generated.push_str(&body);
     generated.push_str(&owner_identity_manifest(resources));
     Ok(generated)
 }
@@ -414,66 +419,6 @@ fn owner_identity_manifest(resources: &crate::resource_ir::ResourceSsaModule) ->
     }
     output.push_str("};\n");
     output
-}
-
-/// Cross-checks that every canonical String allocation lowered into
-/// Resource SSA is represented by the exact UTF-8 literal in the emitted C.
-/// This is a migration guard: C still emits its function bodies from the AST,
-/// so a mismatch must stop code generation rather than silently discard the
-/// verified String payload or OwnerId-associated allocation.
-fn verify_resource_string_literals(
-    resources: &crate::resource_ir::ResourceSsaModule,
-    generated: &str,
-) -> Result<(), Vec<CodegenError>> {
-    let mut expected = std::collections::BTreeMap::<String, (usize, String)>::new();
-
-    for function in &resources.functions {
-        for block in &function.blocks {
-            for instruction in &block.instructions {
-                let crate::resource_ir::ResourceInstruction::AllocateString {
-                    owner, bytes, byte_len, capacity, ..
-                } = instruction else {
-                    continue;
-                };
-
-                if usize::try_from(*byte_len).ok() != Some(bytes.len())
-                    || *capacity < *byte_len
-                {
-                    return Err(vec![CodegenError {
-                        func: function.name.clone(),
-                        msg: format!(
-                            "AllocateString inconsistente antes de emitir C para OwnerId {:?}",
-                            owner
-                        ),
-                    }]);
-                }
-                let value = std::str::from_utf8(bytes).map_err(|_| vec![CodegenError {
-                    func: function.name.clone(),
-                    msg: format!(
-                        "AllocateString contiene UTF-8 inválido antes de emitir C para OwnerId {:?}",
-                        owner
-                    ),
-                }])?;
-                let literal = c_str(value);
-                let entry = expected.entry(literal).or_insert((0, function.name.clone()));
-                entry.0 += 1;
-            }
-        }
-    }
-
-    for (literal, (required, function)) in expected {
-        let emitted = generated.matches(&literal).count();
-        if emitted < required {
-            return Err(vec![CodegenError {
-                func: function,
-                msg: format!(
-                    "el C generado no conserva todos los literales String verificados por Resource SSA: requiere {}, emitió {}",
-                    required, emitted
-                ),
-            }]);
-        }
-    }
-    Ok(())
 }
 
 /// C emitter for the common low-level scalar SSA module. This path is
@@ -5551,55 +5496,50 @@ __attribute__((destructor)) static void verify_ffi_drop_count(void) {
     }
 
     #[test]
-    fn c_rechaza_si_se_pierde_un_literal_string_de_resource_ssa() {
-        let value = "Vega — 🦀";
-        let owner = crate::owner_model::OwnerId {
-            function: 0,
-            index: 0,
-            kind: crate::owner_model::OwnerIdentityKind::SsaValue,
-        };
-        let resources = crate::resource_ir::ResourceSsaModule {
-            functions: vec![crate::resource_ir::ResourceSsaFunction {
-                name: "main".into(),
-                owner_model: crate::owner_model::OwnerFunction {
-                    name: "main".into(),
-                    function_index: 0,
-                    return_type: crate::verified_ir::Type::Unit,
-                    parameters: Vec::new(),
-                    temporary_values: Vec::new(),
-                    value_bindings: Vec::new(),
-                    definitions: Vec::new(),
-                    tracked_locations: Vec::new(),
-                    tracked_loans: Vec::new(),
-                    external_calls: Vec::new(),
-                    blocks: Vec::new(),
-                    entry: 0,
-                },
-                locals: Vec::new(),
-                blocks: vec![crate::resource_ir::ResourceBlock {
-                    id: 0,
-                    instructions: vec![crate::resource_ir::ResourceInstruction::AllocateString {
-                        allocation: crate::resource_ir::AllocationId(0),
-                        value: crate::verified_ir::ValueId(0),
-                        owner_slot: None,
-                        owner,
-                        bytes: value.as_bytes().to_vec(),
-                        byte_len: value.len() as u32,
-                        capacity: value.len() as u32,
-                    }],
-                    terminator: crate::ownership_cfg::OwnershipTerminator::Return(None),
-                }],
-                entry: 0,
-            }],
-        };
+    fn c_backend_rejects_string_program_outside_resource_subset_without_ast_fallback() {
+        let source = r#"
+struct Wrapper:
+    text: String
 
-        let emitted = format!("static lg_str text = {};", c_str(value));
-        assert!(verify_resource_string_literals(&resources, &emitted).is_ok());
+fn main():
+    print("Resource SSA only")
+"#;
+        let program = parse(source);
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            crate::checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+        let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
+            .unwrap_or_else(|errors| panic!("verified IR: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificada");
+        let resources = crate::resource_ir::lower_and_verify(frontend)
+            .unwrap_or_else(|errors| panic!("Resource SSA: {errors:#?}"));
+        let plans = crate::drop_glue::build_module_drop_plans(
+            frontend,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        ).unwrap_or_else(|errors| panic!("Drop plans: {errors:#?}"));
 
-        let missing = r#"static lg_str text = lg_lit("Vega", 4);"#;
-        let errors = verify_resource_string_literals(&resources, missing)
-            .expect_err("el backend C no debe omitir ni sustituir el payload UTF-8 verificado");
-        assert!(errors[0].msg.contains("no conserva todos los literales String"));
+        assert!(
+            resources.functions.iter().any(|function| function.blocks.iter().any(|block| {
+                block.instructions.iter().any(|instruction| matches!(
+                    instruction,
+                    crate::resource_ir::ResourceInstruction::AllocateString { .. }
+                ))
+            })),
+            "fixture debe contener AllocateString canónico"
+        );
+        assert!(
+            !crate::resource_c_codegen::supports(frontend, &resources),
+            "la declaración struct debe permanecer fuera del subconjunto implementado"
+        );
+
+        let errors = generate_verified_with_resources(&program, &module, &resources, &plans)
+            .expect_err("un módulo no soportado debe rechazarse, nunca compilarse desde AST");
+        assert!(
+            errors.iter().any(|error| error.msg.contains("sin fallback al AST")),
+            "rechazo explícito requerido: {errors:#?}"
+        );
     }
 
     #[test]

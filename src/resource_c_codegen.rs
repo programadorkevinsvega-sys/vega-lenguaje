@@ -62,6 +62,42 @@ fn c_type(ty: &Type, mode: Option<ParamMode>) -> Option<&'static str> {
     }
 }
 
+fn c_owned_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
+    c_type(ty, mode).map(str::to_owned).or_else(|| match ty {
+        Type::Resource(name) => Some(format!("lg_{}", ident(name))),
+        Type::Vega { head, args, ownership, .. } if args.is_empty()
+            && *ownership != crate::verified_ir::ValueOwnership::Unknown =>
+        {
+            Some(format!("lg_{}", ident(head)))
+        }
+        _ => None,
+    })
+}
+
+fn c_owned_drop(ty: &Type) -> Option<String> {
+    match ty {
+        Type::Resource(name) => Some(format!("lg_drop_{}", ident(name))),
+        Type::Vega { head, args, ownership, .. } if args.is_empty()
+            && *ownership == crate::verified_ir::ValueOwnership::Owned =>
+        {
+            Some(format!("lg_drop_{}", ident(head)))
+        }
+        _ => None,
+    }
+}
+
+fn c_move_symbol(ty: &Type) -> Option<String> {
+    match ty {
+        Type::Resource(name) => Some(format!("lg_move_{}", ident(name))),
+        Type::Vega { head, args, ownership, .. } if args.is_empty()
+            && *ownership == crate::verified_ir::ValueOwnership::Owned =>
+        {
+            Some(format!("lg_move_{}", ident(head)))
+        }
+        _ => None,
+    }
+}
+
 fn local_name(local: crate::verified_ir::LocalId) -> String {
     format!("local_{}", local.0)
 }
@@ -86,6 +122,7 @@ struct FunctionEmitter<'a> {
     remaining_move_events: HashMap<crate::verified_ir::LocalId, usize>,
     next_transfer: usize,
     output: String,
+    external_calls: &'a [String],
 }
 
 impl<'a> FunctionEmitter<'a> {
@@ -94,6 +131,7 @@ impl<'a> FunctionEmitter<'a> {
         resource: &'a ResourceSsaFunction,
         functions: &'a HashMap<String, &'a FrontendFunction>,
         symbols: &'a HashMap<String, String>,
+        external_calls: &'a [String],
     ) -> Self {
         let mut value_slots = resource.owner_model.temporary_values.iter().copied().collect::<HashMap<_, _>>();
         for block in &resource.blocks {
@@ -160,6 +198,7 @@ impl<'a> FunctionEmitter<'a> {
             remaining_move_events,
             next_transfer: 0,
             output: String::new(),
+            external_calls,
         }
     }
 
@@ -458,7 +497,7 @@ impl<'a> FunctionEmitter<'a> {
             }
             FrontendExpressionKind::Unary { op, operand } => {
                 self.emit_expression(operand)?;
-                if c_type(&expression.ty, None).is_none() {
+                if c_owned_type(&expression.ty, None).is_none() {
                     return Err(err(&self.source.name, "tipo Unary no soportado"));
                 }
                 match (op, expression.ty) {
@@ -596,13 +635,13 @@ impl<'a> FunctionEmitter<'a> {
     fn emit(mut self) -> Result<String> {
         let mut parameter_locals = BTreeSet::new();
         for parameter in &self.source.params { parameter_locals.insert(parameter.local); }
-        let return_type = c_type(&self.resource.owner_model.return_type, None)
+        let return_type = c_owned_type(&self.resource.owner_model.return_type, None)
             .ok_or_else(|| err(&self.source.name, "tipo de retorno fuera del subconjunto Resource SSA C"))?;
         let c_return = if self.source.name == "main" { "int" } else { return_type };
         let mut parameters = Vec::new();
         for parameter in &self.source.params {
             let (ty, _mode) = self.local_type(parameter.local)?;
-            let cty = c_type(ty, Some(parameter.mode))
+            let cty = c_owned_type(ty, Some(parameter.mode))
                 .ok_or_else(|| err(&self.source.name, "tipo de parámetro fuera del subconjunto Resource SSA C"))?;
             if parameter.mode == ParamMode::Mut {
                 return Err(err(&self.source.name, "parámetro mut String/scalar no soportado por Resource SSA C"));
@@ -616,7 +655,7 @@ impl<'a> FunctionEmitter<'a> {
         self.output.push_str(&format!("{} {}({}) {{\n", c_return, symbol, if parameters.is_empty() { "void".into() } else { parameters.join(", ") }));
         for (local, ty, mode) in &self.resource.locals {
             if parameter_locals.contains(local) { continue; }
-            let cty = c_type(ty, *mode)
+            let cty = c_owned_type(ty, *mode)
                 .ok_or_else(|| err(&self.source.name, format!("local {} no soportado: {:?}", local.0, ty)))?;
             let initializer = match ty {
                 Type::String => "{0}",
@@ -710,7 +749,7 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
         for parameter in &function.params {
             let local = resource.locals.get(parameter.local.0 as usize)
                 .ok_or_else(|| err(&function.name, "parámetro con LocalId inexistente"))?;
-            let ty = c_type(&local.1, Some(parameter.mode))
+            let ty = c_owned_type(&local.1, Some(parameter.mode))
                 .ok_or_else(|| err(&function.name, "tipo de parámetro no soportado por Resource SSA C"))?;
             params.push(format!("{} {}", ty, local_name(parameter.local)));
         }
@@ -721,7 +760,7 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
     for function in &frontend.functions {
         let resource = resources.functions.iter().find(|candidate| candidate.name == function.name)
             .ok_or_else(|| err(&function.name, "función ausente en Resource SSA"))?;
-        output.push_str(&FunctionEmitter::new(function, resource, &functions, &symbols).emit()?);
+        output.push_str(&FunctionEmitter::new(function, resource, &functions, &symbols, &frontend.external_calls).emit()?);
     }
     Ok(output)
 }

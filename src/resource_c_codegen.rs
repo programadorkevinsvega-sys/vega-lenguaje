@@ -84,7 +84,6 @@ struct FunctionEmitter<'a> {
     value_slots: HashMap<ValueId, crate::verified_ir::LocalId>,
     pending_moves: HashMap<crate::verified_ir::LocalId, Vec<String>>,
     completed_moves: HashMap<crate::verified_ir::LocalId, usize>,
-    next_move: usize,
     output: String,
 }
 
@@ -105,7 +104,6 @@ impl<'a> FunctionEmitter<'a> {
             value_slots: resource.owner_model.temporary_values.iter().copied().collect(),
             pending_moves: HashMap::new(),
             completed_moves: HashMap::new(),
-            next_move: 0,
             output: String::new(),
         }
     }
@@ -391,17 +389,11 @@ impl<'a> FunctionEmitter<'a> {
                 let completed = self.completed_moves.entry(place.local).or_default();
                 if *completed > 0 {
                     *completed -= 1;
-                    return Ok(());
+                } else {
+                    self.pending_moves.entry(place.local).or_default().push(local_name(place.local));
                 }
-                let slot = format!("move_{}", self.next_move);
-                self.next_move += 1;
-                self.pending_moves.entry(place.local).or_default().push(slot.clone());
-                self.output.push_str(&format!(
-                    "    {} = lg_owned_str_move(&{});\n",
-                    slot, local_name(place.local)
-                ));
                 Ok(())
-            },
+            }
             ResourceInstruction::DropOwner { place, ty, .. } => {
                 if !place.projections.is_empty() || *ty != Type::String {
                     return Err(err(&self.source.name, "DropOwner requiere un slot String raíz en este lowering"));
@@ -509,13 +501,6 @@ impl<'a> FunctionEmitter<'a> {
         for (value, cty) in values {
             let name = if cty == "lg_str" { view_name(value) } else { ssa_name(value) };
             self.output.push_str(&format!("    {} {} = {{0}};\n", cty, name));
-        }
-        let move_count = self.resource.blocks.iter()
-            .flat_map(|block| &block.instructions)
-            .filter(|instruction| matches!(instruction, ResourceInstruction::MoveOwner { .. }))
-            .count();
-        for index in 0..move_count {
-            self.output.push_str(&format!("    lg_owned_str move_{} = {{0}};\n", index));
         }
         self.output.push_str(&format!("    goto vega_block_{};\n", self.resource.entry));
         for block in &self.resource.blocks {

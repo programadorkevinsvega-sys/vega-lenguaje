@@ -299,7 +299,7 @@ impl<'a> FunctionEmitter<'a> {
                     return Err(err(&self.source.name, "operación Binary no soportada en Resource SSA C"));
                 }
             }
-            FrontendExpressionKind::Call { callee, arguments, argument_modes: _, .. } => {
+            FrontendExpressionKind::Call { callee, arguments, .. } => {
                 let FrontendCallable::Named(name) = callee else {
                     return Err(err(&self.source.name, "solo se admiten llamadas directas verificadas en Resource SSA C"));
                 };

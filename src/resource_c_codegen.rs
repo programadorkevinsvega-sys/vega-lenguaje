@@ -450,7 +450,11 @@ impl<'a> FunctionEmitter<'a> {
         Ok(())
     }
 
-    fn emit_instruction(&mut self, instruction: &ResourceInstruction) -> Result<()> {
+    fn emit_instruction(
+        &mut self,
+        instruction: &ResourceInstruction,
+        terminator: &crate::ownership_cfg::OwnershipTerminator,
+    ) -> Result<()> {
         if self.emit_allocation(instruction)? { return Ok(()); }
         match instruction {
             ResourceInstruction::InitializeOwner { .. }
@@ -477,6 +481,11 @@ impl<'a> FunctionEmitter<'a> {
                 Ok(())
             }
             ResourceInstruction::DropOwner { place, ty, .. } => {
+                if let crate::ownership_cfg::OwnershipTerminator::Return(Some(value)) = terminator {
+                    if self.value_returns_from_local(*value, place.local) {
+                        return Ok(());
+                    }
+                }
                 if !place.projections.is_empty() || *ty != Type::String {
                     return Err(err(&self.source.name, "DropOwner requiere un slot String raíz en este lowering"));
                 }
@@ -507,6 +516,14 @@ impl<'a> FunctionEmitter<'a> {
             }
             ResourceInstruction::Invoke { call } | ResourceInstruction::Evaluate(call) => self.emit_expression(*call),
             _ => Err(err(&self.source.name, format!("instrucción Resource SSA sin lowering C: {:?}", instruction))),
+        }
+    }
+
+    fn value_returns_from_local(&self, value: ValueId, local: crate::verified_ir::LocalId) -> bool {
+        let Ok(expression) = self.expression(value) else { return false; };
+        match &expression.kind {
+            FrontendExpressionKind::Local(source) => *source == local,
+            _ => self.value_slots.get(&value).copied() == Some(local),
         }
     }
 
@@ -606,7 +623,7 @@ impl<'a> FunctionEmitter<'a> {
         self.output.push_str(&format!("    goto vega_block_{};\n", self.resource.entry));
         for block in &self.resource.blocks {
             self.output.push_str(&format!("vega_block_{}: ;\n", block.id));
-            for instruction in &block.instructions { self.emit_instruction(instruction)?; }
+            for instruction in &block.instructions { self.emit_instruction(instruction, &block.terminator)?; }
             self.emit_terminator(&block.terminator)?;
         }
         if self.pending_moves.values().any(|moves| !moves.is_empty())

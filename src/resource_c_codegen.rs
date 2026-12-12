@@ -80,6 +80,7 @@ struct FunctionEmitter<'a> {
     emitted: BTreeSet<ValueId>,
     value_slots: HashMap<ValueId, crate::verified_ir::LocalId>,
     owned_values: BTreeSet<ValueId>,
+    consumed_owned_values: BTreeSet<ValueId>,
     pending_moves: HashMap<crate::verified_ir::LocalId, Vec<String>>,
     completed_moves: HashMap<crate::verified_ir::LocalId, usize>,
     next_transfer: usize,
@@ -144,6 +145,7 @@ impl<'a> FunctionEmitter<'a> {
             emitted: BTreeSet::new(),
             value_slots,
             owned_values,
+            consumed_owned_values: BTreeSet::new(),
             pending_moves: HashMap::new(),
             completed_moves: HashMap::new(),
             next_transfer: 0,
@@ -217,18 +219,25 @@ impl<'a> FunctionEmitter<'a> {
         if expression.ty != Type::String {
             return Err(err(&self.source.name, format!("ValueId {} no es String propietario", id.0)));
         }
+        if !self.consumed_owned_values.insert(id) {
+            return Err(err(&self.source.name, format!("ValueId String {} se consume más de una vez", id.0)));
+        }
         if let FrontendExpressionKind::Local(local) = expression.kind {
             if !self.emitted.insert(id) {
+                self.output.push_str(&format!(
+                    "    if (!{}.active) lg_panic(\"Resource SSA: ValueId {} ya consumido\");\n",
+                    ssa_name(id), id.0
+                ));
                 return Ok(format!("lg_owned_str_move(&{})", ssa_name(id)));
             }
-            let source = if let Some(slot) = self.pending_moves.get_mut(&local).and_then(|moves| moves.pop()) {
-                slot
+            let source = if let Some(pending) = self.pending_moves.get_mut(&local).and_then(|moves| moves.pop()) {
+                pending
             } else {
                 *self.completed_moves.entry(local).or_default() += 1;
                 local_name(local)
             };
             self.output.push_str(&format!(
-                "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner: local {} inactivo\");\n",
+                "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner: slot {} inactivo\");\n",
                 source, source
             ));
             self.output.push_str(&format!(
@@ -246,11 +255,15 @@ impl<'a> FunctionEmitter<'a> {
                 local_name(slot)
             };
             self.output.push_str(&format!(
-                "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner: slot local {} inactivo\");\n",
+                "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner: slot {} inactivo\");\n",
                 source, source
             ));
             return Ok(format!("lg_owned_str_move(&{})", source));
         }
+        self.output.push_str(&format!(
+            "    if (!{}.active) lg_panic(\"Resource SSA: ValueId {} inactivo\");\n",
+            ssa_name(id), id.0
+        ));
         Ok(format!("lg_owned_str_move(&{})", ssa_name(id)))
     }
 
@@ -276,9 +289,16 @@ impl<'a> FunctionEmitter<'a> {
                         if mode == Some(ParamMode::Read) {
                             return Err(err(&self.source.name, "no se puede mover un parámetro String read"));
                         }
-                        let source = self.pending_moves.get_mut(&local)
-                            .and_then(|moves| moves.pop())
-                            .unwrap_or_else(|| local_name(local));
+                        let source = if let Some(pending) = self.pending_moves.get_mut(&local).and_then(|moves| moves.pop()) {
+                            pending
+                        } else {
+                            *self.completed_moves.entry(local).or_default() += 1;
+                            local_name(local)
+                        };
+                        self.output.push_str(&format!(
+                            "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner: slot {} inactivo\");\n",
+                            source, source
+                        ));
                         self.output.push_str(&format!(
                             "    {} = lg_owned_str_move(&{});\n",
                             ssa_name(id), source

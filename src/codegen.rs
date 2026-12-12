@@ -157,7 +157,9 @@ struct Scope {
     locals: Vec<(String, Local)>,
 }
 
-/// Genera el programa C completo o la lista de errores.
+/// Generador AST histórico conservado exclusivamente para pruebas de regresión.
+/// La compilación de producción debe usar `generate_verified_with_resources`.
+#[cfg(test)]
 pub fn generate(program: &Program) -> Result<String, Vec<CodegenError>> {
     let mut g = Gen::new();
     g.run(program);

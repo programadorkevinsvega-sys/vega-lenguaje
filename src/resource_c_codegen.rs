@@ -508,3 +508,80 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
     }
     Ok(output)
 }
+
+
+/// Conservatively selects the AST-free emitter only when every operation in
+/// the function graph has a concrete implementation below. Unsupported
+/// resources remain on the existing certified path until their lowering lands.
+pub fn supports(frontend: &FrontendModule, resources: &ResourceSsaModule) -> bool {
+    use crate::ownership_cfg::OwnershipTerminator as Term;
+    if !frontend.declarations.is_empty() || !frontend.borrow_contracts.is_empty()
+        || frontend.functions.len() != resources.functions.len()
+    {
+        return false;
+    }
+    let known_functions = frontend.functions.iter().map(|function| function.name.as_str())
+        .collect::<BTreeSet<_>>();
+    for source in &frontend.functions {
+        let Some(resource) = resources.functions.iter().find(|candidate| candidate.name == source.name) else {
+            return false;
+        };
+        let allowed_type = |ty: &Type| matches!(ty, Type::String | Type::Bool | Type::I64 | Type::Unit);
+        if !allowed_type(&resource.owner_model.return_type)
+            || resource.locals.iter().any(|(_, ty, _)| !allowed_type(ty))
+        {
+            return false;
+        }
+        for expression in &source.expressions {
+            if !allowed_type(&expression.ty) { return false; }
+            match &expression.kind {
+                FrontendExpressionKind::Bool(_)
+                | FrontendExpressionKind::I64(_)
+                | FrontendExpressionKind::String(_)
+                | FrontendExpressionKind::Local(_) => {}
+                FrontendExpressionKind::Unary { .. } => {
+                    if !matches!(expression.ty, Type::Bool | Type::I64) { return false; }
+                }
+                FrontendExpressionKind::Binary { op, left, right } => {
+                    let Some(left) = source.expressions.get(left.0 as usize) else { return false; };
+                    let Some(right) = source.expressions.get(right.0 as usize) else { return false; };
+                    let string_binary = left.ty == Type::String && right.ty == Type::String
+                        && matches!(op, FrontendBinaryOp::Add | FrontendBinaryOp::Eq | FrontendBinaryOp::Ne)
+                        && (expression.ty == Type::String || expression.ty == Type::Bool);
+                    let integer_binary = left.ty == Type::I64 && right.ty == Type::I64
+                        && matches!(op, FrontendBinaryOp::Add | FrontendBinaryOp::Sub | FrontendBinaryOp::Mul
+                            | FrontendBinaryOp::Div | FrontendBinaryOp::Rem | FrontendBinaryOp::Eq
+                            | FrontendBinaryOp::Ne | FrontendBinaryOp::Lt | FrontendBinaryOp::Le
+                            | FrontendBinaryOp::Gt | FrontendBinaryOp::Ge);
+                    if !string_binary && !integer_binary { return false; }
+                }
+                FrontendExpressionKind::Call { callee: FrontendCallable::Named(name), .. } => {
+                    if name != "print" && !known_functions.contains(name.as_str()) { return false; }
+                }
+                _ => return false,
+            }
+        }
+        for block in &resource.blocks {
+            if !matches!(block.terminator, Term::Jump(_) | Term::Branch { .. } | Term::Return(_) | Term::Unreachable) {
+                return false;
+            }
+            for instruction in &block.instructions {
+                if !matches!(instruction,
+                    ResourceInstruction::AllocateString { .. }
+                    | ResourceInstruction::InitializeOwner { .. }
+                    | ResourceInstruction::ReadOwner { .. }
+                    | ResourceInstruction::MoveOwner { .. }
+                    | ResourceInstruction::BorrowOwner { .. }
+                    | ResourceInstruction::EndBorrow { .. }
+                    | ResourceInstruction::DropOwner { .. }
+                    | ResourceInstruction::AssignOwner { .. }
+                    | ResourceInstruction::Invoke { .. }
+                    | ResourceInstruction::Evaluate(_)
+                ) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}

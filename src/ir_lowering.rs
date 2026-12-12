@@ -1875,4 +1875,37 @@ extern "Rust" rust_math:
                 && contract.return_origin == "self"
         }));
     }
+
+    #[test]
+    fn verified_ir_preserves_exact_utf8_string_bytes_and_byte_lengths() {
+        let source = r#"
+fn main():
+    print("")
+    print("Aé🙂")
+"#;
+        let module = lower_and_verify_source(source)
+            .unwrap_or_else(|errors| panic!("String UTF-8 lowering: {errors:#?}"));
+        let frontend = module.frontend.expect("frontend IR");
+        let main = frontend.functions.iter()
+            .find(|function| function.name == "main")
+            .expect("main");
+
+        let literals: Vec<_> = main.expressions.iter()
+            .filter_map(|expression| {
+                expression.kind.string_utf8_bytes().map(|bytes| {
+                    (expression.ty.clone(), bytes.to_vec(), expression.kind.string_byte_len())
+                })
+            })
+            .collect();
+
+        assert_eq!(literals.len(), 2, "ambos literales deben sobrevivir al lowering");
+        assert_eq!(literals[0].0, verified_ir::Type::String);
+        assert_eq!(literals[0].1, b"");
+        assert_eq!(literals[0].2, Some(0));
+        assert_eq!(literals[1].0, verified_ir::Type::String);
+        assert_eq!(literals[1].1, "Aé🙂".as_bytes());
+        assert_eq!(literals[1].2, Some("Aé🙂".len()));
+        assert_eq!("Aé🙂".len(), 7, "UTF-8 usa longitud en bytes");
+    }
+
 }

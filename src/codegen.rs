@@ -293,6 +293,44 @@ pub fn generate_verified_with_resources(
         return generate_verified_ir(module, plans);
     }
 
+    // String allocations are part of the verified resource contract. Do not
+    // let the C resource route silently fall back to AST-only ownership when
+    // Resource SSA contains an allocated String without its canonical Drop
+    // glue. The runtime representation is lg_str and its verified destructor
+    // is lg_drop_str (emitted from the concrete LayoutType::String plan).
+    let has_string_allocations = resources.functions.iter().any(|function| {
+        function.blocks.iter().any(|block| block.instructions.iter().any(|instruction| {
+            matches!(instruction, crate::resource_ir::ResourceInstruction::AllocateString { .. })
+        }))
+    });
+    if has_string_allocations {
+        let string_root = crate::verified_ir::LayoutType::String;
+        if !plans.contains_key(&string_root) {
+            return Err(vec![CodegenError {
+                func: "<String>".into(),
+                msg: "Resource SSA contiene AllocateString, pero falta el DropGluePlan verificado para LayoutType::String".into(),
+            }]);
+        }
+        for function in &resources.functions {
+            for block in &function.blocks {
+                for instruction in &block.instructions {
+                    if let crate::resource_ir::ResourceInstruction::AllocateString {
+                        owner, bytes, byte_len, capacity, ..
+                    } = instruction {
+                        if bytes.len() != *byte_len as usize || *capacity < *byte_len
+                            || std::str::from_utf8(bytes).is_err()
+                        {
+                            return Err(vec![CodegenError {
+                                func: function.name.clone(),
+                                msg: format!("AllocateString con payload UTF-8/longitud/capacidad inconsistente para OwnerId {:?}", owner),
+                            }]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     for function in &frontend.functions {
         for block in &function.ownership_cfg.blocks {
             for event in block.events() {

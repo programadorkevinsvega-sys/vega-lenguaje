@@ -29,7 +29,9 @@ pub fn resolve_rust_toolchain(
     let commit_hash = optional_commit_hash(&verbose_text);
 
     let target_libdir = run(&rustc_command, &["--print", "target-libdir"])?;
-    let target_libdir = String::from_utf8_lossy(&target_libdir.stdout).trim().to_string();
+    let target_libdir = String::from_utf8_lossy(&target_libdir.stdout)
+        .trim()
+        .to_string();
     if target_libdir.is_empty() || !Path::new(&target_libdir).is_dir() {
         return Err(format!(
             "rustc {} no tiene instalada la biblioteca estándar para el target host {} (directorio: {})",
@@ -60,12 +62,25 @@ fn resolve_command(
 ) -> Result<Vec<String>, String> {
     let text = match override_command {
         Some(value) if !value.trim().is_empty() => value.to_string(),
-        Some(_) => return Err(format!("el argumento --{} no puede estar vacío", variable.to_ascii_lowercase())),
+        Some(_) => {
+            return Err(format!(
+                "el argumento --{} no puede estar vacío",
+                variable.to_ascii_lowercase()
+            ))
+        }
         None => env::var(variable).unwrap_or_else(|_| default.to_string()),
     };
-    let command = text.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+    let command = text
+        .split_whitespace()
+        .map(str::to_string)
+        .collect::<Vec<_>>();
     if command.is_empty() {
-        return Err(format!("no se pudo resolver {} desde {} o --{}", variable, variable, variable.to_ascii_lowercase()));
+        return Err(format!(
+            "no se pudo resolver {} desde {} o --{}",
+            variable,
+            variable,
+            variable.to_ascii_lowercase()
+        ));
     }
     Ok(command)
 }
@@ -73,9 +88,9 @@ fn resolve_command(
 fn run(command: &[String], args: &[&str]) -> Result<Output, String> {
     let mut process = Command::new(&command[0]);
     process.args(&command[1..]).args(args);
-    let output = process.output().map_err(|error| {
-        format!("no se pudo ejecutar {}: {}", command.join(" "), error)
-    })?;
+    let output = process
+        .output()
+        .map_err(|error| format!("no se pudo ejecutar {}: {}", command.join(" "), error))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!(
@@ -118,11 +133,17 @@ fn required_field(text: &str, key: &str) -> Result<String, String> {
 fn parse_cargo_version(text: &str) -> Result<String, String> {
     let mut parts = text.split_whitespace();
     if parts.next() != Some("cargo") {
-        return Err(format!("no se reconoció la salida de cargo --version: {}", first_line(text)));
+        return Err(format!(
+            "no se reconoció la salida de cargo --version: {}",
+            first_line(text)
+        ));
     }
     let version = parts.next().unwrap_or_default();
     if version.is_empty() || !version.chars().any(|character| character.is_ascii_digit()) {
-        return Err(format!("no se pudo identificar la versión de Cargo: {}", first_line(text)));
+        return Err(format!(
+            "no se pudo identificar la versión de Cargo: {}",
+            first_line(text)
+        ));
     }
     Ok(version.to_string())
 }
@@ -133,7 +154,10 @@ fn validate_target(target: &str) -> Result<(), String> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
     {
-        return Err(format!("rustc devolvió un target triple inválido: {}", target));
+        return Err(format!(
+            "rustc devolvió un target triple inválido: {}",
+            target
+        ));
     }
     Ok(())
 }
@@ -146,7 +170,10 @@ mod tests {
     fn extrae_identidad_de_rustc_verbose() {
         let output = "rustc 1.85.0 (4d91de4e4 2025-02-17)\nbinary: rustc\nrelease: 1.85.0\ncommit-hash: 4d91de4e4a\nhost: x86_64-unknown-linux-gnu\n";
         assert_eq!(required_field(output, "release").unwrap(), "1.85.0");
-        assert_eq!(required_field(output, "host").unwrap(), "x86_64-unknown-linux-gnu");
+        assert_eq!(
+            required_field(output, "host").unwrap(),
+            "x86_64-unknown-linux-gnu"
+        );
         assert_eq!(field(output, "commit-hash"), Some("4d91de4e4a"));
     }
 
@@ -158,7 +185,10 @@ mod tests {
 
     #[test]
     fn valida_versiones_de_cargo_y_target() {
-        assert_eq!(parse_cargo_version("cargo 1.85.0 (d73d2caf9 2024-12-31)").unwrap(), "1.85.0");
+        assert_eq!(
+            parse_cargo_version("cargo 1.85.0 (d73d2caf9 2024-12-31)").unwrap(),
+            "1.85.0"
+        );
         assert!(parse_cargo_version("rustc 1.85.0").is_err());
         assert!(validate_target("x86_64-unknown-linux-gnu").is_ok());
         assert!(validate_target("linux").is_err());

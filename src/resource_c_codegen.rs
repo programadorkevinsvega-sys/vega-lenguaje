@@ -83,6 +83,7 @@ struct FunctionEmitter<'a> {
     emitted: BTreeSet<ValueId>,
     allocated_slots: HashMap<ValueId, Option<crate::verified_ir::LocalId>>,
     pending_moves: HashMap<crate::verified_ir::LocalId, Vec<String>>,
+    completed_moves: HashMap<crate::verified_ir::LocalId, usize>,
     next_move: usize,
     output: String,
 }
@@ -103,6 +104,7 @@ impl<'a> FunctionEmitter<'a> {
             emitted: BTreeSet::new(),
             allocated_slots: HashMap::new(),
             pending_moves: HashMap::new(),
+            completed_moves: HashMap::new(),
             next_move: 0,
             output: String::new(),
         }
@@ -178,9 +180,12 @@ impl<'a> FunctionEmitter<'a> {
             if !self.emitted.insert(id) {
                 return Ok(format!("lg_owned_str_move(&{})", ssa_name(id)));
             }
-            let source = self.pending_moves.get_mut(&local)
-                .and_then(|moves| moves.pop())
-                .unwrap_or_else(|| local_name(local));
+            let source = if let Some(slot) = self.pending_moves.get_mut(&local).and_then(|moves| moves.pop()) {
+                slot
+            } else {
+                *self.completed_moves.entry(local).or_default() += 1;
+                local_name(local)
+            };
             self.output.push_str(&format!(
                 "    lg_owned_str {} = lg_owned_str_move(&{});\n",
                 ssa_name(id), source
@@ -374,6 +379,11 @@ impl<'a> FunctionEmitter<'a> {
                 let (ty, mode) = self.local_type(place.local)?;
                 if *ty != Type::String || mode == Some(ParamMode::Read) {
                     return Err(err(&self.source.name, "MoveOwner requiere un slot String propietario"));
+                }
+                let completed = self.completed_moves.entry(place.local).or_default();
+                if *completed > 0 {
+                    *completed -= 1;
+                    return Ok(());
                 }
                 let slot = format!("move_{}", self.next_move);
                 self.next_move += 1;

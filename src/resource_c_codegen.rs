@@ -213,7 +213,7 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
                     cty, layout_move_name(&layout.name), cty, cty
                 ));
                 output.push_str(&format!(
-                    "static inline void {}({} *value) {{ if (value != NULL) lg_runtime_drop_external(&value->ptr, {}); }}\n",
+                    "static inline void {}({} *v) {{ if (v != NULL) lg_runtime_drop_external(&v->ptr, {}); }}\n",
                     layout_drop_name(&layout.name), cty, symbol
                 ));
             }
@@ -248,7 +248,7 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
                     cty, layout_move_name(&layout.name), cty, cty
                 ));
                 output.push_str(&format!(
-                    "static inline void {}({} *value) {{ (void)value; }}\n",
+                    "static inline void {}({} *v) {{ (void)v; }}\n",
                     layout_drop_name(&layout.name),
                     cty
                 ));

@@ -154,6 +154,13 @@ fn allocation_id(function_index: usize, value: ValueId) -> AllocationId {
     AllocationId(((function_index as u64) << 32) | u64::from(value.0))
 }
 
+fn string_payload(value: &str) -> Result<(Vec<u8>, u32), String> {
+    let bytes = value.as_bytes().to_vec();
+    let byte_len = u32::try_from(bytes.len())
+        .map_err(|_| "String literal excede el límite de IR".to_string())?;
+    Ok((bytes, byte_len))
+}
+
 fn mutation_element_id(container: ValueId, call: ValueId, role: ElementRole) -> DynamicElementId {
     DynamicElementId { container, ordinal: call.0, role }
 }
@@ -208,12 +215,13 @@ fn emit_value(
             if expr.ty != Type::String {
                 return Err(format!("literal String con tipo de recurso incompatible en ValueId {}", id.0));
             }
+            let (bytes, byte_len) = string_payload(value)?;
             output.push(ResourceInstruction::AllocateString {
                 allocation: allocation_id(function_index, id),
                 value: id,
                 owner_slot,
-                bytes: value.as_bytes().to_vec(),
-                byte_len: u32::try_from(value.len()).map_err(|_| "String literal excede el límite de IR".to_string())?,
+                bytes,
+                byte_len,
             });
         }
         FrontendExpressionKind::List(items) => {
@@ -554,6 +562,19 @@ pub fn lower_and_verify(module: &FrontendModule) -> Result<ResourceSsaModule, Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn string_payload_preserves_empty_and_multibyte_utf8_bytes() {
+        let (empty, empty_len) = string_payload("").unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(empty_len, 0);
+
+        let source = "Vega — ñ 🦀";
+        let (bytes, byte_len) = string_payload(source).unwrap();
+        assert_eq!(bytes, source.as_bytes());
+        assert_eq!(byte_len as usize, source.as_bytes().len());
+        assert_ne!(byte_len as usize, source.chars().count());
+    }
 
     #[test]
     fn dynamic_element_ids_distinguish_map_key_and_value() {

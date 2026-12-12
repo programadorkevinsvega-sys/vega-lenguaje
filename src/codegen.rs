@@ -987,8 +987,15 @@ fn emit_verified_drop_body(
         }
         Body::Struct { fields } => {
             for field in fields {
-                let drop = child_drop(&field.ty)?;
-                out.push_str(&format!("    {drop}(&v->f_{});\n", c_ident(&field.name)));
+                if field.ty == LayoutType::String {
+                    out.push_str(&format!(
+                        "    lg_owned_str_drop(&v->f_{});\n",
+                        c_ident(&field.name)
+                    ));
+                } else {
+                    let drop = child_drop(&field.ty)?;
+                    out.push_str(&format!("    {drop}(&v->f_{});\n", c_ident(&field.name)));
+                }
             }
         }
         Body::Enum { variants } => {
@@ -1002,12 +1009,20 @@ fn emit_verified_drop_body(
                     c_ident(&variant.name)
                 ));
                 for (index, field_ty) in &variant.fields {
-                    let drop = child_drop(field_ty)?;
-                    out.push_str(&format!(
-                        "        {drop}(&v->as.{}.f{});\n",
-                        c_ident(&variant.name),
-                        index
-                    ));
+                    if *field_ty == LayoutType::String {
+                        out.push_str(&format!(
+                            "        lg_owned_str_drop(&v->as.{}.f{});\n",
+                            c_ident(&variant.name),
+                            index
+                        ));
+                    } else {
+                        let drop = child_drop(field_ty)?;
+                        out.push_str(&format!(
+                            "        {drop}(&v->as.{}.f{});\n",
+                            c_ident(&variant.name),
+                            index
+                        ));
+                    }
                 }
                 out.push_str("        break;\n");
             }

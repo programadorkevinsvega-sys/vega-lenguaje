@@ -424,7 +424,10 @@ pub fn generate_verified_with_resources(
     if let Some(reason) = crate::resource_c_codegen::support_error(frontend, resources) {
         return Err(vec![CodegenError {
             func: "<Resource SSA C>".into(),
-            msg: format!("{}; sin fallback al AST (no existe fallback al AST)", reason),
+            msg: format!(
+                "{}; sin fallback al AST (no existe fallback al AST)",
+                reason
+            ),
         }]);
     }
 

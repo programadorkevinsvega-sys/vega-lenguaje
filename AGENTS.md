@@ -272,3 +272,14 @@ Cada cambio de memoria, ownership, préstamos, IR, backend, runtime, FFI, colecc
 - Preservar las decisiones actuales: `String` propietario/`str` prestado; `Shared[T]`/`Weak[T]` explícitos; `Mutex[T]`; sin `Rc`, `Arc`, `RefCell`, `RwLock` ni `unsafe` en v0.
 - Nuevas familias numéricas deben fijar overflow, redondeo, precisión, layout y conversiones. Las colecciones y tensores deben modelar IDs de asignación/elemento, vistas, reallocation y Drop en Resource SSA.
 - Ninguna entrada de esos catálogos altera el orden de PR #10 ni autoriza a cambiar IR, ownership, runtime, backends o criterios de certificación vigentes.
+
+
+## Fórmulas nativas, unidades y análisis dimensional
+
+- La arquitectura, las etapas y los límites del subsistema están especificados en [docs/formulas_nativas.md](docs/formulas_nativas.md). Leerlo antes de modificar lexer/parser, typeck, catálogo, Verified IR, Resource SSA o backends para esta capacidad.
+- Las fórmulas del catálogo se escribirán en Vega desde su primera versión; no se implementará una función Rust distinta por cada fórmula ni se codificará el catálogo como lógica Rust.
+- Mientras el compilador se implemente en Rust, Rust contendrá únicamente la infraestructura necesaria para analizar dimensiones/unidades, validar definiciones Vega, cargar el catálogo embebido y bajar fórmulas verificadas a la IR común. Esto es una etapa de implementación del compilador, no el lenguaje final ni una dependencia de ejecución obligatoria de los programas Vega.
+- Los archivos de catálogo Vega se incorporarán como datos/recursos del compilador (por ejemplo, mediante `include_str!`) y se analizarán/verificarán con el frontend existente. Agregar una fórmula al catálogo no debe exigir modificar código Rust.
+- En la futura etapa de self-hosting, cuando el compilador Vega pueda compilarse a sí mismo, la infraestructura del compilador podrá migrarse/reimplementarse en Vega conservando las mismas reglas y pruebas. No iniciar self-hosting ni alterar su prioridad por este diseño.
+- Las unidades y dimensiones se comprueban antes del lowering. Las fórmulas verificadas se convierten en operaciones ordinarias de la Verified IR/Resource SSA existente; C y ASM deben consumir esa misma semántica verificada. No crear un backend matemático paralelo ni reconstruir reglas desde AST en un backend.
+- El soporte de una fórmula o unidad no se considera implementado por aparecer en documentación o catálogo: requiere parser/typeck, verificación dimensional, lowering, ejecución C/ASM donde corresponda y pruebas positivas/negativas. Mantener rechazo conservador cuando falte soporte.

@@ -796,8 +796,9 @@ static inline void lg_owned_str_validate(const lg_owned_str *value) {
     }
     if (value->active) {
         lg_str_validate(value->value);
-    } else if (value->value.ptr != NULL || value->value.len != 0 || value->value.heap != 0) {
-        lg_panic("lg_owned_str inactivo conserva un buffer");
+    } else if (value->value.ptr != NULL || value->value.len != 0 || value->value.heap != 0
+        || value->owner.function != 0 || value->owner.index != 0 || value->owner.kind != 0) {
+        lg_panic("lg_owned_str inactivo conserva buffer o OwnerId");
     }
 }
 

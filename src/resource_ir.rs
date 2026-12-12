@@ -572,7 +572,7 @@ mod tests {
         let source = "Vega — ñ 🦀";
         let (bytes, byte_len) = string_payload(source).unwrap();
         assert_eq!(bytes, source.as_bytes());
-        assert_eq!(byte_len as usize, source.as_bytes().len());
+        assert_eq!(byte_len as usize, source.len());
         assert_ne!(byte_len as usize, source.chars().count());
     }
 

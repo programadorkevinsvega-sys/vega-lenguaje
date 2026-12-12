@@ -81,6 +81,7 @@ struct FunctionEmitter<'a> {
     symbols: &'a HashMap<String, String>,
     expressions: BTreeMap<ValueId, &'a FrontendExpression>,
     emitted: BTreeSet<ValueId>,
+    allocated_slots: HashMap<ValueId, Option<crate::verified_ir::LocalId>>,
     pending_moves: HashMap<crate::verified_ir::LocalId, Vec<String>>,
     next_move: usize,
     output: String,
@@ -100,6 +101,7 @@ impl<'a> FunctionEmitter<'a> {
             symbols,
             expressions: source.expressions.iter().map(|expr| (expr.id, expr)).collect(),
             emitted: BTreeSet::new(),
+            allocated_slots: HashMap::new(),
             pending_moves: HashMap::new(),
             next_move: 0,
             output: String::new(),
@@ -127,7 +129,7 @@ impl<'a> FunctionEmitter<'a> {
 
     fn emit_allocation(&mut self, instruction: &ResourceInstruction) -> Result<bool> {
         let ResourceInstruction::AllocateString {
-            value, owner, bytes, byte_len, capacity, ..
+            value, owner_slot, owner, bytes, byte_len, capacity, ..
         } = instruction else { return Ok(false); };
         if usize::try_from(*byte_len).ok() != Some(bytes.len())
             || *capacity < *byte_len
@@ -139,10 +141,12 @@ impl<'a> FunctionEmitter<'a> {
             return Err(err(&self.source.name, format!("ValueId {} asignado más de una vez", value.0)));
         }
         let kind = owner_kind(owner.kind);
+        let destination = owner_slot.map(local_name).unwrap_or_else(|| ssa_name(*value));
         self.output.push_str(&format!(
             "    {} = lg_owned_str_init(lg_lit({}, {}), {}u, {}u, {}u);\n",
-            ssa_name(*value), c_bytes(bytes), byte_len, owner.function, owner.index, kind
+            destination, c_bytes(bytes), byte_len, owner.function, owner.index, kind
         ));
+        self.allocated_slots.insert(*value, *owner_slot);
         Ok(true)
     }
 
@@ -159,17 +163,20 @@ impl<'a> FunctionEmitter<'a> {
             return Ok(format!("lg_owned_str_borrow(&{})", local_name(*local)));
         }
         self.emit_expression(id)?;
+        if let Some(Some(slot)) = self.allocated_slots.get(&id) {
+            return Ok(format!("lg_owned_str_borrow(&{})", local_name(*slot)));
+        }
         Ok(format!("lg_owned_str_borrow(&{})", ssa_name(id)))
     }
 
     fn owned_expression(&mut self, id: ValueId) -> Result<String> {
-        let expression = self.expression(id)?;
+        let expression = self.expression(id)?.clone();
         if expression.ty != Type::String {
             return Err(err(&self.source.name, format!("ValueId {} no es String propietario", id.0)));
         }
         self.emit_expression(id)?;
-        if let FrontendExpressionKind::Local(_) = expression.kind {
-            return Ok(format!("lg_owned_str_move(&{})", ssa_name(id)));
+        if let Some(Some(slot)) = self.allocated_slots.get(&id) {
+            return Ok(format!("lg_owned_str_move(&{})", local_name(*slot)));
         }
         Ok(format!("lg_owned_str_move(&{})", ssa_name(id)))
     }
@@ -384,9 +391,13 @@ impl<'a> FunctionEmitter<'a> {
                 if *replaces_owner {
                     self.output.push_str(&format!("    lg_owned_str_drop(&{});\n", local_name(*local)));
                 }
+                let source = self.allocated_slots.get(value)
+                    .and_then(|slot| *slot)
+                    .map(local_name)
+                    .unwrap_or_else(|| ssa_name(*value));
                 self.output.push_str(&format!(
                     "    {} = lg_owned_str_move(&{});\n",
-                    local_name(*local), ssa_name(*value)
+                    local_name(*local), source
                 ));
                 Ok(())
             }

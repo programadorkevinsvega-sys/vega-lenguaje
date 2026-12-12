@@ -40,12 +40,15 @@ static size_t lg_test_allocations = 0;
 static size_t lg_test_frees = 0;
 static uint64_t lg_test_dynamic_ids_created = 0;
 static uint64_t lg_test_dynamic_ids_retired = 0;
+static bool lg_test_fail_next_allocation = false;
 #define LG_TEST_ALLOC_HIT() (++lg_test_allocations)
+#define LG_TEST_FAIL_ALLOCATION() (lg_test_fail_next_allocation ? (lg_test_fail_next_allocation = false, true) : false)
 #define LG_TEST_FREE_HIT() (++lg_test_frees)
 #define LG_TEST_DYNAMIC_ID_CREATED() (++lg_test_dynamic_ids_created)
 #define LG_TEST_DYNAMIC_ID_RETIRED() (++lg_test_dynamic_ids_retired)
 #else
 #define LG_TEST_ALLOC_HIT() ((void)0)
+#define LG_TEST_FAIL_ALLOCATION() (false)
 #define LG_TEST_FREE_HIT() ((void)0)
 #define LG_TEST_DYNAMIC_ID_CREATED() ((void)0)
 #define LG_TEST_DYNAMIC_ID_RETIRED() ((void)0)
@@ -76,6 +79,16 @@ static inline void *lg_alloc(size_t n) {
     void *p = malloc(n ? n : 1);
     if (!p) lg_panic("sin memoria");
     LG_TEST_ALLOC_HIT();
+    return p;
+}
+
+/* Variante recuperable del asignador: no altera el estado del llamador
+ * cuando malloc falla. Las operaciones de ownership pueden preparar primero
+ * el nuevo buffer y publicar el nuevo propietario solo tras el éxito. */
+static inline void *lg_try_alloc(size_t n) {
+    if (LG_TEST_FAIL_ALLOCATION()) return NULL;
+    void *p = malloc(n ? n : 1);
+    if (p) LG_TEST_ALLOC_HIT();
     return p;
 }
 
@@ -190,6 +203,27 @@ static inline lg_str lg_str_concat(lg_str a, lg_str b) {
     p[len] = 0;
     lg_str s = { p, len, 1 };
     return s;
+}
+
+/* Concat recuperable: *out queda inerte ante cualquier error y los
+ * operandos conservan intactos sus propietarios. Nunca publica medio valor. */
+static inline bool lg_try_str_concat(lg_str a, lg_str b, lg_str *out) {
+    if (out == NULL) return false;
+    *out = (lg_str){ NULL, 0, 0 };
+    lg_str_validate(a);
+    lg_str_validate(b);
+    if (a.len > INT64_MAX - b.len ||
+        (uint64_t)a.len + (uint64_t)b.len + 1u > (uint64_t)SIZE_MAX) {
+        return false;
+    }
+    int64_t len = a.len + b.len;
+    char *buffer = (char *)lg_try_alloc((size_t)len + 1);
+    if (buffer == NULL) return false;
+    if (a.len) memcpy(buffer, a.ptr, (size_t)a.len);
+    if (b.len) memcpy(buffer + a.len, b.ptr, (size_t)b.len);
+    buffer[len] = 0;
+    *out = (lg_str){ buffer, len, 1 };
+    return true;
 }
 
 static inline bool lg_str_eq(lg_str a, lg_str b) {

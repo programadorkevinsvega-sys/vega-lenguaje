@@ -16,3 +16,6 @@ fn main():
     var transferred = identity(original)
     var selected = choose(transferred, true)
     consume(selected)
+    var other = "" + "Otro"
+    var selected_other = choose(other, false)
+    consume(selected_other)

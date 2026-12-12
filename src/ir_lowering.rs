@@ -1583,7 +1583,7 @@ fn main():
         let verified = verified_ir::verify_with_resources(&module, &resources);
         assert!(verified.is_err(), "el verificador aceptó un OwnerId duplicado");
         let c = crate::codegen::generate_verified_with_resources(
-            &program, &module, &resources, &std::collections::BTreeMap::new(),
+            &module, &resources, &std::collections::BTreeMap::new(),
         );
         assert!(c.is_err(), "backend C aceptó un OwnerId inválido");
         let asm = crate::asm_codegen::generate_verified_with_resources(
@@ -1618,7 +1618,7 @@ fn main():
             frontend, &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
         ).unwrap_or_else(|errors| panic!("Drop plans: {errors:#?}"));
         let generated = crate::codegen::generate_verified_with_resources(
-            &program, &module, &resources, &plans,
+            &module, &resources, &plans,
         ).unwrap_or_else(|errors| panic!("C backend: {errors:#?}"));
         assert!(generated.contains("vega_owner_identity_manifest"));
         assert!(generated.contains("{0u, 0u, 0u}"), "el OwnerId del parámetro own debe conservarse");
@@ -1638,7 +1638,7 @@ fn main():
             frontend, &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
         ).unwrap_or_else(|errors| panic!("Drop plans String: {errors:#?}"));
         let generated = crate::codegen::generate_verified_with_resources(
-            &program, &module, &resources, &plans,
+            &module, &resources, &plans,
         ).unwrap_or_else(|errors| panic!("C Resource SSA String: {errors:#?}"));
         assert!(generated.contains("C generado directamente desde Resource SSA verificada"));
         assert!(generated.contains("lg_owned_str_init"));

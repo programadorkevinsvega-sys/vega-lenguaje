@@ -380,7 +380,7 @@ pub fn generate_verified_with_resources(
         let body = crate::resource_c_codegen::generate(frontend, resources)
             .map_err(|error| vec![CodegenError { func: error.function, msg: error.message }])?;
         let mut generated = String::from(RUNTIME);
-        generated.push_str("\\n/* C generado directamente desde Resource SSA verificada. */\\n");
+        generated.push_str("\n/* C generado directamente desde Resource SSA verificada. */\n");
         generated.push_str(&body);
         generated.push_str(&owner_identity_manifest(resources));
         return Ok(generated);

@@ -462,3 +462,10 @@ Antes de cambiar el lenguaje:
 8. No afirmar que una garantía existe hasta que esté implementada y probada.
 
 Nunca cambiar silenciosamente la sintaxis, debilitar ownership, aceptar errores de tipos, omitir pruebas, confundir pruebas C con garantías de Vega ni declarar CI exitoso sin evidencia.
+
+
+## 3.2 Catálogo ampliado y estructuras de datos planificadas
+
+El catálogo ampliado de tipos numéricos, precisión arbitraria, decimales, racionales, complejos, bits y autodiferenciación se mantiene en [tipos.md](tipos.md). El catálogo de colecciones, contenedores, árboles, grafos, tensores, estructuras sparse, texto Unicode avanzado, literales y backpropagation se mantiene en [coleciones_estructuras.md](coleciones_estructuras.md).
+
+Estos catálogos son roadmap de diseño, no habilitación automática de sintaxis ni afirmación de soporte en v0. Se mantienen los nombres ya aprobados (`List`, `Map`, `Set`, `SortedMap`, `SortedSet`, `Deque`), el modelo de propiedad/IR/Drop vigente y la regla de rechazo conservador. Cualquier cambio que convierta una entrada planificada en parte normativa de v0 requiere especificación de semántica, implementación y certificación de extremo a extremo.

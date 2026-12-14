@@ -530,13 +530,16 @@ Esta sección fija nombres y categorías para evitar que el roadmap introduzca s
 - **Operaciones:** lectura de bytes y consultas puras pueden aceptar `read str`; mutaciones requieren `mut String`; consumo requiere `own String`. Una vista no permite mutación del buffer mientras el préstamo esté activo.
 - **Estado:** el type checker deja de unificar los nombres y añade pruebas negativas en ambas direcciones. La coerción de préstamo en argumentos, el modelo de vistas de primera clase y su integración completa en IR/backends siguen siendo gates separados; no declarar resuelto todo el sistema de vistas por eliminar la equivalencia.
 
-### 12.2 Tipos numéricos — inventariados, no todos operativos
+### 12.2 Tipos numéricos — contrato completo
 
-- Los nombres canónicos son `Int` (i64), `UInt` (u64), `Int8/16/32/64/128`, `UInt8/16/32/64/128`, `IntPtr`, `UIntPtr`, `Float` (binary64), `Float32` (binary32) y `Float64` (binary64).
-- Son tipos escalares primitivos, aridad 0. `IntPtr` y `UIntPtr` dependen del target y se reservan para tamaños, offsets e índices de plataforma; no son sustitutos de enteros de anchura fija.
-- Registro, operaciones y disponibilidad son estados diferentes. En el código auditado, el frontend registra solo `Int/UInt`, enteros de 8–64 bits y `Float/Float32/Float64`; `require_numeric` admite únicamente `Int` y `Float`. Los tipos de 128 bits y los pointer-sized siguen sin registro. No se afirma que el resto tenga aritmética ejecutable.
-- Antes de ampliar operadores se debe fijar, por operador y tipo: overflow (checked como comportamiento predeterminado; wrapping/saturating solo mediante operación explícita), división por cero, división signed mínima entre -1, resto, shifts/bitwise, negación, comparación, NaN/infinito, redondeo y conversiones. Las conversiones potencialmente fallidas devuelven un resultado tipado; no hay truncamiento, cambio de signo ni promoción implícita.
-- Hasta completar esos contratos, las operaciones no definidas se rechazan. C y ASM deben compartir resultados y diagnósticos para cada target.
+La especificación normativa de escalares numéricos está en las secciones **2.1–2.8**. Esa sección es la autoridad para identidad, rango, overflow, división/resto, bitwise, shifts, IEEE-754, conversiones, literales, composición y certificación.
+
+- `Int = Int64`, `UInt = UInt64` y `Float = Float64` son alias exactos, no tipos con semántica duplicada.
+- Los enteros de anchura fija y los flotantes tienen aridad cero. `IntPtr/UIntPtr` dependen del perfil ABI del target.
+- El contrato define enteros checked; flotantes IEEE-754; conversiones explícitas y exactas por defecto; ausencia de promoción implícita.
+- En el código auditado, `require_numeric` acepta únicamente `Int` y `Float`. Los otros nombres registrados no reciben automáticamente operadores. `Int128/UInt128/IntPtr/UIntPtr` aún no están registrados.
+- La normalización de los alias `Int/Int64`, `UInt/UInt64` y `Float/Float64` no está completa en typeck. No se debe tratar esa discrepancia como una decisión semántica alternativa.
+- Las operaciones fuera del subconjunto verificado deben rechazarse. No se amplía el frontend antes de implementar lowering común, runtime y backends con las mismas pruebas de límites.
 
 ### 12.3 Vector — nombre reservado sin doble significado
 

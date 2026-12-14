@@ -81,7 +81,7 @@ static inline void *lg_alloc(size_t n) {
     if (!p) lg_panic("sin memoria");
     LG_TEST_ALLOC_HIT();
 #ifdef LG_TEST_MEMORY_ACCOUNTING
-    fprintf(stderr, "MEM_ALLOC %p %zu\\n", p, n);
+    fprintf(stderr, "MEM_ALLOC %p %zu\n", p, n);
 #endif
     return p;
 }
@@ -94,7 +94,7 @@ static inline void *lg_try_alloc(size_t n) {
     void *p = malloc(n ? n : 1);
     if (p) LG_TEST_ALLOC_HIT();
 #ifdef LG_TEST_MEMORY_ACCOUNTING
-    if (p) fprintf(stderr, "MEM_TRY_ALLOC %p %zu\\n", p, n);
+    if (p) fprintf(stderr, "MEM_TRY_ALLOC %p %zu\n", p, n);
 #endif
     return p;
 }
@@ -104,7 +104,7 @@ static inline void *lg_realloc(void *p, size_t n) {
     if (!q) lg_panic("sin memoria");
     if (!p) LG_TEST_ALLOC_HIT();
 #ifdef LG_TEST_MEMORY_ACCOUNTING
-    fprintf(stderr, "MEM_REALLOC %p %p %zu\\n", p, q, n);
+    fprintf(stderr, "MEM_REALLOC %p %p %zu\n", p, q, n);
 #endif
     return q;
 }
@@ -113,7 +113,7 @@ static inline void lg_free(void *p) {
     if (p) {
         LG_TEST_FREE_HIT();
 #ifdef LG_TEST_MEMORY_ACCOUNTING
-        fprintf(stderr, "MEM_FREE %p\\n", p);
+        fprintf(stderr, "MEM_FREE %p\n", p);
 #endif
         free(p);
     }

@@ -214,7 +214,7 @@ backend seleccionado (C / ASM / Rust / cabecera FFI)
 
 Si el lowering no puede conservar un tipo o modo, devuelve un diagnóstico. Si la IR no pasa el verificador, no se permite ejecutar ningún generador.
 
-**Límite importante de esta etapa:** el frontend materializa un CFG de ownership con una única secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`, préstamos identificados, proyecciones por campo y terminadores. El verificador reconstruye el CFG y procesa los eventos respetando el orden de las operaciones. La unión puede fusionar IDs distintos de una vista persistente solo cuando coinciden titular y modo en ambos caminos; conserva todos los orígenes e IDs alias y rechaza uniones ambiguas o incompletas. El lowering fuente aún no genera la IR low-level SSA de `Module.functions`. ASM consume el CFG frontend para su subconjunto escalar y Resource SSA verificada para String; C consume Resource SSA para sus subconjuntos documentados.
+**Límite importante de esta etapa:** el frontend materializa un CFG de ownership con una única secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`, préstamos identificados, proyecciones por campo y terminadores. El verificador reconstruye el CFG y procesa los eventos respetando el orden de las operaciones. La unión puede fusionar IDs distintos de una vista persistente solo cuando coinciden titular y modo en ambos caminos; conserva todos los orígenes e IDs alias y rechaza uniones ambiguas o incompletas. El lowering fuente aún no genera la IR low-level SSA de `Module.functions`. ASM consume el CFG frontend para su subconjunto escalar y Resource SSA verificada para `String` y `Map`; C consume Resource SSA para sus subconjuntos documentados.
 
 ## 10. Pruebas v0
 
@@ -226,14 +226,14 @@ Estas pruebas comprueban el gate frontend y el verificador estructurado; no sust
 
 ## 11. Límites explícitos y siguientes extensiones
 
-La IR v0 todavía no materializa en su CFG:
+La IR low-level SSA de `Module.functions` todavía no recibe el lowering completo de programas fuente. El frontend CFG y el OwnerModel sí representan proyecciones de campos/payloads, movimientos parciales y préstamos identificados; esas capacidades no deben confundirse con su materialización en la IR low-level común. Permanecen pendientes en esa IR y en su integración:
 
-- Proyecciones de campos ni movimiento parcial de structs/enums.
+- Lowering de proyecciones de campos/payloads y movimiento parcial de structs/enums desde el frontend al CFG/SSA low-level.
 - Perfiles físicos completos para targets distintos de x86-64 Linux/System V y AArch64 Linux LP64; los perfiles de layout no implican soporte de codegen ni del runtime para ese target.
 - Glue de producción y ejecución de runtime para todos los contenedores/FFI. String tiene soporte acotado y probado en C/ASM; Map tiene soporte recursivo por especializaciones concretas en C/ASM; List tiene soporte C para `List[Int]` y soporte auxiliar limitado en ASM. Ninguno de estos subconjuntos equivale a soporte genérico universal.
 - Integración completa de la monomorfización de funciones con la especialización y verificación de layouts/planes de Drop genéricos.
 - Operaciones de reemplazo a través de parámetros \`mut\` propietarios.
-- Lifetimes de préstamos como regiones/IDs de loan en el CFG, incluido el final en último uso.
+- Lowering completo de las regiones/liveness de préstamos del CFG frontend a la IR low-level SSA, incluido el fin en último uso y la conservación interprocedimental.
 - Pruebas exhaustivas de destrucción exactamente una vez en todos los caminos del CFG.
 - Efectos, async/futures como máquina de estados, concurrencia y contratos FFI como instrucciones ABI completas.
 - División y módulo con semántica definida por Vega.

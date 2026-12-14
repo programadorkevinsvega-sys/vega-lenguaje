@@ -4108,18 +4108,21 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     }
                 }
                 FrontendExpressionKind::Index { base, index } => {
-                    if source
-                        .expressions
-                        .get(base.0 as usize)
-                        .is_none_or(|base| !is_list_i64(&base.ty))
-                        || source
-                            .expressions
-                            .get(index.0 as usize)
-                            .is_none_or(|index| index.ty != Type::I64)
-                        || expression.ty != Type::I64
-                    {
+                    let base_type = source.expressions.get(base.0 as usize).map(|base| &base.ty);
+                    let index_type = source.expressions.get(index.0 as usize).map(|index| &index.ty);
+                    let list_index = base_type == Some(&Type::Vega {
+                        head: "List".into(),
+                        args: vec![Type::I64],
+                        ownership: ValueOwnership::Owned,
+                    }) && index_type == Some(&Type::I64) && expression.ty == Type::I64;
+                    let map_index = base_type
+                        .and_then(|ty| map_types(ty))
+                        .is_some_and(|(key, value)| {
+                            Some(key) == index_type && value == &expression.ty
+                        });
+                    if !list_index && !map_index {
                         return Some(format!(
-                            "Index ValueId {} no es List[Int][Int]",
+                            "Index ValueId {} no coincide con List[Int] o Map[Key, Value]",
                             expression.id.0
                         ));
                     }

@@ -31,23 +31,24 @@ Estados usados en las tablas:
 
 ### 2.1 Contrato aprobado para Vega
 
-| Tipo | Dominio/representación normativa | Registro frontend actual |
+| Nombre fuente | Identidad / dominio normativo | Registro frontend actual |
 |---|---|---|
-| `Int` | Entero con signo de 64 bits | Registrado |
-| `UInt` | Entero sin signo de 64 bits | Registrado |
-| `Int8`, `Int16`, `Int32`, `Int64` | Enteros con signo de anchura fija | Registrados |
-| `UInt8`, `UInt16`, `UInt32`, `UInt64` | Enteros sin signo de anchura fija | Registrados |
-| `Int128`, `UInt128` | Enteros de 128 bits | Diseño; no registrados en BUILTIN_TYPES |
-| `IntPtr`, `UIntPtr` | Enteros del tamaño del puntero del target | Diseño; no registrados en BUILTIN_TYPES |
-| `Float` | IEEE-754 binary64 | Registrado |
+| `Int` | Alias exacto de `Int64`; signed 64-bit | Registrado |
+| `Int8`, `Int16`, `Int32`, `Int64` | Enteros signed de anchura fija | Registrados |
+| `Int128` | Entero signed de 128 bits | No registrado |
+| `UInt` | Alias exacto de `UInt64`; unsigned 64-bit | Registrado |
+| `UInt8`, `UInt16`, `UInt32`, `UInt64` | Enteros unsigned de anchura fija | Registrados |
+| `UInt128` | Entero unsigned de 128 bits | No registrado |
+| `IntPtr`, `UIntPtr` | Enteros del tamaño del puntero del target | No registrados |
+| `Float` | Alias exacto de `Float64`; IEEE-754 binary64 | Registrado |
 | `Float32` | IEEE-754 binary32 | Registrado |
-| `Float64` | IEEE-754 binary64 explícito | Registrado |
-| `Bool` | `true` o `false` | Registrado |
-| `Char` | Escalar Unicode válido, no byte ni grafema | Registrado; literal Char no existe |
-| `Unit` | Tipo de resultado sin valor significativo | Registrado |
-| `Never` | Tipo divergente: no produce valor ni retorno normal | Interno al type checker; no builtin anotable |
+| `Float64` | IEEE-754 binary64 | Registrado |
 
-**Importante:** que un nombre esté registrado no significa que tenga operaciones numéricas, layout, lowering ni codegen. En el type checker actual, `require_numeric` solo acepta `Int` y `Float`. Los demás nombres numéricos no obtienen automáticamente aritmética. La gramática de literales actual solo produce Int, Float, String y Bool; no tiene literal Char, sufijos, prefijos numéricos ni casts `as`.
+Todos son escalares primitivos de aridad cero, sin propiedad dinámica ni Drop; son valores Copy. Los alias no crean identidad, layout, overloads ni traits distintos. La normalización de alias aún es una brecha del type checker.
+
+**Semántica normativa:** enteros de precisión fija con overflow checked; división truncada hacia cero; resto con signo del dividendo; bitwise sobre N bits; shifts con conteo validado; flotantes IEEE-754 round-to-nearest, ties-to-even; sin fast-math; sin promociones ni conversiones implícitas. Las conversiones exactas fallan cuando el valor no es representable. Los detalles y la matriz de pruebas están en [contratos_tipos.md](contratos_tipos.md), secciones 2.1–2.8.
+
+**Estado real:** `require_numeric` admite únicamente `Int` y `Float`. Los demás nombres registrados no obtienen automáticamente aritmética. La IR/backend solo cubre subconjuntos concretos; la tabla de nombres no implica lowering, runtime ni certificación.
 
 ### 2.2 Candidatos numéricos ampliados
 

@@ -246,3 +246,67 @@ Este roadmap amplía el catálogo sin adelantar ni reemplazar las fases actuales
 - No se introducen `Rc`, `Arc`, `RefCell` o `RwLock`; se mantienen `Shared[T]`, `Weak[T]` y `Mutex[T]`.
 - No se habilita `unsafe` en Vega v0.
 - No se modifica la arquitectura de una semántica común verificada ni el orden de trabajo vigente de PR #10.
+
+---
+
+## 12. Cierre normativo de colecciones y estructuras
+
+La autoridad de contratos de tipo, propiedad y composición está en [contratos_tipos.md](contratos_tipos.md), secciones 6, 9 y 13. Esta sección concreta los criterios de aceptación de este catálogo. Las estructuras enumeradas como futuras no pasan a formar parte de la biblioteca estándar por aparecer aquí.
+
+### 12.1 Garantías comunes de las colecciones
+
+Toda colección propietaria posee su almacenamiento y los elementos insertados mediante transferencia own. Las consultas read no transfieren propiedad; las mutaciones requieren acceso mut exclusivo; las extracciones mueven el elemento o lo destruyen según la operación. No se permite duplicación propietaria implícita.
+
+Cada implementación debe documentar longitud, capacidad, política de crecimiento, complejidad, orden, duplicados, igualdad/hash/comparador, invalidación de vistas/iteradores, asignación y garantía ante fallo. Si una operación no declara garantía fuerte o básica, no se asume ninguna. Un fallo de reserva nunca puede dejar memoria sin dueño, doble Drop o un contenedor con invariantes rotas.
+
+Los contratos de iteración son distintos:
+- iter: préstamo de lectura ligado a la colección;
+- iter_mut: préstamo mutable exclusivo ligado a la colección;
+- into_iter: consume la colección y transfiere los elementos uno por uno.
+Ningún iterador puede sobrevivir a su colección ni a una operación que invalide su almacenamiento.
+
+### 12.2 Contrato de elementos no-Copy
+
+La firma Option[T] de List.get y Map.get no decide si el elemento se copia, se presta o se mueve. Para T no-Copy se requiere una decisión explícita:
+- una operación de clonación exige T: Clone y hace visible que se produce una copia propietaria; o
+- una operación de vista devuelve un préstamo ligado a la vida de la colección y queda sujeta a las reglas de aliasing e invalidación.
+
+Hasta que la API y el checker representen una de esas alternativas, la operación ambigua debe rechazarse para T no-Copy. No se acepta como solución generar una copia silenciosa.
+
+### 12.3 Contratos específicos que faltan antes de habilitar estructuras futuras
+
+| Estructura | Decisiones obligatorias antes de implementación |
+|---|---|
+| Stack / Queue | Semántica LIFO/FIFO, vacío, capacidad, política de lleno, peek prestado/clonado y extracción. |
+| PriorityQueue / BinaryHeap | Min/max, comparador, estabilidad, actualización, eliminación y mutabilidad de prioridades. |
+| RingBuffer | Capacidad fija/configurable, lleno, overwrite/rechazo/bloqueo y orden de lectura. |
+| LinkedList | Política de asignación por nodo, handles, invalidación, Drop iterativo/recursivo y coste; fuera de la biblioteca estándar inicial. |
+| MultiMap / MultiSet | Multiplicidad, orden, igualdad, eliminación individual/total y representación. |
+| Trie | Codificación de claves, normalización, propiedad de nodos y política de prefijos. |
+| LruCache | Capacidad, expulsión, orden de uso, destructor de entradas y semántica de get que modifica recencia. |
+| Árboles y grafos | Identidad/handles de nodos, ciclos, referencias internas, borrado, iteración y Drop sin referencias colgantes. |
+| Matrices/tensores sparse | Formato CSR/CSC/COO, orden, duplicados, índices, offsets, shape y validación de overflow. |
+
+### 12.4 Invariantes de claves y orden
+
+Map/Set hash requieren Hash y Eq coherentes y estables. Si a == b, hash(a) debe ser igual a hash(b). Una clave no puede mutarse mientras está almacenada de forma que cambie hash o igualdad. El rehash conserva todas las entradas y sus propietarios. Las colisiones no pueden causar pérdida, aliasing ni confusión de valores.
+
+SortedMap/SortedSet requieren un orden total, coherente y estable. El comparador no puede cambiar durante la permanencia de una clave. Las colecciones ordenadas iteran según ese orden; cualquier excepción debe formar parte de una API diferente y explícita.
+
+### 12.5 Vistas e invalidación
+
+Las vistas e iteradores son préstamos, no propietarios. Inserción, eliminación, crecimiento, compactación, rehash, reemplazo o mutación estructural deben declarar qué préstamos invalidan. El compilador debe rechazar accesos posteriores a una vista invalidada. Una colección no puede devolver una referencia a un elemento que sobreviva a la colección. Los handles estables, si se introducen, deben ser tipos explícitos con validación de generación/identidad; no se simulan con punteros desnudos.
+
+### 12.6 Matriz mínima de aceptación
+
+Antes de declarar una colección implementada y certificada, deben existir pruebas positivas y negativas de:
+- inserción, reemplazo, extracción, eliminación y clear con elementos Copy y no-Copy;
+- colisiones, igualdad/hash, comparadores y duplicados;
+- rehash, crecimiento, capacidad y fallos de asignación;
+- iter, iter_mut, into_iter, aliasing e invalidación;
+- claves/valores anidados con String, Option, Result y otros recursos;
+- destrucción exacta en retorno normal, error, salida temprana y cancelación si aplica;
+- límites de índices, overflow de tamaño y corrupción de metadatos;
+- equivalencia entre backends habilitados para la misma especialización.
+
+Una prueba de API o una especialización aislada no certifica todas las colecciones ni todos los tipos genéricos.

@@ -487,10 +487,6 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
                     "static inline {} {}({} *source) {{ if (source == NULL) lg_panic(\"move de struct nulo\"); {} moved = *source; memset(source, 0, sizeof(*source)); return moved; }}\n",
                     cty, layout_move_name(&layout.name), cty, cty
                 ));
-                output.push_str(&format!(
-                    "static inline void {}({} *v) {{ (void)v; }}\n",
-                    layout_drop_name(&layout.name),
-                    cty
                 ));
             }
             FrontendTypeLayoutKind::Enum { variants } => {
@@ -527,12 +523,80 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
                     "static inline {} {}({} *source) {{ if (source == NULL) lg_panic(\"move de enum nulo\"); {} moved = *source; memset(source, 0, sizeof(*source)); source->tag = -1; return moved; }}\n",
                     cty, layout_move_name(&layout.name), cty, cty
                 ));
-                output.push_str(&format!(
-                    "static inline void {}({} *value) {{ (void)value; }}\n",
-                    layout_drop_name(&layout.name),
-                    cty
                 ));
             }
+        }
+    }
+    Ok(output)
+}
+
+
+/// Converts a verified layout field into the concrete Resource SSA type.
+fn layout_type_resource_type(ty: &crate::verified_ir::LayoutType) -> Option<Type> {
+    use crate::verified_ir::LayoutType;
+    match ty {
+        LayoutType::Unit => Some(Type::Unit), LayoutType::Bool => Some(Type::Bool),
+        LayoutType::I64 => Some(Type::I64), LayoutType::String => Some(Type::String),
+        LayoutType::Named { name, args } => Some(Type::Vega {
+            head: name.clone(),
+            args: args.iter().map(layout_type_resource_type).collect::<Option<Vec<_>>>()?,
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        }),
+        LayoutType::I8 | LayoutType::I16 | LayoutType::I32 | LayoutType::U8
+        | LayoutType::U16 | LayoutType::U32 | LayoutType::U64 | LayoutType::F32
+        | LayoutType::F64 | LayoutType::Char => Some(Type::Unit),
+        LayoutType::Parameter(_) | LayoutType::View => None,
+    }
+}
+
+/// Emits recursive Drop glue after collection helpers have been generated.
+fn emit_layout_drop_glue(frontend: &FrontendModule) -> Result<String> {
+    use crate::verified_ir::FrontendTypeLayoutKind;
+    let mut output = String::new();
+    for layout in &frontend.layouts {
+        if matches!(&layout.kind, FrontendTypeLayoutKind::Opaque { .. })
+            || matches!(layout.name.as_str(), "Error" | "Listener" | "Conn" | "String") { continue; }
+        output.push_str(&format!("static inline void {}(lg_{} *value);\n",
+            layout_drop_name(&layout.name), ident(&layout.name)));
+    }
+    for layout in &frontend.layouts {
+        if matches!(&layout.kind, FrontendTypeLayoutKind::Opaque { .. })
+            || matches!(layout.name.as_str(), "Error" | "Listener" | "Conn" | "String") { continue; }
+        let cty = format!("lg_{}", ident(&layout.name));
+        match &layout.kind {
+            FrontendTypeLayoutKind::Struct { fields } => {
+                output.push_str(&format!("static inline void {}({} *value) {{\n    if (value == NULL) return;\n",
+                    layout_drop_name(&layout.name), cty));
+                for field in fields.iter().rev() {
+                    let field_ty = layout_type_resource_type(&field.ty).ok_or_else(|| err(
+                        "<layouts>", format!("no se puede verificar Drop de {}.{}: {:?}", layout.name, field.name, field.ty)))?;
+                    if let Some(drop_fn) = c_owned_drop(&field_ty) {
+                        output.push_str(&format!("    {}(&value->f_{});\n", drop_fn, ident(&field.name)));
+                    } else if field_ty.is_resource() {
+                        return Err(err("<layouts>", format!("campo propietario sin Drop glue: {}.{} ({:?})", layout.name, field.name, field.ty)));
+                    }
+                }
+                output.push_str("}\n");
+            }
+            FrontendTypeLayoutKind::Enum { variants } => {
+                output.push_str(&format!("static inline void {}({} *value) {{\n    if (value == NULL || value->tag == -1) return;\n    int tag = value->tag;\n    value->tag = -1;\n    switch (tag) {{\n",
+                    layout_drop_name(&layout.name), cty));
+                for variant in variants {
+                    output.push_str(&format!("        case lg_{}_T_{}:\n", ident(&layout.name), ident(&variant.name)));
+                    for (field_index, field) in variant.fields.iter().enumerate().rev() {
+                        let field_ty = layout_type_resource_type(&field.ty).ok_or_else(|| err(
+                            "<layouts>", format!("no se puede verificar Drop de {}::{}.{}: {:?}", layout.name, variant.name, field.name, field.ty)))?;
+                        if let Some(drop_fn) = c_owned_drop(&field_ty) {
+                            output.push_str(&format!("            {}(&value->as.{}.f{});\n", drop_fn, ident(&variant.name), field_index));
+                        } else if field_ty.is_resource() {
+                            return Err(err("<layouts>", format!("campo propietario sin Drop glue: {}::{}.{} ({:?})", layout.name, variant.name, field.name, field.ty)));
+                        }
+                    }
+                    output.push_str("            break;\n");
+                }
+                output.push_str("        default: lg_panic(\"tag enum inválido durante Drop\");\n    }\n}\n");
+            }
+            FrontendTypeLayoutKind::Opaque { .. } => unreachable!(),
         }
     }
     Ok(output)
@@ -3861,6 +3925,7 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
 
     let mut output = emit_opaque_layouts(frontend)?;
     output.push_str(&emit_map_helpers(frontend));
+    output.push_str(&emit_layout_drop_glue(frontend)?);
     output.push_str(&emit_external_prototypes(frontend)?);
     for function in &frontend.functions {
         let resource = resources

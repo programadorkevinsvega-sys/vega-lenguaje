@@ -205,11 +205,9 @@ No hay promoción usual de C, conversión automática por anchura ni mezcla sign
 | Entero ↔ IntPtr/UIntPtr | Comprobación contra el rango del target |
 | Reinterpretación de bits | No existe como conversión numérica v0 |
 
-#### C. Tabla de conversiones
-
 Una conversión que redondee, trunque, sature o envuelva no puede reutilizar el nombre ni el contrato de la conversión exacta. Si se aprueba en una versión futura, deberá ser una operación distinta cuyo modo y resultado estén documentados. La sintaxis y API concretas de conversión siguen pendientes; esta tabla no habilita as ni inventa un método de biblioteca.
 
-#### C. Fallos enteros y observabilidad
+#### D. Fallos enteros y observabilidad
 
 | Condición | Resultado normativo |
 |---|---|

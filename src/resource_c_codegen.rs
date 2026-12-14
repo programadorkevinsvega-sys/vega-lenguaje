@@ -307,6 +307,7 @@ fn c_owned_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
 fn c_owned_drop(ty: &Type) -> Option<String> {
     match ty {
         ty if is_supported_map(ty) => Some(format!("lg_owned_{}_drop", map_mangle(ty)?)),
+        ty if is_list_string(ty) => Some("lg_drop_List_Str".into()),
         ty if is_supported_list(ty) => Some(format!("{}_drop", owned_list_type(ty)?)),
         ty if option_payload_type(ty)
             .is_some_and(|payload| *payload != Type::I64 && supported_map_value(payload)) =>

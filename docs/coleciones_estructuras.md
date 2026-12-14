@@ -8,6 +8,10 @@ La semántica común sigue siendo la del frontend y la IR verificada de Vega. Ni
 
 Los nombres actuales aprobados se conservan: `List[T]`, `Map[K,V]`, `Set[T]`, `SortedMap[K,V]`, `SortedSet[T]` y `Deque[T]`. No se renombran automáticamente a `Vec`, `HashMap`, `BTreeMap` o `VecDeque`. Esos nombres se registran como referencias conceptuales/posibles alias futuros, sujetos a decisión de API.
 
+## Contrato funcional detallado
+
+Las operaciones, firmas propuestas, reglas de préstamos/iteradores, restricciones de claves y elementos, combinaciones genéricas y hallazgos de coherencia entre typeck/checker y la API están centralizados en [contratos_tipos.md](contratos_tipos.md). Las tablas de este documento son un catálogo de diseño; no declaran que las APIs estén implementadas.
+
 ## 1. Colecciones secuenciales
 
 | Tipo | Semántica prevista | Consideraciones |

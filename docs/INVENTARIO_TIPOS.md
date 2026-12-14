@@ -88,6 +88,8 @@ Regla: `String` y `str` son tipos nominales distintos y no se unifican ni convie
 
 La ficha normativa completa (representación, UTF-8, ownership, moves, préstamos, coerción, operaciones, errores, ABI/FFI y pruebas positivas/negativas) está en [contratos_tipos.md](contratos_tipos.md), sección 3. La implementación acotada de String propietario en C/ASM no equivale a soporte integral de str ni a disponibilidad backend de todos los métodos del frontend.
 
+Discrepancias y obligaciones pendientes: `String.len()` y `str.len()` tienen retorno normativo `UIntPtr`, pero el frontend auditado devuelve `Int` y todavía no registra `UIntPtr`. Cada vista debe conservar origen, `OwnerId`, `AllocationId`, `LoanId` y liveness en el análisis/IR; el descriptor runtime de puntero/longitud no reemplaza esa procedencia. Los joins, alias, llamadas indirectas y bucles deben preservar o rechazar procedencias no demostrables. Para las firmas String v0 que no devuelven `Result`, el contrato fija fallo fatal uniforme `StringAllocationFailure` con código 101 en C/ASM y publicación atómica; la paridad real sigue pendiente. Nada de esto se considera implementado por aparecer aquí.
+
 ## 4. Tipos algebraicos y de error
 
 | Tipo | Aridad | Variantes/rol | Estado |
@@ -261,7 +263,7 @@ Las declaraciones fuente admiten `struct`, `enum`, `trait`, `impl`, parámetros 
 
 1. **Registro vs. especificación:** añadir al type checker, cuando corresponda, `Int128`, `UInt128`, `IntPtr`, `UIntPtr` y demás tipos aprobados; no incorporarlos antes de definir sus operaciones y representación.
 2. **Semántica numérica:** ampliar `require_numeric` y operaciones solo tras fijar conversiones, overflow, redondeo y paridad de backend.
-3. **String/str:** la equivalencia semántica se eliminó del type checker; quedan pendientes la coerción explícita de préstamo, la procedencia de vistas en IR y su certificación completa. `COPY_NAMES` solo expresa clasificación interna del descriptor, no el trait `Copy`.
+3. **String/str:** la equivalencia semántica se eliminó del type checker. Quedan pendientes: retorno `UIntPtr` de `len()` (hoy typeck devuelve `Int` y `UIntPtr` no está registrado), coerción contextual comprobada, procedencia `OwnerId`/`AllocationId`/`LoanId`, liveness path-sensitive y por punto fijo en bucles, y certificación de la vista en cada backend. También falta hacer observable y uniforme entre C/ASM el fallo fatal de asignación `StringAllocationFailure` (código 101) y su limpieza atómica. `COPY_NAMES` solo expresa clasificación interna del descriptor, no el trait `Copy`.
 4. **Never:** decidir si y cuándo puede anotarse en firmas fuente; mantener su rol de flujo divergente incluso si no se expone.
 5. **Genéricos:** completar obligaciones de traits y monomorfización de funciones, métodos, layouts y Drop; no aceptar combinaciones por analogía.
 6. **Agregados:** Tuple/Array necesitan sintaxis, typeck, layout, lowering, movimientos parciales y Drop.
@@ -295,7 +297,7 @@ Las decisiones de nombres no se confunden con la implementación:
 
 | Tema | Decisión vigente | Pendiente real |
 |---|---|---|
-| `String` / `str` | Tipos distintos: `String` propietario UTF-8; `str` vista prestada inmutable. El type checker ya no los unifica. | Coerción de préstamo comprobada, procedencia/liveness en IR, representación de vista y soporte/certificación por backend. |
+| `String` / `str` | Tipos distintos: `String` propietario UTF-8; `str` vista prestada inmutable. El type checker ya no los unifica. `len()` normativamente devuelve `UIntPtr` en bytes UTF-8. | Typeck devuelve hoy `Int`; `UIntPtr` no está registrado. Faltan coerción contextual, procedencia `OwnerId`/`AllocationId`/`LoanId`, liveness en CFG/IR, representación/certificación integral de `str` y paridad C/ASM del fallo de asignación fatal código 101. |
 | Numéricos | Nombres canónicos fijados; `Int=i64`, `UInt=u64`, `Float=f64`; anchuras explícitas conservan identidad propia. | Solo `Int` y `Float` pasan hoy `require_numeric`. Faltan reglas por tipo/operador para overflow, división, resto, bitwise, shifts, conversiones, redondeo y paridad C/ASM. |
 | `Vector` | `List[T]` es secuencia dinámica; `VectorN[T]` es vector matemático; `Vector[T]` no se aprueba. | Diseñar e implementar `VectorN` y metadatos dimensionales; no reutilizar `Vector` con aridades distintas. |
 | `Array[T,N]` | Agregado contiguo de longitud constante, dos argumentos de distinta clase: tipo `T` y constante `N`. | AST/typeck solo modelan argumentos de tipo; faltan const generics, evaluación constante, layout, inicialización, movimientos y Drop. |

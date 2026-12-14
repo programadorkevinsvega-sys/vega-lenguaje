@@ -421,6 +421,39 @@ La certificación debe incluir cadenas vacías, literales UTF-8, concatenación,
 
 Estado de conformidad: String tiene implementación acotada documentada en C y ASM, pero eso no certifica todos los métodos reconocidos por frontend ni toda la semántica FFI/Unicode. str tiene reconocimiento parcial en frontend; la procedencia y liveness completas de préstamos y su integración/certificación de extremo a extremo siguen pendientes. El contrato no amplía el subconjunto aceptado por ningún backend.
 
+
+### 3.8 Cierre normativo de las brechas de String y str
+
+Esta sección fija el contrato que debe cumplir la implementación futura. No afirma que las obligaciones pendientes ya estén implementadas ni autoriza a ampliar el subconjunto de ningún backend.
+
+#### A. Tipo de retorno de len()
+
+- La firma normativa de `String.len()` y `str.len()` es `len() -> UIntPtr`.
+- El resultado cuenta bytes UTF-8, no escalares Unicode ni grafemas. `UIntPtr` tiene la anchura unsigned del puntero del target y no es intercambiable con `Int`.
+- El frontend auditado todavía reconoce `Int` y `UIntPtr` aún no está registrado en `src/typeck.rs`. Esto es una discrepancia real de implementación: no se corrige por documentación, no se oculta con un cast y no se considera conformidad.
+- La corrección futura requiere registrar y verificar `UIntPtr`, propagar el tipo por firmas, expresiones, IR y backends, y probar targets de distinta anchura. Hasta entonces, la implementación existente conserva su estado observado y esta parte del contrato permanece pendiente.
+
+#### B. Procedencia y duración de cada vista str
+
+- Cada vista derivada de un `String` debe quedar vinculada, en el análisis estático, a su lugar de origen, `OwnerId`, `AllocationId` y `LoanId`, además de su rango de bytes. El descriptor físico de runtime puede contener solo puntero y longitud; esa simplificación no elimina la procedencia exigida en frontend/IR.
+- La coerción contextual `String -> str` crea exclusivamente un préstamo `read`; no crea un propietario, no copia el buffer y no transfiere ownership. El re-préstamo de otra vista conserva una cadena verificable hasta el origen propietario.
+- La liveness del préstamo se calcula por usos reales y flujo de control. El préstamo termina después de su último uso demostrado en todos los caminos; no se libera solo por salir de un bloque léxico si existe un uso posterior válido.
+- La propagación debe cubrir alias locales, re-préstamos, llamadas directas e indirectas y retornos `from`. Las llamadas se verifican contra sus firmas: un parámetro `read str` no puede retener la vista después de retornar. Una declaración externa sin contrato verificable no autoriza a asumir que el puntero no se retiene.
+- En un join, el análisis debe conservar las procedencias alternativas de forma path-sensitive o rechazar el caso si no puede demostrar una procedencia y duración válidas. En bucles debe alcanzar un punto fijo; no basta con analizar una sola iteración.
+- Ninguna vista puede usarse después de mover, destruir o invalidar su origen. Tampoco puede coexistir con una mutación, reasignación, realocación o liberación incompatible del propietario. La mutación solo se admite cuando no queda ningún préstamo incompatible vivo.
+- Se mantienen las restricciones v0: `str` no se almacena en campos, colecciones ni payloads propietarios; no escapa de su origen salvo retorno `from` verificable; no cruza `await` ni hilos sin un contrato específico aprobado.
+- Si el verificador no puede probar origen, identidad, liveness y exclusividad en todos los caminos, debe rechazar el programa antes de generar código. Un puntero y una longitud válidos en runtime no sustituyen esta prueba estática.
+
+#### C. Política uniforme de fallos de asignación
+
+- Para las operaciones de `String` v0 cuyas firmas actuales no devuelven `Result`, un fallo de reserva o crecimiento es un fallo fatal de runtime, no un resultado recuperable implícito. La categoría observable común es `StringAllocationFailure`, con código de salida 101 en C y ASM.
+- La implementación debe emitir un diagnóstico equivalente en ambos backends. La paridad de diagnóstico/código de salida forma parte de la certificación; la observación actual de ASM no demuestra que C ya cumpla este contrato.
+- Construcción, clonación, concatenación y crecimiento deben mantener una frontera de publicación atómica: ante fallo no se publica un valor parcial, no se pierde ni se consume el propietario de entrada y se liberan los temporales reservados por el intento. En una mutación, el estado previo del String debe permanecer válido hasta que el nuevo buffer esté completamente preparado.
+- El overflow al calcular tamaño o capacidad se detecta antes de reservar o escribir; nunca se permite wraparound ni una reserva menor que la requerida.
+- Una API futura que quiera informar el fallo de forma recuperable deberá declarar explícitamente un retorno `Result[T, E]` y definir su tipo de error. No se cambia silenciosamente la firma de las operaciones actuales ni se inventan variantes de `Error` por analogía.
+- Esta política fija el comportamiento normativo; la uniformidad real de C/ASM, las rutas de limpieza y las pruebas de fallo de asignación siguen siendo trabajo de implementación y certificación.
+
+
 ## 4. Option[T] y Result[T,E]
 
 ### 4.1 Option[T]

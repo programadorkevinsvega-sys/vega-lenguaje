@@ -5621,7 +5621,9 @@ mod tests {
             "DYNAMIC_DROP_CALLS\\n{}",
             generated
                 .lines()
-                .filter(|line| line.contains("lg_drop_List_Str") || line.contains("lg_owned_str_drop"))
+                .filter(
+                    |line| line.contains("lg_drop_List_Str") || line.contains("lg_owned_str_drop")
+                )
                 .collect::<Vec<_>>()
                 .join("\\n")
         );

@@ -1,0 +1,322 @@
+# Contratos funcionales del sistema de tipos de Vega
+
+> Estado: especificación funcional ampliada y propuesta de API. Este documento completa el catálogo de `docs/tipos.md`; no declara que las APIs estén implementadas ni certificadas. Las firmas marcadas como propuestas requieren aprobación normativa antes de convertirse en sintaxis/stdlib estable. Las decisiones marcadas **PENDIENTE** bloquean la exposición de una API ambigua.
+
+## 1. Reglas comunes para todos los tipos
+
+Cada tipo debe especificar, sin excepciones:
+
+1. Dominio de valores válidos y representación lógica.
+2. Parámetros genéricos, aridad y restricciones de cada parámetro.
+3. Operaciones disponibles y sus firmas/modos `read`, `mut`, `own`.
+4. Si cada operación copia, presta, mueve, clona o destruye argumentos/resultados.
+5. Reglas de mutabilidad y aliasing.
+6. Layout, alineamiento, tamaño fijo/dinámico y ABI cuando aplique.
+7. Errores, fallos de asignación, límites y estados inválidos.
+8. Interacción con genéricos, traits, structs, enums, Option/Result y colecciones.
+9. Reglas de iteración, invalidación de vistas e identidad de recursos.
+10. Pruebas positivas, negativas, de límites y diferenciales C/ASM.
+
+### 1.1 Modos y propiedad
+
+- `read T`: acceso de solo lectura; no transfiere propiedad.
+- `mut T`: préstamo mutable exclusivo; no transfiere propiedad.
+- `own T`: transfiere la propiedad al parámetro.
+- Los tipos `Copy` se copian según sus reglas; los no-`Copy` se mueven.
+- `.clone()` es explícito y solo existe si el tipo implementa `Clone`.
+- Una vista no posee el buffer/elementos. No puede almacenarse en un agregado propietario ni escapar de su origen salvo una regla de retorno `from` expresamente admitida.
+- Ninguna operación de colección puede inventar aliasing, compartir silenciosamente, ni reconstruir ownership fuera de la semántica verificada.
+
+### 1.2 Resultados y errores
+
+- La ausencia se expresa con `Option[T]`; el fallo recuperable, con `Result[T,E]`.
+- Una búsqueda normal que puede no encontrar un elemento devuelve `Option`, no un valor centinela.
+- Los fallos de asignación deben tener una política uniforme y observable. Las APIs que los exponen deben devolver `Result`; no se permite dejar un contenedor parcialmente actualizado.
+- `unwrap`/`expect` son operaciones explícitas que pueden terminar la ejecución por ausencia/error; no sustituyen el manejo normal de `Option`/`Result`.
+
+### 1.3 Traits estructurales relevantes
+
+- `Copy`: copia implícita permitida por las reglas del tipo.
+- `Clone`: duplicación explícita.
+- `Eq`: igualdad de equivalencia reflexiva, simétrica y transitiva.
+- `Hash`: hash coherente con `Eq`; si `a == b`, sus hashes deben ser iguales.
+- `Ord`: orden total coherente con `Eq), para colecciones ordenadas.
+- `Send`: transferencia segura entre hilos.
+- Una implementación de `Eq`, `Hash` u `Ord` debe ser estable mientras el valor esté almacenado como clave/contenido de una colección que dependa de ella.
+
+## 2. Tipos escalares
+
+### 2.1 Enteros
+
+Tipos: `Int` (= i64), `UInt` (= u64), `Int8/16/32/64/128`, `UInt8/16/32/64/128`, `IntPtr`, `UIntPtr`.
+
+Operaciones que deben definirse para cada anchura aplicable:
+
+- Aritmética: suma, resta, multiplicación, división y resto.
+- Comparación: igualdad y orden.
+- Unarias: identidad y negación solo para tipos con signo.
+- Bits: AND, OR, XOR, NOT, desplazamiento izquierdo/derecho.
+- Conversión: segura total o comprobada/fallible.
+- Límites: mínimo/máximo, división por cero, división mínimo / -1, desplazamiento fuera de rango y overflow.
+
+**PENDIENTE normativo:** política de overflow por operación y tipo (checked, wrapping, saturating o fallible), y si existe modo de compilación que cambie esa política. C y ASM deben observar exactamente la misma regla. No se admite overflow indefinido ni una política dependiente del backend.
+
+`IntPtr`/`UIntPtr` dependen del target y se reservan para tamaños, offsets, longitudes e índices de plataforma; no sustituyen anchuras portables de formatos o protocolos.
+
+### 2.2 Punto flotante
+
+Tipos: `Float`/`Float64` (binary64), `Float32`; futuros `Float16`, `BFloat16`, `Float128`.
+
+Contrato:
+
+- Operaciones aritméticas, comparación, clasificación (finite, NaN, infinito), signo y conversiones.
+- Especificar redondeo, subnormales, NaN, infinitos, división por cero, excepciones y comportamiento de conversión.
+- No asumir orden total para IEEE NaN. No habilitar `Eq`, `Hash` u `Ord` para flotantes como claves sin una política canónica explícita para NaN y -0/+0.
+- Una implementación software es válida si conserva la semántica observable especificada.
+
+### 2.3 Bool, Char, Unit y Never
+
+- `Bool`: `true`/`false`, negación, AND/OR/XOR y cortocircuito donde corresponda. El layout físico depende del ABI.
+- `Char`: un escalar Unicode válido, no un byte ni un grafema. Debe rechazar sustitutos y valores fuera del rango Unicode.
+- `Unit`: un único valor unitario; retorno sin dato útil.
+- `Never`: no tiene valores; representa flujo que no retorna normalmente. Debe integrarse con unificación, ramas, retornos y análisis de código inalcanzable; no es alias de Unit.
+
+## 3. String y str
+
+### 3.1 Modelo
+
+- `String` posee su buffer UTF-8, puede crecer y es responsable de liberarlo exactamente una vez.
+- `str` es una vista prestada e inmutable de bytes UTF-8 válidos; no posee ni libera el buffer.
+- Los offsets de bajo nivel son offsets de bytes. Las operaciones por escalar Unicode o grafema deben nombrar explícitamente esa unidad.
+- Mutar/reasignar un String no puede ocurrir mientras existan préstamos incompatibles.
+
+### 3.2 Superficie de API propuesta
+
+Lectura (sobre `String` y/o `str`):
+
+- `byte_len() -> UIntPtr`, `is_empty() -> Bool`.
+- `contains(pattern: read str) -> Bool`.
+- `starts_with(pattern: read str) -> Bool`, `ends_with(pattern: read str) -> Bool`.
+- `find(pattern: read str) -> Option[UIntPtr]` (offset en bytes).
+- `as_str() -> str from self` para exponer una vista prestada.
+- `to_int() -> Result[Int, ParseError]` solo con gramática decimal y rango definidos.
+- Operaciones por escalar/grafema deben ser APIs separadas; no reutilizar offsets de bytes.
+
+Mutación de `String` (requiere receptor `mut`):
+
+- `push(ch: Char)`, `push_str(text: read str)`, `insert(byte_index: UIntPtr, text: read str)`.
+- `remove(byte_index: UIntPtr) -> Char`, `truncate(byte_len: UIntPtr)`, `clear()`.
+- `replace(old: read str, new: read str) -> String` como operación que crea otro buffer, salvo que una firma mutable se defina explícitamente.
+- `clone() -> String` requiere `Clone` y duplica el buffer.
+
+Reglas: índices de bytes deben caer en límites UTF-8; `truncate`/insert/remove no pueden crear UTF-8 inválido. Las operaciones que asignan deben manejar fallos sin fuga ni pérdida de invariantes.
+
+**PENDIENTE de compatibilidad:** el código actual tipa `String.len()`/`str.len()` como `Int`; el diseño general reserva `UIntPtr` para longitudes. Elegir una única firma y migrar typeck, checker, stdlib y ejemplos juntos. No mantener firmas divergentes.
+
+## 4. Option[T] y Result[T,E]
+
+### 4.1 Option[T]
+
+Variantes: `Some(T)`, `None`.
+
+Operaciones propuestas:
+
+- `is_some()`, `is_none()`.
+- `unwrap()` (consume/mueve el payload si T no es Copy y falla ante None).
+- `expect(message)` (igual, con diagnóstico).
+- `unwrap_or(default: own T)`, `unwrap_or_else(fn() -> T)`.
+- `map(fn(own T) -> U) -> Option[U]`.
+- `and_then(fn(own T) -> Option[U]) -> Option[U]`.
+- `or_else(fn() -> Option[T]) -> Option[T]`.
+- `ok_or(error: own E) -> Result[T,E]`.
+- `as_ref`/vista de payload solo cuando exista un contrato genérico de referencias prestadas.
+
+La transformación que consume Option mueve el payload; la variante inactiva no se destruye como si estuviera inicializada. `None` no contiene payload.
+
+### 4.2 Result[T,E]
+
+Variantes: `Ok(T)`, `Err(E)`.
+
+Operaciones propuestas:
+
+- `is_ok()`, `is_err()`.
+- `unwrap()`, `expect(message)`, `unwrap_err()`.
+- `map(fn(own T) -> U)`, `map_err(fn(own E) -> F)`.
+- `and_then(fn(own T) -> Result[U,E])`, `or_else(fn(own E) -> Result[T,F])`.
+- `ok() -> Option[T]`, `err() -> Option[E]`.
+- `? ` propaga Err y usa `From` únicamente si la conversión está implementada y verificada.
+
+Las transformaciones mueven el payload activo y destruyen exactamente una vez el payload que se descarta. `unwrap` no debe copiar un valor propietario.
+
+## 5. Agregados y vistas
+
+### 5.1 Array[T,N]
+
+- Longitud fija N en el tipo; almacenamiento contiguo según layout verificado.
+- Acceso indexado, `len`, `get`, iteración y vistas prestadas.
+- Límites comprobados salvo que el compilador demuestre estáticamente el rango.
+- Movimiento/reasignación por elemento según estado de inicialización.
+- Drop recursivo solo de elementos inicializados; admite inicialización parcial segura.
+- `N=0) debe tener semántica definida.
+
+### 5.2 Tuple[T1,...,Tn]
+
+- Aridad y tipos fijos; acceso posicional y destructuración por patrón.
+- Layout/alineamiento definidos; movimientos parciales y Drop por campo.
+- Hash/Eq/Ord/Copy/Clone solo si todos los campos satisfacen el trait y la semántica del trait.
+
+### 5.3 Struct y Enum
+
+- Struct: campos tipados, visibilidad/acceso, construcción, actualización y movimiento parcial.
+- Enum: conjunto cerrado de variantes, payload por variante, discriminante/layout y match exhaustivo.
+- Drop solo del campo/variante activo; construcción parcial debe limpiar los campos inicializados.
+- Derivaciones de traits son estructurales y solo válidas si todos los campos/variantes cumplen sus invariantes.
+
+### 5.4 Slice[T] y str
+
+- Vistas prestadas con dirección, longitud, límites, origen y LoanId.
+- No poseen ni destruyen los elementos/buffer.
+- No se almacenan en campos propietarios ni sobreviven al origen.
+- Reallocation o mutación estructural incompatible queda bloqueada mientras la vista esté viva.
+
+## 6. Colecciones dinámicas
+
+Las operaciones concretas, algoritmos y contratos detallados se desarrollan en `docs/coleciones_estructuras.md`. Esta sección fija los invariantes de tipos y composición.
+
+### 6.1 List[T]
+
+Superficie propuesta: `len`, `is_empty`, `capacity`, `reserve`, `try_reserve`, `shrink_to_fit`, `push`, `insert`, `pop`, `remove`, `truncate`, `clear`, `contains`, `get`, `get_cloned`, `iter`, `iter_mut`, `into_iter`, `clone`.
+
+- `push/insert` toman propiedad del elemento; `pop/remove` devuelven el elemento movido.
+- Reallocation mueve elementos sin duplicar ni perder OwnerId/AllocationId.
+- `get`/iteración de lectura deben devolver préstamos, no mover valores del contenedor.
+- `get_cloned` requiere `T: Clone`.
+- `iter_mut` presta elementos de forma exclusiva; no permite mutación estructural simultánea.
+- **PENDIENTE:** expresar vistas genéricas de elemento en la sintaxis y typeck actuales; no modelar `get` como `Option[T]` propietario sin especificar Clone o movimiento.
+
+### 6.2 Map[K,V]
+
+- Mapa hash sin orden garantizado.
+- Restricción mínima de clave: `K: Hash + Eq`; `Hash` debe ser coherente con `Eq`.
+- Valores V pueden ser cualquier tipo almacenable como propietario, incluyendo String, agregados y colecciones; no vistas prestadas.
+- Superficie, reemplazo, búsqueda, iteración, colisiones, rehash, fallos e invalidación se especifican en `docs/coleciones_estructuras.md`.
+- **PENDIENTE crítico:** `get`, `get_mut`, `keys`, `values` e `iter` requieren un modelo genérico de préstamos/iteradores. No devolver `Option[V]` o `List[V]` como si fueran valores propietarios sin imponer `V: Clone), mover la entrada o introducir una vista válida.
+- Claves flotantes, vistas, colecciones mutables y tipos con Hash/Eq inestables no son claves por defecto.
+
+### 6.3 Set[T], SortedMap[K,V], SortedSet[T]
+
+- `Set[T]`: requiere `T: Hash + Eq); no garantiza orden.
+- `SortedMap[K,V]`: requiere `K: Ord); recorrido ordenado y búsqueda/inserción/eliminación con complejidad esperada O(log n) para árbol balanceado.
+- `SortedSet[T]`: requiere `T: Ord); unicidad conforme a comparación.
+- Si `Ord` considera iguales dos valores, la colección debe tratarlos como una misma clave/elemento; `Ord` debe ser coherente con `Eq`.
+- Operaciones de conjuntos: unión, intersección, diferencia y diferencia simétrica son API propuestas; deben especificar si producen nueva colección o mutan el receptor.
+
+### 6.4 Deque[T]
+
+Superficie propuesta: `len`, `is_empty`, `capacity`, `push_front`, `push_back`, `pop_front`, `pop_back`, `front`, `back`, `get`, `iter`, `iter_mut`, `clear`, `reserve`.
+
+- Inserción toma propiedad; extracción mueve el elemento.
+- Wrap-around y crecimiento no alteran la identidad lógica del elemento.
+- Reallocation/rotación deben definir invalidación de vistas e iteradores.
+- Acceso frontal/trasero vacío devuelve Option, no centinela.
+
+## 7. Indirección y concurrencia
+
+### 7.1 Box[T]
+
+Propiedad única indirecta. Operaciones propuestas: crear mediante API fallible, préstamo read/mut del contenido, mover el Box, recuperar contenido por consumo (`into_inner`) y Drop recursivo. Fallo de asignación no publica un puntero parcialmente inicializado.
+
+### 7.2 Shared[T] y Weak[T]
+
+- `Shared[T]` comparte explícitamente la propiedad mediante handle clonable y conteo de referencias.
+- `Weak[T]` no mantiene vivo el valor; `upgrade` devuelve `Option[Shared[T]]).
+- Definir contador fuerte/débil, overflow de contadores, orden de memoria atómico, liberación del valor y del bloque de control.
+- El acceso compartido no concede mutabilidad. La mutación exige sincronización explícita.
+- Los ciclos de Shared deben evitarse o romperse con Weak; no prometer recolección automática de ciclos.
+
+### 7.3 Mutex[T]
+
+- Bloqueo exclusivo y guard con préstamo mutable del contenido.
+- El guard libera el lock en toda salida normal y anticipada representable.
+- Definir bloqueo bloqueante/no bloqueante, error de poisoning (si existe), reentrancia y comportamiento de cancelación/unwind.
+- `Mutex[T]` no implica que T sea Send; los límites Send deben verificarse estructuralmente.
+
+### 7.4 Future[T]
+
+- Tipo de resultado de async; no se considera completo sin definir poll/waker, pinning o regla equivalente de estabilidad, cancelación, captura de préstamos, Send y Drop de temporales.
+- Cancelar debe destruir exactamente una vez los recursos inicializados y no puede dejar préstamos colgantes.
+- No permitir vistas prestadas a través de suspensión salvo un modelo de vida útil explícito y verificado.
+
+## 8. Tipos numéricos especializados
+
+Cada familia requiere operaciones y reglas propias; no basta con declarar un alias:
+
+- `BigInt/BigUInt`: aritmética arbitraria, división, resto, bits, parseo/formato, comparación, límites de memoria y fallos de reserva.
+- `Float16/BFloat16/Float128`: conversión/redondeo, subnormales, NaN, infinito, excepciones y ABI.
+- `Decimal32/64/128/BigDecimal`: escala, precisión, redondeo, overflow, división, comparación y codificación.
+- `Rational/BigRational`: normalización, signo, denominador cero, aritmética exacta y crecimiento de numerador/denominador.
+- `Complex32/64/128`: operaciones aritméticas, conjugado, módulo, argumento, funciones matemáticas, layout y política de igualdad; no definir orden total natural.
+- `Bit/BitArray/BitSet/BitField/Flags/PackedStruct`: orden de bits, endianess, alineamiento, padding, campos que cruzan palabras, atomicidad y accesos no alineados.
+- `Quantity[T,Dimension]`, `Vector[T,Dimension]`, `Point[T,Dimension]`, `Angle`: reglas dimensionales, conversiones de unidad, precisión y operaciones geométricas válidas.
+
+## 9. Matriz de combinaciones genéricas
+
+Una combinación se admite solo si cada parámetro satisface las restricciones del contenedor/operación y el tipo interno puede almacenarse con las reglas de ownership de Vega.
+
+| Composición | Regla |
+|---|---|
+| `List[T]`, `Deque[T]`, `Array[T,N]` | T debe ser almacenable; Drop recursivo si T posee recursos. |
+| `Map[K,V]` | K: Hash + Eq estable; V almacenable. |
+| `Set[T]` | T: Hash + Eq estable. |
+| `SortedMap[K,V]` | K: Ord estable; V almacenable. |
+| `SortedSet[T]` | T: Ord estable. |
+| `Option[T]`, `Result[T,E]` | Payloads almacenables; Drop solo de la variante activa. |
+| `Tuple[T1,...,Tn]`, Struct, Enum | Cada campo/payload almacenable; layout y Drop por campo/variante. |
+| `Box[T]` | T almacenable; Drop del contenido exactamente una vez. |
+| `Shared[T]` | T cumple reglas de compartición; Send/Sync o equivalentes se determinan por traits explícitos, no por nombre. |
+| `Mutex[T]` | T protegido por guard; Send se verifica según el contrato de hilos. |
+| `Future[T]` | T y todos los estados capturados cumplen reglas de suspensión/cancelación. |
+
+Combinaciones que deben formar parte de las pruebas de integración:
+
+- `List[String]`, `List[Map[String, User]]`, `Deque[Option[String]]`.
+- `Map[String, Int]`, `Map[Int, String]`, `Map[String, List[Int]]`, `Map[String, Map[String, Int]]`.
+- `Map[UserId, User]`, `Map[Tuple[Int, Int], Float32]` solo si los tipos de clave implementan Hash+Eq estables.
+- `Set[String]`, `Set[Tuple[Int, Int]]` si los elementos cumplen Hash+Eq.
+- `SortedMap[Int, String]`, `SortedSet[Char]` si cumplen Ord.
+- `Option[Result[String, Error]]`, `Result[List[User], Error]`.
+- `Array[Option[String], 4]`, tuplas/structs con campos propietarios y enums con payloads propietarios.
+- `Box[String]`, `Shared[List[String]]`, `Weak[Shared[User]]` solo si la composición satisface el contrato de compartición.
+- `Mutex[Map[Int, String]]` con acceso exclusivamente a través de guard.
+- `Future[Result[String, Error]]` con cancelación y destrucción verificadas.
+
+### 9.1 Combinaciones prohibidas o condicionadas
+
+- `str` y `Slice[T]` no pueden almacenarse como valores propietarios dentro de Map/List/Set/Struct/Enum ni escapar de su propietario.
+- `Map[Float,V]` y `Set[Float]` quedan rechazados hasta definir Eq/Hash coherentes para NaN y ceros con signo.
+- Una clave cuyo Hash/Eq/Ord puede cambiar mientras está almacenada queda rechazada.
+- Tipos externos opacos sin contratos de layout/ownership no se almacenan por valor ni se asumen Send.
+- Una composición no adquiere Clone, Copy, Hash, Eq, Ord o Send automáticamente salvo derivación estructural válida.
+
+## 10. Reconciliación obligatoria entre documentación y código
+
+La auditoría del PR #10 encontró diferencias que deben cerrarse antes de afirmar soporte:
+
+1. `typeck.rs` tipa `Map.get` como `Option[V]`, `keys` como `List[K]` y `values` como `List[V]`, pero no impone Clone ni representa explícitamente préstamos de elementos. Esto no define semántica segura para V/K no-Copy.
+2. `checker.rs` conoce firmas de ownership para un subconjunto de métodos Map/List; no cubre toda la superficie de API propuesta.
+3. `typeck.rs` documenta que métodos desconocidos pueden caer a `Dyn`; ese comportamiento no puede usarse para certificar una API tipada. Métodos no declarados deben producir diagnóstico o estar respaldados por una firma explícita.
+4. `String.len()` y `str.len()` aparecen tipados como `Int`, mientras el contrato general de longitudes/índices apunta a `UIntPtr`; elegir y unificar una firma.
+5. La documentación lista operaciones de colecciones que aún no tienen firmas/modos/retornos/errores completos en typeck y checker.
+6. La especificación de colecciones todavía no formaliza un modelo general de vistas/iteradores prestados. Hasta resolverlo, no exponer APIs que devuelvan referencias genéricas implícitas.
+
+Estos son hallazgos de coherencia documental/técnica, no una afirmación de que la implementación actual ya los haya resuelto.
+
+## 11. Criterio de completitud por tipo
+
+Un tipo solo puede declararse **funcionalmente especificado** cuando tiene dominio, sintaxis, parámetros/restricciones, operaciones y firmas, reglas de ownership, layout, errores, límites, combinaciones permitidas/prohibidas y ejemplos positivos/negativos.
+
+Solo puede declararse **implementado** cuando parser/typeck/checker/IR/Resource SSA/runtime/backends soportan esas reglas.
+
+Solo puede declararse **certificado** cuando pruebas ejecutables positivas/negativas y diferenciales confirman los contratos, incluyendo Drop, asignaciones fallidas, préstamos, límites y combinaciones genéricas.
+
+No mezclar estos tres estados.

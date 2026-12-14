@@ -109,6 +109,13 @@ fn is_supported_list(ty: &Type) -> bool {
     })
 }
 
+fn is_supported_recursive_list(ty: &Type) -> bool {
+    list_element_type(ty).is_some_and(|element| {
+        matches!(element, Type::I64 | Type::Bool | Type::String)
+            || is_supported_recursive_list(element)
+    })
+}
+
 fn list_element_mangle(ty: &Type) -> Option<String> {
     type_mangle(list_element_type(ty)?)
 }

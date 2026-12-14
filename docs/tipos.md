@@ -142,18 +142,20 @@ Fase 1. String propietario y vistas str
 
 **String propietario: implementación acotada registrada como completada** en odd/tasks/phase1-string-completion.md (commits d350615 y 18b34d0). El registro documenta ejecución diferencial C/ASM, transferencias, reasignaciones, retornos y fallo de asignación. El backend C de producción consume Resource SSA; ASM usa su emisor nativo String sobre Resource SSA. Esto no declara soporte de todos los métodos reconocidos por typeck ni certificación global de la Fase 1.1.
 
-**Pendiente: completar la semántica de vistas str y certificar la frontera String/str.**
-- Conservar LoanId, origen y liveness de cada vista hasta su último uso en el flujo de control.
-- Implementar y verificar coerción contextual String → str como préstamo read, sin copia ni transferencia de propiedad.
-- Rechazar vistas que escapen del origen, sobrevivan a move/drop/reasignación, se almacenen en agregados propietarios o crucen await sin contrato aprobado.
-- Bloquear mutación/realloc mientras existan préstamos incompatibles.
-- Precisar layout de vista y ABI interna sin convertir el registro privado actual de ASM en ABI pública.
-- Validar UTF-8 en las fronteras de bytes externos; comprobar límites UTF-8 para las operaciones por offset.
-- Unificar la política observable de fallos de asignación entre C y ASM y verificar atomicidad de construcción, crecimiento, concatenación y clonación.
-- Separar métodos reconocidos por frontend de métodos realmente bajados por cada backend; rechazar operaciones sin lowering.
-- Certificar moves, préstamos, retornos, ramas, bucles, temporales, UTF-8, errores y destrucción exactamente una vez mediante pruebas diferenciales, ASan/UBSan y contabilidad de memoria.
+**Pendiente: completar la semántica de vistas str y certificar la frontera String/str.** El contrato normativo queda fijado en [contratos_tipos.md](contratos_tipos.md), sección 3.8; esta ficha no declara implementadas sus obligaciones.
 
-Criterio de salida de esta parte pendiente: String propietario y str prestado comparten una semántica verificada; ninguna vista queda colgante y ningún backend inventa ownership. La ficha normativa completa está en contratos_tipos.md, sección 3.
+- `String.len()` y `str.len()` deben devolver `UIntPtr`, con longitud en bytes UTF-8. El type checker auditado todavía devuelve `Int` y `UIntPtr` aún no está registrado: es una discrepancia abierta, no una conversión implícita ni una capacidad disponible.
+- Implementar y verificar coerción contextual `String -> str` como préstamo read, sin copia ni transferencia de propiedad. Cada vista debe conservar procedencia enlazada a origen, `OwnerId`, `AllocationId` y `LoanId` en el análisis/IR.
+- Resolver liveness por último uso en todos los caminos, alias, re-préstamos, llamadas directas/indirectas, joins path-sensitive y bucles hasta punto fijo. Rechazar cualquier vista cuyo origen, duración o exclusividad no pueda demostrarse.
+- Rechazar vistas que escapen del origen, sobrevivan a move/drop/reasignación, se almacenen en agregados propietarios o crucen await/hilos sin contrato aprobado.
+- Bloquear mutación, realocación y liberación mientras existan préstamos incompatibles.
+- Precisar el descriptor físico de vista y su ABI interna sin convertir el registro privado actual de ASM en ABI pública. El descriptor runtime (puntero/longitud) no sustituye la procedencia estática.
+- Validar UTF-8 en las fronteras de bytes externos y comprobar límites UTF-8 para operaciones por offset.
+- Política normativa de asignación: las operaciones String v0 con firmas que no devuelven Result terminan con fallo fatal uniforme `StringAllocationFailure` (código 101 en C y ASM); no publican resultados parciales y limpian temporales. La paridad real de diagnóstico, código de salida y limpieza entre backends sigue pendiente de implementación/certificación. APIs recuperables futuras deberán declarar Result explícitamente.
+- Separar métodos reconocidos por frontend de métodos realmente bajados por cada backend; rechazar operaciones sin lowering.
+- Certificar moves, préstamos, retornos, ramas, bucles, temporales, UTF-8, longitud UIntPtr, errores, fallos forzados de asignación y destrucción exactamente una vez mediante pruebas positivas/negativas diferenciales, ASan/UBSan y contabilidad de memoria.
+
+Criterio de salida de esta parte pendiente: String propietario y str prestado comparten una semántica verificada; ninguna vista queda colgante y ningún backend inventa ownership. La implementación acotada actual de String no certifica str ni todos los métodos reconocidos por el frontend.
 Fase 2. Completar todos los tipos escalares
 Tipos: Int (i64 fijo), UInt (u64 fijo), Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128, IntPtr, UIntPtr, Float (binary64), Float32, Float64, Bool, Char, Unit y Never.
 

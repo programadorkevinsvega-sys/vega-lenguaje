@@ -2,7 +2,7 @@
 
 ## Propósito y estado
 
-Este documento registra el catálogo objetivo de colecciones, contenedores, estructuras de datos, estructuras numéricas multidimensionales y APIs de dominio solicitadas para Vega. Es un roadmap de diseño; **no declara que los nombres estén implementados ni que formen parte de la biblioteca estándar v0**.
+Este documento registra el catálogo objetivo de colecciones, contenedores, estructuras de datos, estructuras numéricas multidimensionales y APIs de dominio solicitadas para Vega. Es un roadmap de diseño; **no declara que los nombres estén implementados ni que formen parte de la biblioteca estándar v0**. Para cada capacidad se aplica la escala común del repositorio: **especificada**, **reconocida por frontend**, **representada y verificada en IR/Resource SSA**, **implementada en backend/runtime** (con target y subconjunto explícitos) y **certificada** mediante pruebas positivas/negativas, diferenciales cuando correspondan y CI observado.
 
 La semántica común sigue siendo la del frontend y la IR verificada de Vega. Ninguna colección puede reconstruir ownership por su cuenta ni tener reglas distintas entre C y ASM. Las operaciones deben representar explícitamente asignaciones, elementos, movimientos, préstamos, cambios de capacidad, invalidación de vistas y destrucción.
 

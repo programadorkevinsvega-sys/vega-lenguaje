@@ -86,6 +86,8 @@ Los nombres `i8/u8/f32/f64` se consideran candidatos de alias sintácticos para 
 
 Regla: `String` y `str` son tipos nominales distintos y no se unifican ni convierten implícitamente. El type checker ya exige identidad nominal exacta y contiene pruebas negativas en ambas direcciones. `str` permanece clasificado como descriptor duplicable en la tabla interna `COPY_NAMES` para el flujo del checker; eso no le concede el trait semántico `Copy`, no copia el buffer y no elimina el préstamo. La integración completa de la vista y su procedencia en IR/backends sigue siendo pendiente.
 
+La ficha normativa completa (representación, UTF-8, ownership, moves, préstamos, coerción, operaciones, errores, ABI/FFI y pruebas positivas/negativas) está en [contratos_tipos.md](contratos_tipos.md), sección 3. La implementación acotada de String propietario en C/ASM no equivale a soporte integral de str ni a disponibilidad backend de todos los métodos del frontend.
+
 ## 4. Tipos algebraicos y de error
 
 | Tipo | Aridad | Variantes/rol | Estado |

@@ -95,9 +95,8 @@ Los backends deben consumir las mismas decisiones semánticas verificadas. No se
 
 
 
-Fase 1. Cerrar propiedad y String
-Prioridad inmediata · Trabajo activo PR #10
-Esta fase continúa el trabajo de feature/phase-1-1-owner-model-completion. No hay que abrir otra línea de trabajo paralela que fragmente esos contratos.
+Fase 1. String propietario y backends nativos
+**Implementación específica de String registrada como completada** en `odd/tasks/phase1-string-completion.md` (commits `d350615` y `18b34d0`). El task log registra ejecución diferencial C/ASM, transferencias, reasignaciones, retornos y fallo de asignación. Esto no equivale a certificar globalmente la Fase 1.1 del modelo de propietarios: el punto 1 de `docs/FASE_1_1_MODELO_COMPLETO_PROPIETARIOS.md` sigue condicionado a auditoría final y CI verde.
 
 Resource SSA
 - Completar asignación de literales y concatenación de String.
@@ -215,10 +214,10 @@ Implementar
 - Conversión de errores mediante From.
 Criterio de salida: Option y Result funcionan con valores escalares y propietarios, incluyendo String, structs, enums y colecciones. La destrucción del payload debe ser exactamente una vez.
 
-Fase 6. Colecciones dinámicas completas
-Tipos: List[T], Map[K,V], Set[T], SortedMap[K,V], SortedSet[T] y Deque[T].
+Fase 6. Colecciones dinámicas
+Tipos del roadmap: `List[T]`, `Map[K,V]`, `Set[T]`, `SortedMap[K,V]`, `SortedSet[T]` y `Deque[T]`.
 
-Resource SSA ya contiene operaciones iniciales y modelos de identidad dinámica. Falta conectarlos a una implementación completa y ejecutable.
+**Map tiene una implementación sustancial conectada a Resource SSA y a C/ASM**, registrada en `odd/tasks/phase-6-map.md`. Los trabajos T2–T6 figuran completados para el subconjunto documentado; T7 permanece parcial por la suite global y sus límites explícitos. Esto no cierra Fase 6: las demás familias de colecciones siguen siendo trabajo pendiente, y Map tampoco admite cualquier combinación genérica. Ver [BACKENDS_C_ASM.md](BACKENDS_C_ASM.md) y [contratos_tipos.md](contratos_tipos.md) para los subconjuntos y firmas exactas.
 List
 - Asignación dinámica.
 - Capacidad y longitud.

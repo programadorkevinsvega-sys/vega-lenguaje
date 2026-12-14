@@ -18,8 +18,8 @@
 //!   hasta que exista FFI con firmas. Lo mismo para métodos de la stdlib que
 //!   aún no están en la tabla `builtin_method`.
 //! - Solo `Int` y `Float` son numéricos (sin `Int32` ni conversiones).
-//! - `str` y `String` se consideran el mismo tipo aquí; la diferencia
-//!   (vista vs. dueño) es asunto del verificador de ownership.
+//! - `String` y `str` son tipos distintos: propietario y vista prestada.
+//!   No se unifican ni se convierten implícitamente.
 //! - Los patrones anidados cuentan como cubiertos por su variante externa.
 //! - Sin `impl[T]` genérico, sin tipos asociados, sin `dyn Trait`.
 
@@ -163,10 +163,6 @@ fn derives_copy(attrs: &[Attr]) -> bool {
 
 fn is_std_trait(s: &str) -> bool {
     STD_TRAITS.contains(&s)
-}
-
-fn same_con(a: &str, b: &str) -> bool {
-    a == b || (a == "str" && b == "String") || (a == "String" && b == "str")
 }
 
 fn names_of(gs: &[GenericParam]) -> Vec<String> {
@@ -439,7 +435,7 @@ impl Tc {
                 }
             }
             (Type::Con(n1, a1), Type::Con(n2, a2)) => {
-                if !same_con(n1, n2) || a1.len() != a2.len() {
+                if n1 != n2 || a1.len() != a2.len() {
                     return false;
                 }
                 for (x, y) in a1.iter().zip(a2.iter()) {
@@ -2319,6 +2315,19 @@ mod tests {
         assert_eq!(k("s"), VarKind::Owned);
         assert_eq!(k("a"), VarKind::Copy);
         assert_eq!(facts.heads[&("f".to_string(), "s".to_string())], "String");
+    }
+
+    #[test]
+    fn string_y_str_son_tipos_distintos_y_no_se_convierten_implicitamente() {
+        let owner_to_view = tipos(
+            "fn needs_view(value: str):\n    return\n\nfn f(value: String):\n    needs_view(value)\n"
+        );
+        assert!(contiene(&owner_to_view, "se esperaba `str`, pero es `String`"), "{:?}", owner_to_view);
+
+        let view_to_owner = tipos(
+            "fn needs_owner(value: String):\n    return\n\nfn f(value: str):\n    needs_owner(value)\n"
+        );
+        assert!(contiene(&view_to_owner, "se esperaba `String`, pero es `str`"), "{:?}", view_to_owner);
     }
 
     #[test]

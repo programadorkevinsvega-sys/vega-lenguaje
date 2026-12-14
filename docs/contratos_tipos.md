@@ -166,6 +166,106 @@ Cada fila se prueba para cada anchura implementada y backend/target declarado. C
 
 La certificación exige tests de diagnóstico de compilación, ejecución de límites, pruebas diferenciales C/ASM, optimizaciones habilitadas y comprobación de que un fallo numérico no viola Drop/ownership. Un test aislado del helper aritmético no certifica el camino completo del programa.
 
+
+### 2.9 Ficha normativa de conformidad numérica
+
+Esta ficha consolida los criterios que una implementación debe satisfacer. No añade operadores ni declara soporte de tipos que el frontend o los backends todavía no implementen.
+
+#### A. Representación, identidad y ABI
+
+- Int y UInt tienen exactamente la representación y el dominio de Int64 y UInt64, respectivamente. Float es idéntico a Float64. La normalización de alias ocurre antes de cualquier comprobación semántica.
+- Para anchura N, un entero ocupa N/8 bytes. Signed usa complemento a dos; unsigned usa el rango [0, 2^N-1]. No existe padding dentro de un escalar.
+- Float32 ocupa 4 bytes IEEE-754 binary32; Float64 ocupa 8 bytes IEEE-754 binary64.
+- IntPtr y UIntPtr usan la anchura, tamaño y alineamiento del target ABI seleccionado. Una compilación debe fijar ese perfil; no puede asumir que todos los targets usan 64 bits.
+- El orden de bytes de la representación en memoria sigue el ABI del target. No define el orden de bytes de archivos, red o serialización: esos formatos deben fijar endianess y codificación de forma independiente.
+- La representación de un valor no autoriza reinterpretar bits entre tipos. Convertir entre signed/unsigned o entre entero y flotante es una conversión semántica comprobada, no un cast de memoria.
+
+#### B. Tabla de operaciones permitidas
+
+| Tipo | Operaciones v0 especificadas | Resultado |
+|---|---|---|
+| Enteros signed y unsigned del mismo tipo | + - * / % & \| ^ ~ << >> == != < <= > >= | Mismo tipo para aritmética/bitwise; Bool para comparaciones |
+| Enteros signed | -x | Mismo tipo; Overflow si x es el mínimo |
+| Enteros unsigned | -x | No definida; rechazo estático |
+| Float32 / Float64 | + - * / == != < <= > >= y negación | Mismo formato para aritmética; Bool para comparaciones |
+| Flotantes | %, &, \|, ^, ~, <<, >> | No definidos; rechazo estático |
+
+No hay promoción usual de C, conversión automática por anchura ni mezcla signed/unsigned. La comparación entre tipos distintos también requiere conversión explícita previa.
+
+#### C. Tabla de conversiones
+
+| Origen → destino | Regla v0 |
+|---|---|
+| Entero → entero | Exacta si el valor está dentro del rango del destino; si no, ConversionError |
+| Signed ↔ unsigned | Comprobación de rango; nunca reinterpretación de bits |
+| Entero → Float32/Float64 | Exacta únicamente si el destino representa el valor sin pérdida; si no, ConversionError |
+| Float64 → Float32 | Exacta; falla si cambia el valor finito por redondeo o se desborda a infinito |
+| Float32 → Float64 | Exacta para valores finitos; NaN/inf conservan su clase, sin garantía de payload NaN |
+| Float → entero | Solo si es finito, integral y dentro del rango; cualquier fracción, NaN, infinito o desbordamiento produce ConversionError |
+| Entero ↔ IntPtr/UIntPtr | Comprobación contra el rango del target |
+| Reinterpretación de bits | No existe como conversión numérica v0 |
+
+Una conversión que redondee, trunque, sature o envuelva no puede reutilizar el nombre ni el contrato de la conversión exacta. Si se aprueba en una versión futura, deberá ser una operación distinta cuyo modo y resultado estén documentados. La sintaxis y API concretas de conversión siguen pendientes; esta tabla no habilita as ni inventa un método de biblioteca.
+
+#### D. Fallos enteros y observabilidad
+
+| Condición | Resultado normativo |
+|---|---|
+| Resultado de +, - o * fuera del rango | Overflow |
+| Negación del mínimo signed | Overflow |
+| División por cero | DivisionByZero |
+| División signed mínimo / -1 | Overflow |
+| Resto signed mínimo % -1 | Cero, sin ejecutar una operación nativa indefinida |
+| Conteo de shift negativo o mayor/igual a N | InvalidShift |
+| Resultado de shift izquierdo fuera del rango | Overflow |
+| Conversión exacta no representable | ConversionError |
+
+Estos nombres identifican las condiciones semánticas, no fijan por sí solos una ABI de excepción, panic o Result. La forma de transportar el fallo al llamador debe ser uniforme y quedar definida por el contrato de ejecución/errores antes de habilitar la operación. Ningún backend puede convertir un fallo en truncamiento, wrapping, saturación o comportamiento indefinido. Si el fallo termina la ejecución, los recursos vivos deben seguir la ruta de destrucción establecida; si se propaga como valor, debe hacerlo con el tipo de error declarado. No se permite que C y ASM elijan mecanismos observables distintos.
+
+#### E. Vectores mínimos de prueba
+
+Los siguientes vectores son obligatorios como mínimo para cada anchura N implementada. MIN y MAX significan los límites del tipo probado.
+
+| Caso | Entrada | Resultado esperado |
+|---|---|---|
+| Suma ordinaria | 1 + 2 | 3 |
+| Resta ordinaria | 2 - 3 | -1 signed; rechazo de operandos incompatibles |
+| Multiplicación ordinaria | -3 * 4 | -12 signed |
+| Overflow superior signed | MAX + 1 | Overflow |
+| Overflow inferior signed | MIN - 1 | Overflow |
+| Overflow unsigned | MAX + 1 | Overflow |
+| Negación signed límite | -MIN | Overflow |
+| División truncada | -7 / 3 | -2 |
+| Resto con signo del dividendo | -7 % 3 | -1 |
+| División por cero | 1 / 0 | DivisionByZero |
+| División signed excepcional | MIN / -1 | Overflow |
+| Resto signed excepcional | MIN % -1 | 0, sin división nativa |
+| Shift válido | 1 << (N-1) | Resultado exacto si cabe; en signed produce Overflow cuando excede el rango |
+| Shift fuera de rango | 1 << N | InvalidShift |
+| Conversión entera válida | Valor dentro del rango destino | Mismo valor exacto |
+| Conversión entera inválida | Valor fuera del rango destino | ConversionError |
+| Float a entero fraccionario | 3.5 → entero | ConversionError |
+| Float a entero no finito | NaN/±inf → entero | ConversionError |
+| Igualdad de ceros flotantes | +0.0 == -0.0 | true |
+| Comparación NaN | NaN == NaN; NaN < 1.0 | false; false |
+| División flotante por cero | 1.0 / 0.0 | +inf según IEEE-754 |
+
+Los vectores simbólicos se instancian para cada N (8, 16, 32, 64 y 128) y para el ancho de puntero de cada target declarado. Para unsigned se omiten casos signed y se prueban los límites 0 y 2^N-1. Los tests de Float deben incluir binary32 y binary64 por separado, valores normales, subnormales, extremos, ceros con signo, infinitos y NaN.
+
+#### F. Criterio de certificación y evidencia
+
+Una familia numérica solo puede declararse certificada cuando se aporten conjuntamente:
+
+1. Pruebas de aceptación y rechazo en el frontend para cada operador, tipo y conversión.
+2. Pruebas ejecutables de límites y errores, no solo tests unitarios de helpers.
+3. Los mismos vectores de entrada para C y ASM, comparando valor, clase de resultado, error y código de salida.
+4. Ejecución con optimizaciones desactivadas y activadas, para detectar dependencia de UB o de flags como fast-math.
+5. Pruebas por target ABI para IntPtr/UIntPtr, tamaños, alineamientos y paso/retorno de argumentos.
+6. Comprobación de que un fallo aritmético no omite, duplica ni adelanta destrucciones de valores vivos.
+7. Registro separado de tipos especificados, reconocidos por frontend, representados en IR, ejecutados por cada backend y realmente certificados.
+
+Hasta que exista esa evidencia, el estado correcto es contrato especificado; implementación/certificación parcial según la matriz de estado. La ficha no autoriza ampliar el conjunto aceptado por el compilador.
+
 ## 3. String y str
 
 ### 3.1 Modelo

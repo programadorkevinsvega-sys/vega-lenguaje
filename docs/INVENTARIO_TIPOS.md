@@ -130,7 +130,7 @@ La aridad indicada es la del contrato del constructor, no el número de tipos co
 
 El lenguaje permite parámetros genéricos en funciones, structs y enums, y cotas sobre parámetros. El frontend también reconoce traits e implementaciones.
 
-Traits predefinidos registrados en el type checker: `Clone`, `Eq`, `Copy`, `Send`, `Json`, `Error`, `From`, `Hash` y `Ord`.
+Traits predefinidos registrados en el type checker: `Clone`, `Eq`, `Copy`, `Send`, `Json`, `Error`, `From`, `Hash` y `Ord`. El nombre `Error` también está registrado como tipo concreto de error; la especificación debe conservar una separación inequívoca entre el espacio de nombres de tipos y el de traits para que `Error` como payload y `T: Error` no se confundan.
 
 Límites observados: no existe `impl[T]` genérico ni tipos asociados; `dyn Trait` no está implementado. La monomorfización actual especializa funciones genéricas; no se debe inferir por ello monomorfización integral de layouts de structs/enums o de todos los métodos. La comprobación de cotas en el pipeline de especialización también tiene alcance parcial.
 

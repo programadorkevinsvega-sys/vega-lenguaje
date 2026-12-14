@@ -1065,8 +1065,14 @@ fn emit_verified_drop_body(
     use crate::verified_ir::{DestructorContract, LayoutType};
 
     let child_drop = |child: &LayoutType| {
-        c_owned_drop_symbol_for_layout(child)
-            .ok_or_else(|| format!("no hay símbolo C para el Drop hijo {child:?}"))
+        let symbol = match child {
+            LayoutType::String => Some("lg_owned_str_drop".into()),
+            LayoutType::Named { name, args } if name == "String" && args.is_empty() => {
+                Some("lg_owned_str_drop".into())
+            }
+            _ => c_owned_drop_symbol_for_layout(child),
+        };
+        symbol.ok_or_else(|| format!("no hay símbolo C para el Drop hijo {child:?}"))
     };
     let mut out = String::new();
     match body {

@@ -32,6 +32,18 @@ Este apartado fija la dirección del lenguaje; no adelanta fases de implementaci
 - `Bool`, `Char` (escalar Unicode válido), `Unit` y `Never` son tipos distintos. `Never` representa una expresión que no produce un valor ni retorna normalmente; debe ser compatible con el análisis de flujo y no confundirse con `Unit`.
 - No hay conversiones numéricas implícitas peligrosas. `as` solo para conversiones demostrablemente totales; las potencialmente fallidas usan conversión comprobada como `.try_into()?`. Los backends comparten idéntica semántica.
 
+### Estado real de escalares y sintaxis numérica
+
+La semántica normativa (overflow checked, IEEE-754, conversiones y unidades UTF-8) está definida en [contratos_tipos.md](contratos_tipos.md), secciones 2 y 3. El compilador actual todavía no implementa el catálogo completo:
+
+- Lexer: enteros decimales convertidos a `i64`; flotantes decimales convertidos a `f64`; se ignoran guiones bajos sin validar su posición. No hay prefijos hex/bin/oct, exponentes, sufijos, literal Char ni escapes Unicode `\\u{...}`.
+- AST/parser: no existe nodo de cast `as`, operadores bitwise ni shifts; los literales solo son Int, Float, String y Bool.
+- Typeck: Int/Float son los únicos tipos aceptados por `require_numeric`; UInt y los enteros explícitos están registrados como tipos, pero no reciben la aritmética correspondiente. Float32/Float64 están registrados pero no reciben operaciones numéricas.
+- Backend: Verified scalar IR define overflow checked para Int add/sub/mul/negate y C/ASM lo verifican en esa ruta. El codegen AST heredado todavía contiene operaciones Int directas; no atribuirle la garantía checked. ASM scalar admite Int/Bool y rechaza Float; la ruta C tiene F64 en su subconjunto escalar, sin cobertura integral de conversiones.
+- Char y Never: Char no tiene literal/conversión; Never es interno al type checker y no un tipo builtin anotable.
+
+Estas limitaciones son discrepancias de implementación respecto del contrato, no alternativas semánticas permitidas.
+
 ### Texto, colecciones y tipos compuestos
 
 - El literal `"Hola"` es la forma directa de escribir texto; al materializarse como valor `String` tiene propiedad del buffer y destrucción propia. En un contexto prestado puede exponerse como `str` sin transferir propiedad.

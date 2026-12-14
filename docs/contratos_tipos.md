@@ -77,7 +77,7 @@ Cada tipo debe especificar, sin excepciones:
 - Las conversiones entre precisión flotante y entre entero/flotante son explícitas y su política de redondeo/rango debe ser comprobada o indicada en el nombre de la operación. No se permite conversión implícita con pérdida silenciosa.
 - Float no implementa `Hash` ni `Ord` en v0. Su uso como clave hash/ordenada requiere una API de wrapper con política canónica de NaN y cero con signo.
 
-**Estado del compilador:** typeck registra `Float`, `Float32` y `Float64`, pero `require_numeric` acepta actualmente solo `Int` y `Float`; por tanto, `Float32/64` no tienen operadores aritméticos de frontend. El literal decimal se convierte a `f64` en el lexer y se infiere como `Float`. La IR escalar representa F64 y define `FloatIeee`; el backend C emite operaciones F64, pero el backend ASM scalar actual no admite F64. No hay literal float32, notación científica ni APIs generales de conversión certificadas.
+**Estado del compilador:** typeck registra `Float`, `Float32` y `Float64`, pero `require_numeric` acepta actualmente solo `Int` y `Float`; por tanto, `Float32/64` no tienen operadores aritméticos de frontend. El literal decimal se convierte a `f64` en el lexer y se infiere como `Float`. Verified IR modela F64 y `FloatIeee`, pero no hay backend de producción C/ASM que certifique operaciones Float: el emisor escalar C de bajo nivel está bajo `cfg(test)` y no forma parte del pipeline de producción; ASM rechaza F64. No hay literal float32, notación científica ni APIs generales de conversión certificadas.
 
 ### 2.3 Bool, Char, Unit y Never
 
@@ -154,7 +154,7 @@ La ruta ASM de String admite el subconjunto documentado en `BACKENDS_C_ASM.md`: 
 
 **Frontend actual:** typeck registra las variantes Some/None, `is_some()`, `is_none()`, `unwrap()`, propagación `?` y exhaustividad. El checker clasifica unwrap como consumo. El frontend no expresa todavía cotas generales Clone ni todos los helpers de Option.
 
-**Backends:** C Resource SSA soporta Option como resultado de operaciones Map dentro de especializaciones concretas. ASM soporta Option solo para payloads del subconjunto de Map/List/String/Int/Bool que acepta su runtime especializado. Esto no constituye lowering universal de Option[T] ni habilita Result[T,E] general. El codegen AST histórico de C está conservado para pruebas, no es el backend de producción.
+**Backends:** C Resource SSA soporta Option como resultado de operaciones Map dentro de especializaciones concretas. ASM soporta Option solo para payloads del subconjunto de Map/List/String/Int/Bool que acepta su runtime especializado. Esto no constituye lowering universal de Option[T] ni habilita Result[T,E] general. El runtime contiene el helper `lg_str_to_int`, pero la llamada a `String.to_int` está en el generador AST histórico de C, que está bajo `cfg(test)` y no es el backend de producción. No declarar `String.to_int` integrado en C/ASM de producción hasta conectarlo a Resource SSA.
 
 ### 4.2 Result[T,E]
 
@@ -170,7 +170,7 @@ La ruta ASM de String admite el subconjunto documentado en `BACKENDS_C_ASM.md`: 
 
 **Frontend actual:** typeck registra Ok/Err, is_ok/is_err, unwrap y `?`; verifica la conversión From requerida por `?` cuando los tipos de error difieren. El checker trata unwrap como consumo. Los atributos/macros `@from` y `@derive(Error)` no deben darse por disponibles solo por aparecer en el diseño.
 
-**Backends:** no hay soporte general de Result[T,E] en los backends de producción para cualquier T/E. Algunas rutas C de runtime generan Result[Int,Error] para `String.to_int()` y Option acotado para Map; la ruta ASM actual no ofrece Result general. La presencia de enums genéricos en el frontend no implica layout, lowering, Drop y codegen integral.
+**Backends:** no hay soporte general de Result[T,E] en los backends de producción para cualquier T/E. C Resource SSA y ASM tienen Option acotado para resultados de Map. El helper runtime de conversión a entero existe, pero `String.to_int()` solo está conectado al generador AST histórico de pruebas, no al backend de producción. La ruta ASM actual no ofrece Result general. La presencia de enums genéricos en el frontend no implica layout, lowering, Drop y codegen integral.
 
 ## 5. Agregados y vistas
 

@@ -245,7 +245,7 @@ Las operaciones concretas, algoritmos y contratos detallados se desarrollan en `
 
 ### 6.3 Set[T], SortedMap[K,V], SortedSet[T]
 
-- `Set[T]`: requiere `T: Hash + Eq`. no garantiza orden.
+- `Set[T]`: requiere `T: Hash + Eq`; no garantiza orden.
 - `SortedMap[K,V]`: requiere `K: Ord`. recorrido ordenado y búsqueda/inserción/eliminación con complejidad esperada O(log n) para árbol balanceado.
 - `SortedSet[T]`: requiere `T: Ord`. unicidad conforme a comparación.
 - Si `Ord` considera iguales dos valores, la colección debe tratarlos como una misma clave/elemento; `Ord` debe ser coherente con `Eq`.
@@ -382,22 +382,37 @@ Combinaciones que deben formar parte de las pruebas de integración:
 
 ## 10. Reconciliación obligatoria entre documentación y código
 
-La auditoría del PR #10 encontró diferencias que deben cerrarse antes de afirmar soporte:
+Esta sección registra las brechas que siguen abiertas después de comparar el contrato con `typeck.rs`, `checker.rs`, Resource SSA, los emisores y las tareas de los agentes. No repetir como pendientes las capacidades que ya están conectadas; tampoco elevar una firma frontend a soporte de backend.
 
-1. `typeck.rs` tipa `Map.get` como `Option[V]`, `keys` como `List[K]` y `values` como `List[V]`, pero no impone Clone ni representa explícitamente préstamos de elementos. Esto no define semántica segura para V/K no-Copy.
-2. `checker.rs` conoce firmas de ownership para un subconjunto de métodos Map/List; no cubre toda la superficie de API propuesta.
-3. `typeck.rs` documenta que métodos desconocidos pueden caer a `Dyn`; ese comportamiento no puede usarse para certificar una API tipada. Métodos no declarados deben producir diagnóstico o estar respaldados por una firma explícita.
-4. `String.len()` y `str.len()` aparecen tipados como `Int`, mientras el contrato general de longitudes/índices apunta a `UIntPtr`; elegir y unificar una firma.
-5. La documentación lista operaciones de colecciones que aún no tienen firmas/modos/retornos/errores completos en typeck y checker.
-6. La especificación de colecciones todavía no formaliza un modelo general de vistas/iteradores prestados. Hasta resolverlo, no exponer APIs que devuelvan referencias genéricas implícitas.
-7. `typeck.rs::lower` valida que el nombre de tipo exista y baja sus argumentos, pero no comprueba de forma general la aridad genérica ni las cotas intrínsecas de `Map[K,V]`, `Set[T]` o `SortedMap[K,V]`. Las restricciones `Hash + Eq` y `Ord` descritas aquí todavía deben hacerse cumplir por typeck.
-8. `typeck.rs::method_call` deja caer métodos desconocidos de tipos builtin a `Dyn` en vez de producir un error específico. Eso no es aceptable para certificar una API: un método no declarado debe rechazarse o resolverse mediante una firma estándar explícita.
-9. `checker.rs` solo tiene contratos de ownership para un subconjunto de operaciones Map; `get`/ `contains_key` usan actualmente clasificación `Unknown`. Los modos de préstamo/mutación deben coincidir con cada firma tipada.
-10. `Map.insert` se tipa actualmente con retorno `Unit`, mientras que el contrato propuesto devuelve el valor anterior opcional al reemplazar. Elegir una firma y hacer coincidir typeck, checker, stdlib, documentación y pruebas.
-11. `Map.get` se tipa actualmente como `Option[V]`, y `keys`/`values` como `List[K]`/`List[V]`, sin exigir Clone ni modelar vistas prestadas. No usar estas firmas para valores no-Copy hasta cerrar el contrato.
-12. El PR contiene una prueba que exige que Map siga siendo rechazado por el camino Resource SSA/backend C fuera del subconjunto soportado. Por tanto, los métodos reconocidos por typeck no significan que Map esté integrado en runtime o backend.
+### 10.1 Colecciones
 
-Estos son hallazgos de coherencia documental/técnica, no una afirmación de que la implementación actual ya los haya resuelto.
+1. **Map — API tipada y semántica de runtime:** `insert` retorna `Unit`; al reemplazar conserva la clave almacenada y destruye la clave entrante equivalente y el valor anterior. No devuelve el valor anterior. `remove` devuelve `Option[V]` moviendo el valor y destruyendo la clave almacenada.
+2. **Map — lecturas propietarias:** `get` devuelve `Option[V]` clonando el valor encontrado; `keys` y `values` devuelven listas propietarias clonadas. No son vistas prestadas. Typeck no expresa todavía las cotas `Clone` requeridas por estas operaciones; hacer cumplir esas obligaciones es una brecha real antes de ampliar tipos admitidos.
+3. **Map — operaciones explícitas en Resource SSA:** existen `MapRead` para `get`, `contains_key`, `keys`, `values`, `len` e `is_empty`; `MapMutate` para `insert`, `remove` y `clear`; y `MapInsert` para literales con IDs distintos de clave y valor. No existe aún `MapClone`; el método genérico reconocido por el frontend no debe declararse soportado por los backends.
+4. **Map — restricciones y backends:** C y ASM aceptan claves `Int`/`String` y especializaciones de valor `Int`, `Bool`, `String`, `List` y `Map` admitidas recursivamente. Las combinaciones ejecutadas se enumeran en `docs/BACKENDS_C_ASM.md`; no todas las combinaciones del producto cartesiano están certificadas. ASM limita la indexación de listas auxiliares proyectadas a `List[Int]`.
+5. **Map — fallos:** el runtime actual no expone `try_reserve` ni `try_insert` como `Result`; los fallos de reserva siguen su ruta de panic/terminación. Una API recuperable requiere definir consumo/devolución de argumentos y atomicidad.
+6. **List — lectura de elementos:** typeck registra `get(Int) -> Option[T]`, pero no existe vista genérica prestada ni cota Clone para T propietario. La firma no resuelve por sí sola su semántica; mantener el soporte backend en los subconjuntos documentados.
+7. **List — soporte real:** C admite `List[Int]`; ASM usa listas auxiliares en Map y solo indexa `List[Int]`. No afirmar List genérico completo.
+8. **Vistas e iteradores:** no existe aún una familia general de referencias/iteradores genéricos para `get_mut`, `iter`, `iter_mut` y operaciones equivalentes. No exponerlas como API estable.
+9. **Traits de claves:** aunque `Hash`, `Eq` y `Ord` son nombres de traits reconocidos, el frontend no aplica todavía cotas intrínsecas generales de Map/Set/SortedMap. Los backends aplican restricciones concretas y rechazan claves fuera de su implementación verificada.
+10. **Métodos no declarados:** no permitir que la resolución a `Dyn` de métodos desconocidos se interprete como una API válida. Debe producirse diagnóstico o resolverse mediante firma estándar/contrato explícito.
+
+### 10.2 Tipos, escalares y backend
+
+11. **Anchuras numéricas:** el catálogo aprobado documenta `Int128`, `UInt128`, `IntPtr` y `UIntPtr`, pero no están todos en `BUILTIN_TYPES` de typeck. Los nombres de 128 bits y punteros no deben presentarse como aceptados por el compilador actual.
+12. **Float y Char:** typeck reconoce nombres `Float32`, `Float64` y `Char`, pero sus operaciones, conversiones, layout y ejecución no tienen soporte integral común. El ASM escalar rechaza Float.
+13. **Box y colecciones adicionales:** `Box`, `Set`, `SortedMap`, `SortedSet` y `Deque` no forman parte del catálogo builtin actual de typeck ni tienen backends completos. Son roadmap, no APIs disponibles.
+14. **Struct/Enum y agregados:** el frontend puede declarar y comprobar Struct/Enum y genéricos, pero Resource SSA C rechaza declaraciones Struct/Enum y ASM también las rechaza en su ruta actual. Layout/Drop parciales no equivalen a codegen integral.
+15. **Option/Result:** typeck reconoce variantes, `match`, `unwrap` y propagación `?`; C usa Option en resultados de Map dentro de un subconjunto concreto. No existe soporte general de Option/Result en ambos backends.
+16. **String y str:** typeck unifica sus nombres para resolver tipos; checker/ownership conserva la distinción propietario/vista. `len()` devuelve hoy `Int`; el catálogo de APIs de plataforma reserva `UIntPtr` para longitudes/índices. La firma actual está documentada, pero la decisión normativa de uniformar todas las longitudes sigue pendiente.
+17. **ABI y arquitectura:** el codegen ASM actual es x86-64 Linux/System V. Los perfiles de layout de otras arquitecturas no implican que exista codegen/runtime para ellas.
+
+### 10.3 Estado de tareas y certificación
+
+- String raíz dispone de tarea específica completada y pruebas diferenciales C/ASM registradas en `odd/tasks/phase1-string-completion.md`. Esto no certifica todos los métodos String ni agregados propietarios.
+- Map tiene T2–T6 completados para el subconjunto documentado; T7 permanece parcial en `odd/tasks/phase-6-map.md`. La suite global conserva el fallo conocido de `Struct Record`; no se debe ocultar ni atribuirlo a soporte Map.
+- El punto 1 de Fase 1.1 —identidad de propietarios— sigue en cierre de auditoría. La fase no se declara completa hasta que la verificación Projection, los rechazos de identidad alterada por ambos backends y CI `quality` estén verdes sobre el commit final.
+- El estado de cada tipo se comunica en tres niveles separados: **especificado**, **implementado** e **integrado/certificado**. El task log es evidencia de trabajo, no sustituto de pruebas y CI actuales.
 
 ## 11. Criterio de completitud por tipo
 

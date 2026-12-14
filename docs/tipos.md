@@ -1,6 +1,10 @@
 Roadmap maestro de implementación completa de tipos en Vega
 Objetivo: que todos los tipos incorporados de Vega estén completamente soportados por Resource SSA, backend C y backend ASM, manteniendo una sola semántica, propiedad segura y destrucción determinista.
 
+## Contratos funcionales completos
+
+La especificación funcional por tipo —operaciones, firmas propuestas, restricciones genéricas, ownership, errores, combinaciones permitidas/prohibidas y pendientes de coherencia con el compilador— está centralizada en [contratos_tipos.md](contratos_tipos.md). Este catálogo y su roadmap no declaran implementación ni certificación. Mantener separados los estados: especificado, implementado e integrado/certificado.
+
 ## Modelo de tipos aprobado y reglas de diseño
 
 ### Dos niveles de utilización de tipos

@@ -4,7 +4,7 @@
 
 El frontend genera un CFG explícito por función en `FrontendFunction.ownership_cfg`, implementado en `src/ownership_cfg.rs`. Cada bloque contiene una única secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`, seguida de un terminador de control. El lowering lo construye después de typeck y del checker AST; `verified_ir::verify` vuelve a construir el CFG esperado desde el frontend estructurado, compara ambas representaciones y ejecuta el análisis de flujo.
 
-ASM ya consume directamente este CFG frontend verificado para el subconjunto escalar Copy. C sigue generando desde el AST verificado y Rust conserva su ruta Cargo/rustc. El CFG no es todavía el modelo low-level SSA de `Module.functions`, que aún no se produce desde programas fuente, ni significa que todos los backends ya compartan una representación de codegen.
+ASM consume directamente este CFG frontend verificado para su ruta escalar `Copy`; sus rutas nativas de `String` y `Map` consumen Resource SSA verificada. C consume la `ResourceSsaModule` canónica para `String`, `List[Int]` y especializaciones recursivas concretas de `Map`, sin fallback AST. Rust conserva su ruta Cargo/rustc independiente. El CFG frontend no es todavía el modelo low-level SSA de `Module.functions`, que aún no recibe lowering de programas fuente, ni significa que todos los backends ya compartan una única representación de codegen.
 
 ## Grafo de control
 
@@ -12,7 +12,7 @@ Cada bloque contiene instrucciones semánticas ordenadas y un terminador. Los de
 
 Las operaciones ejecutables son `Declare(local, value)`, `AssignLocal(local, value)`, `AssignPlace(target, value)` y `Evaluate(value)`. El retorno se transporta en el terminador `Return`; las ramas y bucles se representan mediante terminadores y aristas, no como llamadas ocultas al AST.
 
-`OwnershipInstruction` conserva en una sola secuencia el orden relativo de lecturas, préstamos, movimientos, finalización de préstamos, solicitudes de Drop y operaciones ejecutables. El verificador procesa los eventos en esa misma secuencia; los backends recorren las operaciones sin reordenarlas respecto de los eventos. Los métodos `events()` y `operations()` son vistas de lectura para análisis y pruebas, no almacenamiento separado. ASM continúa rechazando tipos y eventos propietarios y acepta únicamente el subconjunto escalar Copy. Esta secuencia es la IR del CFG frontend; no equivale todavía a la IR low-level SSA de `Module.functions`.
+`OwnershipInstruction` conserva en una sola secuencia el orden relativo de lecturas, préstamos, movimientos, finalización de préstamos, solicitudes de Drop y operaciones ejecutables. El verificador procesa los eventos en esa misma secuencia; los backends recorren las operaciones sin reordenarlas respecto de los eventos. Los métodos `events()` y `operations()` son vistas de lectura para análisis y pruebas, no almacenamiento separado. En esta ruta del CFG frontend, ASM acepta únicamente el subconjunto escalar `Copy` y rechaza eventos propietarios que no tengan lowering en esa ruta. Esto no contradice los emisores nativos separados de `String` y `Map`, que consumen Resource SSA. Esta secuencia es la IR del CFG frontend; no equivale todavía a la IR low-level SSA de `Module.functions`.
 
 | Construcción Vega | CFG |
 |---|---|
@@ -100,14 +100,14 @@ El ejecutor instrumentable `execute_drop_glue` permite contar llamadas de destru
 
 Además, `emit_c_drop_glue_probe` emite un subconjunto de C desde el plan verificado; una prueba lo compila y ejecuta con contadores reales para destructores C opacos y cadenas. Este emisor es **un arnés de conformidad**, no está conectado al backend C de producción. El probe compara con `_Static_assert` tamaños y offsets C contra el cálculo de Vega, y comprueba variantes activas, campos movidos y llamadas repetidas.
 
-Siguen pendientes antes de habilitar tipos propietarios en los backends:
+Siguen pendientes antes de ampliar el soporte propietario más allá de los subconjuntos ya implementados:
 
-- generar el glue de producción desde la misma IR/layout verificados en C y ASM;
-- integrar la liberación de asignadores y contenedores con el runtime real, incluido FFI;
+- completar la conexión de layouts y Drop glue para nuevos agregados y recursos, sin afirmar que C y ASM consuman ya una única IR low-level común;
+- completar la liberación e identidad de elementos dinámicos para contenedores genéricos y recursos FFI; String y las especializaciones concretas de Map ya tienen rutas de runtime documentadas;
 - resolver las instancias genéricas concretas y sus planes en la etapa de monomorfización;
 - ampliar la cobertura de rutas hasta cubrir sistemáticamente todas las salidas y combinaciones de ramas/bucles; ya hay ejecuciones seleccionadas para movimiento parcial hacia un nuevo binding, retorno, propagación `?`, bucles anidados con aristas de continue/break y `Unreachable`. Panic/unwind y cancelación async siguen pendientes porque el CFG no los representa todavía.
 
-ASM continúa limitado al subconjunto escalar Copy y C continúa generando desde AST. Ninguno está autorizado por este trabajo para aceptar todavía structs, enums o recursos nuevos.
+El backend ASM consume este CFG frontend para el subconjunto escalar Copy; sus rutas nativas de String y Map consumen Resource SSA. C consume Resource SSA para String, List[Int] y las especializaciones concretas de Map. Ningún backend admite todavía codegen general de Struct/Enum ni debe aceptar recursos o combinaciones fuera de los subconjuntos documentados.
 
 ## Límites deliberados
 

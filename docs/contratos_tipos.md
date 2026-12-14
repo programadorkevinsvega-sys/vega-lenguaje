@@ -90,28 +90,34 @@ Contrato:
 - Los offsets de bajo nivel son offsets de bytes. Las operaciones por escalar Unicode o grafema deben nombrar explícitamente esa unidad.
 - Mutar/reasignar un String no puede ocurrir mientras existan préstamos incompatibles.
 
-### 3.2 Superficie de API propuesta
+### 3.2 API reconocida actualmente por el frontend
 
-Lectura (sobre `String` y/o `str`):
+El type checker y el checker de ownership reconocen actualmente estas firmas. Que una llamada esté tipada no garantiza que todos los backends la puedan bajar; la cobertura de ejecución se especifica en `docs/BACKENDS_C_ASM.md`.
 
-- `byte_len() -> UIntPtr`, `is_empty() -> Bool`.
-- `contains(pattern: read str) -> Bool`.
-- `starts_with(pattern: read str) -> Bool`, `ends_with(pattern: read str) -> Bool`.
-- `find(pattern: read str) -> Option[UIntPtr]` (offset en bytes).
-- `as_str() -> str from self` para exponer una vista prestada.
-- `to_int() -> Result[Int, ParseError]` solo con gramática decimal y rango definidos.
-- Operaciones por escalar/grafema deben ser APIs separadas; no reutilizar offsets de bytes.
+| Tipo | Operación | Resultado | Modo del receptor/argumentos |
+|---|---|---|---|
+| `String` | `len()` | `Int` | `read` |
+| `str` | `len()` | `Int` | `read` |
+| `String`, `str` | `is_empty()` | `Bool` | `read` |
+| `String`, `str` | `to_int()` | `Result[Int, Error]` | `read` |
+| `String` | `push(value)`, `push_str(value)` | `Unit` | receptor `mut`, argumento `read` |
+| `String` | `insert(index, value)` | `Unit` | receptor `mut`, dos argumentos `read` |
+| `String` | `truncate(index)`, `clear()` | `Unit` | receptor `mut`; `truncate` recibe `read` |
+| `String` | `clone()` | `String` | `read`; clonación explícita |
 
-Mutación de `String` (requiere receptor `mut`):
+La longitud actual es `Int`, no `UIntPtr`. El type checker trata `String` y `str` como el mismo constructor de tipo para unificación; el checker de ownership conserva la distinción propietario/vista y prohíbe escapes/almacenamiento inválidos. Esa simplificación de typeck no convierte `str` en propietario.
 
-- `push(ch: Char)`, `push_str(text: read str)`, `insert(byte_index: UIntPtr, text: read str)`.
-- `remove(byte_index: UIntPtr) -> Char`, `truncate(byte_len: UIntPtr)`, `clear()`.
-- `replace(old: read str, new: read str) -> String` como operación que crea otro buffer, salvo que una firma mutable se defina explícitamente.
-- `clone() -> String` requiere `Clone` y duplica el buffer.
+La ruta ASM de String admite el subconjunto documentado en `BACKENDS_C_ASM.md`: literales UTF-8, concatenación, impresión, asignación/reemplazo, movimientos, ramas, bucles, parámetros `own`/`read` y retornos propietarios. No debe inferirse que los métodos de mutación tipados arriba ya tienen lowering nativo. La cobertura C también debe leerse desde la tabla de backends y sus pruebas.
 
-Reglas: índices de bytes deben caer en límites UTF-8; `truncate`/insert/remove no pueden crear UTF-8 inválido. Las operaciones que asignan deben manejar fallos sin fuga ni pérdida de invariantes.
+### 3.3 API de texto prevista, aún no habilitada como contrato v0
 
-**PENDIENTE de compatibilidad:** el código actual tipa `String.len()`/`str.len()` como `Int`; el diseño general reserva `UIntPtr` para longitudes. Elegir una única firma y migrar typeck, checker, stdlib y ejemplos juntos. No mantener firmas divergentes.
+- Lectura: `byte_len() -> UIntPtr`, `contains(pattern: read str) -> Bool`, `starts_with(pattern: read str) -> Bool`, `ends_with(pattern: read str) -> Bool`.
+- Búsqueda: `find(pattern: read str) -> Option[UIntPtr]`, con offset expresado en bytes.
+- Vista: `as_str() -> str from self`, solo cuando el análisis de procedencia y lifetimes pueda demostrar el préstamo.
+- Mutación adicional: `remove(byte_index: UIntPtr) -> Char`, `replace(old: read str, new: read str) -> String`.
+- Operaciones por escalar Unicode o grafema deben ser APIs separadas; no reutilizar offsets de bytes.
+- Los índices de bytes deben caer en límites UTF-8. Ninguna operación puede producir UTF-8 inválido.
+- Las APIs futuras que asignen memoria deben definir su error recuperable o su política explícita de terminación.
 
 ## 4. Option[T] y Result[T,E]
 
@@ -119,7 +125,9 @@ Reglas: índices de bytes deben caer en límites UTF-8; `truncate`/insert/remove
 
 Variantes: `Some(T)`, `None`.
 
-Operaciones propuestas:
+**Frontend actual:** el type checker reconoce `is_some()`, `is_none()` y `unwrap()`; `?` y `match` exhaustivo están contemplados por el frontend. El checker de ownership trata `unwrap()` como consumo del Option y transferencia del payload. Esto no significa que Option genérico tenga lowering completo en C y ASM: C usa representaciones Option acotadas para resultados de Map, mientras la ruta ASM escalar rechaza Option/Result.
+
+Operaciones futuras propuestas:
 
 - `is_some()`, `is_none()`.
 - `unwrap()` (consume/mueve el payload si T no es Copy y falla ante None).
@@ -137,7 +145,9 @@ La transformación que consume Option mueve el payload; la variante inactiva no 
 
 Variantes: `Ok(T)`, `Err(E)`.
 
-Operaciones propuestas:
+**Frontend actual:** el type checker reconoce `is_ok()`, `is_err()`, `unwrap()`, `?`, `From` cuando existe una implementación y `match` exhaustivo. El checker trata `unwrap()` como consumo. No existe por ello una garantía de lowering general de Result en los backends C/ASM; la ruta ASM escalar rechaza Result/Option.
+
+Operaciones futuras propuestas:
 
 - `is_ok()`, `is_err()`.
 - `unwrap()`, `expect(message)`, `unwrap_err()`.

@@ -4054,16 +4054,17 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 | FrontendExpressionKind::String(_)
                 | FrontendExpressionKind::Local(_) => {}
                 FrontendExpressionKind::List(items) => {
-                    if !is_list_i64(&expression.ty)
+                    let element_type = list_element_type(&expression.ty);
+                    if !is_supported_list(&expression.ty)
                         || items.iter().any(|item| {
                             source
                                 .expressions
                                 .get(item.0 as usize)
-                                .is_none_or(|element| element.ty != Type::I64)
+                                .is_none_or(|element| Some(&element.ty) != element_type)
                         })
                     {
                         return Some(format!(
-                            "literal List ValueId {} no es List[Int]",
+                            "literal List ValueId {} no coincide con su tipo de elemento soportado",
                             expression.id.0
                         ));
                     }
@@ -4278,17 +4279,54 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                         .is_some_and(|argument| argument.ty == Type::String)
                                     && expression.ty == Type::Bool
                             }
+                            "push" | "append" => {
+                                matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
+                                    && arguments.len() == 1
+                                    && source.expressions.get(arguments[0].0 as usize)
+                                        .is_some_and(|argument| argument.ty == Type::String)
+                                    && expression.ty == Type::Unit
+                            }
+                            "pop" => {
+                                matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
+                                    && arguments.is_empty()
+                                    && option_payload_type(&expression.ty) == Some(&Type::String)
+                            }
+                            "clear" => {
+                                matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
+                                    && arguments.is_empty()
+                                    && expression.ty == Type::Unit
+                            }
                             _ => false,
                         };
                     let supported_generic_list = is_supported_list(&receiver.ty)
                         && auxiliary_lists.contains(&receiver.ty)
                         && !is_list_i64(&receiver.ty)
                         && !is_list_string(&receiver.ty)
-                        && *receiver_mode == Some(ParamMode::Read)
-                        && arguments.is_empty()
                         && match name.as_str() {
-                            "len" => expression.ty == Type::I64,
-                            "is_empty" => expression.ty == Type::Bool,
+                            "len" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && arguments.is_empty()
+                                    && expression.ty == Type::I64
+                            }
+                            "is_empty" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && arguments.is_empty()
+                                    && expression.ty == Type::Bool
+                            }
+                            "push" | "append" => {
+                                matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
+                                    && arguments.len() == 1
+                                    && source.expressions.get(arguments[0].0 as usize)
+                                        .is_some_and(|argument| {
+                                            list_element_type(&receiver.ty) == Some(&argument.ty)
+                                        })
+                                    && expression.ty == Type::Unit
+                            }
+                            "clear" => {
+                                matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
+                                    && arguments.is_empty()
+                                    && expression.ty == Type::Unit
+                            }
                             _ => false,
                         };
                     let supported_map = is_supported_map(&receiver.ty)

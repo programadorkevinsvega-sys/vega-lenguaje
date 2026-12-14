@@ -347,3 +347,7 @@ Un estado superior requiere evidencia de todos los niveles anteriores. La ausenc
 8. La política de ABI/versionado para tipos nominales exportados y agregados con layout público.
 
 Estos pendientes son explícitos y bloquean la habilitación de las capacidades afectadas. No autorizan a debilitar la especificación ni a modificar el orden técnico del PR.
+
+### 18.3 Informe de auditoría de consistencia
+
+La comparación familia por familia entre el inventario, contratos, AST/parser, typeck/checker, IR, layouts/Drop, Resource SSA, backends y fixtures está registrada en [AUDITORIA_CONSISTENCIA_TIPOS.md](AUDITORIA_CONSISTENCIA_TIPOS.md). Ese informe es diagnóstico, no una fuente normativa nueva: identifica brechas y contradicciones que deben reconciliarse con los contratos de las secciones 1–13 y con el estado real del código. No declara soporte ni certificación adicional.

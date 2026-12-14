@@ -218,7 +218,7 @@ Las operaciones concretas, algoritmos y contratos detallados se desarrollan en `
 | `keys()` | `List[K]`; receptor `read` | Crea una lista propietaria con copias/clones de las claves vivas. |
 | `values()` | `List[V]`; receptor `read` | Crea una lista propietaria con copias/clones de los valores vivos. |
 | `clear()` | `Unit`; receptor `mut` | Destruye claves y valores vivos y libera el almacenamiento interno del mapa. |
-| `clone()` | `Map[K,V]`; receptor `read` | Copia el mapa y clona sus claves/valores propietarios. Es explícito. |
+| `clone()` | El frontend infiere `Map[K,V]` | El checker registra el método genérico, pero Resource SSA no tiene actualmente una instrucción `MapClone`; no declararlo disponible en los backends hasta conectar y probar su lowering. |
 
 **Restricciones reales y brechas del compilador:**
 
@@ -230,7 +230,7 @@ Las operaciones concretas, algoritmos y contratos detallados se desarrollan en `
 - Los fallos de reserva del runtime actual siguen la ruta de panic/terminación; no existe todavía una API pública `try_reserve`/`try_insert` con `Result` ni garantía transaccional recuperable.
 - C y ASM deben rechazar antes de emitir código toda especialización, operación o contrato Hash/Eq que no puedan verificar y bajar. No existe fallback al AST ni entre backends.
 
-**Operaciones todavía no habilitadas como API estable:** `get_mut`, `remove_entry`, `get_cloned`, `keys_cloned`, `values_cloned`, `iter`, `iter_mut`, `into_iter`, `capacity`, `reserve`, `try_reserve`, `try_insert` y `shrink_to_fit`. Algunas podrían derivarse de las operaciones actuales, pero no deben documentarse como disponibles hasta definir sus firmas, préstamos, errores y pruebas.
+**Operaciones todavía no habilitadas como API estable:** `clone` en los backends de producción (no tiene instrucción Resource SSA propia), `get_mut`, `remove_entry`, `get_cloned`, `keys_cloned`, `values_cloned`, `iter`, `iter_mut`, `into_iter`, `capacity`, `reserve`, `try_reserve`, `try_insert` y `shrink_to_fit`. Algunas podrían derivarse de las operaciones actuales, pero no deben documentarse como disponibles hasta definir sus firmas, préstamos, errores y pruebas.
 
 **Reglas de reemplazo y destrucción verificadas en la implementación actual:**
 

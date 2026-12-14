@@ -1502,7 +1502,7 @@ impl<'a> FunctionEmitter<'a> {
         arguments: &[ValueId],
         inserted_id: Option<crate::resource_ir::DynamicElementId>,
     ) -> Result<()> {
-        let expression = self.expression(call)?;
+        let expression = self.expression(call)?.clone();
         let FrontendExpressionKind::Call {
             callee: FrontendCallable::Method { receiver, name },
             arguments: call_arguments,
@@ -1511,67 +1511,76 @@ impl<'a> FunctionEmitter<'a> {
         else {
             return Err(err(
                 &self.source.name,
-                format!(
-                    "ListMutate ValueId {} no referencia una llamada de método",
-                    call.0
-                ),
+                format!("ListMutate ValueId {} no referencia una llamada de método", call.0),
             ));
         };
-        if *receiver != container
+        let list_ty = self.expression(container)?.ty.clone();
+        let element_ty = list_element_type(&list_ty).cloned().ok_or_else(|| {
+            err(&self.source.name, format!("ListMutate sobre tipo no List: {:?}", list_ty))
+        })?;
+        if !is_supported_list(&list_ty)
+            || *receiver != container
             || call_arguments != arguments
-            || !is_list_i64(&self.expression(container)?.ty)
         {
             return Err(err(
                 &self.source.name,
-                format!(
-                    "ListMutate ValueId {} no coincide con su receptor o argumentos",
-                    call.0
-                ),
+                format!("ListMutate ValueId {} no coincide con su receptor, tipo o argumentos", call.0),
             ));
         }
+        let storage = list_storage_type(&list_ty).ok_or_else(|| {
+            err(&self.source.name, format!("List sin almacenamiento C: {:?}", list_ty))
+        })?;
         let target = self.list_mut_expression(container)?;
         match operation {
             crate::resource_ir::ListOperation::Push
                 if matches!(name.as_str(), "push" | "append")
                     && arguments.len() == 1
-                    && self.expression(arguments[0])?.ty == Type::I64
+                    && self.expression(arguments[0])?.ty == element_ty
                     && inserted_id.is_some_and(|id| {
                         id.container == container
                             && id.role == crate::resource_ir::ElementRole::ListValue
                     }) =>
             {
-                self.emit_expression(arguments[0])?;
-                self.output.push_str(&format!(
-                    "    lg_list_i64_push({}, ssa_{});\n",
-                    target, arguments[0].0
-                ));
+                let argument = arguments[0];
+                if element_ty == Type::I64 {
+                    self.emit_expression(argument)?;
+                    self.output.push_str(&format!(
+                        "    {}_push({}, ssa_{});\n",
+                        storage, target, argument.0
+                    ));
+                } else {
+                    let value = self.owned_expression(argument)?;
+                    self.output.push_str(&format!(
+                        "    {}_push({}, {});\n",
+                        storage, target, value
+                    ));
+                }
             }
             crate::resource_ir::ListOperation::Pop
                 if name == "pop"
                     && arguments.is_empty()
-                    && is_option_i64(&expression.ty)
-                    && inserted_id.is_none() =>
+                    && option_payload_type(&expression.ty) == Some(&element_ty)
+                    && inserted_id.is_none()
+                    && element_ty == Type::I64 =>
             {
                 self.output.push_str(&format!(
                     "    {} = lg_list_i64_pop({});\n",
-                    ssa_name(call),
-                    target
+                    ssa_name(call), target
                 ));
             }
             crate::resource_ir::ListOperation::Clear
                 if name == "clear" && arguments.is_empty() && inserted_id.is_none() =>
             {
-                self.output
-                    .push_str(&format!("    lg_list_i64_clear({});\n", target));
+                self.output.push_str(&format!("    {}_clear({});\n", storage, target));
             }
             _ => {
                 return Err(err(
                     &self.source.name,
                     format!(
-                        "operación List[Int] {:?} no soportada o incoherente para `{}`",
-                        operation, name
+                        "operación List {:?} no soportada o incoherente para '{}' con elemento {:?}",
+                        operation, name, element_ty
                     ),
-                ))
+                ));
             }
         }
         self.executed_list_mutations.insert(call);

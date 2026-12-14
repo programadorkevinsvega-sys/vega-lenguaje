@@ -147,7 +147,7 @@ El contrato normativo completo de conversiones, overflow y redondeo está en [co
 - FFI debe mapear cada tipo C según el target y ABI seleccionados. Tipos como `c_long` no tienen una anchura universal: el compilador resuelve el mapeo del perfil ABI concreto y lo registra/verifica en el manifiesto. No hacer que el usuario dependa de una suposición Linux/Windows.
 - Los contratos FFI nunca debilitan ownership, préstamos, exclusividad ni destrucción; los tipos o perfiles no demostrados se rechazan.
 
-Las firmas de funciones y los campos de structs llevan tipos explícitos. Los tipos locales pueden inferirse. La especificación describe el diseño previsto; cada capacidad debe marcarse por separado como especificada, implementada, conectada a producción y certificada.
+Las firmas de funciones y los campos de structs llevan tipos explícitos. Los tipos locales pueden inferirse. La especificación describe el contrato previsto. El estado de cada capacidad se comunica con la escala común del repositorio: **especificado**, **reconocido por frontend**, **representado y verificado en IR/Resource SSA**, **implementado en backend/runtime** (con target y subconjunto explícitos) y **certificado** mediante pruebas positivas/negativas, diferenciales cuando correspondan y CI observado.
 
 ### 3.2 Structs, enums y match
 

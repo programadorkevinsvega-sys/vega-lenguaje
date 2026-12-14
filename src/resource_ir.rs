@@ -846,13 +846,17 @@ fn lower_function(
                     }
                     OwnershipOperation::AssignPlace { target, value } => {
                         let target_expression = expression(function, *target)?;
-                        if let FrontendExpressionKind::Index { base, index } = &target_expression.kind {
+                        if let FrontendExpressionKind::Index { base, index } =
+                            &target_expression.kind
+                        {
                             let base_expression = expression(function, *base)?;
                             if let Type::Vega { head, args, .. } = &base_expression.ty {
                                 if head == "Map" && args.len() == 2 {
                                     let key_expression = expression(function, *index)?;
                                     let value_expression = expression(function, *value)?;
-                                    if key_expression.ty != args[0] || value_expression.ty != args[1] {
+                                    if key_expression.ty != args[0]
+                                        || value_expression.ty != args[1]
+                                    {
                                         return Err(format!(
                                             "asignación Map indexada incompatible en ValueId {}: clave {:?}, valor {:?}, esperado {:?}/{:?}",
                                             target.0, key_expression.ty, value_expression.ty, args[0], args[1]
@@ -878,8 +882,16 @@ fn lower_function(
                                         container: *base,
                                         key: *index,
                                         value: *value,
-                                        key_id: mutation_element_id(*base, *target, ElementRole::MapKey),
-                                        value_id: mutation_element_id(*base, *target, ElementRole::MapValue),
+                                        key_id: mutation_element_id(
+                                            *base,
+                                            *target,
+                                            ElementRole::MapKey,
+                                        ),
+                                        value_id: mutation_element_id(
+                                            *base,
+                                            *target,
+                                            ElementRole::MapValue,
+                                        ),
                                     });
                                     continue;
                                 }

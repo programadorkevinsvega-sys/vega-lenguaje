@@ -286,7 +286,7 @@ Combinaciones que deben formar parte de las pruebas de integración:
 - `SortedMap[Int, String]`, `SortedSet[Char]` si cumplen Ord.
 - `Option[Result[String, Error]]`, `Result[List[User], Error]`.
 - `Array[Option[String], 4]`, tuplas/structs con campos propietarios y enums con payloads propietarios.
-- `Box[String]`, `Shared[List[String]]`, `Weak[Shared[User]]` solo si la composición satisface el contrato de compartición.
+- `Box[String]`, `Shared[List[String]]`, `Weak[User]` solo si la composición satisface el contrato de compartición.
 - `Mutex[Map[Int, String]]` con acceso exclusivamente a través de guard.
 - `Future[Result[String, Error]]` con cancelación y destrucción verificadas.
 

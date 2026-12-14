@@ -105,7 +105,7 @@ El type checker y el checker de ownership reconocen actualmente estas firmas. Qu
 | `String` | `truncate(index)`, `clear()` | `Unit` | receptor `mut`; `truncate` recibe `read` |
 | `String` | `clone()` | `String` | `read`; clonación explícita |
 
-La longitud actual es `Int`, no `UIntPtr`. El type checker trata `String` y `str` como el mismo constructor de tipo para unificación; el checker de ownership conserva la distinción propietario/vista y prohíbe escapes/almacenamiento inválidos. Esa simplificación de typeck no convierte `str` en propietario.
+La firma que reconoce hoy typeck para `len()` es `Int`, pero la especificación v0 ya reserva `UIntPtr` para longitudes, capacidades e índices de plataforma. Por tanto, `Int` es una discrepancia de implementación que debe corregirse; no es una decisión normativa pendiente. El type checker trata `String` y `str` como el mismo constructor de tipo para unificación; el checker de ownership conserva la distinción propietario/vista y prohíbe escapes/almacenamiento inválidos. Esa simplificación de typeck no convierte `str` en propietario.
 
 La ruta ASM de String admite el subconjunto documentado en `BACKENDS_C_ASM.md`: literales UTF-8, concatenación, impresión, asignación/reemplazo, movimientos, ramas, bucles, parámetros `own`/`read` y retornos propietarios. No debe inferirse que los métodos de mutación tipados arriba ya tienen lowering nativo. La cobertura C también debe leerse desde la tabla de backends y sus pruebas.
 
@@ -209,7 +209,7 @@ Las operaciones concretas, algoritmos y contratos detallados se desarrollan en `
 
 | Operación | Firma tipada actual | Semántica de propiedad |
 |---|---|---|
-| `len()` | `Int` | Número de pares vivos. |
+| `len()` | Typeck actual: `Int`; objetivo normativo: `UIntPtr` | Número de pares vivos. La firma `Int` es una discrepancia que debe corregirse antes de declarar coherencia con v0. |
 | `is_empty()` | `Bool` | Indica si no hay pares vivos. |
 | `insert(key, value)` | `Unit`; receptor `mut`, argumentos `own K` y `own V` | Consume clave y valor. Inserta o actualiza. Si la clave ya existe, conserva la clave almacenada, destruye la clave entrante equivalente y destruye/reemplaza el valor anterior; no devuelve el valor anterior. |
 | `get(key)` | `Option[V]`; receptor y clave `read` | Si existe, produce una copia propietaria del valor almacenado. Para valores no-`Copy`, la implementación usa la operación de clonación especializada; no es una vista ni un préstamo del mapa. |
@@ -391,11 +391,12 @@ Esta sección registra las brechas que siguen abiertas después de comparar el c
 3. **Map — operaciones explícitas en Resource SSA:** existen `MapRead` para `get`, `contains_key`, `keys`, `values`, `len` e `is_empty`; `MapMutate` para `insert`, `remove` y `clear`; y `MapInsert` para literales con IDs distintos de clave y valor. No existe aún `MapClone`; el método genérico reconocido por el frontend no debe declararse soportado por los backends.
 4. **Map — restricciones y backends:** C y ASM aceptan claves `Int`/`String` y especializaciones de valor `Int`, `Bool`, `String`, `List` y `Map` admitidas recursivamente. Las combinaciones ejecutadas se enumeran en `docs/BACKENDS_C_ASM.md`; no todas las combinaciones del producto cartesiano están certificadas. ASM limita la indexación de listas auxiliares proyectadas a `List[Int]`.
 5. **Map — fallos:** el runtime actual no expone `try_reserve` ni `try_insert` como `Result`; los fallos de reserva siguen su ruta de panic/terminación. Una API recuperable requiere definir consumo/devolución de argumentos y atomicidad.
-6. **List — lectura de elementos:** typeck registra `get(Int) -> Option[T]`, pero no existe vista genérica prestada ni cota Clone para T propietario. La firma no resuelve por sí sola su semántica; mantener el soporte backend en los subconjuntos documentados.
-7. **List — soporte real:** C admite `List[Int]`; ASM usa listas auxiliares en Map y solo indexa `List[Int]`. No afirmar List genérico completo.
-8. **Vistas e iteradores:** no existe aún una familia general de referencias/iteradores genéricos para `get_mut`, `iter`, `iter_mut` y operaciones equivalentes. No exponerlas como API estable.
-9. **Traits de claves:** aunque `Hash`, `Eq` y `Ord` son nombres de traits reconocidos, el frontend no aplica todavía cotas intrínsecas generales de Map/Set/SortedMap. Los backends aplican restricciones concretas y rechazan claves fuera de su implementación verificada.
-10. **Métodos no declarados:** no permitir que la resolución a `Dyn` de métodos desconocidos se interprete como una API válida. Debe producirse diagnóstico o resolverse mediante firma estándar/contrato explícito.
+6. **Longitudes:** typeck todavía devuelve `Int` para `String.len`, `List.len` y `Map.len`, mientras la especificación v0 fija `UIntPtr` para longitudes/capacidades/índices. Es una deuda de implementación; corregir typeck, checker, Resource SSA, backends, biblioteca y pruebas de forma coordinada.
+7. **List — lectura de elementos:** typeck registra `get(Int) -> Option[T]`, pero no existe vista genérica prestada ni cota Clone para T propietario. La firma no resuelve por sí sola su semántica; mantener el soporte backend en los subconjuntos documentados.
+8. **List — soporte real:** C admite `List[Int]`; ASM usa listas auxiliares en Map y solo indexa `List[Int]`. No afirmar List genérico completo.
+9. **Vistas e iteradores:** no existe aún una familia general de referencias/iteradores genéricos para `get_mut`, `iter`, `iter_mut` y operaciones equivalentes. No exponerlas como API estable.
+10. **Traits de claves:** aunque `Hash`, `Eq` y `Ord` son nombres de traits reconocidos, el frontend no aplica todavía cotas intrínsecas generales de Map/Set/SortedMap. Los backends aplican restricciones concretas y rechazan claves fuera de su implementación verificada.
+11. **Métodos no declarados:** no permitir que la resolución a `Dyn` de métodos desconocidos se interprete como una API válida. Debe producirse diagnóstico o resolverse mediante firma estándar/contrato explícito.
 
 ### 10.2 Tipos, escalares y backend
 
@@ -404,7 +405,7 @@ Esta sección registra las brechas que siguen abiertas después de comparar el c
 13. **Box y colecciones adicionales:** `Box`, `Set`, `SortedMap`, `SortedSet` y `Deque` no forman parte del catálogo builtin actual de typeck ni tienen backends completos. Son roadmap, no APIs disponibles.
 14. **Struct/Enum y agregados:** el frontend puede declarar y comprobar Struct/Enum y genéricos, pero Resource SSA C rechaza declaraciones Struct/Enum y ASM también las rechaza en su ruta actual. Layout/Drop parciales no equivalen a codegen integral.
 15. **Option/Result:** typeck reconoce variantes, `match`, `unwrap` y propagación `?`; C usa Option en resultados de Map dentro de un subconjunto concreto. No existe soporte general de Option/Result en ambos backends.
-16. **String y str:** typeck unifica sus nombres para resolver tipos; checker/ownership conserva la distinción propietario/vista. `len()` devuelve hoy `Int`; el catálogo de APIs de plataforma reserva `UIntPtr` para longitudes/índices. La firma actual está documentada, pero la decisión normativa de uniformar todas las longitudes sigue pendiente.
+16. **String y str:** typeck unifica sus nombres para resolver tipos; checker/ownership conserva la distinción propietario/vista. `len()` devuelve hoy `Int`, en contradicción con la regla normativa v0 de `UIntPtr` para longitudes/índices. Debe corregirse la implementación y definirse por separado si la longitud textual cuenta bytes UTF-8 o escalares Unicode.
 17. **ABI y arquitectura:** el codegen ASM actual es x86-64 Linux/System V. Los perfiles de layout de otras arquitecturas no implican que exista codegen/runtime para ellas.
 
 ### 10.3 Estado de tareas y certificación

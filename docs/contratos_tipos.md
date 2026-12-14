@@ -828,3 +828,89 @@ Todo tipo del núcleo, biblioteca, dominio o FFI debe tener una ficha normativa 
 10. **Certificación:** pruebas positivas, negativas, límites, destrucción/aliasing, diferenciales C/ASM y gates CI requeridos.
 
 Una ficha incompleta marca el tipo como **pendiente de especificación**; un tipo con ficha completa pero sin implementación sigue siendo **especificado/no implementado**. Nunca se infiere certificación por registro o por documentación.
+
+---
+
+## 13. Cierre documental integral de las ocho familias de tipos
+
+Esta sección consolida las reglas normativas comunes y las brechas que deben cerrarse por familia. Complementa las fichas anteriores; no convierte una capacidad planificada en sintaxis, frontend, IR, runtime o backend implementado. Cuando una decisión de representación o API aún no está aprobada, se fija el comportamiento seguro obligatorio y se identifica el punto pendiente, sin inventar una firma para aparentar completitud.
+
+### 13.1 Tipos algebraicos: Option, Result, Struct y Enum
+
+Option[T] tiene exactamente dos estados: None sin payload y Some(T) con un payload inicializado. Result[T,E] tiene Ok(T) o Err(E), con un único payload inicializado en la variante activa. Struct es un producto de campos tipados con estado de inicialización independiente. Enum es una suma discriminada cerrada: exactamente una variante está activa. No puede observarse un tag cuyo payload esté parcialmente inicializado o destruido.
+
+La construcción publica el valor solo cuando todos los campos requeridos están inicializados. Si falla, destruye exactamente los subvalores inicializados, en orden inverso de inicialización. Los movimientos parciales de Struct invalidan solo el campo movido; la reinicialización restaura ese campo. Un movimiento desde Enum debe preservar la coherencia del discriminante; si no puede dejar un Enum válido, consume el agregado completo o se rechaza. Drop visita solo campos inicializados y payloads de la variante activa, exactamente una vez.
+
+Las consultas de tag no consumen el valor. Una extracción propietaria mueve el payload; nunca lo copia implícitamente. Una extracción prestada exige una firma de préstamo y una vida útil ligada al origen. unwrap consume cuando devuelve un payload propietario; el caso inválido produce un fallo determinista después de ejecutar los Drop pendientes. match es exhaustivo sobre las variantes conocidas. ? propaga Option a Option y Result a Result; la conversión de error requiere From[E] for F verificable y no puede descartar un error propietario sin destruirlo.
+
+El layout de Struct, Enum, Option y Result pertenece al perfil de target: tamaño, alineamiento, offsets, padding, discriminante y representación de variantes. No se promete optimización de nicho. Cualquier optimización debe preservar validez y ABI. Cambiar un layout exportado es un cambio de ABI. Criterio de cierre: construcción parcial, extracción, movimiento/reinicialización, exhaustividad, propagación, payloads anidados y Drop exacto, con positivos y negativos. El soporte parcial de Option en especializaciones concretas no es soporte universal; Result general requiere lowering, layout, errores y Drop verificables.
+
+### 13.2 Agregados y vistas: Array, Tuple, Slice y Range
+
+Array[T,N] tiene N constante no negativo. Array[T,0] es válido, contiene cero elementos y no admite indexación. El almacenamiento lógico es contiguo y el cálculo N * size_of(T), alineamiento y offsets debe comprobar overflow para el target. Cada elemento tiene estado de inicialización independiente; construcción parcial, movimientos y Drop afectan solo a elementos inicializados. Repetir un valor no-Copy no duplica propiedad: exige Copy, Clone explícito o valores independientes. La indexación comprueba 0 <= i < N salvo prueba estática suficiente. get debe declarar si copia, presta o mueve; el receptor read no implica por sí mismo un préstamo.
+
+Tuple[T1,...,Tn] tiene aridad fija y ordenada. Su layout sigue las reglas verificadas de Struct. Destructurar por valor mueve cada componente una vez; destructurar por préstamo requiere préstamo explícito. Copy, Clone, Eq, Hash y Ord solo se derivan si todos los componentes satisfacen el contrato semántico correspondiente.
+
+Slice[T] es una vista no propietaria sobre una región válida: no reserva, libera ni prolonga la vida del almacenamiento. Conserva origen, rango, longitud, mutabilidad y préstamo. El descriptor físico no concede Copy a la API fuente. El rango debe satisfacer start <= end <= source_len y todos los cálculos de offsets/tamaños deben comprobar overflow. Una vista read impide mutaciones incompatibles; una vista mut exige exclusividad. Reallocation, reemplazo, movimiento, Drop o mutación estructural que invalide el buffer termina la vista y el uso posterior se rechaza. Las vistas no se almacenan en campos propietarios ni cruzan suspensión async/hilos sin contrato explícito.
+
+Range describe límites, no posee una colección. Debe distinguir extremos inclusivos/exclusivos, step y dirección; step cero se rechaza. La iteración define terminación, overflow del siguiente elemento y rangos vacíos/descendentes. Criterio de cierre: N=0, tamaños máximos, overflow, layout, inicialización parcial, Drop, slices anidados, invalidación, rangos vacíos y límites.
+
+### 13.3 Colecciones dinámicas y estructuras asociativas
+
+Toda colección propietaria posee su almacenamiento y los elementos aceptados mediante own. Las consultas read no transfieren propiedad; las mutaciones requieren mut exclusivo; las extracciones mueven o destruyen, nunca duplican silenciosamente. Cada tipo debe definir longitud, capacidad, crecimiento, complejidad, orden, duplicados, igualdad/hash/comparador, invalidación de iteradores/vistas, asignación y garantía ante fallos. Si no se declara garantía fuerte o básica por operación, no se presupone ninguna. iter presta lectura, iter_mut presta acceso mutable exclusivo e into_iter consume y transfiere elementos. Ningún iterador sobrevive al contenedor ni a una mutación invalidante.
+
+List mantiene orden de inserción; Deque permite operaciones en ambos extremos y no promete contigüidad total. push/insert consumen; pop/remove devuelven el elemento movido; clear destruye cada elemento vivo. get no puede devolver T propietario mediante copia implícita. Hasta que se elija y compruebe una firma con Clone explícito o una vista ligada al contenedor, las lecturas ambiguas de T no-Copy se rechazan.
+
+Map y Set hash requieren Hash + Eq coherentes y estables; igualdad debe implicar el mismo hash. No se muta una clave almacenada de modo que cambie su hash/equivalencia. Colisiones y rehash conservan todas las asociaciones y la propiedad. Map no garantiza orden; Set no conserva duplicados y debe definir el destino del elemento rechazado. get debe declarar Clone explícito o préstamo ligado al mapa; Option[V] por sí solo no resuelve V no-Copy. remove mueve el valor y destruye la clave según contrato. insert debe definir reemplazo y Drop del contenido anterior.
+
+SortedMap y SortedSet requieren Ord total, coherente y estable; iteran en ese orden. Stack, Queue, PriorityQueue, RingBuffer, LinkedList, MultiMap, MultiSet, Trie, árboles, grafos e índices siguen siendo biblioteca planificada: antes de habilitarlos deben definir capacidad, orden, vacío/lleno, duplicados, handles, invalidación, asignación, complejidad y Drop. LinkedList permanece fuera de la biblioteca estándar inicial mientras no exista decisión explícita en contrario. Criterio de cierre: colisiones, claves equivalentes, reemplazo, rehash, iteración, mutación estructural, fallos de asignación, valores no-Copy y destrucción anidada.
+
+### 13.4 Propiedad y concurrencia: Box, Shared, Weak, Mutex y Future
+
+Box[T] es un único propietario de una asignación indirecta. Moverlo mueve el handle, no duplica la asignación. into_inner consume Box y transfiere T; Drop destruye T y libera la asignación una vez. La construcción fallida no publica un Box parcial ni deja memoria huérfana.
+
+Shared[T] comparte explícitamente propiedad mediante handles clonables y conteo de referencias; clonar Shared incrementa el contador, no clona T. Weak[T] no mantiene vivo T; upgrade devuelve Option[Shared[T]]. El último Shared destruye T una vez y el bloque de control se libera cuando no quedan referencias fuertes ni débiles. Deben fijarse overflow/underflow, atomicidad, orden de memoria y destrucción concurrente. Shared no concede mutabilidad; los ciclos fuertes pueden impedir liberación y Weak es el mecanismo previsto para enlaces no propietarios. No se promete cycle collection.
+
+Mutex[T] solo permite acceso al contenido mediante un guard que representa préstamo mutable exclusivo. El guard no se copia, no sobrevive al Mutex y libera el lock en toda salida representable. Deben definirse lock/try-lock, poisoning si existe, reentrancia, errores del sistema y cancelación. Send/Sync se verifica estructuralmente; no se deduce del nombre Mutex.
+
+Future[T] exige definir creación, poll/waker, progreso, pinning o regla equivalente de estabilidad, scheduling, reentrada, errores y cancelación. El estado suspendido posee temporales y capturas; cada recurso inicializado se destruye una vez al completar o cancelar. Un préstamo no cruza suspensión salvo que origen, duración, inmovilidad y exclusividad estén representados y verificados. Transferir Future a otro hilo exige que el estado completo y sus capturas satisfagan los traits de transferencia. Drop de Future pendiente es una ruta de cancelación/destrucción, no abandono. Criterio de cierre: contadores concurrentes, Weak upgrade, ciclos, guards en errores, lock fallido, cancelación y Drop en cada suspensión.
+
+### 13.5 Tipos nominales y tipos de dominio
+
+Un tipo nominal tiene identidad propia aunque comparta representación con otro; no se unifica estructuralmente salvo coerción aprobada. Un alias transparente es exactamente el mismo tipo y no crea identidad, layout ni ABI. La declaración debe distinguir explícitamente alias de nominal; no se infiere por capitalización o similitud del nombre.
+
+Byte representa un octeto de 8 bits y no equivale automáticamente a Char. Char representa un escalar Unicode válido, no un byte ni un grafema. Unit tiene un único valor; Never no tiene valores y representa una operación que no retorna normalmente. Ambos requieren reglas de coerción, layout y ABI. Color, Pixel, Duration, Angle e identificadores de dominio deben definir rango/unidad, representación, invariantes, operaciones, conversiones, serialización y ABI antes de habilitarse. Las conversiones nominales requieren constructor o conversión declarada; no se permite reinterpretación de bits ni truncamiento implícito. Traits y operaciones se definen por el dominio, no se heredan indiscriminadamente del tipo subyacente. Criterio de cierre: identidad, alias, conversiones, invariantes, traits, layout y FFI.
+
+### 13.6 Numéricos avanzados y representación binaria
+
+BigInt/BigUInt son de precisión arbitraria pero limitados por recursos. Deben definir signo, normalización, división/resto, shifts, operaciones bitwise, parseo/formato, comparación, límites de memoria y fallos de reserva; su representación interna no es ABI salvo publicación expresa.
+
+Float16, BFloat16 y Float128 deben identificar el formato exacto, no solo 16/128 bits. Deben fijar NaN, infinitos, subnormales, ceros con signo, redondeo de operaciones y conversiones, excepciones observables y comparación. BFloat16 no es IEEE binary16. Float128 no se declara IEEE binary128 sin evidencia de representación y backend.
+
+Decimal32/64/128 define precisión, escala, codificación, redondeo, overflow, underflow y división por cero. BigDecimal define crecimiento y límites de recursos. Rational/BigRational define signo, denominador, normalización por máximo común divisor, división por cero y crecimiento. No se mezclan binario, decimal y racional mediante conversión implícita.
+
+Complex32/64/128 define tipo de componentes, layout, operaciones, división por cero, NaN/infinitos, conjugado, módulo y argumento. No tiene orden total natural: Ord no se deriva. Bit, BitArray, BitSet, BitField, Flags y PackedStruct requieren orden de bits, endianess, tamaño, alineamiento, padding, cruces de palabra, extracción/inserción, extensión de signo, atomicidad y reglas de acceso no alineado. Empaquetado no autoriza lecturas fuera de límites ni aliasing incompatible; layout exportado es ABI. Criterio de cierre: vectores de referencia, precisión/redondeo, casos límite, errores, serialización, layout por target y paridad C/ASM.
+
+### 13.7 Tipos científicos, geométricos y multidimensionales
+
+Quantity[T,Dimension] combina magnitud T con dimensión física comprobada. Las siete dimensiones base SI y exponentes derivados deben tener representación de compilación exacta. Las unidades son escalas de una dimensión, no tipos numéricos independientes. Conversiones requieren factores explícitos y política de precisión/redondeo. Sumar/restar dimensiones incompatibles se rechaza.
+
+Point representa posición; VectorN representa desplazamiento/dirección. No son intercambiables: restar puntos compatibles puede producir vector; sumar puntos no se habilita por defecto. Angle define unidad canónica y conversiones. Dimensiones y operaciones validan overflow de metadatos.
+
+Matrix, Tensor y NDArray definen rango, shape, strides, orden de ejes, layout contiguo/no contiguo, tipo de elemento, alineamiento y representación. Producto de dimensiones, offsets y tamaños se valida sin overflow. reshape sin copia solo se admite si layout/strides lo permiten. transpose debe distinguir vista de copia. Broadcasting tiene reglas deterministas por eje. Slicing crea vistas con préstamos ligados al buffer; mutación/reallocation invalida vistas incompatibles. CSR/CSC/COO valida offsets, índices, orden y duplicados. Tensor no implica GPU, SIMD ni autodiff: son capacidades independientes de backend/runtime. Criterio de cierre: dimensiones incompatibles, shape cero, overflow, vistas, reshape/transpose, broadcasting, invariantes sparse y layout.
+
+### 13.8 Tipos funcionales y ejecución asíncrona
+
+La firma de función incluye tipos, modos read/mut/own y retorno; los modos forman parte de la compatibilidad de llamada. Una closure declara capturas por préstamo o movimiento; cada captura conserva identidad y duración. Una captura propietaria se destruye una vez. Una closure que escapa no retiene préstamos locales más allá de su vida; una transferida a otro hilo satisface los traits de transferencia de todas sus capturas. Igualdad/hash de closures no se presupone.
+
+Generadores, iteradores suspendibles y streams no quedan habilitados por la existencia de Future; requieren contrato propio de yield, estado, préstamos, cancelación y Drop. async fn produce Future con estado persistente; las variables vivas a través de suspensión forman parte de ese estado y sus préstamos, movimientos y destructores se verifican en cada transición. Cancelación es ruta de destrucción de primera clase y debe ser segura en cada punto de suspensión. Panic/unwind, errores y cancelación son mecanismos distintos; no se confunden con Result ni se silencian. Reentrada y scheduling requieren contrato explícito. Criterio de cierre: capturas read/mut/own, closures que escapan, transferencia, Future pendiente/completo/cancelado, errores, panic y Drop de estado suspendido.
+
+### 13.9 Composición genérica y conformidad transversal
+
+Toda composición se valida recursivamente. Option[String] y Result[String,E] requieren Drop de variante activa; Array[Option[String],N] requiere N constante e inicialización/Drop por elemento; List[Map[String,V]] transfiere propiedad recursivamente; Map[K,List[V]] requiere Hash+Eq estable en K; Set[T] requiere Hash+Eq; Shared[List[T]] solo comparte explícitamente y sincroniza mutaciones; Mutex[Map[K,V]] solo permite acceso mediante guard; Box[Struct] exige Drop recursivo; Future[Result[T,E]] exige cancelación y Drop verificados; Slice[T] no se almacena en List/Map/Struct propietario; Quantity y Tensor conservan sus reglas dimensionales/shape sin implicar aceleradores.
+
+Si una operación exige trait, préstamo, layout, destructor, runtime o ABI no demostrado para todos sus componentes, se rechaza esa especialización u operación. No se acepta por la mera validez sintáctica del tipo genérico. El inventario separa: (1) decisión de diseño, (2) contrato normativo cerrado, (3) reconocimiento frontend, (4) lowering/verificación IR, (5) implementación por backend/target/runtime y (6) certificación CI sobre commit identificado.
+
+### 13.10 Criterio de cierre de deuda documental
+
+Una familia solo queda documentalmente cerrada cuando su ficha define identidad/aridad, dominio, sintaxis o estado pendiente, representación lógica/física y ABI cuando aplique, operaciones y firmas, conversiones, traits/restricciones, ownership/préstamos/aliasing/lifetimes, inicialización/movimientos parciales, Drop, errores/fallos de recursos, límites/overflow, composición, compatibilidad de backends, pruebas positivas/negativas y estado real observado. Las decisiones no aprobadas permanecen como pendientes con rechazo conservador. Completar una descripción general no cierra una familia ni altera el alcance u orden técnico del PR.

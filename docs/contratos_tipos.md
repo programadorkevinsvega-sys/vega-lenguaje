@@ -437,7 +437,7 @@ Esta sección registra las brechas que siguen abiertas después de comparar el c
 
 ### 10.2 Tipos, escalares y backend
 
-11. **Anchuras numéricas:** el catálogo aprobado documenta `Int128`, `UInt128`, `IntPtr` y `UIntPtr`, pero no están todos en `BUILTIN_TYPES` de typeck. Los nombres de 128 bits y punteros no deben presentarse como aceptados por el compilador actual.
+12. **Anchuras numéricas:** el catálogo aprobado documenta `Int128`, `UInt128`, `IntPtr` y `UIntPtr`, pero no están todos en `BUILTIN_TYPES` de typeck. Los nombres de 128 bits y punteros no deben presentarse como aceptados por el compilador actual.
 12. **Float y Char:** typeck reconoce nombres `Float32`, `Float64` y `Char`, pero `require_numeric` solo admite `Int` y `Float`; no hay literal Char. La IR escalar modela F64, pero el generador C de bajo nivel que emite F64 está bajo `cfg(test)` y ASM de producción rechaza F64. No afirmar codegen C/ASM de producción para Float.
 13. **Box y colecciones adicionales:** `Box`, `Set`, `SortedMap`, `SortedSet` y `Deque` no forman parte del catálogo builtin actual de typeck ni tienen backends completos. Son roadmap, no APIs disponibles.
 14. **Struct/Enum y agregados:** el frontend puede declarar y comprobar Struct/Enum y genéricos, pero Resource SSA C rechaza declaraciones Struct/Enum y ASM también las rechaza en su ruta actual. Layout/Drop parciales no equivalen a codegen integral.
@@ -456,14 +456,12 @@ Esta sección registra las brechas que siguen abiertas después de comparar el c
 - String raíz dispone de tarea específica completada y pruebas diferenciales C/ASM registradas en `odd/tasks/phase1-string-completion.md`. Esto no certifica todos los métodos String ni agregados propietarios.
 - Map tiene T2–T6 completados para el subconjunto documentado; T7 permanece parcial en `odd/tasks/phase-6-map.md`. La suite global conserva el fallo conocido de `Struct Record`; no se debe ocultar ni atribuirlo a soporte Map.
 - El punto 1 de Fase 1.1 —identidad de propietarios— sigue en cierre de auditoría. La fase no se declara completa hasta que la verificación Projection, los rechazos de identidad alterada por ambos backends y CI `quality` estén verdes sobre el commit final.
-- El estado de cada tipo se comunica en tres niveles separados: **especificado**, **implementado** e **integrado/certificado**. El task log es evidencia de trabajo, no sustituto de pruebas y CI actuales.
+- El estado de cada tipo se comunica con la escala común de cinco etapas: **especificado**, **reconocido por frontend**, **representado/verificado en IR/Resource SSA**, **implementado en backend/runtime** (con target y subconjunto explícitos) y **certificado**. El task log es evidencia histórica de trabajo, no sustituto de pruebas y CI actuales.
 
 ## 11. Criterio de completitud por tipo
 
-Un tipo solo puede declararse **funcionalmente especificado** cuando tiene dominio, sintaxis, parámetros/restricciones, operaciones y firmas, reglas de ownership, layout, errores, límites, combinaciones permitidas/prohibidas y ejemplos positivos/negativos.
+Un tipo solo puede declararse **especificado** cuando tiene dominio, sintaxis, parámetros/restricciones, operaciones y firmas, reglas de ownership, layout, errores, límites, combinaciones permitidas/prohibidas y ejemplos positivos/negativos.
 
-Solo puede declararse **implementado** cuando parser/typeck/checker/IR/Resource SSA/runtime/backends soportan esas reglas.
+**Reconocido por frontend** significa que lexer/parser/typeck/checker aceptan y validan la construcción; no prueba que pueda ejecutarse. **Representado y verificado en IR/Resource SSA** significa que el lowering conserva sus operaciones, identidad, ownership, préstamos y destrucción, y que el verificador los valida. **Implementado en backend/runtime** siempre debe indicar el target, ABI y subconjunto concreto que realmente se genera y ejecuta. **Certificado** exige pruebas positivas, negativas y diferenciales cuando correspondan, además de CI observado sobre el commit que se declara certificado.
 
-Solo puede declararse **certificado** cuando pruebas ejecutables positivas/negativas y diferenciales confirman los contratos, incluyendo Drop, asignaciones fallidas, préstamos, límites y combinaciones genéricas.
-
-No mezclar estos tres estados.
+No saltar etapas ni usar “soportado” sin indicar el nivel alcanzado.

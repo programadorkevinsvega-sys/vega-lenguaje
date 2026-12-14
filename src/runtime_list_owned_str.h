@@ -136,6 +136,20 @@ static inline void lg_list_owned_str_clear(lg_list_owned_str *list) {
     list->len = 0;
 }
 
+static inline lg_list_owned_str lg_list_owned_str_clone_dynamic(
+    lg_list_owned_str_view source
+) {
+    lg_list_owned_str_view_validate(source);
+    lg_list_owned_str result = lg_list_owned_str_new(source.len);
+    for (int64_t i = 0; i < source.len; i++) {
+        lg_list_owned_str_push(
+            &result,
+            lg_owned_str_clone_dynamic(&source.ptr[i])
+        );
+    }
+    return result;
+}
+
 static inline void lg_list_owned_str_drop(lg_list_owned_str *list) {
     lg_list_owned_str_validate(list);
     lg_list_owned_str_clear(list);

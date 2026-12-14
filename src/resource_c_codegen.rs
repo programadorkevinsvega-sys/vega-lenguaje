@@ -1,4 +1,4 @@
-//! Backend C directo para el subconjunto String y List[Int] de Resource SSA.
+//! Backend C directo para el subconjunto verificado de Resource SSA.
 //! No recibe AST ni reconstruye decisiones de ownership.
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -90,6 +90,65 @@ fn is_list_string(ty: &Type) -> bool {
     )
 }
 
+fn list_element_type(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Vega {
+            head,
+            args,
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        } if head == "List" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+fn is_supported_list(ty: &Type) -> bool {
+    list_element_type(ty).is_some_and(|element| {
+        matches!(element, Type::I64 | Type::Bool | Type::String)
+            || is_supported_list(element)
+            || is_supported_map(element)
+    })
+}
+
+fn list_element_mangle(ty: &Type) -> Option<String> {
+    type_mangle(list_element_type(ty)?)
+}
+
+fn list_storage_type(ty: &Type) -> Option<String> {
+    if is_list_i64(ty) {
+        Some("lg_list_i64".into())
+    } else if is_list_string(ty) {
+        Some("lg_list_owned_str".into())
+    } else if is_supported_list(ty) {
+        Some(format!("lg_list_{}", list_element_mangle(ty)?))
+    } else {
+        None
+    }
+}
+
+fn owned_list_type(ty: &Type) -> Option<String> {
+    if is_list_i64(ty) {
+        Some("lg_owned_list_i64".into())
+    } else if is_list_string(ty) {
+        Some("lg_owned_list_owned_str".into())
+    } else if is_supported_list(ty) {
+        Some(format!("lg_owned_list_{}", list_element_mangle(ty)?))
+    } else {
+        None
+    }
+}
+
+fn list_view_type(ty: &Type) -> Option<String> {
+    if is_list_i64(ty) {
+        Some("lg_list_i64_view".into())
+    } else if is_list_string(ty) {
+        Some("lg_list_owned_str_view".into())
+    } else if is_supported_list(ty) {
+        Some(format!("lg_list_{}_view", list_element_mangle(ty)?))
+    } else {
+        None
+    }
+}
+
 fn is_option_i64(ty: &Type) -> bool {
     matches!(
         ty,
@@ -98,45 +157,85 @@ fn is_option_i64(ty: &Type) -> bool {
     )
 }
 
-fn is_map_i64_i64(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Vega {
-            head,
-            args,
-            ownership: crate::verified_ir::ValueOwnership::Owned,
-        } if head == "Map" && args.as_slice() == [Type::I64, Type::I64]
-    )
+fn option_payload_type(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Vega { head, args, .. } if head == "Option" && args.len() == 1 => args.first(),
+        _ => None,
+    }
 }
 
-fn is_map_string_i64(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Vega {
-            head,
-            args,
-            ownership: crate::verified_ir::ValueOwnership::Owned,
-        } if head == "Map" && args.as_slice() == [Type::String, Type::I64]
-    )
-}
-
-fn is_supported_map(ty: &Type) -> bool {
-    is_map_i64_i64(ty) || is_map_string_i64(ty)
+fn map_types(ty: &Type) -> Option<(&Type, &Type)> {
+    match ty {
+        Type::Vega { head, args, .. } if head == "Map" && args.len() == 2 => {
+            Some((&args[0], &args[1]))
+        }
+        _ => None,
+    }
 }
 
 fn map_key_type(ty: &Type) -> Option<&Type> {
+    map_types(ty).map(|(key, _)| key)
+}
+
+fn map_value_type(ty: &Type) -> Option<&Type> {
+    map_types(ty).map(|(_, value)| value)
+}
+
+fn supported_map_value(ty: &Type) -> bool {
+    matches!(ty, Type::I64 | Type::Bool | Type::String)
+        || is_supported_list(ty)
+        || is_supported_map(ty)
+}
+
+fn supports_map_option_value(ty: &Type) -> bool {
+    matches!(ty, Type::I64 | Type::Bool) || ty.is_resource()
+}
+
+fn is_supported_option(ty: &Type) -> bool {
+    option_payload_type(ty).is_some_and(|payload| {
+        *payload == Type::I64 || matches!(payload, Type::Bool) || supported_map_value(payload)
+    })
+}
+
+fn is_supported_map(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Vega {
+            head,
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+            ..
+        } if head == "Map"
+    ) && map_types(ty).is_some_and(|(key, value)| {
+        matches!(key, Type::I64 | Type::String) && supported_map_value(value)
+    })
+}
+
+fn type_mangle(ty: &Type) -> Option<String> {
     match ty {
-        Type::Vega { head, args, .. } if head == "Map" && args.len() == 2 => args.first(),
+        Type::I64 => Some("Int".into()),
+        Type::Bool => Some("Bool".into()),
+        Type::String => Some("Str".into()),
+        ty if is_supported_list(ty) => Some(format!("List_{}", list_element_mangle(ty)?)),
+        ty if is_supported_map(ty) => map_mangle(ty),
         _ => None,
     }
 }
 
-fn map_mangle(ty: &Type) -> Option<String> {
-    match ty {
-        ty if is_map_i64_i64(ty) => Some("Map_Int_Int".into()),
-        ty if is_map_string_i64(ty) => Some("Map_Str_Int".into()),
-        _ => None,
+fn option_type_name(payload: &Type) -> Option<String> {
+    if *payload == Type::I64 {
+        Some("lg_option_i64".into())
+    } else {
+        Some(format!("lg_option_{}", type_mangle(payload)?))
     }
+}
+
+fn option_type_name_for(ty: &Type) -> Option<String> {
+    option_type_name(option_payload_type(ty)?)
+}
+
+fn map_mangle(ty: &Type) -> Option<String> {
+    let (key, value) = map_types(ty)?;
+    Some(format!("Map_{}_{}", type_mangle(key)?, type_mangle(value)?))
 }
 
 fn map_storage_type(ty: &Type) -> Option<String> {
@@ -147,27 +246,22 @@ fn owned_map_type(ty: &Type) -> Option<String> {
     map_mangle(ty).map(|name| format!("lg_owned_{name}"))
 }
 
-fn c_type(ty: &Type, mode: Option<ParamMode>) -> Option<&'static str> {
+fn c_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
     match ty {
         Type::String => Some(if mode == Some(ParamMode::Read) {
-            "lg_str"
+            "lg_str".into()
         } else {
-            "lg_owned_str"
+            "lg_owned_str".into()
         }),
-        Type::Bool => Some("bool"),
-        Type::I64 => Some("int64_t"),
-        Type::Unit => Some("lg_unit"),
-        ty if is_list_i64(ty) => Some(if mode == Some(ParamMode::Read) {
-            "lg_list_i64_view"
+        Type::Bool => Some("bool".into()),
+        Type::I64 => Some("int64_t".into()),
+        Type::Unit => Some("lg_unit".into()),
+        ty if is_supported_list(ty) => Some(if mode == Some(ParamMode::Read) {
+            list_view_type(ty)?
         } else {
-            "lg_owned_list_i64"
+            owned_list_type(ty)?
         }),
-        ty if is_list_string(ty) => Some(if mode == Some(ParamMode::Read) {
-            "lg_list_owned_str_view"
-        } else {
-            "lg_owned_list_owned_str"
-        }),
-        ty if is_option_i64(ty) => Some("lg_option_i64"),
+        ty if is_option_i64(ty) => Some("lg_option_i64".into()),
         _ => None,
     }
 }
@@ -178,7 +272,12 @@ fn c_owned_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
             Some(ParamMode::Read) => Some(storage),
             _ => owned_map_type(ty),
         })
-        .or_else(|| c_type(ty, mode).map(str::to_owned))
+        .or_else(|| c_type(ty, mode))
+        .or_else(|| {
+            option_payload_type(ty)
+                .filter(|payload| **payload != Type::I64)
+                .and_then(option_type_name)
+        })
         .or_else(|| match ty {
             ty if is_list_string(ty) => Some(if mode == Some(ParamMode::Read) {
                 "lg_list_owned_str_view".into()
@@ -201,8 +300,15 @@ fn c_owned_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
 fn c_owned_drop(ty: &Type) -> Option<String> {
     match ty {
         ty if is_supported_map(ty) => Some(format!("lg_owned_{}_drop", map_mangle(ty)?)),
-        ty if is_list_i64(ty) => Some("lg_owned_list_i64_drop".into()),
-        ty if is_list_string(ty) => Some("lg_owned_list_owned_str_drop".into()),
+        ty if is_supported_list(ty) => Some(format!("{}_drop", owned_list_type(ty)?)),
+        ty if option_payload_type(ty)
+            .is_some_and(|payload| *payload != Type::I64 && supported_map_value(payload)) =>
+        {
+            Some(format!(
+                "lg_drop_Option_{}",
+                type_mangle(option_payload_type(ty)?)?
+            ))
+        }
         Type::Resource(name) => Some(format!("lg_drop_{}", ident(name))),
         Type::Vega {
             head,
@@ -219,8 +325,12 @@ fn c_owned_drop(ty: &Type) -> Option<String> {
 fn c_move_symbol(ty: &Type) -> Option<String> {
     match ty {
         ty if is_supported_map(ty) => Some(format!("lg_owned_{}_move", map_mangle(ty)?)),
-        ty if is_list_i64(ty) => Some("lg_owned_list_i64_move".into()),
-        ty if is_list_string(ty) => Some("lg_owned_list_owned_str_move".into()),
+        ty if is_supported_list(ty) => Some(format!("{}_move", owned_list_type(ty)?)),
+        ty if option_payload_type(ty)
+            .is_some_and(|payload| *payload != Type::I64 && supported_map_value(payload)) =>
+        {
+            Some(format!("{}_move", option_type_name_for(ty)?))
+        }
         Type::Resource(name) => Some(format!("lg_move_{}", ident(name))),
         Type::Vega {
             head,
@@ -477,54 +587,305 @@ fn emit_external_prototypes(frontend: &FrontendModule) -> Result<String> {
     Ok(signatures.into_values().collect())
 }
 
+fn map_value_drop(ty: &Type) -> String {
+    if *ty == Type::String {
+        return "lg_owned_str_drop(value);".into();
+    }
+    c_owned_drop(ty)
+        .map(|drop| format!("{drop}(value);"))
+        .unwrap_or_else(|| "(void)value;".into())
+}
+
+fn map_value_clone(ty: &Type, value: &str) -> Option<String> {
+    match ty {
+        Type::I64 | Type::Bool => Some(format!("return {value};")),
+        Type::String => Some(format!("return lg_owned_str_clone_dynamic(&{value});")),
+        ty if is_list_i64(ty) => Some(format!(
+            "lg_owner_id owner = lg_dynamic_owner_id_next();\n\
+             return lg_owned_list_i64_init(lg_list_i64_clone(lg_owned_list_i64_borrow(&{value})), owner.function, owner.index, owner.kind);"
+        )),
+        ty if is_list_string(ty) => Some(format!(
+            "lg_owner_id owner = lg_dynamic_owner_id_next();\n\
+             return lg_owned_list_owned_str_init(lg_list_owned_str_clone_dynamic(lg_owned_list_owned_str_borrow(&{value})), owner.function, owner.index, owner.kind);"
+        )),
+        ty if is_supported_list(ty) => {
+            let storage = list_storage_type(ty)?;
+            let owned = owned_list_type(ty)?;
+            Some(format!(
+                "lg_owner_id owner = lg_dynamic_owner_id_next();\n\
+                 return {owned}_init({storage}_clone({owned}_borrow(&{value})), owner.function, owner.index, owner.kind);"
+            ))
+        }
+        ty if is_supported_map(ty) => {
+            let mangle = map_mangle(ty)?;
+            Some(format!(
+                "lg_owner_id owner = lg_dynamic_owner_id_next();\n\
+                 return lg_owned_{mangle}_init(lg_clone_{mangle}({value}.value), owner.function, owner.index, owner.kind);"
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn list_storage_type_for_element(element: &Type) -> Option<String> {
+    if *element == Type::I64 {
+        Some("lg_list_i64".into())
+    } else if *element == Type::String {
+        Some("lg_list_owned_str".into())
+    } else {
+        Some(format!("lg_list_{}", type_mangle(element)?))
+    }
+}
+
+fn list_element_validation(ty: &Type, value: &str) -> String {
+    let validation = if *ty == Type::String {
+        Some(format!("lg_owned_str_validate(&{value});"))
+    } else if is_supported_map(ty) {
+        map_mangle(ty).map(|name| format!("lg_owned_{name}_validate(&{value});"))
+    } else if is_supported_list(ty) {
+        owned_list_type(ty).map(|name| format!("{name}_validate(&{value});"))
+    } else {
+        None
+    };
+    validation.unwrap_or_default()
+}
+
+fn emit_owned_list_instance(element: &Type) -> String {
+    if matches!(element, Type::I64 | Type::String) {
+        return String::new();
+    }
+    let Some(suffix) = type_mangle(element) else {
+        return String::new();
+    };
+    let Some(element_c) = c_owned_type(element, None) else {
+        return String::new();
+    };
+    let Some(clone_body) = map_value_clone(element, "value") else {
+        return String::new();
+    };
+    let Some(storage_drop) = c_owned_drop(element) else {
+        if !matches!(element, Type::Bool) {
+            return String::new();
+        }
+        return emit_owned_list_instance_body(
+            element,
+            &suffix,
+            &element_c,
+            &clone_body,
+            "(void)list->ptr[i];",
+        );
+    };
+    emit_owned_list_instance_body(
+        element,
+        &suffix,
+        &element_c,
+        &clone_body,
+        &format!("{storage_drop}(&list->ptr[i]);"),
+    )
+}
+
+fn emit_owned_list_instance_body(
+    element: &Type,
+    suffix: &str,
+    element_c: &str,
+    clone_body: &str,
+    element_drop: &str,
+) -> String {
+    let list = format!("lg_list_{suffix}");
+    let view = format!("{list}_view");
+    let owned = format!("lg_owned_list_{suffix}");
+    let validate_element = list_element_validation(element, "list->ptr[i]");
+    let validate_value = list_element_validation(element, "value");
+    let clone_element = format!("{list}_clone_element");
+    format!(
+        "typedef struct {{ {element_c} *ptr; uint64_t *ids; int64_t len; int64_t cap; }} {list};\n\
+         typedef struct {{ const {element_c} *ptr; int64_t len; }} {view};\n\
+         static inline void {list}_validate(const {list} *list) {{\n\
+             if (list == NULL || list->len < 0 || list->cap < 0 || list->len > list->cap) lg_panic(\"estado {list} invalido\");\n\
+             if (list->cap == 0) {{ if (list->len != 0 || list->ptr != NULL || list->ids != NULL) lg_panic(\"buffer {list} invalido\"); return; }}\n\
+             if (list->ptr == NULL || list->ids == NULL) lg_panic(\"buffer {list} ausente\");\n\
+             for (int64_t i = 0; i < list->len; i++) {{ if (list->ids[i] == 0) lg_panic(\"ID de elemento {list} ausente\"); {validate_element} }}\n\
+         }}\n\
+         static inline void {list}_view_validate({view} view) {{ if (view.len < 0 || (view.len > 0 && view.ptr == NULL)) lg_panic(\"vista {list} invalida\"); }}\n\
+         static inline bool {list}_reserve({list} *list, int64_t requested) {{\n\
+             {list}_validate(list);\n\
+             if (requested < 0) lg_panic(\"capacidad {list} fuera de rango\");\n\
+             if (requested <= list->cap) return true;\n\
+             int64_t capacity = list->cap > 0 ? list->cap : 4;\n\
+             while (capacity < requested) {{ if (capacity > INT64_MAX / 2) {{ capacity = requested; break; }} capacity *= 2; }}\n\
+             if ((uint64_t)capacity > SIZE_MAX / sizeof({element_c}) || (uint64_t)capacity > SIZE_MAX / sizeof(uint64_t)) lg_panic(\"tamaño {list} fuera de rango\");\n\
+             {element_c} *values = lg_try_alloc((size_t)capacity * sizeof({element_c}));\n\
+             if (values == NULL) return false;\n\
+             uint64_t *ids = lg_try_alloc((size_t)capacity * sizeof(uint64_t));\n\
+             if (ids == NULL) {{ lg_runtime_free(values); return false; }}\n\
+             if (list->len > 0) {{ memcpy(values, list->ptr, (size_t)list->len * sizeof({element_c})); memcpy(ids, list->ids, (size_t)list->len * sizeof(uint64_t)); }}\n\
+             lg_runtime_release_list_storage(list->ptr, list->ids);\n\
+             list->ptr = values; list->ids = ids; list->cap = capacity; return true;\n\
+         }}\n\
+         static inline void {list}_push({list} *list, {element_c} value) {{\n\
+             {list}_validate(list);\n\
+             {validate_value}\n\
+             if (list->len == INT64_MAX || !{list}_reserve(list, list->len + 1)) lg_panic(\"sin memoria para {list}\");\n\
+             list->ptr[list->len] = value; list->ids[list->len] = lg_dynamic_id_next(); list->len++;\n\
+         }}\n\
+         static inline {element_c} {clone_element}({element_c} value) {{ {clone_body} }}\n\
+         static inline {list} {list}_clone({view} source) {{\n\
+             {list}_view_validate(source); {list} result = {{ 0 }};\n\
+             for (int64_t i = 0; i < source.len; i++) {list}_push(&result, {clone_element}(source.ptr[i]));\n\
+             return result;\n\
+         }}\n\
+         static inline void {list}_drop({list} *list) {{\n\
+             {list}_validate(list);\n\
+             for (int64_t i = list->len; i-- > 0;) {{ lg_runtime_retire_id(&list->ids[i]); {element_drop} }}\n\
+             lg_runtime_release_list_storage(list->ptr, list->ids); *list = ({list}){{ 0 }};\n\
+         }}\n\
+         static inline void lg_drop_List_{suffix}({list} *v) {{ {list}_drop(v); }}\n\
+         typedef struct {{ {list} value; lg_owner_id owner; uint8_t active; }} {owned};\n\
+         static inline void {owned}_validate(const {owned} *source) {{\n\
+             if (source == NULL || source->active > 1) lg_panic(\"estado {owned} invalido\");\n\
+             if (source->active) {list}_validate(&source->value);\n\
+             else if (source->value.ptr != NULL || source->value.ids != NULL || source->value.len != 0 || source->value.cap != 0 || source->owner.function != 0 || source->owner.index != 0 || source->owner.kind != 0) lg_panic(\"{owned} inactivo conserva almacenamiento u OwnerId\");\n\
+         }}\n\
+         static inline {owned} {owned}_init({list} value, uint32_t function, uint32_t index, uint32_t kind) {{ {list}_validate(&value); return ({owned}){{ .value = value, .owner = {{ function, index, kind }}, .active = 1 }}; }}\n\
+         static inline {owned} {owned}_move({owned} *source) {{ {owned}_validate(source); if (!source->active) lg_panic(\"transferencia de {owned} inactivo\"); {owned} moved = *source; *source = ({owned}){{ 0 }}; return moved; }}\n\
+         static inline {view} {owned}_borrow(const {owned} *source) {{ {owned}_validate(source); if (!source->active) lg_panic(\"prestamo de {owned} inactivo\"); return ({view}){{ .ptr = source->value.ptr, .len = source->value.len }}; }}\n\
+         static inline {list} *{owned}_mut({owned} *source) {{ {owned}_validate(source); if (!source->active) lg_panic(\"mutacion de {owned} inactivo\"); return &source->value; }}\n\
+         static inline void {owned}_drop({owned} *source) {{ {owned}_validate(source); if (source->active) {{ lg_drop_List_{suffix}(&source->value); source->owner = (lg_owner_id){{ 0, 0, 0 }}; source->active = 0; }} }}\n\
+         "
+    )
+}
+
+fn emit_list_helpers_for_type(ty: &Type, seen: &mut BTreeSet<Type>, output: &mut String) {
+    if let Some(element) = list_element_type(ty) {
+        emit_list_helpers_for_type(element, seen, output);
+        if is_supported_list(ty) && seen.insert(element.clone()) {
+            output.push_str(&emit_owned_list_instance(element));
+        }
+    } else if let Some((key, value)) = map_types(ty) {
+        emit_list_helpers_for_type(key, seen, output);
+        emit_list_helpers_for_type(value, seen, output);
+    }
+}
+
+fn emit_option_declaration(payload: &Type) -> Option<String> {
+    if *payload == Type::I64 {
+        return None;
+    }
+    let name = option_type_name(payload)?;
+    let value = c_owned_type(payload, None)?;
+    Some(format!(
+        "typedef struct {{ bool is_some; {value} value; lg_owner_id owner; uint8_t active; }} {name};\n"
+    ))
+}
+
+fn emit_option_helpers(payload: &Type) -> Option<String> {
+    if *payload == Type::I64 {
+        return None;
+    }
+    let name = option_type_name(payload)?;
+    let value = c_owned_type(payload, None)?;
+    let drop_value = c_owned_drop(payload)
+        .map(|drop| format!("{drop}(&source->value);"))
+        .unwrap_or_else(|| "(void)source->value;".into());
+    let unwrap_value = c_move_symbol(payload)
+        .map(|movement| format!("{movement}(&source->value)"))
+        .unwrap_or_else(|| "source->value".into());
+    Some(format!(
+        "static inline {name} {name}_move({name} *source) {{\n\
+             if (source == NULL || source->active != 1) lg_panic(\"transferencia de Option inactivo\");\n\
+             {name} moved = *source;\n\
+             *source = ({name}){{ 0 }};\n\
+             return moved;\n\
+         }}\n\
+         static inline void lg_drop_Option_{}({name} *source) {{\n\
+             if (source == NULL || source->active > 1) lg_panic(\"estado Option invalido\");\n\
+             if (source->active) {{\n\
+                 if (source->is_some) {drop_value}\n\
+                 *source = ({name}){{ 0 }};\n\
+             }}\n\
+         }}\n\
+         static inline {value} {name}_unwrap({name} *source) {{\n\
+             if (source == NULL || source->active != 1 || !source->is_some) lg_panic(\"unwrap de Option vacía\");\n\
+             {value} result = {unwrap_value};\n\
+             source->is_some = false;\n\
+             return result;\n\
+         }}\n",
+        type_mangle(payload)?
+    ))
+}
+
 fn emit_map_instance(ty: &Type) -> String {
     let Some(mangle) = map_mangle(ty) else {
         return String::new();
     };
     let name = format!("lg_{mangle}");
-    let (key, key_view, key_view_body, hash, eq, drop_key, clone_key, key_list) =
-        if is_map_i64_i64(ty) {
-            (
-                "int64_t",
-                "int64_t",
-                "return key;",
-                "return lg_hash_int(key);",
-                "return left == right;",
-                "(void)key;",
-                "return key;",
-                "lg_list_i64",
-            )
-        } else {
-            (
-                "lg_owned_str",
-                "lg_str",
-                "return lg_owned_str_borrow(&key);",
-                "return lg_hash_str(key);",
-                "return lg_str_eq(lg_owned_str_borrow(&left), right);",
-                "lg_owned_str_drop(key);",
-                "return lg_owned_str_clone_dynamic(&key);",
-                "lg_list_owned_str",
-            )
-        };
+    let (key_ty, value_ty) = map_types(ty).expect("supported Map has two arguments");
+    let key = c_owned_type(key_ty, None).expect("supported key type has a C representation");
+    let value = c_owned_type(value_ty, None).expect("supported value type has a C representation");
+    let (key_view, key_view_body, hash, eq, drop_key, clone_key) = match key_ty {
+        Type::I64 => (
+            "int64_t",
+            "return key;",
+            "return lg_hash_int(key);",
+            "return left == right;",
+            "(void)key;",
+            "return key;",
+        ),
+        Type::String => (
+            "lg_str",
+            "return lg_owned_str_borrow(&key);",
+            "return lg_hash_str(key);",
+            "return lg_str_eq(lg_owned_str_borrow(&left), right);",
+            "lg_owned_str_drop(key);",
+            "return lg_owned_str_clone_dynamic(&key);",
+        ),
+        _ => return String::new(),
+    };
+    let key_list =
+        list_storage_type_for_element(key_ty).expect("supported Map key has a List representation");
+    let option_type = option_type_name(value_ty).expect("supported Map value has Option type");
+    let option_active_init = if *value_ty == Type::I64 {
+        ""
+    } else {
+        "r.active = 1;"
+    };
+    let (value_drop, value_clone) = (
+        map_value_drop(value_ty),
+        map_value_clone(value_ty, "value").expect("supported Map value has clone semantics"),
+    );
+    let value_list = list_storage_type_for_element(value_ty)
+        .expect("supported Map value has a List representation");
+    let values_impl = format!(
+        "static inline {value_list} {name}_values({name} m) {{\n\
+         {name}_validate(&m);\n\
+         {value_list} r = {{ 0 }};\n\
+         for (int64_t i = 0; i < m.n; i++) {{\n\
+             if (m.ents[i].live) {value_list}_push(&r, {name}_clonev(m.ents[i].val));\n\
+         }}\n\
+         return r;\n\
+         }}\n"
+    );
     let mut output = format!(
         "static inline {key_view} {name}_key_view({key} key) {{ {key_view_body} }}\n\
          static inline uint64_t {name}_hash({key_view} key) {{ {hash} }}\n\
          static inline bool {name}_eq({key} left, {key_view} right) {{ {eq} }}\n\
          static inline void {name}_dropk({key} *key) {{ {drop_key} }}\n\
          static inline {key} {name}_clonek({key} key) {{ {clone_key} }}\n\
-         static inline void {name}_dropv(int64_t *value) {{ (void)value; }}\n\
-         static inline int64_t {name}_clonev(int64_t value) {{ return value; }}\n"
+         static inline void {name}_dropv({value} *value) {{ {value_drop} }}\n\
+         static inline {value} {name}_clonev({value} value) {{ {value_clone} }}\n\
+         "
     );
     output.push_str(
         &MAP_TEMPLATE
             .replace("@N@", &name)
             .replace("@M@", &mangle)
-            .replace("@K@", key)
+            .replace("@K@", &key)
             .replace("@KV@", key_view)
-            .replace("@V@", "int64_t")
-            .replace("@OPT@", "lg_option_i64")
-            .replace("@LK@", key_list)
-            .replace("@LV@", "lg_list_i64"),
+            .replace("@V@", &value)
+            .replace("@OPT@", &option_type)
+            .replace("@OPT_ACTIVE_INIT@", option_active_init)
+            .replace("@LK@", &key_list)
+            .replace("@VALUES_IMPL@", &values_impl),
     );
     output.push_str(&format!(
         "\ntypedef struct {{ {name} value; lg_owner_id owner; uint8_t active; }} lg_owned_{mangle};\n\
@@ -556,42 +917,56 @@ fn emit_map_instance(ty: &Type) -> String {
 }
 
 fn emit_map_helpers(frontend: &FrontendModule) -> String {
-    let mut output = String::new();
-    let map_i64_i64 = frontend.functions.iter().any(|function| {
-        function
-            .expressions
-            .iter()
-            .any(|expression| is_map_i64_i64(&expression.ty))
-            || function
-                .locals
-                .iter()
-                .any(|local| is_map_i64_i64(&local.ty))
-            || is_map_i64_i64(&function.return_type)
-    });
-    let map_string_i64 = frontend.functions.iter().any(|function| {
-        function
-            .expressions
-            .iter()
-            .any(|expression| is_map_string_i64(&expression.ty))
-            || function
-                .locals
-                .iter()
-                .any(|local| is_map_string_i64(&local.ty))
-            || is_map_string_i64(&function.return_type)
-    });
-    if map_i64_i64 {
-        output.push_str(&emit_map_instance(&Type::Vega {
-            head: "Map".into(),
-            args: vec![Type::I64, Type::I64],
-            ownership: crate::verified_ir::ValueOwnership::Owned,
-        }));
+    fn collect(ty: &Type, seen: &mut BTreeSet<Type>, output: &mut Vec<Type>) {
+        if let Some((key, value)) = map_types(ty) {
+            collect(key, seen, output);
+            collect(value, seen, output);
+            if is_supported_map(ty) && seen.insert(ty.clone()) {
+                output.push(ty.clone());
+            }
+        } else if let Type::Vega { args, .. } = ty {
+            for argument in args {
+                collect(argument, seen, output);
+            }
+        }
     }
-    if map_string_i64 {
-        output.push_str(&emit_map_instance(&Type::Vega {
-            head: "Map".into(),
-            args: vec![Type::String, Type::I64],
-            ownership: crate::verified_ir::ValueOwnership::Owned,
-        }));
+
+    let mut maps = Vec::new();
+    let mut seen = BTreeSet::new();
+    for function in &frontend.functions {
+        for expression in &function.expressions {
+            collect(&expression.ty, &mut seen, &mut maps);
+        }
+        for local in &function.locals {
+            collect(&local.ty, &mut seen, &mut maps);
+        }
+        collect(&function.return_type, &mut seen, &mut maps);
+    }
+    let mut output = String::new();
+    let mut option_types = BTreeSet::new();
+    let mut list_instances = BTreeSet::new();
+    for ty in maps {
+        let value_ty = map_value_type(&ty).expect("supported Map has a value type");
+        let (key_ty, _) = map_types(&ty).expect("supported Map has two arguments");
+        emit_list_helpers_for_type(key_ty, &mut list_instances, &mut output);
+        emit_list_helpers_for_type(value_ty, &mut list_instances, &mut output);
+        if !matches!(value_ty, Type::I64 | Type::String) && list_instances.insert(value_ty.clone())
+        {
+            output.push_str(&emit_owned_list_instance(value_ty));
+        }
+        if *value_ty != Type::I64 && option_types.insert(value_ty.clone()) {
+            output.push_str(
+                &emit_option_declaration(value_ty)
+                    .expect("supported Map value has an Option representation"),
+            );
+        }
+        output.push_str(&emit_map_instance(&ty));
+    }
+    for value_ty in option_types {
+        output.push_str(
+            &emit_option_helpers(&value_ty)
+                .expect("supported Map value has Option ownership helpers"),
+        );
     }
     output
 }
@@ -658,8 +1033,7 @@ impl<'a> FunctionEmitter<'a> {
             .expressions
             .iter()
             .filter(|expression| {
-                (expression.ty == Type::String || is_list_i64(&expression.ty))
-                    && expression.access == FrontendAccess::Own
+                expression.ty.is_resource() && expression.access == FrontendAccess::Own
             })
             .map(|expression| expression.id)
             .collect::<BTreeSet<_>>();
@@ -668,8 +1042,7 @@ impl<'a> FunctionEmitter<'a> {
                 match instruction {
                     ResourceInstruction::AssignOwner { value, .. } => {
                         if source.expressions.iter().any(|expression| {
-                            expression.id == *value
-                                && (expression.ty == Type::String || is_list_i64(&expression.ty))
+                            expression.id == *value && expression.ty.is_resource()
                         }) {
                             owned_values.insert(*value);
                         }
@@ -691,9 +1064,7 @@ impl<'a> FunctionEmitter<'a> {
                             for (argument, mode) in arguments.iter().zip(argument_modes) {
                                 if *mode == ParamMode::Own
                                     && source.expressions.iter().any(|expression| {
-                                        expression.id == *argument
-                                            && (expression.ty == Type::String
-                                                || is_list_i64(&expression.ty))
+                                        expression.id == *argument && expression.ty.is_resource()
                                     })
                                 {
                                     owned_values.insert(*argument);
@@ -707,9 +1078,7 @@ impl<'a> FunctionEmitter<'a> {
             if let crate::ownership_cfg::OwnershipTerminator::Return(Some(value)) =
                 &block.terminator
             {
-                if resource.owner_model.return_type == Type::String
-                    || is_list_i64(&resource.owner_model.return_type)
-                {
+                if resource.owner_model.return_type.is_resource() {
                     owned_values.insert(*value);
                 }
             }
@@ -875,6 +1244,34 @@ impl<'a> FunctionEmitter<'a> {
             "lg_owned_list_owned_str_borrow(&{})",
             self.list_string_source(value)?
         ))
+    }
+
+    fn generic_list_view_expression(&mut self, value: ValueId) -> Result<String> {
+        self.emit_expression(value)?;
+        let expression = self.expression(value)?;
+        let ty = &expression.ty;
+        if !is_supported_list(ty) || is_list_i64(ty) || is_list_string(ty) {
+            return Err(err(
+                &self.source.name,
+                format!("ValueId {} no es una List auxiliar admitida", value.0),
+            ));
+        }
+        let local = self
+            .value_slots
+            .get(&value)
+            .copied()
+            .or(match &expression.kind {
+                FrontendExpressionKind::Local(local) => Some(*local),
+                _ => None,
+            });
+        if let Some(local) = local {
+            if self.local_type(local)?.1 == Some(ParamMode::Read) {
+                return Ok(local_name(local));
+            }
+        }
+        let source = local.map(local_name).unwrap_or_else(|| ssa_name(value));
+        let owned = owned_list_type(ty).expect("supported auxiliary List has an owned type");
+        Ok(format!("{owned}_borrow(&{source})"))
     }
 
     fn map_source(&self, value: ValueId) -> Result<String> {
@@ -1282,6 +1679,44 @@ impl<'a> FunctionEmitter<'a> {
         Ok(())
     }
 
+    fn emit_generic_list_method(
+        &mut self,
+        call: ValueId,
+        receiver: ValueId,
+        name: &str,
+        arguments: &[ValueId],
+        return_type: &Type,
+    ) -> Result<()> {
+        let ty = &self.expression(receiver)?.ty;
+        if !is_supported_list(ty) || is_list_i64(ty) || is_list_string(ty) {
+            return Err(err(
+                &self.source.name,
+                format!(
+                    "método `{}` requiere una List auxiliar, recibió {:?}",
+                    name, ty
+                ),
+            ));
+        }
+        let view = self.generic_list_view_expression(receiver)?;
+        match name {
+            "len" if arguments.is_empty() && *return_type == Type::I64 => {
+                self.output
+                    .push_str(&format!("    {} = {}.len;\n", ssa_name(call), view));
+            }
+            "is_empty" if arguments.is_empty() && *return_type == Type::Bool => {
+                self.output
+                    .push_str(&format!("    {} = ({}.len == 0);\n", ssa_name(call), view));
+            }
+            _ => {
+                return Err(err(
+                    &self.source.name,
+                    format!("List auxiliar.{} no soportado para {:?}", name, ty),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn emit_map_insert(
         &mut self,
         container: ValueId,
@@ -1292,9 +1727,10 @@ impl<'a> FunctionEmitter<'a> {
     ) -> Result<()> {
         let map_type = self.expression(container)?.ty.clone();
         let key_type = map_key_type(&map_type).cloned();
+        let value_type = map_value_type(&map_type).cloned();
         if !is_supported_map(&map_type)
             || key_type.as_ref() != Some(&self.expression(key)?.ty)
-            || self.expression(value)?.ty != Type::I64
+            || value_type.as_ref() != Some(&self.expression(value)?.ty)
             || key_id.container != container
             || value_id.container != container
             || key_id.role != crate::resource_ir::ElementRole::MapKey
@@ -1312,12 +1748,17 @@ impl<'a> FunctionEmitter<'a> {
             self.emit_expression(key)?;
             ssa_name(key)
         };
-        self.emit_expression(value)?;
+        let value = if self.expression(value)?.ty.is_resource() {
+            self.owned_expression(value)?
+        } else {
+            self.emit_expression(value)?;
+            ssa_name(value)
+        };
         let target = self.map_mut_expression(container)?;
         let name = map_mangle(&map_type).expect("supported Map has a generated name");
         self.output.push_str(&format!(
-            "    lg_{}_set({}, {}, ssa_{});\n",
-            name, target, key_value, value.0
+            "    lg_{}_set({}, {}, {});\n",
+            name, target, key_value, value
         ));
         Ok(())
     }
@@ -1362,7 +1803,8 @@ impl<'a> FunctionEmitter<'a> {
                 if name == "get"
                     && arguments.len() == 1
                     && key_type.as_ref() == Some(&self.expression(arguments[0])?.ty)
-                    && is_option_i64(&expression.ty) =>
+                    && option_payload_type(&expression.ty) == map_value_type(&map_type)
+                    && map_value_type(&map_type).is_some_and(supports_map_option_value) =>
             {
                 let key = if key_type == Some(Type::String) {
                     self.view_expression(arguments[0])?
@@ -1370,13 +1812,26 @@ impl<'a> FunctionEmitter<'a> {
                     self.emit_expression(arguments[0])?;
                     ssa_name(arguments[0])
                 };
+                let destination = self
+                    .value_slots
+                    .get(&call)
+                    .copied()
+                    .map(local_name)
+                    .unwrap_or_else(|| ssa_name(call));
                 self.output.push_str(&format!(
                     "    {} = lg_{}_get({}, {});\n",
-                    ssa_name(call),
-                    map_name,
-                    map,
-                    key
+                    destination, map_name, map, key
                 ));
+                if expression.ty.is_resource() {
+                    let owner = self.owner_for(call, &expression.ty)?;
+                    self.output.push_str(&format!(
+                        "    {}.owner = (lg_owner_id){{ {}u, {}u, {}u }};\n",
+                        destination,
+                        owner.function,
+                        owner.index,
+                        owner_kind(owner.kind)
+                    ));
+                }
             }
             crate::resource_ir::MapReadOperation::ContainsKey
                 if name == "contains_key"
@@ -1434,7 +1889,10 @@ impl<'a> FunctionEmitter<'a> {
                 }
             }
             crate::resource_ir::MapReadOperation::Values
-                if name == "values" && arguments.is_empty() && is_list_i64(&expression.ty) =>
+                if name == "values"
+                    && arguments.is_empty()
+                    && list_element_type(&expression.ty) == map_value_type(&map_type)
+                    && is_supported_list(&expression.ty) =>
             {
                 let owner = self.owner_for(call, &expression.ty)?;
                 let destination = self
@@ -1443,9 +1901,12 @@ impl<'a> FunctionEmitter<'a> {
                     .copied()
                     .map(local_name)
                     .unwrap_or_else(|| ssa_name(call));
+                let owned = owned_list_type(&expression.ty)
+                    .expect("supported Map values have an owned List type");
                 self.output.push_str(&format!(
-                    "    {} = lg_owned_list_i64_init(lg_{}_values({}), {}u, {}u, {}u);\n",
+                    "    {} = {}_init(lg_{}_values({}), {}u, {}u, {}u);\n",
                     destination,
+                    owned,
                     map_name,
                     map,
                     owner.function,
@@ -1506,6 +1967,7 @@ impl<'a> FunctionEmitter<'a> {
         };
         let map_type = self.expression(container)?.ty.clone();
         let key_type = map_key_type(&map_type).cloned();
+        let value_type = map_value_type(&map_type).cloned();
         if *receiver != container || call_arguments != arguments || !is_supported_map(&map_type) {
             return Err(err(
                 &self.source.name,
@@ -1522,7 +1984,7 @@ impl<'a> FunctionEmitter<'a> {
                 if name == "insert"
                     && arguments.len() == 2
                     && key_type.as_ref() == Some(&self.expression(arguments[0])?.ty)
-                    && self.expression(arguments[1])?.ty == Type::I64
+                    && value_type.as_ref() == Some(&self.expression(arguments[1])?.ty)
                     && expression.ty == Type::Unit
                     && argument_modes.as_slice() == [ParamMode::Own, ParamMode::Own]
                     && inserted_key_id.is_some_and(|id| {
@@ -1541,17 +2003,23 @@ impl<'a> FunctionEmitter<'a> {
                     self.emit_expression(arguments[0])?;
                     ssa_name(arguments[0])
                 };
-                self.emit_expression(arguments[1])?;
+                let value = if self.expression(arguments[1])?.ty.is_resource() {
+                    self.owned_expression(arguments[1])?
+                } else {
+                    self.emit_expression(arguments[1])?;
+                    ssa_name(arguments[1])
+                };
                 self.output.push_str(&format!(
-                    "    lg_{}_set({}, {}, ssa_{});\n",
-                    map_name, target, key, arguments[1].0
+                    "    lg_{}_set({}, {}, {});\n",
+                    map_name, target, key, value
                 ));
             }
             crate::resource_ir::MapOperation::Remove
                 if name == "remove"
                     && arguments.len() == 1
                     && key_type.as_ref() == Some(&self.expression(arguments[0])?.ty)
-                    && is_option_i64(&expression.ty)
+                    && option_payload_type(&expression.ty) == map_value_type(&map_type)
+                    && map_value_type(&map_type).is_some_and(supports_map_option_value)
                     && inserted_key_id.is_none()
                     && inserted_value_id.is_none() =>
             {
@@ -1561,13 +2029,26 @@ impl<'a> FunctionEmitter<'a> {
                     self.emit_expression(arguments[0])?;
                     ssa_name(arguments[0])
                 };
+                let destination = self
+                    .value_slots
+                    .get(&call)
+                    .copied()
+                    .map(local_name)
+                    .unwrap_or_else(|| ssa_name(call));
                 self.output.push_str(&format!(
                     "    {} = lg_{}_remove({}, {});\n",
-                    ssa_name(call),
-                    map_name,
-                    target,
-                    key
+                    destination, map_name, target, key
                 ));
+                if expression.ty.is_resource() {
+                    let owner = self.owner_for(call, &expression.ty)?;
+                    self.output.push_str(&format!(
+                        "    {}.owner = (lg_owner_id){{ {}u, {}u, {}u }};\n",
+                        destination,
+                        owner.function,
+                        owner.index,
+                        owner_kind(owner.kind)
+                    ));
+                }
             }
             crate::resource_ir::MapOperation::Clear
                 if name == "clear"
@@ -1636,6 +2117,89 @@ impl<'a> FunctionEmitter<'a> {
         Ok(())
     }
 
+    fn emit_owned_option_method(
+        &mut self,
+        call: ValueId,
+        receiver: ValueId,
+        name: &str,
+        arguments: &[ValueId],
+        return_type: &Type,
+    ) -> Result<()> {
+        let option = self.expression(receiver)?.clone();
+        let payload = option_payload_type(&option.ty).ok_or_else(|| {
+            err(
+                &self.source.name,
+                format!("ValueId {} no es Option", receiver.0),
+            )
+        })?;
+        if *payload == Type::I64 || !is_supported_option(&option.ty) || !arguments.is_empty() {
+            return Err(err(
+                &self.source.name,
+                format!("Option<{payload:?}>.{name} no soportado"),
+            ));
+        }
+        self.emit_expression(receiver)?;
+        let source = if let FrontendExpressionKind::Local(local) = option.kind {
+            if option.access == FrontendAccess::Own {
+                ssa_name(receiver)
+            } else {
+                local_name(local)
+            }
+        } else {
+            self.value_slots
+                .get(&receiver)
+                .copied()
+                .map(local_name)
+                .unwrap_or_else(|| ssa_name(receiver))
+        };
+        match name {
+            "is_some" if *return_type == Type::Bool => {
+                self.output
+                    .push_str(&format!("    {} = {}.is_some;\n", ssa_name(call), source))
+            }
+            "unwrap" if *payload == Type::Bool && return_type == payload => {
+                let destination = self
+                    .value_slots
+                    .get(&call)
+                    .copied()
+                    .map(local_name)
+                    .unwrap_or_else(|| ssa_name(call));
+                self.output.push_str(&format!(
+                    "    if (!{}.is_some) lg_panic(\"unwrap de Option vacía\");\n    {} = {}.value;\n",
+                    source, destination, source
+                ));
+            }
+            "unwrap" if return_type == payload => {
+                let option_type = option_type_name(payload).ok_or_else(|| {
+                    err(
+                        &self.source.name,
+                        format!("Option<{payload:?}> sin representación C"),
+                    )
+                })?;
+                let destination = self
+                    .value_slots
+                    .get(&call)
+                    .copied()
+                    .map(local_name)
+                    .unwrap_or_else(|| ssa_name(call));
+                self.output.push_str(&format!(
+                    "    {} = {}_unwrap(&{});\n",
+                    destination, option_type, source
+                ));
+            }
+            _ => {
+                return Err(err(
+                    &self.source.name,
+                    format!(
+                        "método Option<{payload:?}>.{name} no soportado o con retorno {:?}",
+                        return_type
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn view_expression(&mut self, id: ValueId) -> Result<String> {
         let expression = self.expression(id)?.clone();
         if expression.ty != Type::String {
@@ -1676,40 +2240,39 @@ impl<'a> FunctionEmitter<'a> {
                     format!("ValueId propietario {} se consume más de una vez", id.0),
                 ));
             }
-            if is_list_i64(&expression.ty) {
-                if let FrontendExpressionKind::Local(local) = expression.kind {
-                    if !self.emitted.insert(id) {
-                        self.output.push_str(&format!(
-                            "    if (!{}.active) lg_panic(\"Resource SSA {}: ValueId {} ya consumido\");\n",
-                            ssa_name(id),
-                            self.source.name,
-                            id.0
-                        ));
-                        return Ok(format!("lg_owned_list_i64_move(&{})", ssa_name(id)));
-                    }
-                    let source = if let Some(pending) = self
-                        .pending_moves
-                        .get_mut(&local)
-                        .and_then(|moves| moves.pop())
-                    {
-                        pending
-                    } else {
-                        if self.remaining_move_events.get(&local).copied().unwrap_or(0) > 0 {
-                            *self.completed_moves.entry(local).or_default() += 1;
-                        }
-                        local_name(local)
-                    };
+            if let FrontendExpressionKind::Local(local) = expression.kind {
+                if !self.emitted.insert(id) {
                     self.output.push_str(&format!(
-                        "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner en {}: slot {} inactivo\");\n",
-                        source, self.source.name, source
-                    ));
-                    self.output.push_str(&format!(
-                        "    {} = lg_owned_list_i64_move(&{});\n",
+                        "    if (!{}.active) lg_panic(\"Resource SSA {}: ValueId {} ya consumido\");\n",
                         ssa_name(id),
-                        source
+                        self.source.name,
+                        id.0
                     ));
-                    return Ok(format!("lg_owned_list_i64_move(&{})", ssa_name(id)));
+                    return Ok(format!("{move_symbol}(&{})", ssa_name(id)));
                 }
+                let source = if let Some(pending) = self
+                    .pending_moves
+                    .get_mut(&local)
+                    .and_then(|moves| moves.pop())
+                {
+                    pending
+                } else {
+                    if self.remaining_move_events.get(&local).copied().unwrap_or(0) > 0 {
+                        *self.completed_moves.entry(local).or_default() += 1;
+                    }
+                    local_name(local)
+                };
+                self.output.push_str(&format!(
+                    "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner en {}: slot {} inactivo\");\n",
+                    source, self.source.name, source
+                ));
+                self.output.push_str(&format!(
+                    "    {} = {}(&{});\n",
+                    ssa_name(id),
+                    move_symbol,
+                    source
+                ));
+                return Ok(format!("{move_symbol}(&{})", ssa_name(id)));
             }
             self.emit_expression(id)?;
             let source = if let Some(slot) = self.value_slots.get(&id).copied() {
@@ -1922,6 +2485,11 @@ impl<'a> FunctionEmitter<'a> {
                         ssa_name(id),
                         local_name(local)
                     )),
+                    ty if is_supported_option(ty) => self.output.push_str(&format!(
+                        "    {} = {};\n",
+                        ssa_name(id),
+                        local_name(local)
+                    )),
                     _ => {
                         return Err(err(
                             &self.source.name,
@@ -2067,8 +2635,27 @@ impl<'a> FunctionEmitter<'a> {
                             &arguments,
                             &expression.ty,
                         )?;
+                    } else if option_payload_type(&self.expression(receiver)?.ty).is_some() {
+                        self.emit_owned_option_method(
+                            id,
+                            receiver,
+                            &name,
+                            &arguments,
+                            &expression.ty,
+                        )?;
                     } else if is_list_string(&self.expression(receiver)?.ty) {
                         self.emit_list_string_method(
+                            id,
+                            receiver,
+                            &name,
+                            &arguments,
+                            &expression.ty,
+                        )?;
+                    } else if is_supported_list(&self.expression(receiver)?.ty)
+                        && !is_list_i64(&self.expression(receiver)?.ty)
+                        && !is_list_string(&self.expression(receiver)?.ty)
+                    {
+                        self.emit_generic_list_method(
                             id,
                             receiver,
                             &name,
@@ -2975,6 +3562,19 @@ impl<'a> FunctionEmitter<'a> {
                     "    lg_option_i64 {} = {{0}};\n",
                     ssa_name(expression.id)
                 )),
+                other if is_supported_option(other) => {
+                    let cty = c_owned_type(other, None).ok_or_else(|| {
+                        err(
+                            &self.source.name,
+                            format!("Option SSA sin C type: {:?}", other),
+                        )
+                    })?;
+                    self.output.push_str(&format!(
+                        "    {} {} = {{0}};\n",
+                        cty,
+                        ssa_name(expression.id)
+                    ));
+                }
                 Type::Unit => {}
                 other if other.is_resource() => {
                     let cty = c_owned_type(other, None).ok_or_else(|| {
@@ -3238,6 +3838,50 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
             layout.name
         ));
     }
+    fn collect_map_lists(ty: &Type, output: &mut BTreeSet<Type>) {
+        if let Some((key, value)) = map_types(ty) {
+            collect_map_lists(key, output);
+            collect_map_lists(value, output);
+        } else if let Some(element) = list_element_type(ty) {
+            if is_supported_list(ty) {
+                output.insert(ty.clone());
+            }
+            collect_map_lists(element, output);
+        }
+    }
+
+    let mut auxiliary_lists = BTreeSet::new();
+    for function in &frontend.functions {
+        for expression in &function.expressions {
+            if is_supported_map(&expression.ty) {
+                collect_map_lists(&expression.ty, &mut auxiliary_lists);
+            }
+            if let FrontendExpressionKind::Call {
+                callee: FrontendCallable::Method { receiver, name },
+                ..
+            } = &expression.kind
+            {
+                if matches!(name.as_str(), "keys" | "values")
+                    && function
+                        .expressions
+                        .get(receiver.0 as usize)
+                        .is_some_and(|receiver| is_supported_map(&receiver.ty))
+                    && is_supported_list(&expression.ty)
+                {
+                    auxiliary_lists.insert(expression.ty.clone());
+                    collect_map_lists(&expression.ty, &mut auxiliary_lists);
+                }
+            }
+        }
+        for local in &function.locals {
+            if is_supported_map(&local.ty) {
+                collect_map_lists(&local.ty, &mut auxiliary_lists);
+            }
+        }
+        if is_supported_map(&function.return_type) {
+            collect_map_lists(&function.return_type, &mut auxiliary_lists);
+        }
+    }
     let opaque_names = frontend
         .layouts
         .iter()
@@ -3254,9 +3898,10 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
             (*ownership == ValueOwnership::Owned
                 && head == "List"
                 && args.as_slice() == [Type::I64])
-                || (head == "Option" && args.as_slice() == [Type::I64])
+                || is_supported_option(ty)
                 || is_supported_map(ty)
                 || is_list_string(ty)
+                || (is_supported_list(ty) && auxiliary_lists.contains(ty))
                 || (args.is_empty()
                     && *ownership == ValueOwnership::Owned
                     && opaque_names.contains(head.as_str()))
@@ -3310,7 +3955,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
             .iter()
             .any(|(_, ty, mode)| is_supported_map(ty) && *mode == Some(ParamMode::Mut))
         {
-            return Some("parámetros Map[Int, Int] mut no tienen lowering C".into());
+            return Some("parámetros Map mut no tienen lowering C".into());
         }
         if !allowed_type(&resource.owner_model.return_type) {
             return Some(format!(
@@ -3361,11 +4006,13 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                 || source
                                     .expressions
                                     .get(value.0 as usize)
-                                    .is_none_or(|value| value.ty != Type::I64)
+                                    .is_none_or(|value| {
+                                        map_value_type(&expression.ty) != Some(&value.ty)
+                                    })
                         })
                     {
                         return Some(format!(
-                            "literal Map ValueId {} no es Map[Int, Int]",
+                            "literal Map ValueId {} no coincide con los tipos concretos admitidos",
                             expression.id.0
                         ));
                     }
@@ -3561,12 +4208,27 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             }
                             _ => false,
                         };
+                    let supported_generic_list = is_supported_list(&receiver.ty)
+                        && auxiliary_lists.contains(&receiver.ty)
+                        && !is_list_i64(&receiver.ty)
+                        && !is_list_string(&receiver.ty)
+                        && *receiver_mode == Some(ParamMode::Read)
+                        && arguments.is_empty()
+                        && match name.as_str() {
+                            "len" => expression.ty == Type::I64,
+                            "is_empty" => expression.ty == Type::Bool,
+                            _ => false,
+                        };
                     let supported_map = is_supported_map(&receiver.ty)
                         && match name.as_str() {
                             "get" => {
                                 *receiver_mode == Some(ParamMode::Read)
                                     && args_match_map_key
-                                    && is_option_i64(&expression.ty)
+                                    && option_payload_type(&expression.ty)
+                                        == map_value_type(&receiver.ty)
+                                    && map_value_type(&receiver.ty)
+                                        .is_some_and(supports_map_option_value)
+                                    && is_supported_option(&expression.ty)
                             }
                             "contains_key" => {
                                 *receiver_mode == Some(ParamMode::Read)
@@ -3585,7 +4247,9 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             "values" => {
                                 *receiver_mode == Some(ParamMode::Read)
                                     && arguments.is_empty()
-                                    && is_list_i64(&expression.ty)
+                                    && list_element_type(&expression.ty)
+                                        == map_value_type(&receiver.ty)
+                                    && is_supported_list(&expression.ty)
                             }
                             "len" => {
                                 *receiver_mode == Some(ParamMode::Read)
@@ -3606,16 +4270,21 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                             .get(arguments[0].0 as usize)
                                             .is_some_and(|argument| &argument.ty == key)
                                     })
-                                    && source
-                                        .expressions
-                                        .get(arguments[1].0 as usize)
-                                        .is_some_and(|argument| argument.ty == Type::I64)
+                                    && source.expressions.get(arguments[1].0 as usize).is_some_and(
+                                        |argument| {
+                                            map_value_type(&receiver.ty) == Some(&argument.ty)
+                                        },
+                                    )
                                     && expression.ty == Type::Unit
                             }
                             "remove" => {
                                 matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
                                     && args_match_map_key
-                                    && is_option_i64(&expression.ty)
+                                    && option_payload_type(&expression.ty)
+                                        == map_value_type(&receiver.ty)
+                                    && map_value_type(&receiver.ty)
+                                        .is_some_and(supports_map_option_value)
+                                    && is_supported_option(&expression.ty)
                             }
                             "clear" => {
                                 matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
@@ -3624,14 +4293,19 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             }
                             _ => false,
                         };
-                    let supported_option = is_option_i64(&receiver.ty)
+                    let supported_option = is_supported_option(&receiver.ty)
                         && arguments.is_empty()
                         && match name.as_str() {
                             "is_some" => expression.ty == Type::Bool,
-                            "unwrap" => expression.ty == Type::I64,
+                            "unwrap" => option_payload_type(&receiver.ty) == Some(&expression.ty),
                             _ => false,
                         };
-                    if !supported && !supported_list_string && !supported_map && !supported_option {
+                    if !supported
+                        && !supported_list_string
+                        && !supported_generic_list
+                        && !supported_map
+                        && !supported_option
+                    {
                         return Some(format!(
                             "método List/Map/Option del subconjunto C {} no soportado o con firma incompatible",
                             name
@@ -3808,7 +4482,13 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             && source
                                 .expressions
                                 .get(value.0 as usize)
-                                .is_some_and(|value| value.ty == Type::I64)
+                                .is_some_and(|value| {
+                                    source
+                                        .expressions
+                                        .get(container.0 as usize)
+                                        .and_then(|map| map_value_type(&map.ty))
+                                        == Some(&value.ty)
+                                })
                     }
                     ResourceInstruction::MapRead { call, .. } => source
                         .expressions

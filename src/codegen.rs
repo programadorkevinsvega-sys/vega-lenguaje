@@ -473,33 +473,31 @@ pub fn generate_verified_with_resources(
             })
         })
     });
-    let has_list_owned_str = frontend.functions.iter().any(|function| {
-        function.expressions.iter().any(|expression| {
-            matches!(
-                &expression.ty,
-                crate::verified_ir::Type::Vega { head, args, .. }
-                    if (head == "List" && args.as_slice() == [crate::verified_ir::Type::String])
-                        || (head == "Map"
-                            && args.as_slice()
-                                == [crate::verified_ir::Type::String, crate::verified_ir::Type::I64])
-            )
-        }) || function.locals.iter().any(|local| {
-            matches!(
-                &local.ty,
-                crate::verified_ir::Type::Vega { head, args, .. }
-                    if (head == "List" && args.as_slice() == [crate::verified_ir::Type::String])
-                        || (head == "Map"
-                            && args.as_slice()
-                                == [crate::verified_ir::Type::String, crate::verified_ir::Type::I64])
-            )
-        }) || matches!(
-            &function.return_type,
-            crate::verified_ir::Type::Vega { head, args, .. }
-                if (head == "List" && args.as_slice() == [crate::verified_ir::Type::String])
+    fn needs_owned_string_list(ty: &crate::verified_ir::Type) -> bool {
+        use crate::verified_ir::Type;
+        match ty {
+            Type::Vega { head, args, .. } => {
+                (head == "List" && args.as_slice() == [Type::String])
                     || (head == "Map"
-                        && args.as_slice()
-                            == [crate::verified_ir::Type::String, crate::verified_ir::Type::I64])
-        )
+                        && args
+                            .iter()
+                            .take(2)
+                            .any(|argument| *argument == Type::String))
+                    || args.iter().any(needs_owned_string_list)
+            }
+            _ => false,
+        }
+    }
+    let has_list_owned_str = frontend.functions.iter().any(|function| {
+        function
+            .expressions
+            .iter()
+            .any(|expression| needs_owned_string_list(&expression.ty))
+            || function
+                .locals
+                .iter()
+                .any(|local| needs_owned_string_list(&local.ty))
+            || needs_owned_string_list(&function.return_type)
     });
     let mut generated = String::new();
     if has_list_i64 {
@@ -1030,6 +1028,32 @@ fn c_drop_symbol_for_layout(ty: &crate::verified_ir::LayoutType) -> Option<Strin
     }
 }
 
+fn c_owned_drop_symbol_for_layout(ty: &crate::verified_ir::LayoutType) -> Option<String> {
+    use crate::verified_ir::LayoutType;
+
+    match ty {
+        LayoutType::Named { name, args } if name == "List" && args.len() == 1 => {
+            match args.first()? {
+                LayoutType::I64 => Some("lg_owned_list_i64_drop".into()),
+                LayoutType::String => Some("lg_owned_list_owned_str_drop".into()),
+                LayoutType::Named { name, args } if name == "String" && args.is_empty() => {
+                    Some("lg_owned_list_owned_str_drop".into())
+                }
+                _ => {
+                    let raw = c_drop_symbol_for_layout(ty)?;
+                    let suffix = raw.strip_prefix("lg_drop_List_")?;
+                    Some(format!("lg_owned_list_{suffix}_drop"))
+                }
+            }
+        }
+        LayoutType::Named { name, .. } if name == "Map" => {
+            let raw = c_drop_symbol_for_layout(ty)?;
+            Some(format!("lg_owned_{}_drop", raw.strip_prefix("lg_drop_")?))
+        }
+        _ => c_drop_symbol_for_layout(ty),
+    }
+}
+
 /// Builds the final C destructor bodies from verified DropGluePlan nodes.
 /// The AST emitter still owns type declarations and ordinary operations, but it
 /// no longer decides how an owned value is destroyed.
@@ -1041,7 +1065,7 @@ fn emit_verified_drop_body(
     use crate::verified_ir::{DestructorContract, LayoutType};
 
     let child_drop = |child: &LayoutType| {
-        c_drop_symbol_for_layout(child)
+        c_owned_drop_symbol_for_layout(child)
             .ok_or_else(|| format!("no hay símbolo C para el Drop hijo {child:?}"))
     };
     let mut out = String::new();
@@ -1279,9 +1303,8 @@ fn apply_verified_drop_plans(
                             || name == "Conn"))
                         || (name == "List" && args.as_slice() == [LayoutType::I64])
                         || (name == "List" && args.as_slice() == [LayoutType::String])
-                        || (name == "Map"
-                            && (args.as_slice() == [LayoutType::I64, LayoutType::I64]
-                                || args.as_slice() == [LayoutType::String, LayoutType::I64]))
+                        || name == "Option"
+                        || name == "Map"
                 }
                 _ => false,
             };
@@ -1951,6 +1974,16 @@ impl Gen {
         s.push_str(&format!(
             "static inline {vc} {n}_clonev({vc} v) {{ {clonev} }}\n"
         ));
+        let values_impl = format!(
+            "static inline {lv} {n}_values({n} m) {{\n\
+             {n}_validate(&m);\n\
+             {lv} r = {{ 0 }};\n\
+             for (int64_t i = 0; i < m.n; i++) {{\n\
+                 if (m.ents[i].live) {lv}_push(&r, {n}_clonev(m.ents[i].val));\n\
+             }}\n\
+             return r;\n\
+             }}\n"
+        );
         let body = MAP_TEMPLATE
             .replace("@N@", n)
             .replace("@M@", &mangle(ty))
@@ -1958,8 +1991,10 @@ impl Gen {
             .replace("@KV@", kc)
             .replace("@V@", vc)
             .replace("@OPT@", oc)
+            .replace("@OPT_ACTIVE_INIT@", "")
             .replace("@LK@", lk)
-            .replace("@LV@", lv);
+            .replace("@LV@", lv)
+            .replace("@VALUES_IMPL@", &values_impl);
         s.push_str(&body);
         s.push('\n');
         self.type_defs.push_str(&s);

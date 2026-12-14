@@ -170,6 +170,7 @@ static inline @V@ *@N@_at(@N@ m, @KV@ key) {
 static inline @OPT@ @N@_get(@N@ m, @KV@ key) {
     @OPT@ r;
     memset(&r, 0, sizeof r);
+    @OPT_ACTIVE_INIT@
     int64_t e = @N@_find(m, key, lg_hash_mix(m.seed, @N@_hash(key)));
     if (e >= 0) {
         r.is_some = true;
@@ -182,6 +183,7 @@ static inline @OPT@ @N@_get(@N@ m, @KV@ key) {
 static inline @OPT@ @N@_remove(@N@ *m, @KV@ key) {
     @OPT@ r;
     memset(&r, 0, sizeof r);
+    @OPT_ACTIVE_INIT@
     uint64_t h = lg_hash_mix(m->seed, @N@_hash(key));
     int64_t e = @N@_find(*m, key, h);
     if (e >= 0) {
@@ -209,14 +211,7 @@ static inline @LK@ @N@_keys(@N@ m) {
     return r;
 }
 
-static inline @LV@ @N@_values(@N@ m) {
-    @N@_validate(&m);
-    @LV@ r = { 0, 0, 0, 0 };
-    for (int64_t i = 0; i < m.n; i++) {
-        if (m.ents[i].live) @LV@_push(&r, @N@_clonev(m.ents[i].val));
-    }
-    return r;
-}
+@VALUES_IMPL@
 
 static inline void @N@_clear(@N@ *m) {
     @N@_validate(m);

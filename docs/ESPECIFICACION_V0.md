@@ -483,3 +483,11 @@ La arquitectura normativa de diseño, sus etapas y sus criterios de aceptación 
 Las fórmulas científicas, geométricas y estadísticas se definirán como código Vega en un catálogo embebido. Durante la etapa actual, el compilador escrito en Rust aporta la infraestructura de análisis dimensional, unidades, validación del catálogo y lowering; no contiene una implementación Rust individual de cada fórmula. En la futura etapa de self-hosting, esa infraestructura podrá migrarse a Vega cuando el compilador pueda compilarse a sí mismo. Las fórmulas del catálogo no cambian de lenguaje entre etapas.
 
 Las definiciones y llamadas deberán pasar por el frontend y convertirse a la Verified IR/Resource SSA común antes de llegar a C o ASM. No se permite una semántica matemática o backend paralelo. La documentación fija un diseño y un orden futuro; no habilita sintaxis, tipos ni capacidades de v0 ni altera las fases activas de PR #10.
+
+---
+
+## Referencia normativa del catálogo y contratos de tipos
+
+La especificación v0 establece los principios generales y el alcance del lenguaje. Las fichas operativas por familia, sus invariantes, operaciones, ownership, préstamos, layout, errores, composición y criterios de conformidad se centralizan en [contratos_tipos.md](contratos_tipos.md), secciones 1–13. El catálogo y el estado observado se mantienen en [INVENTARIO_TIPOS.md](INVENTARIO_TIPOS.md); la explicación y roadmap en [tipos.md](tipos.md); las colecciones y estructuras en [coleciones_estructuras.md](coleciones_estructuras.md).
+
+En caso de diferencia, la regla normativa específica de contratos_tipos.md gobierna el contrato del tipo; esta especificación gobierna los principios y límites generales de v0. Ningún documento de catálogo o roadmap habilita por sí solo una característica. El soporte se declara por separado para frontend, IR verificada, runtime/backend y certificación, con target y especialización identificados. Las familias futuras permanecen planificadas hasta que el pipeline completo y sus pruebas lo demuestren. Esta actualización es documental y no cambia sintaxis, fases, implementación ni criterios técnicos del PR.

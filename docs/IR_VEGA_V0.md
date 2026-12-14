@@ -230,7 +230,7 @@ La IR v0 todavía no materializa en su CFG:
 
 - Proyecciones de campos ni movimiento parcial de structs/enums.
 - Perfiles físicos completos para targets distintos de x86-64 Linux/System V y AArch64 Linux LP64; los perfiles de layout no implican soporte de codegen ni del runtime para ese target.
-- Glue de producción y ejecución del runtime para todos los contenedores/FFI; String sí tiene soporte acotado y probado en C y ASM.
+- Glue de producción y ejecución de runtime para todos los contenedores/FFI. String tiene soporte acotado y probado en C/ASM; Map tiene soporte recursivo por especializaciones concretas en C/ASM; List tiene soporte C para `List[Int]` y soporte auxiliar limitado en ASM. Ninguno de estos subconjuntos equivale a soporte genérico universal.
 - Integración completa de la monomorfización de funciones con la especialización y verificación de layouts/planes de Drop genéricos.
 - Operaciones de reemplazo a través de parámetros \`mut\` propietarios.
 - Lifetimes de préstamos como regiones/IDs de loan en el CFG, incluido el final en último uso.

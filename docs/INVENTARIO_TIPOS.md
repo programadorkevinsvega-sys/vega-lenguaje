@@ -83,7 +83,7 @@ Los nombres `i8/u8/f32/f64` se consideran candidatos de alias sintácticos para 
 | `Slice[T]` | 1 | Vista prestada sobre una secuencia de T | Registrado; soporte integral pendiente |
 | `Rope` | Biblioteca | Texto estructurado para edición/concatenación | Diseño |
 
-Regla: `String` y `str` no son semánticamente intercambiables. El código actual todavía los unifica en una parte del type checker y además incluye `str` en `COPY_NAMES`; esto debe reconciliarse con el modelo de vistas/loans. Una vista puede ser copiable como descriptor solo si ello no copia ni transfiere el buffer y sigue ligada a su préstamo.
+Regla: `String` y `str` son tipos nominales distintos y no se unifican ni convierten implícitamente. El type checker ya exige identidad nominal exacta y contiene pruebas negativas en ambas direcciones. `str` permanece clasificado como descriptor duplicable en la tabla interna `COPY_NAMES` para el flujo del checker; eso no le concede el trait semántico `Copy`, no copia el buffer y no elimina el préstamo. La integración completa de la vista y su procedencia en IR/backends sigue siendo pendiente.
 
 ## 4. Tipos algebraicos y de error
 
@@ -149,7 +149,7 @@ Las propiedades `Copy`, `Clone`, `Eq`, `Hash`, `Ord` y `Send` no se heredan por 
 | `SortedSet[T]` | 1 | Conjunto ordenado | Diseño |
 | `Deque[T]` | 1 | Cola doble | Diseño |
 
-`Vector[T]` aparece como posible alias/concepto de secuencia dinámica, no como tipo canónico aprobado. `Vec`, `HashMap`, `BTreeMap`, `HashSet`, `BTreeSet` y `VecDeque` son referencias de otros ecosistemas, no nombres Vega alternativos aprobados.
+Decisión normativa: `List[T]` es la secuencia dinámica canónica. `Vector[T]` no se aprueba como alias de secuencia ni como segundo contenedor equivalente. `VectorN[T]` identifica la familia matemática; la forma `Vector[T,Dimension]` se retira como nombre canónico. `Vec`, `HashMap`, `BTreeMap`, `HashSet`, `BTreeSet` y `VecDeque` son referencias de otros ecosistemas, no nombres Vega alternativos aprobados.
 
 ### 7.2 Colecciones y estructuras futuras de biblioteca
 
@@ -188,7 +188,7 @@ Debe definirse orden de bits, endianess, padding, alineamiento, atomicidad y acc
 
 `Dimension` debe ser metadato de compilación verificable; las operaciones geométricas y dimensionales requieren reglas explícitas. Los tensores requieren shape, strides, layout, límites, vistas y contratos de alias/copia. Ninguno implica automáticamente SIMD, GPU, kernels ni autodiferenciación.
 
-**Colisión de nombres pendiente:** `Vector[T]` aparece como posible secuencia dinámica, mientras `Vector[T,Dimension]` es una magnitud geométrica. No se debe aprobar sobrecarga de constructores por aridad sin una decisión expresa. La forma `VectorN[T]` ya permite identificar el vector matemático de dimensión N; debe decidirse si la familia dimensional conserva `Vector[T,Dimension]` o adopta otro nombre inequívoco.
+**Colisión resuelta:** `List[T]` es la secuencia dinámica; `Vector[T]` queda sin aprobar; `VectorN[T]` nombra el vector matemático de dimensión N. La forma `Vector[T,Dimension]` se retira como nombre canónico para no reutilizar una misma raíz con semánticas distintas.
 
 ## 10. Tipos/APIs de autodiferenciación
 
@@ -258,14 +258,14 @@ Las declaraciones fuente admiten `struct`, `enum`, `trait`, `impl`, parámetros 
 
 1. **Registro vs. especificación:** añadir al type checker, cuando corresponda, `Int128`, `UInt128`, `IntPtr`, `UIntPtr` y demás tipos aprobados; no incorporarlos antes de definir sus operaciones y representación.
 2. **Semántica numérica:** ampliar `require_numeric` y operaciones solo tras fijar conversiones, overflow, redondeo y paridad de backend.
-3. **String/str:** eliminar la equivalencia semántica del type checker y revisar `str` en `COPY_NAMES` para que copiar un descriptor no equivalga a copiar propiedad.
+3. **String/str:** la equivalencia semántica se eliminó del type checker; quedan pendientes la coerción explícita de préstamo, la procedencia de vistas en IR y su certificación completa. `COPY_NAMES` solo expresa clasificación interna del descriptor, no el trait `Copy`.
 4. **Never:** decidir si y cuándo puede anotarse en firmas fuente; mantener su rol de flujo divergente incluso si no se expone.
 5. **Genéricos:** completar obligaciones de traits y monomorfización de funciones, métodos, layouts y Drop; no aceptar combinaciones por analogía.
 6. **Agregados:** Tuple/Array necesitan sintaxis, typeck, layout, lowering, movimientos parciales y Drop.
 7. **Colecciones:** Set/SortedMap/SortedSet/Deque y contenedores futuros necesitan contratos antes de registrarse.
 8. **Box:** decidir API de construcción fallible, acceso, consumo y Drop antes de añadirlo a BUILTIN_TYPES.
-9. **Vector:** resolver la colisión entre secuencia dinámica y vector matemático/dimensional.
-10. **Dominio:** aprobar `Byte`, `Color`, `Pixel`, `Duration` y alias `i8/u8/f32/f64` sin confundir alias con tipos nominales.
+9. **Vector:** colisión resuelta: `List[T]` secuencia dinámica; `VectorN[T]` vector matemático; `Vector[T]` no aprobado.
+10. **Dominio/alias:** decisiones base fijadas: `Byte` será alias de `UInt8`; `Color` y `Pixel` serán nominales; `i8/u8/...` quedan como posibles alias no habilitados. Faltan fichas operativas y soporte.
 11. **Tipos funcionales:** fijar si las funciones/closures son valores de primera clase, cómo se tipan sus capturas y qué representa `Future[T]` en runtime.
 12. **Constantes genéricas:** definir sintaxis y representación de longitudes/shape/dimensiones constantes antes de habilitar `Array[T,N]` y tipos multidimensionales.
 11. **FFI:** inventariar tipos por ABI y target; un nombre opaco no implica layout ni seguridad.
@@ -285,3 +285,19 @@ Las declaraciones fuente admiten `struct`, `enum`, `trait`, `impl`, parámetros 
 - `docs/BACKENDS_C_ASM.md`: subconjuntos ejecutables de C y ASM.
 
 **Regla final:** el inventario solo se considera cerrado cuando cada nombre tiene categoría, aridad, semántica, restricciones, naturaleza de propiedad, operaciones, estado por etapa y decisión explícita de inclusión/exclusión en v0. Ningún nombre de roadmap se convierte en API habilitada por aparecer en esta lista.
+
+## 17. Decisiones normativas y pendientes reconocidos
+
+Las decisiones de nombres no se confunden con la implementación:
+
+| Tema | Decisión vigente | Pendiente real |
+|---|---|---|
+| `String` / `str` | Tipos distintos: `String` propietario UTF-8; `str` vista prestada inmutable. El type checker ya no los unifica. | Coerción de préstamo comprobada, procedencia/liveness en IR, representación de vista y soporte/certificación por backend. |
+| Numéricos | Nombres canónicos fijados; `Int=i64`, `UInt=u64`, `Float=f64`; anchuras explícitas conservan identidad propia. | Solo `Int` y `Float` pasan hoy `require_numeric`. Faltan reglas por tipo/operador para overflow, división, resto, bitwise, shifts, conversiones, redondeo y paridad C/ASM. |
+| `Vector` | `List[T]` es secuencia dinámica; `VectorN[T]` es vector matemático; `Vector[T]` no se aprueba. | Diseñar e implementar `VectorN` y metadatos dimensionales; no reutilizar `Vector` con aridades distintas. |
+| `Array[T,N]` | Agregado contiguo de longitud constante, dos argumentos de distinta clase: tipo `T` y constante `N`. | AST/typeck solo modelan argumentos de tipo; faltan const generics, evaluación constante, layout, inicialización, movimientos y Drop. |
+| Nominalidad/alias | `Byte = UInt8` como alias; `Color` y `Pixel` nominales; abreviaturas `i8/u8/f32/f64` no habilitadas. | Definir formato, operaciones, conversiones, ABI y pruebas de Color/Pixel; aprobar explícitamente cualquier alias sintáctico futuro. |
+
+El descriptor `str` figura en la clasificación interna `COPY_NAMES` porque esa tabla alimenta `VarKind` del flujo de ownership. No debe interpretarse como implementación del trait fuente `Copy`: duplicar el descriptor no duplica ni libera el buffer y el préstamo debe seguir vivo hasta su último uso. La auditoría de loans debe verificar esta separación.
+
+El catálogo numérico es un inventario de nombres, no un permiso para operar con todos. No se habilita una operación hasta definir sus dominios, resultado, errores, overflow/redondeo y representación común para cada backend.

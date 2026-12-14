@@ -50,7 +50,7 @@ Para evitar que los documentos usen palabras distintas para la misma garantía, 
 
 - **Tipo:** conjunto de valores válidos y operaciones admitidas. El nombre registrado en el parser/typeck no demuestra que exista una representación ejecutable.
 - **Valor:** instancia concreta de un tipo durante la ejecución.
-- **Propietario:** único responsable de la vida útil y destrucción de un valor no-`Copy`. Un movimiento transfiere esa responsabilidad; no duplica el valor.
+- **Propiedad exclusiva:** en un valor no-`Copy` ordinario existe un único propietario responsable de su vida útil; un movimiento transfiere esa responsabilidad y no duplica el valor. Los handles `Shared[T]` constituyen la excepción explícita de propiedad compartida y solo se rigen por su contrato específico; nunca aparecen por inferencia ni por asignación ordinaria.
 - **Préstamo/vista:** acceso temporal a un valor o región propiedad de otro. `read` no modifica; `mut` exige exclusividad. Una vista no se convierte en propietaria por almacenarse, copiarse o pasar por un backend.
 - **Recurso:** valor cuya vida útil requiere una acción de destrucción/liberación. Su Drop debe ejecutarse exactamente una vez, salvo que haya sido movido a un nuevo propietario.
 - **Composición:** un tipo compuesto conserva recursivamente las reglas de sus campos, elementos o payloads. Solo la variante activa de un tipo suma contiene payload vivo; solo los campos/elementos inicializados participan en lectura, movimiento y Drop.

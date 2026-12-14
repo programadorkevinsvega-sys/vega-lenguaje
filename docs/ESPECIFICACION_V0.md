@@ -20,7 +20,7 @@ El programador puede seleccionar el backend de salida sin cambiar el programa Ve
 
 El frontend, análisis de tipos, contratos y verificador de ownership son comunes y obligatorios. Un backend no puede aceptar una construcción que otro rechaza por razones de seguridad ni modificar la semántica de ownership para facilitar el codegen. Las operaciones sin representación verificada se rechazan explícitamente; no hay fallback automático entre backends.
 
-El backend ASM inicial implementado está limitado a x86-64 Linux/System V/GNU AT&T y al subconjunto escalar documentado en [BACKENDS_C_ASM.md](BACKENDS_C_ASM.md). No implica que todos los programas aceptados por C puedan compilarse aún a ASM. La IR escalar inicial la consume ASM; el backend C todavía genera desde el AST y la migración del C codegen a una IR compartida permanece pendiente.
+El backend ASM inicial implementado está limitado a x86-64 Linux/System V/GNU AT&T y a los subconjuntos escalar, String y Map documentados en [BACKENDS_C_ASM.md](BACKENDS_C_ASM.md). No implica que todos los programas aceptados por C puedan compilarse aún a ASM. C consume Resource SSA para String, List[Int] y especializaciones concretas de Map; ASM consume el CFG frontend para escalares y Resource SSA para String/Map. La IR low-level SSA común de `Module.functions` todavía no recibe el lowering completo de programas fuente, por lo que C y ASM aún no comparten una única IR low-level de codegen.
 
 La interoperabilidad `extern "Rust"` es una ruta nativa independiente de Cargo/rustc; no es una variante del backend C ni ASM. No se habilitan programas mixtos C/Rust en esta etapa. C++ tampoco forma parte de estos dos backends.
 

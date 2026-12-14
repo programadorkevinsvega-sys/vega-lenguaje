@@ -65,7 +65,7 @@ Las diferencias de diseño que Vega persigue son la experiencia de escritura de 
 
 ### 3.1 Tipos
 
-El catálogo funcional ampliado y sus contratos por tipo (operaciones, restricciones genéricas, combinaciones, ownership, errores y pendientes) se documentan en [contratos_tipos.md](contratos_tipos.md), junto con [tipos.md](tipos.md) y [coleciones_estructuras.md](coleciones_estructuras.md). Esos documentos distinguen diseño/especificación de implementación y certificación; no habilitan automáticamente APIs fuera del alcance normativo de v0.
+El inventario transversal de tipos, familias, aridades y estado observado está en [INVENTARIO_TIPOS.md](INVENTARIO_TIPOS.md). Los contratos funcionales por tipo (operaciones, restricciones genéricas, combinaciones, ownership y errores) están en [contratos_tipos.md](contratos_tipos.md); [tipos.md](tipos.md) y [coleciones_estructuras.md](coleciones_estructuras.md) contienen el catálogo y roadmap. Estos documentos distinguen diseño/especificación de implementación y certificación; no habilitan automáticamente APIs fuera del alcance normativo de v0.
 
 
 ### Dos niveles de utilización de tipos

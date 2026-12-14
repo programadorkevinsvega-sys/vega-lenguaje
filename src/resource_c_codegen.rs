@@ -945,6 +945,18 @@ fn emit_map_helpers(frontend: &FrontendModule) -> String {
     let mut output = String::new();
     let mut option_types = BTreeSet::new();
     let mut list_instances = BTreeSet::new();
+    // Emit every concrete List instance used by the frontend, not only
+    // auxiliary lists reachable through a Map. Nested lists need their own
+    // storage, move, clone and recursive drop helpers as well.
+    for function in &frontend.functions {
+        for expression in &function.expressions {
+            emit_list_helpers_for_type(&expression.ty, &mut list_instances, &mut output);
+        }
+        for local in &function.locals {
+            emit_list_helpers_for_type(&local.ty, &mut list_instances, &mut output);
+        }
+        emit_list_helpers_for_type(&function.return_type, &mut list_instances, &mut output);
+    }
     for ty in maps {
         let value_ty = map_value_type(&ty).expect("supported Map has a value type");
         let (key_ty, _) = map_types(&ty).expect("supported Map has two arguments");
@@ -3853,7 +3865,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
     let mut auxiliary_lists = BTreeSet::new();
     for function in &frontend.functions {
         for expression in &function.expressions {
-            if is_supported_map(&expression.ty) {
+            if is_supported_list(&expression.ty) || is_supported_map(&expression.ty) {
                 collect_map_lists(&expression.ty, &mut auxiliary_lists);
             }
             if let FrontendExpressionKind::Call {
@@ -3874,11 +3886,11 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
             }
         }
         for local in &function.locals {
-            if is_supported_map(&local.ty) {
+            if is_supported_list(&local.ty) || is_supported_map(&local.ty) {
                 collect_map_lists(&local.ty, &mut auxiliary_lists);
             }
         }
-        if is_supported_map(&function.return_type) {
+        if is_supported_list(&function.return_type) || is_supported_map(&function.return_type) {
             collect_map_lists(&function.return_type, &mut auxiliary_lists);
         }
     }
@@ -3901,7 +3913,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 || is_supported_option(ty)
                 || is_supported_map(ty)
                 || is_list_string(ty)
-                || (is_supported_list(ty) && auxiliary_lists.contains(ty))
+                || is_supported_list(ty)
                 || (args.is_empty()
                     && *ownership == ValueOwnership::Owned
                     && opaque_names.contains(head.as_str()))
@@ -4387,7 +4399,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     } => source
                         .expressions
                         .get(value.0 as usize)
-                        .is_some_and(|value| is_list_i64(&value.ty)),
+                        .is_some_and(|value| is_supported_list(&value.ty)),
                     ResourceInstruction::Allocate {
                         value,
                         kind: crate::resource_ir::ContainerKind::Map,

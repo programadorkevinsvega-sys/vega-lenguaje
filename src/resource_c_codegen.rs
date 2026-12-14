@@ -985,10 +985,21 @@ fn emit_map_helpers(frontend: &FrontendModule) -> String {
         }
         output.push_str(&emit_map_instance(&ty));
     }
+    for function in &frontend.functions {
+        for expression in &function.expressions {
+            if let Some(payload) = option_payload_type(&expression.ty) {
+                if *payload != Type::I64 && option_types.insert(payload.clone()) {
+                    if let Some(declaration) = emit_option_declaration(payload) {
+                        output.push_str(&declaration);
+                    }
+                }
+            }
+        }
+    }
     for value_ty in option_types {
         output.push_str(
             &emit_option_helpers(&value_ty)
-                .expect("supported Map value has Option ownership helpers"),
+                .expect("supported resource value has Option ownership helpers"),
         );
     }
     output

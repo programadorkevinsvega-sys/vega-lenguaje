@@ -528,7 +528,6 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
     Ok(output)
 }
 
-
 /// Converts a verified layout field into the concrete Resource SSA type.
 fn layout_type_resource_type(ty: &crate::verified_ir::LayoutType) -> Option<Type> {
     use crate::verified_ir::LayoutType;

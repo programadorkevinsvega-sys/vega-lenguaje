@@ -26,6 +26,12 @@ Las operaciones, firmas propuestas, reglas de préstamos/iteradores, restriccion
 
 `Vec[T]` y `VecDeque[T]` son nombres del ecosistema Rust que sirven como referencias conceptuales; no son sintaxis Vega aprobada. La decisión actual mantiene `List[T]` y `Deque[T]`.
 
+### 1.1 Estado real de List[T]
+
+El frontend reconoce una superficie parcial de `List[T]`: `len`, `is_empty`, `push`, `pop`, `get`, `contains`, `clear` y `clone`. La firma de `get(Int)` devuelve `Option[T]`, pero no existe todavía un contrato genérico de vista prestada ni una cota Clone que resuelva correctamente los elementos propietarios. Por tanto, no se debe presentar `get` como un préstamo ni afirmar soporte para cualquier T.
+
+C Resource SSA admite `List[Int]`; ASM usa listas auxiliares en la ruta Map y solo permite indexar `List[Int]`. Las operaciones de iteración, capacidad, reserva y vistas siguen siendo propuestas hasta que tengan lowering y pruebas de extremo a extremo.
+
 ## 2. Mapas, conjuntos y contenedores asociativos
 
 | Tipo | Semántica prevista |

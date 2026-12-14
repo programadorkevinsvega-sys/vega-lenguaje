@@ -395,7 +395,9 @@ def main() -> None:
                          ("no admite", "no soporta", "unsupported", "no implementado", "no puede bajar drop glue", "todavía no tiene representación en la ir scalar ssa")):
                 preserve_failure(f"fixture-{fixture.stem}-asm", fixture,
                                  asm.stderr, SEED)
-                raise SystemExit(f"ASM falló sin rechazo explícito: {fixture.name}")
+                raise SystemExit(
+                    f"ASM falló sin rechazo explícito: {fixture.name}\\n{asm.stderr}"
+                )
         print(f"Fixtures aceptados auditados: C={c_checked}; ASM={asm_checked}; "
               f"semilla={SEED}; ASM restante rechazado explícitamente.")
 

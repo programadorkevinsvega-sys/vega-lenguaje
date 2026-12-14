@@ -124,6 +124,33 @@ Las firmas son una propuesta de contrato y deben alinearse con la gramática rea
 - No asumir que HashSet/TreeSet son tipos Vega distintos: los nombres canónicos siguen siendo Set y SortedSet.
 
 
+### 2.3 Contrato de iteración y combinaciones
+
+Las variantes hash/ordenadas deben ofrecer una API coherente: `len`, `is_empty`, `contains`, `insert`, `remove`, `clear`, `iter`, `into_iter`; capacidad/reserva solo cuando el almacenamiento sea dinámico. Los iteradores de lectura prestan; los iteradores que consumen mueven. No se copian claves/elementos propietarios implícitamente.
+
+Combinaciones previstas (sujetas a las cotas ya definidas):
+
+- `Map[String, List[Int]]`, `Map[String, Map[String, Int]]`.
+- `Map[UserId, User]` si UserId cumple Hash+Eq estables.
+- `Set[Tuple[Int, Int]]` si todos los componentes cumplen Hash+Eq.
+- `SortedMap[Int, String]`, `SortedSet[Char]` si cumplen Ord.
+- `MultiMap[K,V]` conserva múltiples V por K; debe definir si remove elimina uno o todos, orden de valores e iteración.
+- `MultiSet[T]` conserva multiplicidad; debe definir count, insert, remove-one, remove-all y cómo se representa la frecuencia.
+
+### 2.4 Contenedores secuenciales adicionales
+
+Estos nombres son propuestas de biblioteca, no tipos v0 habilitados:
+
+| Tipo | Operaciones mínimas por especificar |
+|---|---|
+| `RingBuffer[T]` | push/pop en extremos, front/back, len/capacity, full/empty; política explícita al llenarse (error, reject, overwrite o bloqueo). |
+| `Stack[T]` | push, pop, peek, len, is_empty, clear; pop/peek vacío devuelven Option. |
+| `Queue[T]` | enqueue, dequeue, peek/front, len, is_empty, clear y política de capacidad. |
+| `LinkedList[T]` | push/pop front/back, insert/remove por cursor/handle, iteración; sigue fuera de la stdlib inicial. |
+| `Vector[T]` | no duplicar semántica de List; solo alias si se aprueba. |
+
+La política de overflow de capacidad nunca puede ser implícita. Las operaciones que reservan memoria deben tener contrato de error, y los nodos/elementos propietarios deben destruirse exactamente una vez.
+
 ## 3. Colas de prioridad, índices y estructuras especializadas
 
 - `BinaryHeap[T]` / `PriorityQueue[T]`: cola de prioridad con comparador explícito; definir min/max-heap, estabilidad (si se ofrece), actualización y eliminación.

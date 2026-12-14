@@ -76,3 +76,8 @@ static inline void lg_owned_list_owned_str_drop(lg_owned_list_owned_str *value) 
         value->active = 0;
     }
 }
+
+/* Verified DropGlue entry point for an owned List[String] value. */
+static inline void lg_drop_List_Str(lg_owned_list_owned_str *value) {
+    lg_owned_list_owned_str_drop(value);
+}

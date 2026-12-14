@@ -734,6 +734,17 @@ fn emit_owned_list_instance_body(
              for (int64_t i = 0; i < source.len; i++) {list}_push(&result, {clone_element}(source.ptr[i]));\n\
              return result;\n\
          }}\n\
+         static inline {list} {list}_new(int64_t capacity) {{\\n\\
+             if (capacity < 0) lg_panic(\"capacidad {list} negativa\");\\n\\
+             {list} result = {{ 0 }};\\n\\
+             if (!{list}_reserve(&result, capacity)) lg_panic(\"sin memoria para {list}\");\\n\\
+             return result;\\n\\
+         }}\\n\\
+         static inline void {list}_clear({list} *list) {{\\n\\
+             {list}_validate(list);\\n\\
+             for (int64_t i = list->len; i-- > 0;) {{ lg_runtime_retire_id(&list->ids[i]); {element_drop} }}\\n\\
+             list->len = 0;\\n\\
+         }}\\n\\
          static inline void {list}_drop({list} *list) {{\n\
              {list}_validate(list);\n\
              for (int64_t i = list->len; i-- > 0;) {{ lg_runtime_retire_id(&list->ids[i]); {element_drop} }}\n\

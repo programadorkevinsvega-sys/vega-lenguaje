@@ -3211,12 +3211,10 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 if !place.projections.is_empty() {
                     let (container_ty, _) = self.local_type(place.local)?;
-                    let map_entry_drop_is_owned_by_mutation =
-                        place.projections.as_slice()
-                            == [crate::ownership_cfg::Projection::DynamicIndex]
-                            && map_types(container_ty).is_some_and(|(key, value)| {
-                                ty == key || ty == value
-                            });
+                    let map_entry_drop_is_owned_by_mutation = place.projections.as_slice()
+                        == [crate::ownership_cfg::Projection::DynamicIndex]
+                        && map_types(container_ty)
+                            .is_some_and(|(key, value)| ty == key || ty == value);
                     if map_entry_drop_is_owned_by_mutation {
                         // MapInsert/MapMutate execute the verified replacement/removal
                         // and retire the dynamic key/value IDs together with their Drop.

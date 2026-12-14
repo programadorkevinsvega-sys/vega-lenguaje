@@ -201,6 +201,17 @@ Debe definirse orden de bits, endianess, padding, alineamiento, atomicidad y acc
 
 Son abstracciones de biblioteca/runtime. No se infiere autodiff por utilizar Float, Complex, Matrix o Tensor.
 
+## 11. Tipos funcionales y de ejecución asíncrona
+
+| Forma | Naturaleza | Estado |
+|---|---|---|
+| Firma `fn(T1,...,Tn) -> R` | Tipo funcional interno de inferencia/IR | Representación interna; no hay constructor de tipo fuente general |
+| Función declarada `fn` | Callable con firma, parámetros, retorno y genéricos | Frontend reconocido |
+| Lambda/closure | Expresión callable con parámetros y cuerpo | Nodo AST presente; captura, layout y codegen integral no habilitados |
+| `Future[T]` | Resultado de `async fn` | Nombre registrado y retorno frontend; poll/waker, pinning/estabilidad, cancelación y Drop integral pendientes |
+
+La existencia de `Expr::Lambda`, `Type::Fn` o `Type::Function` no significa que Vega tenga closures de primera clase plenamente soportadas ni que exista una sintaxis de anotación para tipos de función. Los backends C/ASM rechazan closures y async fuera de los subconjuntos expresamente documentados.
+
 ## 11. Tipos externos y de APIs estándar
 
 | Nombre/forma | Naturaleza | Estado |
@@ -215,7 +226,7 @@ Son abstracciones de biblioteca/runtime. No se infiere autodiff por utilizar Flo
 
 Los tipos opacos no se almacenan por valor, no se consideran `Send` y no reciben layout/Drop inferidos sin contrato verificable. C ABI v2 y Rust nativo tienen alcances distintos; C++ sigue siendo diseño.
 
-## 12. Tipos internos del compilador: no son API fuente
+## 13. Tipos internos del compilador: no son API fuente
 
 | Representación | Módulo | Significado |
 |---|---|---|
@@ -237,13 +248,13 @@ Los tipos opacos no se almacenan por valor, no se consideran `Send` y no reciben
 
 No exponer estos nombres internos como tipos del lenguaje sin una decisión normativa y una sintaxis/API deliberadas.
 
-## 13. Literales y construcciones de tipo observadas
+## 14. Literales y construcciones de tipo observadas
 
 El lexer/AST actual produce literales `Int(i64)`, `Float(f64)`, `Str(String)` y `Bool(bool)`. No existe literal fuente de `Char`, Byte, complejos, racionales, decimales, bits, Color, Pixel, Array o Tuple. El AST sí tiene expresiones de lista y mapa; no tiene literales de conjunto ni de tupla/arreglo.
 
-Las declaraciones fuente admiten `struct`, `enum`, `trait`, `impl`, parámetros genéricos y referencias de tipo con argumentos. La presencia de una forma en AST no garantiza lowering o codegen.
+Las declaraciones fuente admiten `struct`, `enum`, `trait`, `impl`, parámetros genéricos y referencias de tipo con argumentos. `TypeRef` representa los argumentos genéricos como otros `TypeRef`; no existe todavía una representación general de argumentos constantes como `N = 4` ni de metadatos dimensionales de compilación. La presencia de una forma en AST no garantiza lowering o codegen.
 
-## 14. Hallazgos que deben resolverse para cerrar el inventario
+## 15. Hallazgos que deben resolverse para cerrar el inventario
 
 1. **Registro vs. especificación:** añadir al type checker, cuando corresponda, `Int128`, `UInt128`, `IntPtr`, `UIntPtr` y demás tipos aprobados; no incorporarlos antes de definir sus operaciones y representación.
 2. **Semántica numérica:** ampliar `require_numeric` y operaciones solo tras fijar conversiones, overflow, redondeo y paridad de backend.
@@ -255,10 +266,12 @@ Las declaraciones fuente admiten `struct`, `enum`, `trait`, `impl`, parámetros 
 8. **Box:** decidir API de construcción fallible, acceso, consumo y Drop antes de añadirlo a BUILTIN_TYPES.
 9. **Vector:** resolver la colisión entre secuencia dinámica y vector matemático/dimensional.
 10. **Dominio:** aprobar `Byte`, `Color`, `Pixel`, `Duration` y alias `i8/u8/f32/f64` sin confundir alias con tipos nominales.
+11. **Tipos funcionales:** fijar si las funciones/closures son valores de primera clase, cómo se tipan sus capturas y qué representa `Future[T]` en runtime.
+12. **Constantes genéricas:** definir sintaxis y representación de longitudes/shape/dimensiones constantes antes de habilitar `Array[T,N]` y tipos multidimensionales.
 11. **FFI:** inventariar tipos por ABI y target; un nombre opaco no implica layout ni seguridad.
 12. **API/implementación:** mantener matrices separadas para reconocimiento, IR/Resource SSA, runtime, C, ASM y certificación.
 
-## 15. Fuentes de verdad auditadas
+## 16. Fuentes de verdad auditadas
 
 - `src/typeck.rs`: `BUILTIN_TYPES`, `COPY_NAMES`, `STD_TRAITS`, tipos registrados adicionales, `builtin_method`, `require_numeric`.
 - `src/ast.rs`: TypeRef, parámetros genéricos, Struct, Enum, Trait, Impl, literales y expresiones.

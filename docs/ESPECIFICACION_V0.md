@@ -151,7 +151,9 @@ Las firmas de funciones y los campos de structs llevan tipos explícitos. Los ti
 
 ### 3.2 Structs, enums y match
 
-Los structs agrupan campos tipados. Los enums admiten variantes unitarias y variantes con campos nombrados o posicionales. El compilador debe validar constructores y campos. Los match deben ser exhaustivos.
+Los structs agrupan campos tipados con estado de inicialización independiente; un movimiento parcial invalida solo el campo movido y su reasignación lo reinicializa. Los enums son sumas discriminadas cerradas: solo la variante activa y su payload están inicializados. Los constructores deben inicializar todos los campos requeridos y limpiar los campos ya inicializados si la construcción falla. Drop destruye exactamente los campos o payloads vivos, una sola vez y en orden inverso de inicialización.
+
+Los match deben ser exhaustivos: todas las variantes de un enum conocido, o un catch-all; para Bool, true y false, o catch-all. Extraer un payload propietario lo mueve; no se permite copia implícita. Layout, discriminante, padding y alineamiento se resuelven mediante el perfil de target verificado. La cobertura actual de frontend no implica codegen de producción para Struct/Enum; véase [contratos_tipos.md](contratos_tipos.md), secciones 4 y 5.
 
 ### 3.3 Funciones, métodos y self
 
@@ -174,7 +176,7 @@ Los traits de v0 son sencillos: declaran funciones requeridas y pueden permitir 
 
 ### 3.6 Errores
 
-La decisión de diseño es Result[T, E] explícito, no un tipo de error global implícito. Se prevén estas ayudas:
+La decisión normativa es `Result[T, E]` explícito, no un tipo de error global implícito. `Ok(T)` y `Err(E)` son variantes exclusivas; solo el payload activo está inicializado y se destruye. `?` propaga `Err` mediante `From` verificado, y `unwrap()` consume el resultado y produce trap/panic si es Err. `Option[T]` usa `Some(T)`/`None`; `?` propaga None solo desde funciones que retornan Option y unwrap sobre None produce trap/panic. Se prevén estas ayudas:
 1. Alias de tipos, por ejemplo un Result especializado para un módulo.
 2. Conversión mediante From[Origen].
 3. El operador ? propaga errores y puede convertirlos mediante From.

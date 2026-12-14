@@ -40,7 +40,7 @@ Cada tipo debe especificar, sin excepciones:
 - `Clone`: duplicación explícita.
 - `Eq`: igualdad de equivalencia reflexiva, simétrica y transitiva.
 - `Hash`: hash coherente con `Eq`; si `a == b`, sus hashes deben ser iguales.
-- `Ord`: orden total coherente con `Eq), para colecciones ordenadas.
+- `Ord`: orden total coherente con `Eq`, para colecciones ordenadas.
 - `Send`: transferencia segura entre hilos.
 - Una implementación de `Eq`, `Hash` u `Ord` debe ser estable mientras el valor esté almacenado como clave/contenido de una colección que dependa de ella.
 
@@ -269,7 +269,7 @@ Propiedad única indirecta. Operaciones propuestas: crear mediante API fallible,
 ### 7.2 Shared[T] y Weak[T]
 
 - `Shared[T]` comparte explícitamente la propiedad mediante handle clonable y conteo de referencias.
-- `Weak[T]` no mantiene vivo el valor; `upgrade` devuelve `Option[Shared[T]]).
+- `Weak[T]` no mantiene vivo el valor; `upgrade` devuelve `Option[Shared[T]]`.
 - Definir contador fuerte/débil, overflow de contadores, orden de memoria atómico, liberación del valor y del bloque de control.
 - El acceso compartido no concede mutabilidad. La mutación exige sincronización explícita.
 - Los ciclos de Shared deben evitarse o romperse con Weak; no prometer recolección automática de ciclos.

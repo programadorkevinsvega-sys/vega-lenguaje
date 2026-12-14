@@ -57,7 +57,7 @@ Los mapas hash requieren contratos para Hash y Eq coherentes, semilla/aleatoriza
 
 | Operación | Resultado actual | Efecto |
 |---|---|---|
-| `len()` | `Int` | Longitud de entradas vivas. |
+| `len()` | Typeck actual: `Int`; objetivo v0: `UIntPtr` | Longitud de entradas vivas; la firma actual no coincide con el contrato normativo de longitudes. |
 | `is_empty()` | `Bool` | Comprueba si está vacío. |
 | `insert(key, value)` | `Unit` | Receptor `mut`; consume `own K` y `own V`; inserta o reemplaza. |
 | `get(key)` | `Option[V]` | Lectura que devuelve copia/clon propietario del valor; no devuelve préstamo. |

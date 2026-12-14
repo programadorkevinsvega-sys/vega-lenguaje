@@ -102,10 +102,12 @@ Cada tipo debe especificar, sin excepciones:
 
 ### 3.1 Modelo
 
-- `String` posee su buffer UTF-8, puede crecer y es responsable de liberarlo exactamente una vez.
-- `str` es una vista prestada e inmutable de bytes UTF-8 válidos; no posee ni libera el buffer.
-- Los offsets de bajo nivel son offsets de bytes. Las operaciones por escalar Unicode o grafema deben nombrar explícitamente esa unidad.
+- `String` posee su buffer de bytes UTF-8, puede crecer y es responsable de liberarlo exactamente una vez.
+- `str` es una vista prestada e inmutable del mismo formato; no posee ni libera el buffer.
+- `len()` significa longitud en bytes UTF-8 (`UIntPtr` en el contrato final). No significa número de escalares Unicode ni grafemas. Los offsets de bajo nivel también son bytes.
+- Las APIs por escalar Unicode o grafema deben nombrar explícitamente esa unidad. Truncar, insertar o eliminar solo puede operar en límites UTF-8 válidos.
 - Mutar/reasignar un String no puede ocurrir mientras existan préstamos incompatibles.
+- Toda construcción desde bytes externos/FFI debe validar UTF-8 antes de crear un `String`. La validación física actual de `lg_str` comprueba puntero/longitud/ownership, pero no valida por sí sola la codificación UTF-8.
 
 ### 3.2 API reconocida actualmente por el frontend
 
@@ -122,7 +124,7 @@ El type checker y el checker de ownership reconocen actualmente estas firmas. Qu
 | `String` | `truncate(index)`, `clear()` | `Unit` | receptor `mut`; `truncate` recibe `read` |
 | `String` | `clone()` | `String` | `read`; clonación explícita |
 
-La firma que reconoce hoy typeck para `len()` es `Int`, pero la especificación v0 ya reserva `UIntPtr` para longitudes, capacidades e índices de plataforma. Por tanto, `Int` es una discrepancia de implementación que debe corregirse; no es una decisión normativa pendiente. El type checker trata `String` y `str` como el mismo constructor de tipo para unificación; el checker de ownership conserva la distinción propietario/vista y prohíbe escapes/almacenamiento inválidos. Esa simplificación de typeck no convierte `str` en propietario.
+La firma que reconoce hoy typeck para `len()` es `Int`, pero la especificación v0 reserva `UIntPtr` para longitudes, capacidades e índices de plataforma. Por tanto, `Int` es una discrepancia de implementación que debe corregirse. El runtime actual almacena la longitud en bytes; la unidad normativa queda fijada en bytes UTF-8. Typeck trata `String` y `str` como el mismo constructor para unificación; checker/ownership conserva la distinción propietario/vista y prohíbe escapes/almacenamiento inválidos. Esa simplificación de typeck no convierte `str` en propietario.
 
 La ruta ASM de String admite el subconjunto documentado en `BACKENDS_C_ASM.md`: literales UTF-8, concatenación, impresión, asignación/reemplazo, movimientos, ramas, bucles, parámetros `own`/`read` y retornos propietarios. No debe inferirse que los métodos de mutación tipados arriba ya tienen lowering nativo. La cobertura C también debe leerse desde la tabla de backends y sus pruebas.
 
@@ -140,40 +142,35 @@ La ruta ASM de String admite el subconjunto documentado en `BACKENDS_C_ASM.md`: 
 
 ### 4.1 Option[T]
 
-Variantes: `Some(T)`, `None`.
+**Dominio normativo:** `None` no contiene payload; `Some(value)` contiene exactamente un valor inicializado de tipo T. No existe `null`, y el tag determina cuál payload está vivo.
 
-**Frontend actual:** el type checker reconoce `is_some()`, `is_none()` y `unwrap()`; `?` y `match` exhaustivo están contemplados por el frontend. El checker de ownership trata `unwrap()` como consumo del Option y transferencia del payload. Esto no significa que Option genérico tenga lowering completo en C y ASM: C usa representaciones Option acotadas para resultados de Map, mientras la ruta ASM escalar rechaza Option/Result.
+**Operaciones y reglas:**
 
-Operaciones futuras propuestas:
+- `is_some()` y `is_none()` observan el tag sin consumir el Option.
+- `unwrap()` consume el Option y mueve T si la variante es Some. Sobre None produce trap/panic determinista. No copia un payload propietario.
+- `?` sobre Option[T] solo es válido en una función que retorna Option[U]. Some(v) continúa con v; None retorna None desde la función actual, ejecutando antes los drops requeridos.
+- `match` debe cubrir Some y None, o incluir un brazo catch-all.
+- La destrucción de Some ejecuta Drop únicamente sobre su payload inicializado; None no ejecuta Drop de payload.
 
-- `is_some()`, `is_none()`.
-- `unwrap()` (consume/mueve el payload si T no es Copy y falla ante None).
-- `expect(message)` (igual, con diagnóstico).
-- `unwrap_or(default: own T)`, `unwrap_or_else(fn() -> T)`.
-- `map(fn(own T) -> U) -> Option[U]`.
-- `and_then(fn(own T) -> Option[U]) -> Option[U]`.
-- `or_else(fn() -> Option[T]) -> Option[T]`.
-- `ok_or(error: own E) -> Result[T,E]`.
-- `as_ref`/vista de payload solo cuando exista un contrato genérico de referencias prestadas.
+**Frontend actual:** typeck registra las variantes Some/None, `is_some()`, `is_none()`, `unwrap()`, propagación `?` y exhaustividad. El checker clasifica unwrap como consumo. El frontend no expresa todavía cotas generales Clone ni todos los helpers de Option.
 
-La transformación que consume Option mueve el payload; la variante inactiva no se destruye como si estuviera inicializada. `None` no contiene payload.
+**Backends:** C Resource SSA soporta Option como resultado de operaciones Map dentro de especializaciones concretas. ASM soporta Option solo para payloads del subconjunto de Map/List/String/Int/Bool que acepta su runtime especializado. Esto no constituye lowering universal de Option[T] ni habilita Result[T,E] general. El codegen AST histórico de C está conservado para pruebas, no es el backend de producción.
 
 ### 4.2 Result[T,E]
 
-Variantes: `Ok(T)`, `Err(E)`.
+**Dominio normativo:** `Ok(value)` contiene exactamente un payload T inicializado; `Err(error)` contiene exactamente un payload E inicializado. Solo el payload de la variante activa está vivo y debe destruirse.
 
-**Frontend actual:** el type checker reconoce `is_ok()`, `is_err()`, `unwrap()`, `?`, `From` cuando existe una implementación y `match` exhaustivo. El checker trata `unwrap()` como consumo. No existe por ello una garantía de lowering general de Result en los backends C/ASM; la ruta ASM escalar rechaza Result/Option.
+**Operaciones y reglas:**
 
-Operaciones futuras propuestas:
+- `is_ok()` y `is_err()` observan el tag sin consumir Result.
+- `unwrap()` consume Result. Ok(v) mueve T; Err(e) descarta/destruye E y produce trap/panic determinista.
+- `?` sobre Result[T,E] solo es válido en una función que retorna Result[U,F]. Ok(v) continúa con v; Err(e) se convierte a F mediante una implementación From[E] for F verificada y retorna Err(converted). No hay conversión implícita sin implementación.
+- `match` debe cubrir Ok y Err, o incluir un brazo catch-all.
+- La destrucción y las transferencias afectan únicamente al payload activo. No se interpreta memoria inactiva de la unión como valor ni se destruye dos veces.
 
-- `is_ok()`, `is_err()`.
-- `unwrap()`, `expect(message)`, `unwrap_err()`.
-- `map(fn(own T) -> U)`, `map_err(fn(own E) -> F)`.
-- `and_then(fn(own T) -> Result[U,E])`, `or_else(fn(own E) -> Result[T,F])`.
-- `ok() -> Option[T]`, `err() -> Option[E]`.
-- `?` propaga Err y usa `From` únicamente si la conversión está implementada y verificada.
+**Frontend actual:** typeck registra Ok/Err, is_ok/is_err, unwrap y `?`; verifica la conversión From requerida por `?` cuando los tipos de error difieren. El checker trata unwrap como consumo. Los atributos/macros `@from` y `@derive(Error)` no deben darse por disponibles solo por aparecer en el diseño.
 
-Las transformaciones mueven el payload activo y destruyen exactamente una vez el payload que se descarta. `unwrap` no debe copiar un valor propietario.
+**Backends:** no hay soporte general de Result[T,E] en los backends de producción para cualquier T/E. Algunas rutas C de runtime generan Result[Int,Error] para `String.to_int()` y Option acotado para Map; la ruta ASM actual no ofrece Result general. La presencia de enums genéricos en el frontend no implica layout, lowering, Drop y codegen integral.
 
 ## 5. Agregados y vistas
 
@@ -194,10 +191,17 @@ Las transformaciones mueven el payload activo y destruyen exactamente una vez el
 
 ### 5.3 Struct y Enum
 
-- Struct: campos tipados, visibilidad/acceso, construcción, actualización y movimiento parcial.
-- Enum: conjunto cerrado de variantes, payload por variante, discriminante/layout y match exhaustivo.
-- Drop solo del campo/variante activo; construcción parcial debe limpiar los campos inicializados.
-- Derivaciones de traits son estructurales y solo válidas si todos los campos/variantes cumplen sus invariantes.
+**Contrato normativo:**
+
+- Struct contiene campos tipados. Cada campo tiene estado de inicialización independiente; los movimientos parciales invalidan solo el campo movido. La reasignación lo reinicializa.
+- Enum es una suma discriminada cerrada: cada valor tiene exactamente una variante activa. Solo el payload de esa variante existe como valor y participa en lectura, movimiento y Drop.
+- Los constructores deben inicializar todos los campos/payloads requeridos. Si una construcción falla después de inicialización parcial, se destruyen exactamente los campos ya inicializados, en orden de destrucción inverso.
+- `match` es exhaustivo. Para enums conocidos deben cubrirse todas las variantes o usarse catch-all; para Bool deben cubrirse true y false o catch-all.
+- Un patrón que extrae un campo propietario lo mueve cuando el contexto exige propiedad; no puede duplicarlo implícitamente. Los patrones de lectura requieren un contrato de préstamo explícito.
+- Layout, discriminante, padding y alineamiento pertenecen al perfil de target verificado, no a una suposición del backend.
+- Derivaciones Copy/Clone/Eq/Hash/Ord/Send son estructurales solo cuando todos los campos/variantes satisfacen el trait y sus invariantes.
+
+**Estado actual:** AST/parser/typeck admiten declaraciones Struct/Enum, variantes unitarias y con payload posicional/nombrado, genéricos y patrones. Typeck comprueba exhaustividad para enums conocidos y Bool. Verified IR conserva declaraciones y layouts fuente y existen planes parciales de layout/Drop. No obstante, Resource SSA C rechaza declaraciones de usuario Struct/Enum en el pipeline actual y ASM no genera agregados generales. Por tanto, el contrato semántico está fijado, pero la integración de producción de agregados sigue pendiente.
 
 ### 5.4 Slice[T] y str
 
@@ -418,12 +422,16 @@ Esta sección registra las brechas que siguen abiertas después de comparar el c
 ### 10.2 Tipos, escalares y backend
 
 11. **Anchuras numéricas:** el catálogo aprobado documenta `Int128`, `UInt128`, `IntPtr` y `UIntPtr`, pero no están todos en `BUILTIN_TYPES` de typeck. Los nombres de 128 bits y punteros no deben presentarse como aceptados por el compilador actual.
-12. **Float y Char:** typeck reconoce nombres `Float32`, `Float64` y `Char`, pero sus operaciones, conversiones, layout y ejecución no tienen soporte integral común. El ASM escalar rechaza Float.
+12. **Float y Char:** typeck reconoce nombres `Float32`, `Float64` y `Char`, pero `require_numeric` solo admite `Int` y `Float`; no hay literal Char. La IR escalar modela F64, pero el generador C de bajo nivel que emite F64 está bajo `cfg(test)` y ASM de producción rechaza F64. No afirmar codegen C/ASM de producción para Float.
 13. **Box y colecciones adicionales:** `Box`, `Set`, `SortedMap`, `SortedSet` y `Deque` no forman parte del catálogo builtin actual de typeck ni tienen backends completos. Son roadmap, no APIs disponibles.
 14. **Struct/Enum y agregados:** el frontend puede declarar y comprobar Struct/Enum y genéricos, pero Resource SSA C rechaza declaraciones Struct/Enum y ASM también las rechaza en su ruta actual. Layout/Drop parciales no equivalen a codegen integral.
 15. **Option/Result:** typeck reconoce variantes, `match`, `unwrap` y propagación `?`; C usa Option en resultados de Map dentro de un subconjunto concreto. No existe soporte general de Option/Result en ambos backends.
-16. **String y str:** typeck unifica sus nombres para resolver tipos; checker/ownership conserva la distinción propietario/vista. `len()` devuelve hoy `Int`, en contradicción con la regla normativa v0 de `UIntPtr` para longitudes/índices. Debe corregirse la implementación y definirse por separado si la longitud textual cuenta bytes UTF-8 o escalares Unicode.
+16. **String y str:** typeck unifica sus nombres para resolver tipos; checker/ownership conserva la distinción propietario/vista. `len()` devuelve hoy `Int`, en contradicción con `UIntPtr`; la unidad normativa se fija en bytes UTF-8. El runtime valida forma física de `lg_str`, no la codificación UTF-8 de datos arbitrarios externos. `to_int` usa `strtoll` y requiere normalizar espacios iniciales entre backends.
 17. **ABI y arquitectura:** el codegen ASM actual es x86-64 Linux/System V. Los perfiles de layout de otras arquitecturas no implican que exista codegen/runtime para ellas.
+
+18. **Opción y resultado:** el frontend conoce los tipos suma Option/Result y sus variantes, pero la cobertura de backends es parcial: Option acotado en Map y Result[Int,Error] para `String.to_int` en C; no equivale a soporte genérico.
+19. **Métodos desconocidos:** `typeck` devuelve `Dyn` para métodos no registrados de tipos builtin, tipos cualificados y módulos importados. El contrato exige error salvo contrato de módulo/std explícito; cerrar este fallback es una tarea de frontend prioritaria.
+20. **Literales:** los enteros se parsean como i64 y floats como f64; los `_` se descartan sin validar su ubicación. No hay sufijos, bases no decimales, exponentes, Char ni cast `as`. Los casos fuera de rango deben fallar léxicamente y las formas mal agrupadas deben rechazarse.
 
 ### 10.3 Estado de tareas y certificación
 

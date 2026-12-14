@@ -2322,12 +2322,20 @@ mod tests {
         let owner_to_view = tipos(
             "fn needs_view(value: str):\n    return\n\nfn f(value: String):\n    needs_view(value)\n"
         );
-        assert!(contiene(&owner_to_view, "se esperaba `str`, pero es `String`"), "{:?}", owner_to_view);
+        assert!(
+            contiene(&owner_to_view, "se esperaba `str`, pero es `String`"),
+            "{:?}",
+            owner_to_view
+        );
 
         let view_to_owner = tipos(
             "fn needs_owner(value: String):\n    return\n\nfn f(value: str):\n    needs_owner(value)\n"
         );
-        assert!(contiene(&view_to_owner, "se esperaba `String`, pero es `str`"), "{:?}", view_to_owner);
+        assert!(
+            contiene(&view_to_owner, "se esperaba `String`, pero es `str`"),
+            "{:?}",
+            view_to_owner
+        );
     }
 
     #[test]

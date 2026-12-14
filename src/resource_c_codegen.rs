@@ -1239,7 +1239,10 @@ impl<'a> FunctionEmitter<'a> {
             }
         }
         let owned = owned_list_type(&expression.ty).ok_or_else(|| {
-            err(&self.source.name, format!("List sin representación propietaria: {:?}", expression.ty))
+            err(
+                &self.source.name,
+                format!("List sin representación propietaria: {:?}", expression.ty),
+            )
         })?;
         Ok(format!("{}_borrow(&{})", owned, self.list_source(value)?))
     }
@@ -1255,7 +1258,10 @@ impl<'a> FunctionEmitter<'a> {
             }
         }
         let owned = owned_list_type(&expression.ty).ok_or_else(|| {
-            err(&self.source.name, format!("List sin representación propietaria: {:?}", expression.ty))
+            err(
+                &self.source.name,
+                format!("List sin representación propietaria: {:?}", expression.ty),
+            )
         })?;
         Ok(format!("{}_mut(&{})", owned, self.list_source(value)?))
     }
@@ -1400,10 +1406,16 @@ impl<'a> FunctionEmitter<'a> {
             .map(local_name)
             .unwrap_or_else(|| ssa_name(*value));
         let storage = list_storage_type(ty).ok_or_else(|| {
-            err(&self.source.name, format!("List sin almacenamiento C: {:?}", ty))
+            err(
+                &self.source.name,
+                format!("List sin almacenamiento C: {:?}", ty),
+            )
         })?;
         let owned = owned_list_type(ty).ok_or_else(|| {
-            err(&self.source.name, format!("List sin propietario C: {:?}", ty))
+            err(
+                &self.source.name,
+                format!("List sin propietario C: {:?}", ty),
+            )
         })?;
         self.output.push_str(&format!(
             "    {} = {}_init({}_new(INT64_C({})), {}u, {}u, {}u);\n",

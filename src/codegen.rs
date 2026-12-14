@@ -5617,6 +5617,14 @@ mod tests {
             generated.contains("lg_runtime_realloc(l->ptr"),
             "{generated}"
         );
+        eprintln!(
+            "DYNAMIC_DROP_CALLS\\n{}",
+            generated
+                .lines()
+                .filter(|line| line.contains("lg_drop_List_Str") || line.contains("lg_owned_str_drop"))
+                .collect::<Vec<_>>()
+                .join("\\n")
+        );
         generated.insert_str(0, "#define LG_TEST_MEMORY_ACCOUNTING\n");
         generated.push_str(
             r#"

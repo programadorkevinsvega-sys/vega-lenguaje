@@ -306,6 +306,10 @@ fn c_owned_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
 
 fn c_owned_drop(ty: &Type) -> Option<String> {
     match ty {
+        Type::String => Some("lg_owned_str_drop".into()),
+        Type::Vega { head, args, .. } if head == "String" && args.is_empty() => {
+            Some("lg_owned_str_drop".into())
+        }
         ty if is_supported_map(ty) => Some(format!("lg_owned_{}_drop", map_mangle(ty)?)),
         ty if is_list_string(ty) => Some("lg_drop_List_Str".into()),
         ty if is_supported_list(ty) => Some(format!("{}_drop", owned_list_type(ty)?)),
@@ -332,6 +336,10 @@ fn c_owned_drop(ty: &Type) -> Option<String> {
 
 fn c_move_symbol(ty: &Type) -> Option<String> {
     match ty {
+        Type::String => Some("lg_owned_str_move".into()),
+        Type::Vega { head, args, .. } if head == "String" && args.is_empty() => {
+            Some("lg_owned_str_move".into())
+        }
         ty if is_supported_map(ty) => Some(format!("lg_owned_{}_move", map_mangle(ty)?)),
         ty if is_supported_list(ty) => Some(format!("{}_move", owned_list_type(ty)?)),
         ty if option_payload_type(ty)

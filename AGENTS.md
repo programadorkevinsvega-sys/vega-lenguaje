@@ -274,6 +274,8 @@ Cada cambio de memoria, ownership, préstamos, IR, backend, runtime, FFI, colecc
 - Ninguna entrada de esos catálogos altera el orden de PR #10 ni autoriza a cambiar IR, ownership, runtime, backends o criterios de certificación vigentes.
 
 
+- Para el contrato funcional por tipo, las operaciones, restricciones y combinaciones genéricas, consultar `docs/contratos_tipos.md`; no inferir que una API está implementada solo porque figure allí.
+
 ## Fórmulas nativas, unidades y análisis dimensional
 
 - La arquitectura, las etapas y los límites del subsistema están especificados en [docs/formulas_nativas.md](docs/formulas_nativas.md). Leerlo antes de modificar lexer/parser, typeck, catálogo, Verified IR, Resource SSA o backends para esta capacidad.

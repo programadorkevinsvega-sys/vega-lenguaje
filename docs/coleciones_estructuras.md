@@ -45,75 +45,39 @@ Los mapas hash requieren contratos para Hash y Eq coherentes, semilla/aleatoriza
 
 ### 2.1 Contrato funcional de Map[K,V]
 
-**Estado:** superficie funcional propuesta; no implica que Resource SSA, runtime, C o ASM ya la implementen.
+**Estado:** implementación conectada a Resource SSA y a los backends C/ASM para especializaciones concretas; no es soporte universal de `Map[K,V]`. La API y sus límites exactos están descritos en [contratos_tipos.md](contratos_tipos.md), sección 6.2. Esta sección resume el comportamiento observado para evitar que el catálogo proponga una semántica distinta de la construida por los agentes.
 
-#### Restricciones de tipos
+#### API actualmente tipada
 
-- `K: Hash + Eq`; igualdad y hash deben ser coherentes y estables durante toda la residencia de la clave.
-- `V` puede ser cualquier tipo almacenable como propietario, incluido un tipo genérico, agregado, String u otra colección.
-- No se admiten como claves/valores propietarios `str` ni `Slice[T]`; son vistas prestadas.
-- No se admiten claves mutables cuyo contenido pueda cambiar Hash/Eq mientras estén dentro del mapa.
-- Los flotantes no son claves por defecto hasta definir igualdad/hash canónicos para NaN y -0/+0.
-- El mapa no garantiza orden de iteración. La iteración puede cambiar después de inserciones, eliminaciones, crecimiento o rehash.
+| Operación | Resultado actual | Efecto |
+|---|---|---|
+| `len()` | `Int` | Longitud de entradas vivas. |
+| `is_empty()` | `Bool` | Comprueba si está vacío. |
+| `insert(key, value)` | `Unit` | Receptor `mut`; consume `own K` y `own V`; inserta o reemplaza. |
+| `get(key)` | `Option[V]` | Lectura que devuelve copia/clon propietario del valor; no devuelve préstamo. |
+| `contains_key(key)` | `Bool` | Lectura sin consumir la clave de consulta. |
+| `remove(key)` | `Option[V]` | Receptor `mut`; mueve el valor fuera y destruye la clave almacenada. |
+| `keys()` | `List[K]` | Devuelve lista propietaria clonando las claves. |
+| `values()` | `List[V]` | Devuelve lista propietaria clonando los valores. |
+| `clear()` | `Unit` | Destruye entradas vivas y libera almacenamiento interno. |
+| `clone()` | `Map[K,V]` | Clonación explícita del mapa y de sus entradas. |
 
-#### Operaciones propuestas
+El reemplazo no devuelve el valor anterior: conserva la clave canónica, destruye la clave entrante equivalente, retira la identidad y destruye el valor anterior, y luego instala el valor nuevo. `remove` sí transfiere el valor al `Option` resultado. Estas diferencias son normativas para la API implementada y no deben sustituirse por firmas propuestas distintas.
 
-| Operación | Contrato funcional |
-|---|---|
-| `len()` | Número de pares almacenados. |
-| `is_empty()` | Indica si no hay entradas. |
-| `capacity()` | Capacidad actual antes de requerir crecimiento. |
-| `contains_key(key: read K)` | Comprueba existencia sin mover ni clonar la clave. |
-| `try_reserve(additional: UIntPtr)` | Reserva capacidad adicional; devuelve `Result[Unit, AllocError]`. Ante error, el mapa conserva todas sus entradas y su estado observable. |
-| `shrink_to_fit()` | Solicita reducir capacidad sin cambiar entradas; debe definir si puede fallar. |
-| `insert(key: own K, value: own V)` | Inserta o reemplaza. Si la clave ya existe, conserva la clave canónica almacenada, reemplaza el valor y devuelve el valor anterior como `Option[V]`; la clave entrante redundante se destruye exactamente una vez. |
-| `try_insert(key: own K, value: own V)` | Variante que informa fallos de reserva mediante `Result`. El contrato de error debe dejar claro qué valores fueron consumidos/devueltos; no se admite pérdida silenciosa ni estado parcial. |
-| `remove(key: read K)` | Elimina la entrada, destruye la clave almacenada y devuelve el valor movido como `Option[V]`. |
-| `remove_entry(key: read K)` | Elimina y mueve fuera tanto la clave como el valor: `Option[Tuple[K,V]]`. |
-| `clear()` | Elimina todas las entradas y destruye cada clave/valor exactamente una vez; la política de capacidad retenida debe documentarse. |
-| `get_cloned(key: read K)` | Devuelve `Option[V]`; exige `V: Clone` y clona explícitamente el valor encontrado. |
-| `get(key: read K)` | Debe devolver una vista/loan de lectura ligado al mapa, nunca mover V. Su firma queda bloqueada hasta definir referencias/vistas genéricas. |
-| `get_mut(key: read K)` | Préstamo mutable exclusivo del valor, ligado al mapa; bloqueado hasta definir la representación genérica de préstamos. |
-| `keys()`, `values()`, `iter()` | Iteradores de lectura que prestan claves/valores; no construyen List[K]/List[V] mediante copias implícitas. Requieren contrato genérico de iterador/vista. |
-| `keys_cloned()`, `values_cloned()` | Colecciones propietarias clonadas; requieren `K: Clone` o `V: Clone`, respectivamente. |
-| `iter_mut()` | Iterador con préstamo mutable exclusivo; impide mutación estructural concurrente del mapa. |
-| `into_iter()` | Consume el mapa y mueve cada par `(K,V)` exactamente una vez. |
-| `clone()` | Copia lógica independiente; exige `K: Clone + Hash + Eq` y `V: Clone`. |
+#### Restricciones y soporte concreto
 
-Las firmas son una propuesta de contrato y deben alinearse con la gramática real de funciones genéricas, iteradores y préstamos antes de declararse API estable. En particular, no se debe mantener un `get -> Option[V]` propietario sin `Clone` o sin una regla explícita de movimiento.
+- Claves admitidas por los backends Resource SSA: `Int` y `String`, con hashing e igualdad implementados y verificados. Las claves restantes se rechazan explícitamente.
+- Valores admitidos: `Int`, `Bool`, `String` y especializaciones recursivas admitidas de `List`/`Map`.
+- C tiene pruebas ejecutables para `Map[String, Int]`, `Map[String, String]`, `Map[Int, List[Int]]` y `Map[Int, Map[Int, String]]`, además de los casos escalares.
+- ASM tiene pruebas diferenciales para `Map[Int, Int]`, `Map[Int, String]`, `Map[Int, Bool]`, `Map[String, List[Int]]` y `Map[Int, Map[Int, String]]`. Las listas auxiliares proyectadas pueden obtenerse y destruirse; la indexación de esas proyecciones se limita a `List[Int]`.
+- Las pruebas verifican inserción/actualización, búsqueda, `contains_key`, proyecciones, longitud, eliminación, `clear`, transferencias `own`, valores anidados y destrucción. No demuestran todas las combinaciones genéricas posibles.
+- Las operaciones `get`, `keys`, `values` y `clone` producen valores propietarios mediante clonación. El sistema de tipos debe incorporar cotas explícitas de clonación antes de ampliar este comportamiento a tipos arbitrarios.
+- El runtime utiliza semilla de hash, direccionamiento abierto, colisiones y rehash. Los resultados de proyección conservan el orden de inserción en las rutas probadas, pero el contrato general de Map no promete orden estable.
+- Los fallos de asignación del runtime actual no se exponen como `Result`; la superficie `try_reserve`/`try_insert` permanece futura y no debe presentarse como API disponible.
 
-#### Reemplazo y estados
+#### Fuera de la API implementada
 
-- Insertar una clave nueva incrementa la longitud en uno.
-- Insertar una clave equivalente a una existente no incrementa la longitud.
-- En reemplazo, el valor anterior se entrega al llamador; nunca se destruye también dentro del mapa.
-- La clave almacenada permanece como clave canónica; la clave entrante equivalente se destruye una vez.
-- Eliminar una clave inexistente devuelve None y no cambia el mapa.
-- `clear` y Drop recorren todas las entradas vivas; entradas ya movidas/eliminadas no vuelven a destruirse.
-- Rehash mueve/reubica entradas sin duplicar ni perder OwnerId/AllocationId ni ejecutar Drop durante una transferencia interna.
-
-#### Hashing, colisiones y complejidad
-
-- Colisiones no pueden perder ni confundir entradas: después de comparar Hash debe comprobarse Eq.
-- La estrategia de resolución de colisiones y el factor de carga son detalles de implementación, pero deben quedar cubiertos por pruebas.
-- Complejidad objetivo: O(1) promedio para búsqueda/inserción/eliminación y O(n) peor caso; no prometer O(1) garantizado.
-- La semilla/aleatorización y la resistencia a entradas adversarias deben definirse para evitar ataques de colisión. No se expone un parámetro Hasher genérico hasta aprobar su API.
-- La iteración no tiene orden garantizado ni debe usarse como serialización determinista.
-
-#### Iteradores, préstamos e invalidación
-
-- Un iterador de lectura mantiene préstamos compatibles sobre el mapa y sus entradas.
-- Un iterador mutable es exclusivo.
-- Insertar, eliminar, limpiar, reservar con rehash o cualquier mutación estructural invalida iteradores/vistas incompatibles; el checker debe impedir que sigan utilizándose.
-- No se permite modificar una clave mientras se encuentra almacenada.
-- Un préstamo de valor no puede sobrevivir al mapa ni a la entrada de la que procede.
-
-#### Fallos y destrucción
-
-- Reserva fallida no publica una entrada parcialmente inicializada.
-- Si una operación falla después de construir temporalmente una clave/valor, debe destruir los temporales inicializados o devolver explícitamente su propiedad conforme a la firma.
-- Drop de Map destruye cada clave y valor vivo exactamente una vez, incluso con valores anidados propietarios.
-- El runtime y Resource SSA deben representar identidad de tabla/buffer, identidad dinámica de entrada, inicialización, movimientos, reemplazo, eliminación, rehash y Drop.
+No se deben presentar como disponibles `get_mut`, `remove_entry`, `get_cloned`, `keys_cloned`, `values_cloned`, `iter`, `iter_mut`, `into_iter`, `capacity`, `reserve`, `try_reserve`, `try_insert` ni `shrink_to_fit`. Requieren contratos específicos de préstamos, clonación, transferencia, fallos y/o invalidación antes de incorporarse.
 
 ### 2.2 Contrato funcional de SortedMap, Set y SortedSet
 

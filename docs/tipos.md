@@ -516,3 +516,22 @@ Las decisiones normativas detalladas están en [contratos_tipos.md](contratos_ti
 - Los tipos numéricos registrados no comparten automáticamente operadores. En la implementación auditada, `require_numeric` acepta solo `Int` y `Float`; las reglas de overflow, conversiones, división, resto, bitwise, shifts y redondeo deben cerrarse antes de ampliar operaciones.
 
 Estas decisiones fijan identidad y clasificación; no adelantan soporte de runtime, layout, IR, backend o certificación.
+
+---
+
+## Cierre documental de las ocho familias
+
+La especificación normativa completa de las familias está centralizada en [contratos_tipos.md](contratos_tipos.md), secciones 1–13. Este documento mantiene la explicación y el roadmap; no duplica firmas normativas ni declara soporte por aparecer un nombre en el catálogo.
+
+Las ocho familias se consideran documentadas bajo estos límites:
+
+1. **Algebraicos:** Option/Result, Struct y Enum tienen reglas de variante activa, inicialización, movimiento, extracción, propagación, layout y Drop. La implementación sigue siendo parcial por especialización.
+2. **Agregados y vistas:** Array[T,N], Tuple, Slice y Range tienen reglas de longitud, límites, layout, inicialización parcial y préstamos. La sintaxis/lowering integral aún es una etapa separada.
+3. **Colecciones:** List/Map/Set/SortedMap/SortedSet/Deque tienen invariantes de propiedad y requisitos de hashing/orden, invalidación y errores. Las especializaciones observadas no prueban genéricos universales.
+4. **Propiedad y concurrencia:** Box/Shared/Weak/Mutex/Future tienen obligaciones de identidad, transferencia, destrucción, sincronización y cancelación. No se afirma que async o concurrencia estén completos.
+5. **Nominales y dominio:** alias y nominales son categorías distintas. Byte, Char, Unit, Never y tipos como Color/Pixel/Duration requieren invariantes, conversiones y ABI definidos antes de habilitarse.
+6. **Numéricos avanzados:** BigInt, formatos flotantes, decimal, racional, complejo y tipos de bits requieren formato, precisión, redondeo, errores y layout por target.
+7. **Científicos y multidimensionales:** Quantity, Point, VectorN, Matrix, Tensor y sparse requieren reglas dimensionales, shape/strides, broadcasting y vistas. No implican GPU o autodiff.
+8. **Funcionales y asíncronos:** funciones como valores, closures, Future, generadores y streams requieren reglas de captura, escape, suspensión, cancelación y Drop.
+
+La matriz de conformidad y los pendientes explícitos se mantienen en INVENTARIO_TIPOS.md, sección 18. Ninguna de estas descripciones habilita por sí misma sintaxis, frontend, IR, runtime o backend. La implementación debe seguir el orden de fases vigente y los agentes deben respetar el estado real observado en el código.

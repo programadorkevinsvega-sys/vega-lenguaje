@@ -212,7 +212,7 @@ Son abstracciones de biblioteca/runtime. No se infiere autodiff por utilizar Flo
 
 La existencia de `Expr::Lambda`, `Type::Fn` o `Type::Function` no significa que Vega tenga closures de primera clase plenamente soportadas ni que exista una sintaxis de anotación para tipos de función. Los backends C/ASM rechazan closures y async fuera de los subconjuntos expresamente documentados.
 
-## 11. Tipos externos y de APIs estándar
+## 12. Tipos externos y de APIs estándar
 
 | Nombre/forma | Naturaleza | Estado |
 |---|---|---|

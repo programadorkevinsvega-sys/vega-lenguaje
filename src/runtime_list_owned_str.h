@@ -127,6 +127,27 @@ static inline bool lg_list_owned_str_contains(
     return false;
 }
 
+static inline bool lg_list_owned_str_pop(lg_list_owned_str *list, lg_owned_str *out) {
+    lg_list_owned_str_validate(list);
+    if (out == NULL) {
+        lg_panic("destino pop de lg_list_owned_str nulo");
+    }
+    lg_owned_str_validate(out);
+    if (out->active) {
+        lg_panic("destino pop de lg_list_owned_str ya activo");
+    }
+    if (list->len == 0) {
+        *out = (lg_owned_str){ 0 };
+        return false;
+    }
+    int64_t index = list->len - 1;
+    *out = list->ptr[index];
+    list->ptr[index] = (lg_owned_str){ 0 };
+    lg_runtime_retire_id(&list->ids[index]);
+    list->len = index;
+    return true;
+}
+
 static inline void lg_list_owned_str_clear(lg_list_owned_str *list) {
     lg_list_owned_str_validate(list);
     for (int64_t i = list->len; i-- > 0;) {

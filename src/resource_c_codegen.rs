@@ -1527,15 +1527,18 @@ impl<'a> FunctionEmitter<'a> {
         };
         let list_ty = self.expression(container)?.ty.clone();
         let element_ty = list_element_type(&list_ty).cloned().ok_or_else(|| {
-            err(&self.source.name, format!("ListMutate sobre tipo no List: {:?}", list_ty))
+            err(
+                &self.source.name,
+                format!("ListMutate sobre tipo no List: {:?}", list_ty),
+            )
         })?;
-        if !is_supported_list(&list_ty)
-            || *receiver != container
-            || call_arguments != arguments
-        {
+        if !is_supported_list(&list_ty) || *receiver != container || call_arguments != arguments {
             return Err(err(
                 &self.source.name,
-                format!("ListMutate ValueId {} no coincide con su receptor, tipo o argumentos", call.0),
+                format!(
+                    "ListMutate ValueId {} no coincide con su receptor, tipo o argumentos",
+                    call.0
+                ),
             ));
         }
         let storage = list_storage_type(&list_ty).ok_or_else(|| {
@@ -1561,10 +1564,8 @@ impl<'a> FunctionEmitter<'a> {
                     ));
                 } else {
                     let value = self.owned_expression(argument)?;
-                    self.output.push_str(&format!(
-                        "    {}_push({}, {});\n",
-                        storage, target, value
-                    ));
+                    self.output
+                        .push_str(&format!("    {}_push({}, {});\n", storage, target, value));
                 }
             }
             crate::resource_ir::ListOperation::Pop
@@ -1576,7 +1577,8 @@ impl<'a> FunctionEmitter<'a> {
             {
                 self.output.push_str(&format!(
                     "    {} = lg_list_i64_pop({});\n",
-                    ssa_name(call), target
+                    ssa_name(call),
+                    target
                 ));
             }
             crate::resource_ir::ListOperation::Pop
@@ -1603,7 +1605,8 @@ impl<'a> FunctionEmitter<'a> {
             crate::resource_ir::ListOperation::Clear
                 if name == "clear" && arguments.is_empty() && inserted_id.is_none() =>
             {
-                self.output.push_str(&format!("    {}_clear({});\n", storage, target));
+                self.output
+                    .push_str(&format!("    {}_clear({});\n", storage, target));
             }
             _ => {
                 return Err(err(
@@ -4282,7 +4285,9 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             "push" | "append" => {
                                 matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
                                     && arguments.len() == 1
-                                    && source.expressions.get(arguments[0].0 as usize)
+                                    && source
+                                        .expressions
+                                        .get(arguments[0].0 as usize)
                                         .is_some_and(|argument| argument.ty == Type::String)
                                     && expression.ty == Type::Unit
                             }
@@ -4316,10 +4321,11 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             "push" | "append" => {
                                 matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
                                     && arguments.len() == 1
-                                    && source.expressions.get(arguments[0].0 as usize)
-                                        .is_some_and(|argument| {
+                                    && source.expressions.get(arguments[0].0 as usize).is_some_and(
+                                        |argument| {
                                             list_element_type(&receiver.ty) == Some(&argument.ty)
-                                        })
+                                        },
+                                    )
                                     && expression.ty == Type::Unit
                             }
                             "clear" => {

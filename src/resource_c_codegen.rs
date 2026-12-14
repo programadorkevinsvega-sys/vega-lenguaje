@@ -1629,9 +1629,12 @@ impl<'a> FunctionEmitter<'a> {
                     .map(local_name)
                     .unwrap_or_else(|| ssa_name(call));
                 self.output.push_str(&format!(
-                    "    {} = ({}){{ .is_some = lg_list_owned_str_pop({}, &{}.value), .owner = {{ {}u, {}u, {}u }}, .active = 1 }};\n",
-                    destination, option, target, destination,
-                    owner.function, owner.index, owner_kind(owner.kind)
+                    "    {} = ({}){{ .owner = {{ {}u, {}u, {}u }}, .active = 1 }};\n",
+                    destination, option, owner.function, owner.index, owner_kind(owner.kind)
+                ));
+                self.output.push_str(&format!(
+                    "    {}.is_some = lg_list_owned_str_pop({}, &{}.value);\n",
+                    destination, target, destination
                 ));
             }
             crate::resource_ir::ListOperation::Clear

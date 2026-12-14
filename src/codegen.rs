@@ -5508,16 +5508,9 @@ mod tests {
 
     #[test]
     fn runtime_retires_each_dynamic_list_and_map_element_id_once() {
-        let source = r#"struct Record:
-    text: String
-
-enum Packet:
-    Message(String)
-    Empty
-
-fn main():
-    record = Record("struct" + "owner")
-    packet = Message("enum" + "owner")
+        // Este test certifica IDs dinámicos de List/Map. Los agregados
+        // propietarios tienen su propia suite y no deben ampliar este fixture.
+        let source = r#"fn main():
     var first: List[String] = []
     first.push("left" + "right")
     item = first.pop()
@@ -5617,15 +5610,6 @@ fn main():
         );
         assert!(
             generated.contains("lg_runtime_realloc(l->ptr"),
-            "{generated}"
-        );
-        assert!(
-            generated.contains("lg_drop_str(&v->f_text);"),
-            "{generated}"
-        );
-        assert!(generated.contains("switch (v->tag)"), "{generated}");
-        assert!(
-            generated.contains("lg_drop_str(&v->as.Message.f0);"),
             "{generated}"
         );
         generated.insert_str(0, "#define LG_TEST_MEMORY_ACCOUNTING\n");

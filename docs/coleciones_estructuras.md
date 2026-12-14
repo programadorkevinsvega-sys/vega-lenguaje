@@ -43,6 +43,87 @@ Las operaciones, firmas propuestas, reglas de préstamos/iteradores, restriccion
 
 Los mapas hash requieren contratos para Hash y Eq coherentes, semilla/aleatorización, colisiones, rehash y estabilidad de iteración. Los contenedores ordenados requieren un orden total consistente. No se permite que claves mutables cambien su hash/orden mientras están almacenadas, salvo una API que retire y reinserte de forma segura.
 
+### 2.1 Contrato funcional de Map[K,V]
+
+**Estado:** superficie funcional propuesta; no implica que Resource SSA, runtime, C o ASM ya la implementen.
+
+#### Restricciones de tipos
+
+- `K: Hash + Eq`; igualdad y hash deben ser coherentes y estables durante toda la residencia de la clave.
+- `V` puede ser cualquier tipo almacenable como propietario, incluido un tipo genérico, agregado, String u otra colección.
+- No se admiten como claves/valores propietarios `str` ni `Slice[T]`; son vistas prestadas.
+- No se admiten claves mutables cuyo contenido pueda cambiar Hash/Eq mientras estén dentro del mapa.
+- Los flotantes no son claves por defecto hasta definir igualdad/hash canónicos para NaN y -0/+0.
+- El mapa no garantiza orden de iteración. La iteración puede cambiar después de inserciones, eliminaciones, crecimiento o rehash.
+
+#### Operaciones propuestas
+
+| Operación | Contrato funcional |
+|---|---|
+| `len()` | Número de pares almacenados. |
+| `is_empty()` | Indica si no hay entradas. |
+| `capacity()` | Capacidad actual antes de requerir crecimiento. |
+| `contains_key(key: read K)` | Comprueba existencia sin mover ni clonar la clave. |
+| `try_reserve(additional: UIntPtr)` | Reserva capacidad adicional; devuelve `Result[Unit, AllocError]`. Ante error, el mapa conserva todas sus entradas y su estado observable. |
+| `shrink_to_fit()` | Solicita reducir capacidad sin cambiar entradas; debe definir si puede fallar. |
+| `insert(key: own K, value: own V)` | Inserta o reemplaza. Si la clave ya existe, conserva la clave canónica almacenada, reemplaza el valor y devuelve el valor anterior como `Option[V]`; la clave entrante redundante se destruye exactamente una vez. |
+| `try_insert(key: own K, value: own V)` | Variante que informa fallos de reserva mediante `Result`. El contrato de error debe dejar claro qué valores fueron consumidos/devueltos; no se admite pérdida silenciosa ni estado parcial. |
+| `remove(key: read K)` | Elimina la entrada, destruye la clave almacenada y devuelve el valor movido como `Option[V]`. |
+| `remove_entry(key: read K)` | Elimina y mueve fuera tanto la clave como el valor: `Option[Tuple[K,V]]`. |
+| `clear()` | Elimina todas las entradas y destruye cada clave/valor exactamente una vez; la política de capacidad retenida debe documentarse. |
+| `get_cloned(key: read K)` | Devuelve `Option[V]`; exige `V: Clone` y clona explícitamente el valor encontrado. |
+| `get(key: read K)` | Debe devolver una vista/loan de lectura ligado al mapa, nunca mover V. Su firma queda bloqueada hasta definir referencias/vistas genéricas. |
+| `get_mut(key: read K)` | Préstamo mutable exclusivo del valor, ligado al mapa; bloqueado hasta definir la representación genérica de préstamos. |
+| `keys()`, `values()`, `iter()` | Iteradores de lectura que prestan claves/valores; no construyen List[K]/List[V] mediante copias implícitas. Requieren contrato genérico de iterador/vista. |
+| `keys_cloned()`, `values_cloned()` | Colecciones propietarias clonadas; requieren `K: Clone` o `V: Clone`, respectivamente. |
+| `iter_mut()` | Iterador con préstamo mutable exclusivo; impide mutación estructural concurrente del mapa. |
+| `into_iter()` | Consume el mapa y mueve cada par `(K,V)` exactamente una vez. |
+| `clone()` | Copia lógica independiente; exige `K: Clone + Hash + Eq` y `V: Clone`. |
+
+Las firmas son una propuesta de contrato y deben alinearse con la gramática real de funciones genéricas, iteradores y préstamos antes de declararse API estable. En particular, no se debe mantener un `get -> Option[V]` propietario sin `Clone` o sin una regla explícita de movimiento.
+
+#### Reemplazo y estados
+
+- Insertar una clave nueva incrementa la longitud en uno.
+- Insertar una clave equivalente a una existente no incrementa la longitud.
+- En reemplazo, el valor anterior se entrega al llamador; nunca se destruye también dentro del mapa.
+- La clave almacenada permanece como clave canónica; la clave entrante equivalente se destruye una vez.
+- Eliminar una clave inexistente devuelve None y no cambia el mapa.
+- `clear` y Drop recorren todas las entradas vivas; entradas ya movidas/eliminadas no vuelven a destruirse.
+- Rehash mueve/reubica entradas sin duplicar ni perder OwnerId/AllocationId ni ejecutar Drop durante una transferencia interna.
+
+#### Hashing, colisiones y complejidad
+
+- Colisiones no pueden perder ni confundir entradas: después de comparar Hash debe comprobarse Eq.
+- La estrategia de resolución de colisiones y el factor de carga son detalles de implementación, pero deben quedar cubiertos por pruebas.
+- Complejidad objetivo: O(1) promedio para búsqueda/inserción/eliminación y O(n) peor caso; no prometer O(1) garantizado.
+- La semilla/aleatorización y la resistencia a entradas adversarias deben definirse para evitar ataques de colisión. No se expone un parámetro Hasher genérico hasta aprobar su API.
+- La iteración no tiene orden garantizado ni debe usarse como serialización determinista.
+
+#### Iteradores, préstamos e invalidación
+
+- Un iterador de lectura mantiene préstamos compatibles sobre el mapa y sus entradas.
+- Un iterador mutable es exclusivo.
+- Insertar, eliminar, limpiar, reservar con rehash o cualquier mutación estructural invalida iteradores/vistas incompatibles; el checker debe impedir que sigan utilizándose.
+- No se permite modificar una clave mientras se encuentra almacenada.
+- Un préstamo de valor no puede sobrevivir al mapa ni a la entrada de la que procede.
+
+#### Fallos y destrucción
+
+- Reserva fallida no publica una entrada parcialmente inicializada.
+- Si una operación falla después de construir temporalmente una clave/valor, debe destruir los temporales inicializados o devolver explícitamente su propiedad conforme a la firma.
+- Drop de Map destruye cada clave y valor vivo exactamente una vez, incluso con valores anidados propietarios.
+- El runtime y Resource SSA deben representar identidad de tabla/buffer, identidad dinámica de entrada, inicialización, movimientos, reemplazo, eliminación, rehash y Drop.
+
+### 2.2 Contrato funcional de SortedMap, Set y SortedSet
+
+- `SortedMap[K,V]` exige `K: Ord`; igualdad según `Ord` debe ser coherente con `Eq`. Iteración siempre ordenada. Búsqueda/inserción/eliminación objetivo O(log n) en estructura balanceada.
+- `Set[T]` exige `T: Hash + Eq`; inserción duplicada no aumenta longitud. Operaciones propuestas: insert, contains, remove, clear, len, is_empty, try_reserve, iter e into_iter.
+- `SortedSet[T]` exige `T: Ord`; unicidad e iteración según orden total.
+- Operaciones algebraicas propuestas para Set y SortedSet: union, intersection, difference y symmetric_difference. Debe fijarse para cada una si produce una colección nueva o modifica el receptor, y qué límites de Clone/ownership requiere.
+- No asumir que HashSet/TreeSet son tipos Vega distintos: los nombres canónicos siguen siendo Set y SortedSet.
+
+
 ## 3. Colas de prioridad, índices y estructuras especializadas
 
 - `BinaryHeap[T]` / `PriorityQueue[T]`: cola de prioridad con comparador explícito; definir min/max-heap, estabilidad (si se ofrece), actualización y eliminación.

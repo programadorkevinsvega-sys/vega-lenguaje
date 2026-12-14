@@ -62,7 +62,7 @@ Cada tipo debe especificar, sin excepciones:
 
 **Estado del compilador:** el catálogo builtin actual incluye `Int`, `Int8/16/32/64` y `UInt`, `UInt8/16/32/64`, pero no `Int128`, `UInt128`, `IntPtr` ni `UIntPtr`. Los literales enteros se tokenizan como `i64` y se infieren como `Int`; no hay literales con sufijo, hexadecimales, binarios ni octales. El parser no tiene expresión de cast `as`. Typeck permite aritmética solo para `Int` y `Float`; no permite todavía usar los enteros explícitos aunque sus nombres estén registrados. La representación de literales tampoco puede expresar el valor positivo (2^{63}) que se necesita para escribir directamente `-9223372036854775808` como un único literal negativo.
 
-**Integración y brechas:** Verified scalar IR ya modela `Checked` y los backends C/ASM exigen esa política para `Int` en suma, resta, multiplicación y negación. Sin embargo, el codegen AST heredado contiene rutas de aritmética `Int` que emiten operadores C directos y no forman parte de la garantía normativa. La división/resto y la detección de overflow deben quedar en una ruta verificada común antes de declarar paridad completa. Las anchuras de 8/16/32/128 bits, unsigned y pointer-sized requieren tipos IR, lowering, layout, C, ASM y pruebas de límites.
+**Integración y brechas:** Verified scalar IR ya modela `Checked` y ASM de producción exige esa política para `Int` en suma, resta, multiplicación y negación. El emisor C escalar verificado que aplica checked está bajo `cfg(test)`; el C de producción aún no tiene una ruta general de aritmética escalar verificada. La división/resto no están en el conjunto de operaciones de Verified scalar IR; el codegen AST histórico usa helpers C, pero no forma parte de producción. La división/resto y la detección de overflow deben quedar en una ruta verificada común antes de declarar paridad completa. Las anchuras de 8/16/32/128 bits, unsigned y pointer-sized requieren tipos IR, lowering, layout, C, ASM y pruebas de límites.
 
 ### 2.2 Punto flotante
 
@@ -75,9 +75,10 @@ Cada tipo debe especificar, sin excepciones:
 - Las comparaciones siguen IEEE-754: cualquier comparación ordenada con NaN es falsa; NaN no es igual a sí mismo; `+0.0 == -0.0`.
 - No se promete reproducibilidad bit a bit entre arquitecturas para operaciones trascendentales ni se habilitan optimizaciones fast-math que alteren las reglas observables anteriores.
 - Las conversiones entre precisión flotante y entre entero/flotante son explícitas y su política de redondeo/rango debe ser comprobada o indicada en el nombre de la operación. No se permite conversión implícita con pérdida silenciosa.
-- Float no implementa `Hash` ni `Ord` en v0. Su uso como clave hash/ordenada requiere una API de wrapper con política canónica de NaN y cero con signo.
+- Float no implementa los traits `Eq`, `Hash` ni `Ord` en v0: NaN rompe la reflexividad requerida por Eq y la igualdad IEEE no define por sí sola una clave hash/ordenada coherente. Los operadores `==`/`!=` siguen la comparación IEEE parcial. Su uso como clave requiere un wrapper con política canónica de NaN y cero con signo.
+- El operador `%` no está definido para Float en v0; el frontend debe rechazarlo, no dejar que llegue a un backend que no lo implementa.
 
-**Estado del compilador:** typeck registra `Float`, `Float32` y `Float64`, pero `require_numeric` acepta actualmente solo `Int` y `Float`; por tanto, `Float32/64` no tienen operadores aritméticos de frontend. El literal decimal se convierte a `f64` en el lexer y se infiere como `Float`. Verified IR modela F64 y `FloatIeee`, pero no hay backend de producción C/ASM que certifique operaciones Float: el emisor escalar C de bajo nivel está bajo `cfg(test)` y no forma parte del pipeline de producción; ASM rechaza F64. No hay literal float32, notación científica ni APIs generales de conversión certificadas.
+**Estado del compilador:** typeck registra `Float`, `Float32` y `Float64`, pero `require_numeric` acepta actualmente solo `Int` y `Float`; por tanto, `Float32/64` no tienen operadores aritméticos de frontend. El literal decimal se convierte a `f64` en el lexer y se infiere como `Float`. Verified IR modela F64 y `FloatIeee`, pero no hay backend de producción C/ASM que certifique operaciones Float: el emisor escalar C de bajo nivel está bajo `cfg(test)` y no forma parte del pipeline de producción; ASM rechaza F64. Typeck permite hoy `%` sobre Float por su regla aritmética general, pero el codegen AST histórico lo rechaza; debe cerrarse esa aceptación. No hay literal float32, notación científica ni APIs generales de conversión certificadas.
 
 ### 2.3 Bool, Char, Unit y Never
 
@@ -430,8 +431,10 @@ Esta sección registra las brechas que siguen abiertas después de comparar el c
 17. **ABI y arquitectura:** el codegen ASM actual es x86-64 Linux/System V. Los perfiles de layout de otras arquitecturas no implican que exista codegen/runtime para ellas.
 
 18. **Opción y resultado:** el frontend conoce los tipos suma Option/Result y sus variantes, pero la cobertura de backends es parcial: Option acotado en Map; Result genérico y `String.to_int` no están conectados al backend de producción.
-19. **Métodos desconocidos:** `typeck` devuelve `Dyn` para métodos no registrados de tipos builtin, tipos cualificados y módulos importados. El contrato exige error salvo contrato de módulo/std explícito; cerrar este fallback es una tarea de frontend prioritaria.
-20. **Literales:** los enteros se parsean como i64 y floats como f64; los `_` se descartan sin validar su ubicación. No hay sufijos, bases no decimales, exponentes, Char ni cast `as`. Los casos fuera de rango deben fallar léxicamente y las formas mal agrupadas deben rechazarse.
+19. **Operadores sin trait:** typeck acepta comparaciones de igualdad/orden tras unificar operandos, sin exigir traits de comparación; el contrato debe exigir operación válida para el tipo y la implementación debe rechazar comparaciones no definidas. Además, `typeck` deja pasar `%` para Float aunque el codegen histórico lo rechaza.
+20. **División y resto:** el AST reconoce `/` y `%`, pero Verified scalar IR no define operaciones de división/resto. Los helpers C históricos no son lowering de producción; implementar semántica checked y equivalente en C/ASM.
+21. **Métodos desconocidos:** `typeck` devuelve `Dyn` para métodos no registrados de tipos builtin, tipos cualificados y módulos importados. El contrato exige error salvo contrato de módulo/std explícito; cerrar este fallback es una tarea de frontend prioritaria.
+22. **Literales:** los enteros se parsean como i64 y floats como f64; los `_` se descartan sin validar su ubicación. No hay sufijos, bases no decimales, exponentes, Char ni cast `as`. Los casos fuera de rango deben fallar léxicamente y las formas mal agrupadas deben rechazarse.
 
 ### 10.3 Estado de tareas y certificación
 

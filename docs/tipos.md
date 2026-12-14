@@ -30,7 +30,7 @@ Este apartado fija la dirección del lenguaje; no adelanta fases de implementaci
 - Se ofrecen `Int8/16/32/64/128` y `UInt8/16/32/64/128` para anchuras explícitas.
 - `IntPtr` y `UIntPtr` siguen la anchura del puntero del target y se reservan para tamaños/offsets/plataforma/ABI; no se usan para formatos binarios portables.
 - `Bool`, `Char` (escalar Unicode válido), `Unit` y `Never` son tipos distintos. `Never` representa una expresión que no produce un valor ni retorna normalmente; debe ser compatible con el análisis de flujo y no confundirse con `Unit`.
-- No hay conversiones numéricas implícitas peligrosas. `as` solo para conversiones demostrablemente totales; las potencialmente fallidas usan conversión comprobada como `.try_into()?`. Los backends comparten idéntica semántica.
+- No hay conversiones numéricas implícitas peligrosas. En v0, `as` no forma parte de la gramática; las conversiones potencialmente fallidas deberán usar una operación comprobada como `.try_into()?`. Los backends comparten idéntica semántica.
 
 ### Estado real de Option, Result y tipos algebraicos
 

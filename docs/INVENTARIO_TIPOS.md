@@ -306,3 +306,44 @@ Las decisiones de nombres no se confunden con la implementación:
 El descriptor `str` figura en la clasificación interna `COPY_NAMES` porque esa tabla alimenta `VarKind` del flujo de ownership. No debe interpretarse como implementación del trait fuente `Copy`: duplicar el descriptor no duplica ni libera el buffer y el préstamo debe seguir vivo hasta su último uso. La auditoría de loans debe verificar esta separación.
 
 El catálogo numérico es un inventario de nombres, no un permiso para operar con todos. No se habilita una operación hasta definir sus dominios, resultado, errores, overflow/redondeo y representación común para cada backend.
+
+---
+
+## 18. Estado consolidado de las ocho familias documentales
+
+La autoridad normativa de las reglas comunes y de cada familia está en [contratos_tipos.md](contratos_tipos.md), secciones 1–13. Este inventario registra alcance y deuda sin convertir diseño en implementación.
+
+| Familia | Tipos incluidos | Cierre documental y brecha que permanece | Estado de implementación |
+|---|---|---|---|
+| Algebraicos | Option, Result, Struct, Enum | Contrato de tags, payload activo, inicialización parcial, movimientos, match, propagación, layout y Drop fijado. Falta completar decisiones/firmas de APIs no aprobadas y certificar cada combinación. | Frontend parcial/reconocido; IR, layout, Drop y backends no son universales. |
+| Agregados y vistas | Array[T,N], Tuple, Slice[T], Range | Reglas de N=0, overflow de layout, inicialización por elemento, movimientos parciales, límites y procedencia de vistas fijadas. Sintaxis/constructores y lowering siguen siendo gates. | Array/Tuple no tienen soporte fuente integral; Slice/Range no deben confundirse con tipos propietarios. |
+| Colecciones | List, Map, Set, SortedMap, SortedSet, Deque y futuras estructuras | Propiedad, Hash/Eq/Ord, colisiones, duplicados, orden, iteradores, invalidación, fallos y semántica no-Copy fijados. Las APIs adicionales deben especificarse antes de habilitarse. | Map y List tienen especializaciones parciales; no hay soporte genérico universal. |
+| Propiedad y concurrencia | Box, Shared, Weak, Mutex, Future | Identidad, transferencia, conteos, guards, cancelación, suspensión y Drop definidos como requisitos normativos. Faltan contratos operativos completos y evidencia por backend. | Reconocimiento/implementación parcial según tipo; no inferir concurrencia ni async completos. |
+| Nominales y dominio | Byte, Char, Unit, Never, Color, Pixel, Duration, Angle, IDs | Distinción alias/nominal, invariantes, conversiones, traits, layout y ABI fijados. Cada tipo de dominio aún requiere rango/unidad y API aprobados. | Catálogo/roadmap; no implica tipos fuente implementados. |
+| Numéricos avanzados | BigInt/BigUInt, Float16/BFloat16/Float128, Decimal, Rational, Complex, bits y packed | Precisión, formatos, redondeo, límites, división por cero, comparación y layout binario especificados como requisitos. Faltan decisiones de formato exacto donde se marca pendiente y vectores certificados. | Mayoritariamente planificados; no asumir runtime o backend. |
+| Científicos y multidimensionales | Quantity, Point, VectorN, Angle, Matrix, Tensor, NDArray, sparse | Dimensiones SI, operaciones geométricas, shape/strides, broadcasting, vistas y formatos sparse definidos. Faltan firmas/API y representación exacta por target. | Planificados; Tensor no implica GPU, SIMD ni autodiff. |
+| Funcionales y asíncronos | Funciones como valores, closures, Future, generadores, streams | Capturas, escape, transferencia, suspensión, cancelación, errores y Drop definidos como obligaciones. Falta completar modelo de ejecución y pruebas de cada transición. | No declarar async/generadores completos por la existencia de firmas o tipos registrados. |
+
+### 18.1 Estados que no deben confundirse
+
+- **Diseño catalogado:** el nombre y propósito aparecen en este inventario.
+- **Contrato documental:** están fijados dominio, invariantes, operaciones, errores, propiedad y composición.
+- **Frontend reconocido:** parser/typeck/checker aceptan y validan la construcción concreta.
+- **IR verificada:** lowering conserva identidad, movimientos, préstamos, layout y Drop y el verificador lo comprueba.
+- **Backend/runtime:** existe generación y ejecución real para un target/ABI y una especialización identificados.
+- **Certificado:** positivos, negativos, pruebas de seguridad y CI pasan en el commit indicado.
+
+Un estado superior requiere evidencia de todos los niveles anteriores. La ausencia de evidencia se registra como pendiente, no como soporte implícito.
+
+### 18.2 Pendientes que siguen abiertos por decisión, no por omisión
+
+1. La firma de lectura de elementos no-Copy en List y Map: elegir Clone explícito o vista ligada al contenedor; no emitir copias propietarias implícitas.
+2. La API de iteradores e invalidación para cada colección.
+3. El conjunto exacto de constructores/literales y la sintaxis fuente de Array, Tuple, Slice y Range.
+4. Los formatos exactos de Float128, Decimal y representación física de tipos empaquetados por target.
+5. La política pública de errores de asignación para cada API fallible y su equivalencia C/ASM.
+6. Los traits y límites de transferencia/compartición para Shared, Mutex, Future y closures.
+7. La API y las reglas de precisión de Quantity, Matrix, Tensor, autodiff y kernels.
+8. La política de ABI/versionado para tipos nominales exportados y agregados con layout público.
+
+Estos pendientes son explícitos y bloquean la habilitación de las capacidades afectadas. No autorizan a debilitar la especificación ni a modificar el orden técnico del PR.

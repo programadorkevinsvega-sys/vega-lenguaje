@@ -102,15 +102,15 @@ La API ordinaria de Vega debe ser sencilla y predecible, sin eliminar el acceso 
 
 `Int` siempre es de 64 bits y `Float` siempre es binary64, incluso en targets de 32 bits. Los tipos `IntPtr`/`UIntPtr` sí dependen del target. Los protocolos binarios, formatos persistentes y contratos FFI deben usar anchuras explícitas cuando el formato las requiera; nunca depender del tamaño de un puntero ni del tipo general por accidente.
 
+Los enteros de anchura fija usan overflow checked: una operación cuyo resultado no cabe produce trap/panic determinista. No hay wrapping ni saturación implícitos. La división entera trunca hacia cero y la división/resto por cero o `MIN / -1` falla de forma controlada. `Float`/`Float64` usan IEEE-754 binary64 y `Float32` binary32, con round-to-nearest, ties-to-even; los casos NaN, infinitos, subnormales y ceros con signo conservan las reglas IEEE-754. Estas reglas son independientes de C/ASM.
+
 #### Conversiones numéricas
 
-- No hay conversiones numéricas implícitas que puedan cambiar signo, truncar, desbordar o perder precisión.
-- `as` se permite únicamente cuando el compilador demuestra que la conversión es total y segura para el dominio de origen y destino. La validez debe comprobarse semánticamente; no basta con que el destino sea más ancho en bits (por ejemplo, enteros con distinto signo y conversiones entero/flotante requieren reglas propias).
-- Las conversiones que pueden fallar usan una operación comprobada, por ejemplo `.try_into()?`, cuyo error debe formar parte del tipo de retorno `Result` y propagarse mediante las reglas de `?`/`From`.
-- Las conversiones flotantes deben documentar y verificar pérdida de precisión, valores no finitos y límites. No convertir silenciosamente entre entero y flotante.
-- Los backends deben implementar las mismas reglas y resultados observables.
+El contrato normativo completo de conversiones, overflow y redondeo está en [contratos_tipos.md](contratos_tipos.md), secciones 2.1–2.4. En v0 no hay promociones numéricas implícitas; `as` no forma parte de la gramática actual. Una conversión potencialmente no representable debe ser comprobada y devolver `Result`; nunca trunca, envuelve ni cambia de signo silenciosamente. La política de overflow entero es checked con trap/panic determinista, común a C y ASM. Las operaciones flotantes observan IEEE-754 binary32/binary64.
 
 #### Texto, propiedad y vistas
+
+`String` y `str` contienen UTF-8 válido. `len()` cuenta bytes UTF-8 (no escalares Unicode ni grafemas); los offsets y límites de bajo nivel también son bytes. Las APIs por escalar o grafema deben usar nombres/unidades distintos. Una operación de mutación o truncado solo puede cortar en un límite UTF-8 válido. El contrato de bytes y el estado de métodos disponibles se detalla en [contratos_tipos.md](contratos_tipos.md), sección 3.
 
 - Un literal de texto escrito como `"Hola"` es la forma directa de expresar texto en el código. Cuando se materializa como valor `String`, produce un valor propietario con buffer y ciclo de vida propios; el contexto de préstamo puede exponerlo como `str` sin transferir la propiedad.
 - `String("Hola")` no se define como constructor especial ni como conversión implícita del lenguaje: la sintaxis de llamada ordinaria no debe confundirse con una operación de construcción de `String`. No se prescribe una API `String::from`/`String::new` hasta que sus firmas y soporte estén definidos explícitamente en la biblioteca estándar.

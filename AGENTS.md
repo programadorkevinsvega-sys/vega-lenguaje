@@ -122,7 +122,7 @@ Esta sección es obligatoria para todo agente y prevalece sobre cualquier instru
 - Vega solo admite una operación cuando el compilador puede demostrar que respeta los invariantes de tipos, propiedad, préstamos, vidas útiles, límites, aliasing, concurrencia y destrucción.
 - Si una prueba no puede establecerse, se rechaza antes de generar código. No sustituir el rechazo por una suposición optimista, cast, puntero genérico, ruta histórica ni fallback.
 - Una declaración, anotación, firma ABI, manifiesto o contrato externo expresa una obligación; por sí sola no demuestra que la implementación externa la cumpla.
-- Diferenciar siempre: especificado, documentado, implementado, conectado al camino de producción y certificado por pruebas/CI. No presentar una etapa como otra.
+- Usar en toda la documentación la escala común: **especificado**, **reconocido por frontend**, **representado/verificado en IR/Resource SSA**, **implementado en backend/runtime** (indicando target y subconjunto) y **certificado** por pruebas/CI observados. No presentar una etapa como otra.
 - El runtime puede defender invariantes y detectar errores, pero no sustituye la prueba estática ni autoriza operaciones rechazadas por frontend/IR.
 
 ### 2. Invariantes obligatorios del modelo de memoria Vega

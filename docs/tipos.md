@@ -138,33 +138,22 @@ Los backends deben consumir las mismas decisiones semánticas verificadas. No se
 
 
 
-Fase 1. String propietario y backends nativos
-**Implementación específica de String registrada como completada** en `odd/tasks/phase1-string-completion.md` (commits `d350615` y `18b34d0`). El task log registra ejecución diferencial C/ASM, transferencias, reasignaciones, retornos y fallo de asignación. Esto no equivale a certificar globalmente la Fase 1.1 del modelo de propietarios: el punto 1 de `docs/FASE_1_1_MODELO_COMPLETO_PROPIETARIOS.md` sigue condicionado a auditoría final y CI verde.
+Fase 1. String propietario y vistas str
 
-Resource SSA
-- Completar asignación de literales y concatenación de String.
-- Conservar OwnerId durante movimientos y transferencias.
-- Completar MoveOwner, AssignOwner y DropOwner.
-- Conectar temporales, locales, parámetros own y retornos entre funciones.
-- Resolver los estados de propietarios en ramas, bucles y retornos.
-- Garantizar destrucción exactamente una vez.
-Backend C
-- Terminar el generador directo desde Resource SSA.
-- Integrar el runtime lg_str.
-- Completar asignación, reemplazo, movimiento y destrucción.
-- Resolver préstamos read y las vistas str.
-- Eliminar las rutas incompletas que aceptan operaciones sin representarlas.
-Backend ASM
-- Implementar representación física de String.
-- ABI de parámetros y retornos propietarios.
-- Transferencias entre funciones.
-- Reserva y liberación de memoria.
-- Drop glue nativo.
-- Gestión de errores de asignación.
-Certificación: cadenas vacías, UTF-8, concatenación, movimientos, retornos, parámetros, reasignaciones, ramas, bucles y fallos de asignación. Comparación C/ASM con ASan, UBSan y contabilidad de memoria.
+**String propietario: implementación acotada registrada como completada** en odd/tasks/phase1-string-completion.md (commits d350615 y 18b34d0). El registro documenta ejecución diferencial C/ASM, transferencias, reasignaciones, retornos y fallo de asignación. El backend C de producción consume Resource SSA; ASM usa su emisor nativo String sobre Resource SSA. Esto no declara soporte de todos los métodos reconocidos por typeck ni certificación global de la Fase 1.1.
 
-Criterio de salida: String funciona realmente en ambos backends.
+**Pendiente: completar la semántica de vistas str y certificar la frontera String/str.**
+- Conservar LoanId, origen y liveness de cada vista hasta su último uso en el flujo de control.
+- Implementar y verificar coerción contextual String → str como préstamo read, sin copia ni transferencia de propiedad.
+- Rechazar vistas que escapen del origen, sobrevivan a move/drop/reasignación, se almacenen en agregados propietarios o crucen await sin contrato aprobado.
+- Bloquear mutación/realloc mientras existan préstamos incompatibles.
+- Precisar layout de vista y ABI interna sin convertir el registro privado actual de ASM en ABI pública.
+- Validar UTF-8 en las fronteras de bytes externos; comprobar límites UTF-8 para las operaciones por offset.
+- Unificar la política observable de fallos de asignación entre C y ASM y verificar atomicidad de construcción, crecimiento, concatenación y clonación.
+- Separar métodos reconocidos por frontend de métodos realmente bajados por cada backend; rechazar operaciones sin lowering.
+- Certificar moves, préstamos, retornos, ramas, bucles, temporales, UTF-8, errores y destrucción exactamente una vez mediante pruebas diferenciales, ASan/UBSan y contabilidad de memoria.
 
+Criterio de salida de esta parte pendiente: String propietario y str prestado comparten una semántica verificada; ninguna vista queda colgante y ningún backend inventa ownership. La ficha normativa completa está en contratos_tipos.md, sección 3.
 Fase 2. Completar todos los tipos escalares
 Tipos: Int (i64 fijo), UInt (u64 fijo), Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128, IntPtr, UIntPtr, Float (binary64), Float32, Float64, Bool, Char, Unit y Never.
 

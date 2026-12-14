@@ -1304,7 +1304,6 @@ fn apply_verified_drop_plans(
                         || (name == "List" && args.as_slice() == [LayoutType::I64])
                         || (name == "List" && args.as_slice() == [LayoutType::String])
                         || name == "Option"
-                        || name == "Map"
                 }
                 _ => false,
             };

@@ -4333,7 +4333,9 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             }
                             _ => false,
                         };
-                    let supported_generic_list = is_supported_recursive_list(&receiver.ty)
+                    let supported_generic_list = is_supported_list(&receiver.ty)
+                        && (is_supported_recursive_list(&receiver.ty)
+                            || auxiliary_lists.contains(&receiver.ty))
                         && !is_list_i64(&receiver.ty)
                         && !is_list_string(&receiver.ty)
                         && match name.as_str() {

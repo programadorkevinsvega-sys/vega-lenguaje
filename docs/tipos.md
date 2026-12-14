@@ -36,7 +36,7 @@ Este apartado fija la dirección del lenguaje; no adelanta fases de implementaci
 
 - Typeck registra Option[T] como `Some(T)`/`None` y Result[T,E] como `Ok(T)`/`Err(E)`. Comprueba `match` exhaustivo para enums conocidos y Bool.
 - `?` sobre Result comprueba el tipo de error de retorno y exige `From` cuando difiere; `?` sobre Option exige retorno Option. `unwrap` está clasificado como consumo por ownership.
-- El runtime/backend no debe inferirse desde el frontend: C tiene rutas acotadas de Option para Map y Result[Int,Error] para `String.to_int`; ASM soporta Option para resultados de Map dentro de su conjunto de tipos soportados, no Result genérico.
+- El runtime/backend no debe inferirse desde el frontend: C Resource SSA y ASM tienen rutas acotadas de Option para Map. `String.to_int` está en el generador AST histórico de pruebas, no en el backend C de producción; ASM tampoco ofrece Result genérico.
 - Struct/Enum son reconocidos por AST/parser/typeck y existen layouts/planes Drop parciales. Los backends de producción todavía no admiten codegen general de Struct/Enum desde Resource SSA.
 - `Never` es interno al type checker; no se acepta aún como tipo builtin de usuario. La exhaustividad y el flujo divergente se comprueban en frontend, pero su soporte backend depende del pipeline verificado.
 
@@ -47,7 +47,7 @@ La semántica normativa (overflow checked, IEEE-754, conversiones y unidades UTF
 - Lexer: enteros decimales convertidos a `i64`; flotantes decimales convertidos a `f64`; se ignoran guiones bajos sin validar su posición. No hay prefijos hex/bin/oct, exponentes, sufijos, literal Char ni escapes Unicode `\\u{...}`.
 - AST/parser: no existe nodo de cast `as`, operadores bitwise ni shifts; los literales solo son Int, Float, String y Bool.
 - Typeck: Int/Float son los únicos tipos aceptados por `require_numeric`; UInt y los enteros explícitos están registrados como tipos, pero no reciben la aritmética correspondiente. Float32/Float64 están registrados pero no reciben operaciones numéricas.
-- Backend: Verified scalar IR define overflow checked para Int add/sub/mul/negate y C/ASM lo verifican en esa ruta. El codegen AST heredado todavía contiene operaciones Int directas; no atribuirle la garantía checked. ASM scalar admite Int/Bool y rechaza Float; la ruta C tiene F64 en su subconjunto escalar, sin cobertura integral de conversiones.
+- Backend: Verified scalar IR define overflow checked para Int add/sub/mul/negate. ASM de producción lo verifica en su ruta escalar. El emisor C de bajo nivel que lo verifica está bajo `cfg(test)`; el C de producción no tiene todavía una ruta general de aritmética escalar verificada. El codegen AST heredado contiene operaciones Int directas y Float, pero es solo para pruebas. ASM scalar admite Int/Bool y rechaza Float.
 - Char y Never: Char no tiene literal/conversión; Never es interno al type checker y no un tipo builtin anotable.
 
 Estas limitaciones son discrepancias de implementación respecto del contrato, no alternativas semánticas permitidas.

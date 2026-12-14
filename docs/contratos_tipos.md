@@ -429,7 +429,7 @@ Esta sección registra las brechas que siguen abiertas después de comparar el c
 16. **String y str:** typeck unifica sus nombres para resolver tipos; checker/ownership conserva la distinción propietario/vista. `len()` devuelve hoy `Int`, en contradicción con `UIntPtr`; la unidad normativa se fija en bytes UTF-8. El runtime valida forma física de `lg_str`, no la codificación UTF-8 de datos arbitrarios externos. `to_int` usa `strtoll` y requiere normalizar espacios iniciales entre backends.
 17. **ABI y arquitectura:** el codegen ASM actual es x86-64 Linux/System V. Los perfiles de layout de otras arquitecturas no implican que exista codegen/runtime para ellas.
 
-18. **Opción y resultado:** el frontend conoce los tipos suma Option/Result y sus variantes, pero la cobertura de backends es parcial: Option acotado en Map y Result[Int,Error] para `String.to_int` en C; no equivale a soporte genérico.
+18. **Opción y resultado:** el frontend conoce los tipos suma Option/Result y sus variantes, pero la cobertura de backends es parcial: Option acotado en Map; Result genérico y `String.to_int` no están conectados al backend de producción.
 19. **Métodos desconocidos:** `typeck` devuelve `Dyn` para métodos no registrados de tipos builtin, tipos cualificados y módulos importados. El contrato exige error salvo contrato de módulo/std explícito; cerrar este fallback es una tarea de frontend prioritaria.
 20. **Literales:** los enteros se parsean como i64 y floats como f64; los `_` se descartan sin validar su ubicación. No hay sufijos, bases no decimales, exponentes, Char ni cast `as`. Los casos fuera de rango deben fallar léxicamente y las formas mal agrupadas deben rechazarse.
 

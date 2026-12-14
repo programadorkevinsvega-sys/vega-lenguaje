@@ -64,6 +64,25 @@ Las APIs usan tipos que reflejan su dominio: longitudes/capacidades/índices con
 - Un posible `unsafe` futuro deberá ser explícito y limitado a operaciones enumeradas, con obligaciones para validez de punteros, alineamiento, aliasing, duración, inicialización, asignadores, concurrencia y destrucción. Los wrappers seguros deberán encapsular y probar esas obligaciones.
 - Esta nota documenta criterios futuros; no habilita sintaxis ni adelanta la fase de implementación v0.
 
+### Inventario de implementación observado en esta rama
+
+Esta tabla separa reconocimiento del frontend de soporte de extremo a extremo. Los nombres registrados en typeck no equivalen a una implementación física en los dos backends.
+
+| Familia | Frontend/typeck | Resource SSA y runtime | Backend C | Backend ASM | Estado que debe comunicarse |
+|---|---|---|---|---|---|
+| `Int`, `Bool`, `Unit` | Reconocidos | CFG frontend verificado | Subconjunto documentado | Subconjunto escalar nativo | Implementación acotada; no representa todos los escalares |
+| `Float`, `Float32`, `Float64` | Nombres reconocidos | Sin cobertura completa común | No declarar paridad integral | Ruta escalar ASM los rechaza | Parcial |
+| Enteros de anchura fija | Typeck enumera hasta 64 bits; 128 bits y punteros no están en su catálogo builtin actual | Sin lowering integral completo | No certificado integralmente | Rechazados fuera del subconjunto escalar | Parcial/roadmap |
+| `String` / `str` | Tipados; ownership distingue propietario/vista | Resource SSA con identidad y transferencias para String raíz | String directo desde Resource SSA | String nativo desde Resource SSA | Subconjunto String completado según tarea; no equivale a soporte de agregados |
+| `List[T]` | Firma builtin parcial (`push`, `pop`, `get`, `contains`, `len`, `clear`) | Operaciones iniciales; identidad dinámica | `List[Int]` y usos auxiliares documentados | Listas auxiliares de Map; indexación solo `List[Int]` | No es una colección genérica completa |
+| `Map[K,V]` | Firmas builtin enumeradas | Operaciones explícitas y verificador de identidades de clave/valor | Especializaciones recursivas documentadas | Especializaciones recursivas documentadas | Implementación sustancial; T7 de Fase 6 parcial |
+| `Option[T]`, `Result[T,E]` | Variantes, match, unwrap y propagación presentes | Integración parcial; Option para resultados de Map | Option acotado para Map; no general | Rechazados por ruta escalar | Parcial |
+| `Struct`, `Enum`, `Tuple`, `Array` | Struct/Enum y genéricos reconocidos por frontend; demás según gramática | Layout/Drop en evolución, no integración general | Resource SSA C rechaza declaraciones Struct/Enum | Rechazados en la ruta actual | Parcial/roadmap |
+| `Shared[T]`, `Weak[T]`, `Mutex[T]`, `Slice[T]`, `Future[T]` | Algunos nombres están registrados; async produce Future | No hay runtime/IR integral para todos | No certificado | No certificado; async y vistas rechazados | Diseño y soporte parcial de frontend |
+| `Box[T]`, `Set[T]`, `SortedMap[K,V]`, `SortedSet[T]`, `Deque[T]` | No forman parte del catálogo builtin actual completo | Sin implementación integral | Sin soporte integral | Sin soporte integral | Roadmap; no declarar disponibles |
+
+Fuentes de estado: `src/typeck.rs`, `src/checker.rs`, `src/resource_ir.rs`, `src/resource_c_codegen.rs`, `src/asm_string_codegen.rs`, `docs/BACKENDS_C_ASM.md` y las tareas `odd/tasks/phase1-string-completion.md` / `odd/tasks/phase-6-map.md`. Las limitaciones por especialización y las pruebas ejecutables prevalecen sobre cualquier descripción general de una familia.
+
 ### Estado de implementación
 
 Este modelo es una decisión de diseño y un objetivo de implementación. Las fases siguientes del roadmap siguen siendo obligatorias: tipos escalares, agregados, genéricos, Option/Result, colecciones, vistas, memoria compartida y certificación. No declarar una familia terminada hasta que funcione en Resource SSA, C y ASM con pruebas de ejecución y rechazo.

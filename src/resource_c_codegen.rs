@@ -927,7 +927,7 @@ fn emit_map_instance(ty: &Type) -> String {
          static inline void lg_owned_{mangle}_drop(lg_owned_{mangle} *source) {{\n\
              lg_owned_{mangle}_validate(source);\n\
              if (source->active) {{\n\
-                 {name}_clear(&source->value);\n\
+                 lg_drop_{mangle}(&source->value);\n\
                  *source = (lg_owned_{mangle}){{ 0 }};\n\
              }}\n\
          }}\n"

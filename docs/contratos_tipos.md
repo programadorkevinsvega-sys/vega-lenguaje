@@ -140,7 +140,7 @@ El type checker y el checker de ownership reconocen actualmente estas firmas. Qu
 | `String` | `truncate(index)`, `clear()` | `Unit` | receptor `mut`; `truncate` recibe `read` |
 | `String` | `clone()` | `String` | `read`; clonación explícita |
 
-La firma que reconoce hoy typeck para `len()` es `Int`, pero la especificación v0 reserva `UIntPtr` para longitudes, capacidades e índices de plataforma. Por tanto, `Int` es una discrepancia de implementación que debe corregirse. El runtime actual almacena la longitud en bytes; la unidad normativa queda fijada en bytes UTF-8. Typeck trata `String` y `str` como el mismo constructor para unificación; checker/ownership conserva la distinción propietario/vista y prohíbe escapes/almacenamiento inválidos. Esa simplificación de typeck no convierte `str` en propietario.
+La firma que reconoce hoy typeck para `len()` es `Int`, pero la especificación v0 reserva `UIntPtr` para longitudes, capacidades e índices de plataforma. Por tanto, `Int` es una discrepancia de implementación que debe corregirse. El runtime actual almacena la longitud en bytes; la unidad normativa queda fijada en bytes UTF-8. La unificación del type checker debe exigir identidad nominal exacta: `String` y `str` son incompatibles sin una operación de préstamo explícita. El checker de ownership conserva además el origen y la duración de cada vista. No existe conversión implícita en ninguna dirección.
 
 La ruta ASM de String admite el subconjunto documentado en `BACKENDS_C_ASM.md`: literales UTF-8, concatenación, impresión, asignación/reemplazo, movimientos, ramas, bucles, parámetros `own`/`read` y retornos propietarios. No debe inferirse que los métodos de mutación tipados arriba ya tienen lowering nativo. La cobertura C también debe leerse desde la tabla de backends y sus pruebas.
 
@@ -442,7 +442,7 @@ Esta sección registra las brechas que siguen abiertas después de comparar el c
 14. **Box y colecciones adicionales:** `Box`, `Set`, `SortedMap`, `SortedSet` y `Deque` no forman parte del catálogo builtin actual de typeck ni tienen backends completos. Son roadmap, no APIs disponibles.
 15. **Struct/Enum y agregados:** el frontend puede declarar y comprobar Struct/Enum y genéricos, pero Resource SSA C rechaza declaraciones Struct/Enum y ASM también las rechaza en su ruta actual. Layout/Drop parciales no equivalen a codegen integral.
 16. **Option/Result:** typeck reconoce variantes, `match`, `unwrap` y propagación `?`; C usa Option en resultados de Map dentro de un subconjunto concreto. No existe soporte general de Option/Result en ambos backends.
-17. **String y str:** typeck unifica sus nombres para resolver tipos; checker/ownership conserva la distinción propietario/vista. `len()` devuelve hoy `Int`, en contradicción con `UIntPtr`; la unidad normativa se fija en bytes UTF-8. El runtime valida forma física de `lg_str`, no la codificación UTF-8 de datos arbitrarios externos. `to_int` usa `strtoll` y requiere normalizar espacios iniciales entre backends.
+17. **String y str:** contrato propietario/vista distinto; el type checker ahora exige identidad nominal exacta y tiene pruebas negativas de incompatibilidad. El descriptor de vista no copia el buffer ni equivale a propiedad. `len()` devuelve hoy `Int`, en contradicción con `UIntPtr`; la unidad normativa se fija en bytes UTF-8. El runtime valida forma física de `lg_str`, no la codificación UTF-8 de datos arbitrarios externos. `to_int` usa `strtoll` y requiere normalizar espacios iniciales entre backends.
 18. **ABI y arquitectura:** el codegen ASM actual es x86-64 Linux/System V. Los perfiles de layout de otras arquitecturas no implican que exista codegen/runtime para ellas.
 
 19. **Opción y resultado:** el frontend conoce los tipos suma Option/Result y sus variantes, pero la cobertura de backends es parcial: Option acotado en Map; Result genérico y `String.to_int` no están conectados al backend de producción.
@@ -465,3 +465,63 @@ Un tipo solo puede declararse **especificado** cuando tiene dominio, sintaxis, p
 **Reconocido por frontend** significa que lexer/parser/typeck/checker aceptan y validan la construcción; no prueba que pueda ejecutarse. **Representado y verificado en IR/Resource SSA** significa que el lowering conserva sus operaciones, identidad, ownership, préstamos y destrucción, y que el verificador los valida. **Implementado en backend/runtime** siempre debe indicar el target, ABI y subconjunto concreto que realmente se genera y ejecuta. **Certificado** exige pruebas positivas, negativas y diferenciales cuando correspondan, además de CI observado sobre el commit que se declara certificado.
 
 No saltar etapas ni usar “soportado” sin indicar el nivel alcanzado.
+
+## 12. Decisiones normativas para cerrar el inventario
+
+Esta sección fija nombres y categorías para evitar que el roadmap introduzca semánticas ambiguas. Una decisión de diseño no habilita automáticamente el tipo en v0: cada fila conserva sus gates de frontend, IR, layout, Drop, runtime, backends y certificación.
+
+### 12.1 String y str — decisión aprobada
+
+- **String:** tipo nominal compuesto y propietario; aridad 0. Posee un buffer UTF-8 mutable mediante receptor `mut`, longitud en bytes y capacidad; es responsable de liberar su asignación exactamente una vez. No es `Copy`; una transferencia es movimiento. La duplicación de contenido, cuando se ofrezca, será explícita y fallible si asigna memoria.
+- **str:** tipo nominal de vista prestada e inmutable; aridad 0. Representa una referencia más longitud a bytes UTF-8 válidos y está ligada a un préstamo/origen. No reserva, posee, libera ni extiende la vida del buffer. No puede almacenarse en campos de tipos propietarios, contenedores propietarios ni retornarse sin `from`. El descriptor físico podrá copiarse internamente solo como implementación de la misma vista; eso no concede el trait `Copy`, no duplica propiedad ni termina el préstamo.
+- **Compatibilidad:** `String` no unifica con `str`; ninguno se convierte implícitamente al otro. Un contexto `read str` puede recibir un préstamo de un `String` solo mediante una coerción de préstamo explícita y comprobada por el frontend/ownership; no es una unificación de tipos ni una conversión propietaria. La conversión de bytes externos a `String` valida UTF-8.
+- **Operaciones:** lectura de bytes y consultas puras pueden aceptar `read str`; mutaciones requieren `mut String`; consumo requiere `own String`. Una vista no permite mutación del buffer mientras el préstamo esté activo.
+- **Estado:** el type checker deja de unificar los nombres y añade pruebas negativas en ambas direcciones. La coerción de préstamo en argumentos, el modelo de vistas de primera clase y su integración completa en IR/backends siguen siendo gates separados; no declarar resuelto todo el sistema de vistas por eliminar la equivalencia.
+
+### 12.2 Tipos numéricos — inventariados, no todos operativos
+
+- Los nombres canónicos son `Int` (i64), `UInt` (u64), `Int8/16/32/64/128`, `UInt8/16/32/64/128`, `IntPtr`, `UIntPtr`, `Float` (binary64), `Float32` (binary32) y `Float64` (binary64).
+- Son tipos escalares primitivos, aridad 0. `IntPtr` y `UIntPtr` dependen del target y se reservan para tamaños, offsets e índices de plataforma; no son sustitutos de enteros de anchura fija.
+- Registro, operaciones y disponibilidad son estados diferentes. En el código auditado, el frontend registra solo `Int/UInt`, enteros de 8–64 bits y `Float/Float32/Float64`; `require_numeric` admite únicamente `Int` y `Float`. Los tipos de 128 bits y los pointer-sized siguen sin registro. No se afirma que el resto tenga aritmética ejecutable.
+- Antes de ampliar operadores se debe fijar, por operador y tipo: overflow (checked como comportamiento predeterminado; wrapping/saturating solo mediante operación explícita), división por cero, división signed mínima entre -1, resto, shifts/bitwise, negación, comparación, NaN/infinito, redondeo y conversiones. Las conversiones potencialmente fallidas devuelven un resultado tipado; no hay truncamiento, cambio de signo ni promoción implícita.
+- Hasta completar esos contratos, las operaciones no definidas se rechazan. C y ASM deben compartir resultados y diagnósticos para cada target.
+
+### 12.3 Vector — nombre reservado sin doble significado
+
+- `List[T]` es el nombre canónico de la secuencia dinámica genérica propietaria del núcleo.
+- `Vector[T]` no se aprueba como alias de secuencia dinámica ni como segundo contenedor equivalente a `List[T]`.
+- La familia matemática se nombra `VectorN[T]` para vectores de dimensión/rango N; los vectores con unidades o dimensiones físicas se expresan como `Quantity`/tipos geométricos con metadatos dimensionales explícitos. `Vector[T, Dimension]` queda retirado como forma canónica para evitar colisión.
+- Cualquier alias futuro debe resolver al mismo tipo canónico antes de typeck y no puede crear overloads por aridad con semánticas distintas.
+
+### 12.4 Array y argumentos constantes
+
+- `Array[T, N]` es un tipo compuesto genérico de almacenamiento contiguo fijo, con dos argumentos: tipo de elemento `T` y longitud constante no negativa `N`. `N` no es un tipo ni se infiere como argumento de tipo.
+- `N` debe validarse en compilación, junto con `N * sizeof(T)`, alineamiento y overflow de tamaño para el target. El elemento `T` debe ser almacenable; vistas prestadas no pueden convertirse en elementos propietarios.
+- El AST/typeck actual modela `TypeRef.args` como argumentos de tipo y no representa argumentos constantes. Por tanto `Array[T,N]` es diseño especificado, no tipo fuente habilitado. Su implementación requiere una representación diferenciada de argumentos de tipo/constante, evaluación constante restringida, layout, inicialización por elemento, movimiento parcial y Drop recursivo.
+
+### 12.5 Tipos nominales, aliases y nombres de dominio
+
+- **Tipo nominal:** tiene identidad propia, reglas de validación/operaciones y no se intercambia automáticamente con su representación.
+- **Alias:** es otro nombre para exactamente el mismo tipo; no crea layout, conversiones, overloads ni implementación de traits independiente.
+- Los nombres canónicos de anchura son `Int8`, `UInt8`, `Int16`, `UInt16`, `Int32`, `UInt32`, `Int64`, `UInt64`, `Int128` y `UInt128`. Las grafías `i8/u8/i16/u16/i32/u32/i64/u64/i128/u128` se reservan como posibles alias sintácticos futuros; no son nombres oficiales habilitados hoy.
+- `Byte` queda definido como alias exacto de `UInt8`, no como tipo nominal independiente. No puede tener aritmética, layout ni conversiones divergentes.
+- `Color` será un tipo nominal de dominio, no un alias ciego de `UInt32`. Su representación física, canales, orden, espacio de color, alfa, conversiones y operaciones deben quedar fijados en un contrato propio antes de habilitarlo.
+- `Pixel` será un tipo nominal de dominio distinto de `Color`; representa un elemento de imagen y deberá declarar formato/canales/espacio de color y relación con Color. No se asume que sea un entero empaquetado.
+- Los alias y tipos nominales no se habilitan hasta que typeck, layout/ABI, conversiones, operaciones, backends y pruebas correspondan. `Duration`, `Angle` y otros nombres especializados permanecen pendientes de una decisión equivalente.
+
+### 12.6 Ficha obligatoria para cada tipo
+
+Todo tipo del núcleo, biblioteca, dominio o FFI debe tener una ficha normativa con estos campos. Si un campo no aplica, debe decirse expresamente; no puede quedar implícito.
+
+1. **Identidad y propósito:** qué representa y qué valores admite.
+2. **Categoría:** primitivo, compuesto, algebraico, genérico, vista, recurso, tipo de biblioteca, nominal o alias.
+3. **Aridad y parámetros:** cantidad, clase de argumento (tipo/constante), restricciones y bounds.
+4. **Operaciones:** operaciones permitidas, firmas, modos `read/mut/own`, complejidad/costes observables relevantes y operaciones prohibidas.
+5. **Memoria:** Copy/Clone, propiedad o vista; identidad, movimientos, préstamos, aliasing, vida útil y Drop.
+6. **Composición:** combinaciones permitidas/prohibidas con structs, enums, Option/Result, colecciones, genéricos, async, concurrencia y FFI.
+7. **Representación:** layout, tamaño, alineamiento, padding, encoding, ABI y dependencia del target.
+8. **Errores y límites:** overflow, límites de índices/tamaños, asignación fallida, valores inválidos, errores de conversión y diagnósticos.
+9. **Backends:** estado separado para frontend, IR/Resource SSA, runtime, C y ASM; target y subconjunto exactos.
+10. **Certificación:** pruebas positivas, negativas, límites, destrucción/aliasing, diferenciales C/ASM y gates CI requeridos.
+
+Una ficha incompleta marca el tipo como **pendiente de especificación**; un tipo con ficha completa pero sin implementación sigue siendo **especificado/no implementado**. Nunca se infiere certificación por registro o por documentación.

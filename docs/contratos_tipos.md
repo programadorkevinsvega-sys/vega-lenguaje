@@ -306,6 +306,121 @@ La ruta ASM de String admite el subconjunto documentado en `BACKENDS_C_ASM.md`: 
 - Los índices de bytes deben caer en límites UTF-8. Ninguna operación puede producir UTF-8 inválido.
 - Las APIs futuras que asignen memoria deben definir su error recuperable o su política explícita de terminación.
 
+
+### 3.4 Ficha normativa de representación y propiedad
+
+#### A. Dominio y representación lógica
+
+- String es un valor propietario de una secuencia válida de bytes UTF-8. Su estado lógico comprende longitud en bytes y capacidad en bytes; la capacidad nunca puede ser menor que la longitud.
+- str es una vista prestada, inmutable y no propietaria de una región UTF-8 válida. Su estado lógico comprende dirección, longitud en bytes y procedencia del préstamo. No tiene capacidad propia ni responsabilidad de liberar memoria.
+- La representación física concreta de String (puntero, longitud, capacidad, discriminador inline/heap, allocator y metadatos de identidad) pertenece al layout verificado del target/runtime. No se fija aquí un número de palabras ni se convierte el registro privado actual de ASM en ABI pública.
+- La representación física de str puede reducirse a puntero y longitud en el runtime, pero su procedencia, LoanId, origen y liveness deben conservarse en frontend/IR hasta probar que ningún uso excede el préstamo. La ausencia de metadatos físicos no elimina las obligaciones estáticas.
+- La memoria de un String propietario debe proceder de un allocator conocido por el runtime que lo destruye. No se permite liberar con un allocator distinto ni mezclar pares de asignación/liberación.
+- El contenido siempre es UTF-8 válido. La longitud, capacidad, índices de byte y offsets de búsqueda se expresan en bytes; no equivalen a cantidad de escalares Unicode ni de grafemas.
+- No se promete normalización Unicode. Dos cadenas visualmente iguales con secuencias Unicode distintas siguen siendo secuencias de bytes distintas salvo que una API explícita de normalización se defina en el futuro.
+
+#### B. Propiedad, movimiento y duración de préstamos
+
+- String es no-Copy, propietario y requiere Drop. Asignar o pasar un String por un parámetro own mueve el valor; el origen queda invalidado y no puede leerse, mutarse, clonarse ni destruirse de nuevo.
+- clone() es una duplicación explícita: crea un buffer propietario independiente con el mismo contenido. No comparte el buffer ni transfiere la propiedad del original. El fallo de reserva debe ser observable y no puede dejar una mitad de clon publicada.
+- str no posee memoria, no ejecuta Drop del buffer y no implementa el trait fuente Copy. Duplicar su descriptor interno no duplica el texto ni extiende la vida útil del préstamo.
+- Un préstamo read str desde String mantiene vivo el propietario durante todos los usos de la vista. El préstamo no puede sobrevivir al propietario ni a una ruta de control en la que el propietario sea movido o destruido.
+- La vista solo puede originarse desde un propietario o desde otra vista cuyo préstamo pueda represtarse. El retorno de una vista solo se admite mediante una relación from explícita y verificable con un parámetro/origen; no se permite devolver una vista de un local temporal.
+- En v0, str no puede almacenarse como campo de un struct, elemento de una colección propietaria ni payload que escape de su origen. Tampoco puede cruzar una suspensión await ni una frontera de hilo salvo que exista un contrato de vida útil y Send explícito aprobado.
+- Mientras haya una vista viva, el propietario no puede ejecutar una operación que cambie el buffer, lo reasigne, lo libere o invalide su dirección. Los préstamos mut son exclusivos y no coexisten con préstamos read activos.
+- Una concatenación, crecimiento o mutación que pueda realocar el buffer requiere acceso mut exclusivo. No puede ejecutarse mientras exista una vista que dependa del buffer anterior.
+- Drop de String libera exactamente una vez el buffer activo. Un valor movido no se destruye en el origen; el nuevo propietario queda responsable. str no libera el buffer en ningún camino.
+
+#### C. Conversión entre propietario y vista
+
+- La coerción de String a str es únicamente un préstamo read contextual, nunca una conversión propietaria ni una copia. Debe crear y registrar un préstamo con origen y duración comprobables.
+- Una vista str no se convierte implícitamente a String: materializar un propietario exige una operación explícita que reserve memoria y copie los bytes. Esa operación puede fallar por asignación y debe producir un resultado fallido sin consumir ni invalidar la vista.
+- No se fija aún el nombre ni la sintaxis de esa operación explícita. No se habilitan String::from, String::new, to_string ni casts por aparecer como convenciones de otros lenguajes.
+- No existe conversión de bytes arbitrarios a String sin validación UTF-8. La validación fallida no publica un propietario parcialmente inicializado.
+- La conversión entre String y str no cambia encoding, normaliza Unicode ni modifica los bytes.
+
+### 3.5 Ficha normativa de operaciones y errores
+
+#### A. Operaciones reconocidas actualmente por el frontend
+
+La siguiente lista describe reconocimiento de firmas, no disponibilidad uniforme en todos los backends. Los modos y retornos se mantienen separados del estado de ejecución.
+
+| Receptor | Operación reconocida | Contrato semántico |
+|---|---|---|
+| String / str | len() | Longitud en bytes UTF-8. El retorno normativo es UIntPtr; el retorno Int que hoy reconoce typeck es una discrepancia pendiente. |
+| String / str | is_empty() | Consulta sin consumo ni mutación; true si la longitud en bytes es cero. |
+| String / str | to_int() | Parseo a Result[Int, Error]; no modifica ni consume el texto. Gramática exacta, whitespace permitido y clasificación detallada de errores siguen pendientes. |
+| String | push(value) | Mutación exclusiva del receptor; añade texto y conserva UTF-8 válido. La firma exacta del tipo de value debe respetar la declaración real del frontend. |
+| String | push_str(value) | Mutación exclusiva; añade los bytes de una vista/texto UTF-8 válido sin tomar propiedad de la vista. |
+| String | insert(index, value) | Mutación exclusiva; index es un offset en bytes y debe estar en un límite UTF-8. |
+| String | truncate(index) | Mutación exclusiva; conserva el prefijo hasta un límite UTF-8 válido y destruye lógicamente el sufijo. |
+| String | clear() | Mutación exclusiva; deja longitud cero y conserva un estado propietario válido. |
+| String | clone() | Clonación explícita; produce buffer independiente y no consume el original. Su fallo de asignación debe ser atómico. |
+
+La firma actual de len() es Int, aunque la unidad normativa es UIntPtr. La diferencia no se corrige por documentación ni se debe ocultar con un cast implícito. push, push_str, insert y truncate requieren además pruebas de límites UTF-8; que typeck reconozca una llamada no demuestra que el backend tenga lowering para ella.
+
+#### B. Operaciones semánticas permitidas
+
+- Consultar longitud, vacío y contenido no consume ni modifica el propietario.
+- La concatenación produce un String propietario nuevo. Ninguna entrada se consume salvo que una firma own explícita así lo declare.
+- push_str y la concatenación leen los bytes de la vista durante el préstamo; no almacenan la vista ni retienen un puntero a su origen.
+- La igualdad de texto, si se expone como operación, compara secuencias UTF-8 por contenido y no por dirección/capacidad. Su firma y trait deben aprobarse explícitamente antes de considerarse API v0.
+- No se define indexación por Int que devuelva un byte como Char. Un byte UTF-8 no es necesariamente un escalar Unicode.
+- No se habilitan offsets por grafema ni iteración Unicode implícita. Las futuras APIs deben nombrar la unidad (byte, escalar Unicode o grafema) en firma y documentación.
+- Las operaciones que reciben offsets de bytes deben comprobar límites y nunca cortar una secuencia UTF-8 por la mitad.
+- No se fijan todavía find, contains, starts_with, ends_with, as_str, remove ni replace como API v0; permanecen propuestas de la sección 3.3.
+
+#### C. Fallos y atomicidad
+
+Las condiciones siguientes son fallos semánticos que deben mapearse a un error tipado o a la política uniforme de terminación del runtime. Los nombres son categorías descriptivas, no nuevas variantes de Error ya disponibles.
+
+| Condición | Requisito |
+|---|---|
+| Reserva para construcción, crecimiento, concatenación o clonación falla | No publicar resultado parcial; conservar intactos los propietarios de entrada; propagar el error o terminar según política explícita. |
+| Bytes externos no son UTF-8 válido | Rechazar antes de crear String; no asumir validez por recibir puntero y longitud. |
+| Offset supera longitud | Rechazar sin leer fuera del buffer ni mutar el valor. |
+| Offset cae dentro de una secuencia multibyte | Rechazar; no producir texto UTF-8 inválido. |
+| Vista usada después de mover/destruir/reasignar su origen | Error estático de lifetime/ownership; nunca diferirlo a un puntero colgante en runtime. |
+| Mutación con préstamo incompatible activo | Rechazo estático. |
+| Parseo de to_int() inválido o fuera de rango | Err en Result[Int, Error]; no truncar ni envolver. |
+| Drop repetido, doble liberación o uso tras move | Violación del verificador; programa rechazado antes de generar código. |
+
+Toda operación que pueda fallar después de reservar memoria debe tener una frontera de publicación clara: o el nuevo estado queda completamente válido y pasa a ser propiedad del receptor, o el estado anterior permanece válido y se liberan únicamente los temporales creados por el intento. No puede perderse, duplicarse ni destruirse prematuramente el buffer original.
+
+La implementación ASM actual termina con código 101 ante fallo de malloc en su ruta de concatenación. Esa observación de implementación no define por sí sola la política normativa de errores recuperables para todas las APIs. La política de runtime debe unificarse antes de certificar equivalencia observable C/ASM.
+
+### 3.6 ABI, FFI y fronteras externas
+
+- String no es un char* C ni una estructura ABI pública por defecto. Pasarlo por valor a una función externa está prohibido salvo que un contrato FFI versionado defina layout, allocator, ownership, transferencia, retorno y destrucción.
+- str tampoco equivale automáticamente a const char*: la vista Vega tiene longitud explícita, bytes UTF-8 y lifetime. Una frontera C debe declarar puntero y longitud por separado y el modo read/duración del préstamo.
+- Un puntero recibido de C no puede convertirse en String propietario sin definir quién asignó la memoria, qué allocator la libera y cómo se valida UTF-8. Un const char* sin longitud no es suficiente para una vista Vega segura.
+- Los datos externos solo pueden exponerse como str tras comprobar puntero, longitud, vida útil y UTF-8 válido. La comprobación actual de puntero/longitud/ownership de lg_str no demuestra validez UTF-8.
+- La transferencia de un String a C exige consumir ownership (own) y un procedimiento de devolución/liberación compatible con el allocator declarado. Un préstamo read no autoriza al callee a retener el puntero.
+- ASM rechaza FFI en el estado actual. C solo puede admitir las firmas que el manifiesto/contrato FFI verifique; no se infiere seguridad a partir de una declaración externa.
+
+### 3.7 Matriz mínima de certificación para String y str
+
+Los mismos programas/vector de entrada deben ejecutarse en cada backend/target declarado. Una fila no queda certificada por probar solo un helper del runtime.
+
+| Área | Pruebas positivas | Pruebas negativas y de límite |
+|---|---|---|
+| UTF-8 | ASCII, secuencias multibyte de 2/3/4 bytes, cadena vacía | Secuencias truncadas, continuaciones inválidas, overlong, surrogate y valores fuera del rango Unicode |
+| Longitud | Bytes ASCII y multibyte; len coherente con bytes | No confundir bytes con escalares ni grafemas; discrepancia Int/UIntPtr |
+| Vista str | Préstamo read desde String, re-préstamo, último uso | Vista tras move/drop/reasignación; retorno de vista local; almacenamiento en campo/colección |
+| Exclusividad | Lecturas simultáneas compatibles | Mutación/realloc durante préstamo read; dos préstamos mut incompatibles |
+| Moves y Drop | Move entre locales, parámetros own, retornos, ramas y bucles | Uso del origen tras move; doble Drop; fuga; Drop de vista |
+| Clonación | Contenido idéntico con buffers independientes | Fallo de reserva; mutación de clon no altera original |
+| Mutación | push/push_str/insert/truncate/clear en límites válidos | Índice fuera de rango o dentro de multibyte; fallo de crecimiento; vista viva |
+| Concatenación | Vacío, ASCII, Unicode, auto-concatenación según aliasing permitido | Overflow de tamaño, fallo de malloc, entradas parcialmente consumidas |
+| Parseo | Enteros válidos según gramática aprobada | Texto inválido, whitespace/signos no aprobados, overflow, vacío |
+| FFI | Vista read con longitud y vida útil válidas; ownership explícito | NUL no terminado, puntero nulo/inválido, longitud incoherente, UTF-8 inválido, allocator incompatible |
+| Paridad | Mismo valor, bytes, resultado y código de salida en C/ASM | Diferencias de error, liberación, aliasing o salida ante fallos |
+| Instrumentación | ASan/UBSan y contabilidad de asignaciones/liberaciones | Fugas, use-after-free, double-free, lecturas fuera de rango |
+
+La certificación debe incluir cadenas vacías, literales UTF-8, concatenación, asignación, reemplazo, movimientos, temporales, parámetros own/read, retornos propietarios entre funciones, ramas, bucles, reasignaciones y fallos de asignación. Debe comprobarse destrucción exactamente una vez y que ningún str libera ni sobrevive a su origen.
+
+Estado de conformidad: String tiene implementación acotada documentada en C y ASM, pero eso no certifica todos los métodos reconocidos por frontend ni toda la semántica FFI/Unicode. str tiene reconocimiento parcial en frontend; la procedencia y liveness completas de préstamos y su integración/certificación de extremo a extremo siguen pendientes. El contrato no amplía el subconjunto aceptado por ningún backend.
+
 ## 4. Option[T] y Result[T,E]
 
 ### 4.1 Option[T]

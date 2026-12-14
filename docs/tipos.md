@@ -42,15 +42,18 @@ Este apartado fija la dirección del lenguaje; no adelanta fases de implementaci
 
 ### Estado real de escalares y sintaxis numérica
 
-La semántica normativa (overflow checked, IEEE-754, conversiones y unidades UTF-8) está definida en [contratos_tipos.md](contratos_tipos.md), secciones 2 y 3. El compilador actual todavía no implementa el catálogo completo:
+La semántica normativa completa de los escalares numéricos está en [contratos_tipos.md](contratos_tipos.md), secciones 2.1–2.8. Incluye identidad y aliases, rangos, layout, overflow checked, división/resto, bitwise, shifts, IEEE-754, conversiones exactas, literales, composición y matriz de certificación.
 
-- Lexer: enteros decimales convertidos a `i64`; flotantes decimales convertidos a `f64`; se ignoran guiones bajos sin validar su posición. No hay prefijos hex/bin/oct, exponentes, sufijos, literal Char ni escapes Unicode `\\u{...}`.
+- Identidad normativa: `Int = Int64`, `UInt = UInt64`, `Float = Float64`. Son aliases exactos, no tipos con semánticas independientes. La normalización de estos aliases aún no está completa en typeck.
+- Enteros: overflow produce `Overflow`; división por cero produce `DivisionByZero`; shifts inválidos producen `InvalidShift`. No hay wrapping, saturación ni promoción implícitos.
+- Flotantes: binary32/binary64 IEEE-754, round-to-nearest ties-to-even; sin fast-math. `%`, bitwise y shifts no están definidos para Float.
+- Conversiones: explícitas y exactas por defecto; los valores no representables producen `ConversionError`. No hay cast `as` ni API numérica general certificada.
+- Lexer: enteros decimales convertidos a `i64`; flotantes decimales convertidos a `f64`; no hay sufijos, prefijos hex/bin/oct ni notación científica.
 - AST/parser: no existe nodo de cast `as`, operadores bitwise ni shifts; los literales solo son Int, Float, String y Bool.
-- Typeck: Int/Float son los únicos tipos aceptados por `require_numeric`; UInt y los enteros explícitos están registrados como tipos, pero no reciben la aritmética correspondiente. Float32/Float64 están registrados pero no reciben operaciones numéricas.
-- Backend: Verified scalar IR define overflow checked para Int add/sub/mul/negate. ASM de producción lo verifica en su ruta escalar. El emisor C de bajo nivel que lo verifica está bajo `cfg(test)`; el C de producción no tiene todavía una ruta general de aritmética escalar verificada. El codegen AST heredado contiene operaciones Int directas y Float, pero es solo para pruebas. ASM scalar admite Int/Bool y rechaza Float.
-- Char y Never: Char no tiene literal/conversión; Never es interno al type checker y no un tipo builtin anotable.
+- Typeck: `require_numeric` acepta solo `Int` y `Float`. UInt, enteros explícitos y Float32/Float64 están registrados, pero no reciben la aritmética correspondiente. Int128/UInt128/IntPtr/UIntPtr no están registrados.
+- Backend: Verified scalar IR modela overflow checked para Int add/sub/mul/negate; ASM de producción lo verifica. El emisor C de bajo nivel está bajo `cfg(test)`, no es producción. Verified scalar IR aún no define división/resto. ASM de producción rechaza Float; no hay paridad numérica C/ASM certificada.
 
-Estas limitaciones son discrepancias de implementación respecto del contrato, no alternativas semánticas permitidas.
+Estas limitaciones son discrepancias de implementación respecto del contrato, no alternativas semánticas permitidas. No ampliar operadores ni tipos aceptados antes de completar lowering común, runtime, C, ASM y pruebas de la matriz normativa.
 
 ### Texto, colecciones y tipos compuestos
 

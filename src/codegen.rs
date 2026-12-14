@@ -1035,9 +1035,9 @@ fn c_owned_drop_symbol_for_layout(ty: &crate::verified_ir::LayoutType) -> Option
         LayoutType::Named { name, args } if name == "List" && args.len() == 1 => {
             match args.first()? {
                 LayoutType::I64 => Some("lg_owned_list_i64_drop".into()),
-                LayoutType::String => Some("lg_owned_list_owned_str_drop".into()),
+                LayoutType::String => Some("lg_drop_List_Str".into()),
                 LayoutType::Named { name, args } if name == "String" && args.is_empty() => {
-                    Some("lg_owned_list_owned_str_drop".into())
+                    Some("lg_drop_List_Str".into())
                 }
                 _ => {
                     let raw = c_drop_symbol_for_layout(ty)?;

@@ -34,6 +34,16 @@ Cada tipo debe especificar, sin excepciones:
 - Los fallos de asignación deben tener una política uniforme y observable. Las APIs que los exponen deben devolver `Result`; no se permite dejar un contenedor parcialmente actualizado.
 - `unwrap`/`expect` son operaciones explícitas que pueden terminar la ejecución por ausencia/error; no sustituyen el manejo normal de `Option`/`Result`.
 
+### 1.3 Traits estructurales relevantes
+
+- `Copy`: copia implícita permitida por las reglas del tipo.
+- `Clone`: duplicación explícita.
+- `Eq`: igualdad de equivalencia reflexiva, simétrica y transitiva.
+- `Hash`: hash coherente con `Eq`; si `a == b`, sus hashes deben ser iguales.
+- `Ord`: orden total coherente con `Eq`, para colecciones ordenadas.
+- `Send`: transferencia segura entre hilos.
+- Una implementación de `Eq`, `Hash` u `Ord` debe ser estable mientras el valor esté almacenado como clave/contenido de una colección que dependa de ella.
+
 ### 1.4 Terminología y reglas de composición
 
 Para evitar que los documentos usen palabras distintas para la misma garantía, se aplican estas definiciones en todo el proyecto:
@@ -48,15 +58,6 @@ Para evitar que los documentos usen palabras distintas para la misma garantía, 
 - **Soporte:** se informa por separado como **especificado**, **reconocido por frontend**, **bajado a IR/Resource SSA**, **soportado por backend/runtime** y **certificado**. No se abrevia esa cadena a “soportado” si falta alguna etapa necesaria para la afirmación.
 
 Regla general de composición: un agregado, colección o envoltorio no puede ampliar los permisos de su payload. Si un tipo interno es prestado, no-`Copy`, no-`Send` o requiere Drop, el tipo compuesto debe preservar esa restricción y su ciclo de vida. Una combinación no definida expresamente se rechaza de forma conservadora; no se le asigna una semántica por analogía con otro lenguaje.
-### 1.3 Traits estructurales relevantes
-
-- `Copy`: copia implícita permitida por las reglas del tipo.
-- `Clone`: duplicación explícita.
-- `Eq`: igualdad de equivalencia reflexiva, simétrica y transitiva.
-- `Hash`: hash coherente con `Eq`; si `a == b`, sus hashes deben ser iguales.
-- `Ord`: orden total coherente con `Eq`, para colecciones ordenadas.
-- `Send`: transferencia segura entre hilos.
-- Una implementación de `Eq`, `Hash` u `Ord` debe ser estable mientras el valor esté almacenado como clave/contenido de una colección que dependa de ella.
 
 ## 2. Tipos escalares
 

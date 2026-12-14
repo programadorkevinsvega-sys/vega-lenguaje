@@ -32,6 +32,14 @@ Este apartado fija la dirección del lenguaje; no adelanta fases de implementaci
 - `Bool`, `Char` (escalar Unicode válido), `Unit` y `Never` son tipos distintos. `Never` representa una expresión que no produce un valor ni retorna normalmente; debe ser compatible con el análisis de flujo y no confundirse con `Unit`.
 - No hay conversiones numéricas implícitas peligrosas. `as` solo para conversiones demostrablemente totales; las potencialmente fallidas usan conversión comprobada como `.try_into()?`. Los backends comparten idéntica semántica.
 
+### Estado real de Option, Result y tipos algebraicos
+
+- Typeck registra Option[T] como `Some(T)`/`None` y Result[T,E] como `Ok(T)`/`Err(E)`. Comprueba `match` exhaustivo para enums conocidos y Bool.
+- `?` sobre Result comprueba el tipo de error de retorno y exige `From` cuando difiere; `?` sobre Option exige retorno Option. `unwrap` está clasificado como consumo por ownership.
+- El runtime/backend no debe inferirse desde el frontend: C tiene rutas acotadas de Option para Map y Result[Int,Error] para `String.to_int`; ASM soporta Option para resultados de Map dentro de su conjunto de tipos soportados, no Result genérico.
+- Struct/Enum son reconocidos por AST/parser/typeck y existen layouts/planes Drop parciales. Los backends de producción todavía no admiten codegen general de Struct/Enum desde Resource SSA.
+- `Never` es interno al type checker; no se acepta aún como tipo builtin de usuario. La exhaustividad y el flujo divergente se comprueban en frontend, pero su soporte backend depende del pipeline verificado.
+
 ### Estado real de escalares y sintaxis numérica
 
 La semántica normativa (overflow checked, IEEE-754, conversiones y unidades UTF-8) está definida en [contratos_tipos.md](contratos_tipos.md), secciones 2 y 3. El compilador actual todavía no implementa el catálogo completo:

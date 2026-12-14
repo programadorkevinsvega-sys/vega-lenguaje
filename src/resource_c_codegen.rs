@@ -715,21 +715,21 @@ fn emit_owned_list_instance_body(
              for (int64_t i = 0; i < list->len; i++) {{ if (list->ids[i] == 0) lg_panic(\"ID de elemento {list} ausente\"); {validate_element} }}\n\
          }}\n\
          static inline void {list}_view_validate({view} view) {{ if (view.len < 0 || (view.len > 0 && view.ptr == NULL)) lg_panic(\"vista {list} invalida\"); }}\n\
-         static inline bool {list}_reserve({list} *list, int64_t requested) {{\n\
-             {list}_validate(list);\n\
-             if (requested < 0) lg_panic(\"capacidad {list} fuera de rango\");\n\
-             if (requested <= list->cap) return true;\n\
-             int64_t capacity = list->cap > 0 ? list->cap : 4;\n\
-             while (capacity < requested) {{ if (capacity > INT64_MAX / 2) {{ capacity = requested; break; }} capacity *= 2; }}\n\
-             if ((uint64_t)capacity > SIZE_MAX / sizeof({element_c}) || (uint64_t)capacity > SIZE_MAX / sizeof(uint64_t)) lg_panic(\"tamaño {list} fuera de rango\");\n\
-             {element_c} *values = lg_try_alloc((size_t)capacity * sizeof({element_c}));\n\
-             if (values == NULL) return false;\n\
-             uint64_t *ids = lg_try_alloc((size_t)capacity * sizeof(uint64_t));\n\
-             if (ids == NULL) {{ lg_runtime_free(values); return false; }}\n\
-             if (list->len > 0) {{ memcpy(values, list->ptr, (size_t)list->len * sizeof({element_c})); memcpy(ids, list->ids, (size_t)list->len * sizeof(uint64_t)); }}\n\
-             lg_runtime_release_list_storage(list->ptr, list->ids);\n\
-             list->ptr = values; list->ids = ids; list->cap = capacity; return true;\n\
-         }}\n\
+         static inline bool {list}_reserve({list} *l, int64_t requested) {{
+             {list}_validate(l);
+             if (requested < 0) lg_panic(\"capacidad {list} fuera de rango\");
+             if (requested <= l->cap) return true;
+             int64_t capacity = l->cap > 0 ? l->cap : 4;
+             while (capacity < requested) {{ if (capacity > INT64_MAX / 2) {{ capacity = requested; break; }} capacity *= 2; }}
+             if ((uint64_t)capacity > SIZE_MAX / sizeof({element_c}) || (uint64_t)capacity > SIZE_MAX / sizeof(uint64_t)) lg_panic(\"tamaño {list} fuera de rango\");
+             {element_c} *values = lg_runtime_realloc(l->ptr, (size_t)capacity * sizeof({element_c}));
+             l->ptr = values;
+             uint64_t *ids = lg_try_alloc((size_t)capacity * sizeof(uint64_t));
+             if (ids == NULL) return false;
+             if (l->len > 0) memcpy(ids, l->ids, (size_t)l->len * sizeof(uint64_t));
+             lg_runtime_free(l->ids);
+             l->ids = ids; l->cap = capacity; return true;
+         }}
          static inline void {list}_push({list} *list, {element_c} value) {{\n\
              {list}_validate(list);\n\
              {validate_value}\n\

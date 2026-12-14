@@ -46,7 +46,7 @@ Estados usados en las tablas:
 
 Todos son escalares primitivos de aridad cero, sin propiedad dinámica ni Drop; son valores Copy. Los alias no crean identidad, layout, overloads ni traits distintos. La normalización de alias aún es una brecha del type checker.
 
-**Semántica normativa:** enteros de precisión fija con overflow checked; división truncada hacia cero; resto con signo del dividendo; bitwise sobre N bits; shifts con conteo validado; flotantes IEEE-754 round-to-nearest, ties-to-even; sin fast-math; sin promociones ni conversiones implícitas. Las conversiones exactas fallan cuando el valor no es representable. Los detalles y la matriz de pruebas están en [contratos_tipos.md](contratos_tipos.md), secciones 2.1–2.8.
+**Semántica normativa:** enteros de precisión fija con overflow checked; división truncada hacia cero; resto con signo del dividendo; bitwise sobre N bits; shifts con conteo validado; flotantes IEEE-754 round-to-nearest, ties-to-even; sin fast-math; sin promociones ni conversiones implícitas. Las conversiones exactas fallan cuando el valor no es representable. Los detalles y la matriz de pruebas están en [contratos_tipos.md](contratos_tipos.md), secciones 2.1–2.9.
 
 **Estado real:** `require_numeric` admite únicamente `Int` y `Float`. Los demás nombres registrados no obtienen automáticamente aritmética. La IR/backend solo cubre subconjuntos concretos; la tabla de nombres no implica lowering, runtime ni certificación.
 

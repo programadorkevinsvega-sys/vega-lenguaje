@@ -196,12 +196,43 @@ Superficie propuesta: `len`, `is_empty`, `capacity`, `reserve`, `try_reserve`, `
 
 ### 6.2 Map[K,V]
 
-- Mapa hash sin orden garantizado.
-- Restricción mínima de clave: `K: Hash + Eq`; `Hash` debe ser coherente con `Eq`.
-- Valores V pueden ser cualquier tipo almacenable como propietario, incluyendo String, agregados y colecciones; no vistas prestadas.
-- Superficie, reemplazo, búsqueda, iteración, colisiones, rehash, fallos e invalidación se especifican en `docs/coleciones_estructuras.md`.
-- **PENDIENTE crítico:** `get`, `get_mut`, `keys`, `values` e `iter` requieren un modelo genérico de préstamos/iteradores. No devolver `Option[V]` o `List[V]` como si fueran valores propietarios sin imponer `V: Clone), mover la entrada o introducir una vista válida.
-- Claves flotantes, vistas, colecciones mutables y tipos con Hash/Eq inestables no son claves por defecto.
+**Contrato de la implementación existente (Resource SSA, C y ASM):** `Map[K,V]` es un mapa hash propietario. Las operaciones siguientes describen la API que reconoce hoy el compilador y los emisores; no implican soporte de cualquier combinación genérica.
+
+| Operación | Firma tipada actual | Semántica de propiedad |
+|---|---|---|
+| `len()` | `Int` | Número de pares vivos. |
+| `is_empty()` | `Bool` | Indica si no hay pares vivos. |
+| `insert(key, value)` | `Unit`; receptor `mut`, argumentos `own K` y `own V` | Consume clave y valor. Inserta o actualiza. Si la clave ya existe, conserva la clave almacenada, destruye la clave entrante equivalente y destruye/reemplaza el valor anterior; no devuelve el valor anterior. |
+| `get(key)` | `Option[V]`; receptor y clave `read` | Si existe, produce una copia propietaria del valor almacenado. Para valores no-`Copy`, la implementación usa la operación de clonación especializada; no es una vista ni un préstamo del mapa. |
+| `contains_key(key)` | `Bool`; receptor y clave `read` | Comprueba existencia sin consumir la clave de consulta. |
+| `remove(key)` | `Option[V]`; receptor `mut`, clave `read` | Elimina la entrada, destruye la clave almacenada y mueve el valor fuera del mapa. Si no existe, devuelve `None`. |
+| `keys()` | `List[K]`; receptor `read` | Crea una lista propietaria con copias/clones de las claves vivas. |
+| `values()` | `List[V]`; receptor `read` | Crea una lista propietaria con copias/clones de los valores vivos. |
+| `clear()` | `Unit`; receptor `mut` | Destruye claves y valores vivos y libera el almacenamiento interno del mapa. |
+| `clone()` | `Map[K,V]`; receptor `read` | Copia el mapa y clona sus claves/valores propietarios. Es explícito. |
+
+**Restricciones reales y brechas del compilador:**
+
+- La implementación Resource SSA de C y ASM solo admite claves con implementación verificada para `Int` o `String`. Otras claves se rechazan; no se infiere `Hash`/`Eq` para tipos arbitrarios.
+- Los valores admitidos por los emisores son `Int`, `Bool`, `String` y especializaciones recursivas admitidas de `List`/`Map`. La aceptación es por especialización concreta y lowering disponible, no por el mero hecho de que el tipo sea genérico.
+- `get`, `keys`, `values` y `clone` generan resultados propietarios mediante clonación. La firma genérica de typeck no expresa actualmente cotas explícitas `K: Clone`/`V: Clone`; antes de ampliar el catálogo debe hacerse que el sistema de traits/monomorfización compruebe las obligaciones de clonación y rechace tipos sin implementación.
+- El código de Resource SSA y los backends tienen operaciones explícitas para `get`, `contains_key`, `keys`, `values`, `len`, `is_empty`, `insert`, `remove` y `clear`. Las identidades de clave y valor son independientes; las transferencias, reemplazos y destrucciones se verifican desde Resource SSA.
+- El runtime actual usa hashing con semilla y direccionamiento abierto. El almacenamiento de entradas y las proyecciones implementadas conservan el orden de inserción en los casos probados; la especificación pública de Map sigue sin prometer orden de iteración hasta que esa decisión sea normativa.
+- Los fallos de reserva del runtime actual siguen la ruta de panic/terminación; no existe todavía una API pública `try_reserve`/`try_insert` con `Result` ni garantía transaccional recuperable.
+- C y ASM deben rechazar antes de emitir código toda especialización, operación o contrato Hash/Eq que no puedan verificar y bajar. No existe fallback al AST ni entre backends.
+
+**Operaciones todavía no habilitadas como API estable:** `get_mut`, `remove_entry`, `get_cloned`, `keys_cloned`, `values_cloned`, `iter`, `iter_mut`, `into_iter`, `capacity`, `reserve`, `try_reserve`, `try_insert` y `shrink_to_fit`. Algunas podrían derivarse de las operaciones actuales, pero no deben documentarse como disponibles hasta definir sus firmas, préstamos, errores y pruebas.
+
+**Reglas de reemplazo y destrucción verificadas en la implementación actual:**
+
+- Insertar una clave nueva crea identidades dinámicas distintas para clave y valor.
+- Insertar una clave equivalente no aumenta la longitud; se conserva la clave ya almacenada y se reemplaza el valor.
+- La identidad del valor anterior se retira y su Drop se ejecuta antes de instalar el nuevo valor.
+- Eliminar mueve el valor al `Option` resultado, retira las identidades de clave/valor y destruye la clave almacenada.
+- `clear` y Drop destruyen cada entrada viva y liberan el almacenamiento; los IDs ya retirados no se vuelven a destruir.
+- Rehash/reubicación preserva las identidades lógicas de las entradas y no debe ejecutar Drop como si fuese eliminación.
+
+**Criterio para ampliar Map:** cualquier nueva combinación debe tener pruebas positivas y negativas de typeck, Resource SSA, C y ASM; ejecución diferencial; contabilidad de identidades y destrucción recursiva; y diagnósticos explícitos para los tipos/operaciones no soportados. El estado de certificación de Fase 6 se registra en `odd/tasks/phase-6-map.md` y no se extiende a Set/SortedMap/SortedSet/Deque.
 
 ### 6.3 Set[T], SortedMap[K,V], SortedSet[T]
 

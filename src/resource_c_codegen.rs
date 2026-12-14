@@ -1177,10 +1177,10 @@ impl<'a> FunctionEmitter<'a> {
 
     fn list_source(&self, value: ValueId) -> Result<String> {
         let expression = self.expression(value)?;
-        if !is_list_i64(&expression.ty) {
+        if !is_supported_list(&expression.ty) {
             return Err(err(
                 &self.source.name,
-                format!("ValueId {} no es List[Int]", value.0),
+                format!("ValueId {} no es una List admitida", value.0),
             ));
         }
         let local = self
@@ -1203,10 +1203,10 @@ impl<'a> FunctionEmitter<'a> {
                 return Ok(local_name(*local));
             }
         }
-        Ok(format!(
-            "lg_owned_list_i64_borrow(&{})",
-            self.list_source(value)?
-        ))
+        let owned = owned_list_type(&expression.ty).ok_or_else(|| {
+            err(&self.source.name, format!("List sin representación propietaria: {:?}", expression.ty))
+        })?;
+        Ok(format!("{}_borrow(&{})", owned, self.list_source(value)?))
     }
 
     fn list_mut_expression(&self, value: ValueId) -> Result<String> {
@@ -1219,10 +1219,10 @@ impl<'a> FunctionEmitter<'a> {
                 ));
             }
         }
-        Ok(format!(
-            "lg_owned_list_i64_mut(&{})",
-            self.list_source(value)?
-        ))
+        let owned = owned_list_type(&expression.ty).ok_or_else(|| {
+            err(&self.source.name, format!("List sin representación propietaria: {:?}", expression.ty))
+        })?;
+        Ok(format!("{}_mut(&{})", owned, self.list_source(value)?))
     }
 
     fn list_string_source(&self, value: ValueId) -> Result<String> {
@@ -1342,7 +1342,7 @@ impl<'a> FunctionEmitter<'a> {
             return Ok(false);
         };
         let ty = &self.expression(*value)?.ty;
-        if !is_list_i64(ty) {
+        if !is_supported_list(ty) {
             return Err(err(
                 &self.source.name,
                 format!("Allocate List para ValueId {} con tipo {:?}", value.0, ty),
@@ -1364,9 +1364,17 @@ impl<'a> FunctionEmitter<'a> {
             .copied()
             .map(local_name)
             .unwrap_or_else(|| ssa_name(*value));
+        let storage = list_storage_type(ty).ok_or_else(|| {
+            err(&self.source.name, format!("List sin almacenamiento C: {:?}", ty))
+        })?;
+        let owned = owned_list_type(ty).ok_or_else(|| {
+            err(&self.source.name, format!("List sin propietario C: {:?}", ty))
+        })?;
         self.output.push_str(&format!(
-            "    {} = lg_owned_list_i64_init(lg_list_i64_new(INT64_C({})), {}u, {}u, {}u);\n",
+            "    {} = {}_init({}_new(INT64_C({})), {}u, {}u, {}u);\n",
             destination,
+            owned,
+            storage,
             capacity,
             owner.function,
             owner.index,

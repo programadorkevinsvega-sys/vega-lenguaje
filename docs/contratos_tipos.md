@@ -259,6 +259,48 @@ Cada familia requiere operaciones y reglas propias; no basta con declarar un ali
 - `Bit/BitArray/BitSet/BitField/Flags/PackedStruct`: orden de bits, endianess, alineamiento, padding, campos que cruzan palabras, atomicidad y accesos no alineados.
 - `Quantity[T,Dimension]`, `Vector[T,Dimension]`, `Point[T,Dimension]`, `Angle`: reglas dimensionales, conversiones de unidad, precisión y operaciones geométricas válidas.
 
+### 8.1 Autodiferenciación
+
+Tipos de biblioteca previstos: `Variable[T]`, `Gradient[T]`, `AutodiffContext`, `ComputationGraph`.
+
+Contrato mínimo:
+
+- Definir qué tipos numéricos admiten derivación (inicialmente Float/Float32/Float64 y, si se especifica, Complex).
+- `Variable[T]` representa un valor rastreado; `Gradient[T]` representa una derivada compatible con el tipo/shape del valor.
+- `AutodiffContext` delimita una sesión de cálculo, política de acumulación y ciclo de vida.
+- `ComputationGraph` posee nodos y buffers intermedios; debe definir topología, orden de evaluación, liberación después de backward y comportamiento ante errores.
+- Definir forward-mode y reverse-mode, acumulación de gradientes, gradientes dispersos, operaciones no diferenciables, derivadas en límites y reglas para valores constantes.
+- El grafo no puede introducir ciclos de ownership ni retener memoria indefinidamente. Los nodos/buffers deben tener identidad y Drop verificables.
+- No se asume autodiferenciación por declarar Float o Tensor; requiere API/runtime explícitos y operaciones registradas.
+
+### 8.2 Magnitudes, unidades y tipos geométricos
+
+Tipos conceptuales: `Quantity[T, Dimension]`, `Vector[T, Dimension]`, `Point[T, Dimension]`, `Angle`.
+
+- `Dimension` debe ser metadato de compilación con representación exacta de exponentes dimensionales.
+- Suma/resta exige dimensiones compatibles y conversión de unidades definida.
+- Multiplicación/división compone dimensiones; potencias/raíces requieren exponentes representables.
+- `Point - Point -> Vector`; sumar dos puntos no se habilita por defecto. `Point + Vector -> Point`.
+- `Angle` debe fijar unidad canónica y conversiones; no mezclar grados/radianes silenciosamente.
+- Definir precisión, redondeo, overflow y factores de conversión; no asumir Float64 universal.
+- Las siete dimensiones SI base y unidades derivadas deben ser reproducibles y versionadas en el catálogo.
+
+### 8.3 Vectores matemáticos, matrices y tensores
+
+Tipos: `VectorN[T]`, `Matrix[T]`, `Tensor[T,N]`, `NDArray[T,N]`, `SparseMatrix[T]`, `SparseTensor[T,N]`.
+
+Contrato funcional mínimo:
+
+- Construcción con shape validado; producto de dimensiones y cálculo de strides comprobados contra overflow.
+- Acceso/indexación N-dimensional con límites; slicing y sub-vistas prestadas.
+- `shape`, `strides`, `rank`, `size`, `is_contiguous`.
+- Operaciones elementwise, broadcast, transpose, reshape, contiguous/copy con condiciones de alias/copia explícitas.
+- Operaciones lineales como dot, matmul y reducciones solo para tipos numéricos que las definan.
+- Orden de ejes y layout (row-major/column-major), strides positivos/negativos si se admiten, alineamiento y ABI.
+- Sparse: formato explícito CSR/CSC/COO, invariantes de offsets/índices, orden, duplicados, ceros explícitos y conversión entre formatos.
+- Vistas mantienen préstamo al buffer; reallocation o mutación incompatible bloquea o invalida la vista conforme a reglas verificadas.
+- No implicar GPU, SIMD, autodiff o kernels optimizados por el solo hecho de tener Tensor/Matrix.
+
 ## 9. Matriz de combinaciones genéricas
 
 Una combinación se admite solo si cada parámetro satisface las restricciones del contenedor/operación y el tipo interno puede almacenarse con las reglas de ownership de Vega.

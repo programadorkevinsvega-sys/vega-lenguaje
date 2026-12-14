@@ -1535,7 +1535,10 @@ impl<'a> FunctionEmitter<'a> {
         else {
             return Err(err(
                 &self.source.name,
-                format!("ListMutate ValueId {} no referencia una llamada de método", call.0),
+                format!(
+                    "ListMutate ValueId {} no referencia una llamada de método",
+                    call.0
+                ),
             ));
         };
         let list_ty = self.expression(container)?.ty.clone();
@@ -1555,7 +1558,10 @@ impl<'a> FunctionEmitter<'a> {
             ));
         }
         let storage = list_storage_type(&list_ty).ok_or_else(|| {
-            err(&self.source.name, format!("List sin almacenamiento C: {:?}", list_ty))
+            err(
+                &self.source.name,
+                format!("List sin almacenamiento C: {:?}", list_ty),
+            )
         })?;
         let target = self.list_mut_expression(container)?;
         match operation {
@@ -4109,17 +4115,24 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 }
                 FrontendExpressionKind::Index { base, index } => {
                     let base_type = source.expressions.get(base.0 as usize).map(|base| &base.ty);
-                    let index_type = source.expressions.get(index.0 as usize).map(|index| &index.ty);
-                    let list_index = base_type == Some(&Type::Vega {
-                        head: "List".into(),
-                        args: vec![Type::I64],
-                        ownership: ValueOwnership::Owned,
-                    }) && index_type == Some(&Type::I64) && expression.ty == Type::I64;
-                    let map_index = base_type
-                        .and_then(|ty| map_types(ty))
-                        .is_some_and(|(key, value)| {
-                            Some(key) == index_type && value == &expression.ty
-                        });
+                    let index_type = source
+                        .expressions
+                        .get(index.0 as usize)
+                        .map(|index| &index.ty);
+                    let list_index = base_type
+                        == Some(&Type::Vega {
+                            head: "List".into(),
+                            args: vec![Type::I64],
+                            ownership: ValueOwnership::Owned,
+                        })
+                        && index_type == Some(&Type::I64)
+                        && expression.ty == Type::I64;
+                    let map_index =
+                        base_type
+                            .and_then(|ty| map_types(ty))
+                            .is_some_and(|(key, value)| {
+                                Some(key) == index_type && value == &expression.ty
+                            });
                     if !list_index && !map_index {
                         return Some(format!(
                             "Index ValueId {} no coincide con List[Int] o Map[Key, Value]",

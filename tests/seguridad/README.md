@@ -164,7 +164,7 @@ un commit revisable en la rama/PR, no mediante pushes automáticos del bot.
 
 ## Interoperabilidad FFI C ABI v2
 
-El compilador acepta bloques `extern modulo:` que declaran tipos opacos, registros externos y firmas con modos explícitos `read`, `mut` y `own`. El checker de ownership usa los mismos contratos que el type checker y conserva el análisis de préstamos persistentes, aliasing por proyección, movimientos parciales y liberación al último uso que ya existe en `main`.
+El compilador acepta bloques `extern modulo:` que declaran tipos opacos, registros externos y firmas con modos explícitos `read`, `mut` y `own`. El checker de ownership usa los mismos contratos que el type checker y conserva el análisis de préstamos persistentes, aliasing por proyección, movimientos parciales y liberación al último uso integrado en el pipeline de esta rama.
 
 El backend C implementa ABI v2: handles opacos con destructor obligatorio, transferencia única de propiedad, receptor `own self`, y `read String` mediante `lg_str_view` (puntero constante y longitud, sin bandera de heap). Los préstamos `read/mut` de registros con recursos embebidos y `mut String` se rechazan mientras no exista una vista ABI recursiva segura. CI compila el adaptador C bajo ASan/UBSan y prueba el manifiesto derivado del AST contra una firma incompatible.
 

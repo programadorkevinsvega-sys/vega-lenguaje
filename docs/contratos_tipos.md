@@ -48,38 +48,55 @@ Cada tipo debe especificar, sin excepciones:
 
 ### 2.1 Enteros
 
-Tipos: `Int` (= i64), `UInt` (= u64), `Int8/16/32/64/128`, `UInt8/16/32/64/128`, `IntPtr`, `UIntPtr`.
+**Tipos normativos:** `Int` = entero con signo de 64 bits; `UInt` = entero sin signo de 64 bits; `Int8`, `Int16`, `Int32`, `Int64`, `Int128`; `UInt8`, `UInt16`, `UInt32`, `UInt64`, `UInt128`; `IntPtr` y `UIntPtr` con anchura del target.
 
-Operaciones que deben definirse para cada anchura aplicable:
+**Semántica normativa de v0:**
 
-- Aritmética: suma, resta, multiplicación, división y resto.
-- Comparación: igualdad y orden.
-- Unarias: identidad y negación solo para tipos con signo.
-- Bits: AND, OR, XOR, NOT, desplazamiento izquierdo/derecho.
-- Conversión: segura total o comprobada/fallible.
-- Límites: mínimo/máximo, división por cero, división mínimo / -1, desplazamiento fuera de rango y overflow.
+- Las operaciones aritméticas enteras son de precisión fija y **overflow checked**. Si el resultado matemático no cabe en el tipo, se produce un trap/panic determinista; nunca wrapping, saturación ni comportamiento indefinido implícito.
+- `+`, `-` y `*` deben detectar overflow. La negación de un mínimo con signo también falla de forma controlada.
+- La división entera trunca hacia cero. El resto satisface `a == (a / b) * b + (a % b)` cuando la división es válida y conserva el signo del dividendo.
+- División o resto por cero, `MIN / -1` en tipos con signo y cualquier resultado no representable producen trap/panic.
+- Los desplazamientos, cuando se incorporen, exigirán un conteo menor que la anchura del tipo. El desplazamiento izquierdo será checked respecto al rango; no se usa para ocultar overflow.
+- No hay promoción aritmética implícita entre anchuras ni entre signed/unsigned. Ambos operandos deben tener el mismo tipo entero después de la inferencia contextual.
+- `IntPtr`/`UIntPtr` dependen del target y se reservan para tamaños, offsets, longitudes e índices de plataforma; no sustituyen anchuras portables de formatos o protocolos.
 
-**PENDIENTE normativo:** política de overflow por operación y tipo (checked, wrapping, saturating o fallible), y si existe modo de compilación que cambie esa política. C y ASM deben observar exactamente la misma regla. No se admite overflow indefinido ni una política dependiente del backend.
+**Estado del compilador:** el catálogo builtin actual incluye `Int`, `Int8/16/32/64` y `UInt`, `UInt8/16/32/64`, pero no `Int128`, `UInt128`, `IntPtr` ni `UIntPtr`. Los literales enteros se tokenizan como `i64` y se infieren como `Int`; no hay literales con sufijo, hexadecimales, binarios ni octales. El parser no tiene expresión de cast `as`. Typeck permite aritmética solo para `Int` y `Float`; no permite todavía usar los enteros explícitos aunque sus nombres estén registrados. La representación de literales tampoco puede expresar el valor positivo (2^{63}) que se necesita para escribir directamente `-9223372036854775808` como un único literal negativo.
 
-`IntPtr`/`UIntPtr` dependen del target y se reservan para tamaños, offsets, longitudes e índices de plataforma; no sustituyen anchuras portables de formatos o protocolos.
+**Integración y brechas:** Verified scalar IR ya modela `Checked` y los backends C/ASM exigen esa política para `Int` en suma, resta, multiplicación y negación. Sin embargo, el codegen AST heredado contiene rutas de aritmética `Int` que emiten operadores C directos y no forman parte de la garantía normativa. La división/resto y la detección de overflow deben quedar en una ruta verificada común antes de declarar paridad completa. Las anchuras de 8/16/32/128 bits, unsigned y pointer-sized requieren tipos IR, lowering, layout, C, ASM y pruebas de límites.
 
 ### 2.2 Punto flotante
 
-Tipos: `Float`/`Float64` (binary64), `Float32`; futuros `Float16`, `BFloat16`, `Float128`.
+**Tipos normativos:** `Float` y `Float64` son IEEE-754 binary64; `Float32` es IEEE-754 binary32. `Float16`, `BFloat16` y `Float128` son ampliaciones futuras, no tipos v0 disponibles.
 
-Contrato:
+**Semántica normativa:**
 
-- Operaciones aritméticas, comparación, clasificación (finite, NaN, infinito), signo y conversiones.
-- Especificar redondeo, subnormales, NaN, infinitos, división por cero, excepciones y comportamiento de conversión.
-- No asumir orden total para IEEE NaN. No habilitar `Eq`, `Hash` u `Ord` para flotantes como claves sin una política canónica explícita para NaN y -0/+0.
-- Una implementación software es válida si conserva la semántica observable especificada.
+- Las operaciones básicas observan IEEE-754, con redondeo predeterminado round-to-nearest, ties-to-even.
+- Se preservan los valores finitos, subnormales, infinitos, NaN y ceros con signo conforme al formato. La división por cero produce infinito o NaN según IEEE-754; no usa el trap entero.
+- Las comparaciones siguen IEEE-754: cualquier comparación ordenada con NaN es falsa; NaN no es igual a sí mismo; `+0.0 == -0.0`.
+- No se promete reproducibilidad bit a bit entre arquitecturas para operaciones trascendentales ni se habilitan optimizaciones fast-math que alteren las reglas observables anteriores.
+- Las conversiones entre precisión flotante y entre entero/flotante son explícitas y su política de redondeo/rango debe ser comprobada o indicada en el nombre de la operación. No se permite conversión implícita con pérdida silenciosa.
+- Float no implementa `Hash` ni `Ord` en v0. Su uso como clave hash/ordenada requiere una API de wrapper con política canónica de NaN y cero con signo.
+
+**Estado del compilador:** typeck registra `Float`, `Float32` y `Float64`, pero `require_numeric` acepta actualmente solo `Int` y `Float`; por tanto, `Float32/64` no tienen operadores aritméticos de frontend. El literal decimal se convierte a `f64` en el lexer y se infiere como `Float`. La IR escalar representa F64 y define `FloatIeee`; el backend C emite operaciones F64, pero el backend ASM scalar actual no admite F64. No hay literal float32, notación científica ni APIs generales de conversión certificadas.
 
 ### 2.3 Bool, Char, Unit y Never
 
-- `Bool`: `true`/`false`, negación, AND/OR/XOR y cortocircuito donde corresponda. El layout físico depende del ABI.
-- `Char`: un escalar Unicode válido, no un byte ni un grafema. Debe rechazar sustitutos y valores fuera del rango Unicode.
-- `Unit`: un único valor unitario; retorno sin dato útil.
-- `Never`: no tiene valores; representa flujo que no retorna normalmente. Debe integrarse con unificación, ramas, retornos y análisis de código inalcanzable; no es alias de Unit.
+- `Bool` tiene exactamente dos valores. `not` invierte el valor; `and` y `or` son de cortocircuito: el operando derecho solo se evalúa cuando es necesario. XOR puede añadirse como operador explícito, no se confunde con `or`.
+- `Char` es un escalar Unicode válido (U+0000..U+10FFFF excluyendo U+D800..U+DFFF), no un byte UTF-8 ni un grafema. Conversión desde entero valida el rango; conversión a texto codifica UTF-8.
+- `Unit` tiene un único valor y representa ausencia de dato útil; no es un recurso.
+- `Never` no tiene valores y representa una expresión que no retorna normalmente. Se unifica como tipo inferior en ramas/retornos, pero no es alias de Unit.
+
+**Estado del compilador:** `Bool` es builtin y tiene literales. No existe literal `Char` ni token de comilla simple; el nombre `Char` está registrado pero no hay API de construcción/conversión ni soporte backend completo. `Unit` se reconoce como tipo y retorno vacío. `Never` es un tipo interno del type checker, no figura en el catálogo builtin y no es todavía un tipo de anotación de usuario. La IR escalar y ASM soportan Bool; el soporte de XOR no está en AST.
+
+### 2.4 Operadores y conversiones: contrato común
+
+- Los operandos aritméticos deben tener el mismo tipo numérico concreto; no se insertan conversiones ni promociones implícitas.
+- Comparaciones solo están definidas para pares del mismo tipo y para traits que declaren la operación. Los flotantes siguen las reglas IEEE-754 anteriores.
+- `and`/`or` evalúan de izquierda a derecha y cortocircuitan; los backends deben conservar el orden y no evaluar el operando omitido.
+- La conversión segura total puede expresarse mediante una conversión explícita solo si el compilador demuestra que todo valor de origen es representable en destino. Una conversión potencialmente fallida devuelve `Result[Destino, ErrorDeConversion]` (o error tipado equivalente) y nunca trunca ni cambia de signo silenciosamente.
+- `as` no está habilitado en la gramática v0 actual. `.try_into()`, `.into()` y conversiones numéricas generales son diseño objetivo, no APIs implementadas.
+- `String.to_int()` es la única conversión de texto numérica registrada en el frontend y devuelve `Result[Int, Error]`. No debe confundirse con una conversión genérica de tipos numéricos.
+- El frontend debe rechazar métodos desconocidos. La resolución provisional de métodos no registrados a `Dyn` no constituye una extensión válida del lenguaje y debe cerrarse antes de certificar contratos.
 
 ## 3. String y str
 

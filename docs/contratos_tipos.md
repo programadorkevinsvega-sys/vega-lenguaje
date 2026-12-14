@@ -195,14 +195,13 @@ Las operaciones concretas, algoritmos y contratos detallados se desarrollan en `
 
 ### 6.1 List[T]
 
-Superficie propuesta: `len`, `is_empty`, `capacity`, `reserve`, `try_reserve`, `shrink_to_fit`, `push`, `insert`, `pop`, `remove`, `truncate`, `clear`, `contains`, `get`, `get_cloned`, `iter`, `iter_mut`, `into_iter`, `clone`.
+**API reconocida actualmente por typeck/checker:** `len() -> Int`, `is_empty() -> Bool`, `push(value: own T) -> Unit`, `pop() -> Option[T]`, `get(index: Int) -> Option[T]`, `contains(value: read T) -> Bool`, `clear() -> Unit` y `clone() -> List[T]`. Los modos del receptor son `read` para consultas/clonación y `mut` para `push`, `pop` y `clear`.
 
-- `push/insert` toman propiedad del elemento; `pop/remove` devuelven el elemento movido.
-- Reallocation mueve elementos sin duplicar ni perder OwnerId/AllocationId.
-- `get`/iteración de lectura deben devolver préstamos, no mover valores del contenedor.
-- `get_cloned` requiere `T: Clone`.
-- `iter_mut` presta elementos de forma exclusiva; no permite mutación estructural simultánea.
-- **PENDIENTE:** expresar vistas genéricas de elemento en la sintaxis y typeck actuales; no modelar `get` como `Option[T]` propietario sin especificar Clone o movimiento.
+**Semántica que ya puede afirmarse:** `push` transfiere el elemento al contenedor; `pop` es una extracción mutable que devuelve el elemento en `Option`; `clear` destruye los elementos vivos. La firma `get -> Option[T]` está registrada, pero no debe interpretarse como préstamo genérico: el checker clasifica su resultado como propietario y el sistema actual no expresa aún una vista genérica de elemento.
+
+**Pendiente crítico:** definir una única semántica segura para `get` con T no-`Copy` (por ejemplo, `T: Clone` con copia explícita o una vista prestada ligada al List). Typeck debe comprobar la cota o el préstamo elegido; no se permite generar una copia propietaria implícita de T sin contrato. También deben definirse `iter`, `iter_mut`, `into_iter`, `get_cloned`, capacidad/reserva y fallos.
+
+**Backend:** C tiene el subconjunto Resource SSA `List[Int]`; ASM utiliza listas auxiliares para Map y limita la indexación a `List[Int]`. No declarar `List[T]` genérico completo ni extrapolar soporte de Map a una implementación general de List.
 
 ### 6.2 Map[K,V]
 

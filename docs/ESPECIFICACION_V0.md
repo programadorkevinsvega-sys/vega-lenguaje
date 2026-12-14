@@ -65,6 +65,9 @@ Las diferencias de diseño que Vega persigue son la experiencia de escritura de 
 
 ### 3.1 Tipos
 
+El catálogo funcional ampliado y sus contratos por tipo (operaciones, restricciones genéricas, combinaciones, ownership, errores y pendientes) se documentan en [contratos_tipos.md](contratos_tipos.md), junto con [tipos.md](tipos.md) y [coleciones_estructuras.md](coleciones_estructuras.md). Esos documentos distinguen diseño/especificación de implementación y certificación; no habilitan automáticamente APIs fuera del alcance normativo de v0.
+
+
 ### Dos niveles de utilización de tipos
 
 Vega ofrece tipos habituales para escribir la mayoría de los programas con una API sencilla y tipos explícitos para los casos que requieren control preciso de representación, memoria, interoperabilidad o concurrencia. Esta distinción describe la experiencia de uso; no establece una proporción obligatoria de código ni implica que todos los tipos estén ya implementados.

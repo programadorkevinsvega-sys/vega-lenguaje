@@ -510,3 +510,15 @@ Reglas dimensionales previstas:
 - puntos geométricos y vectores no son intercambiables: restar dos puntos puede producir un vector, pero sumar dos puntos no se habilita automáticamente.
 
 La implementación debe definir representación exacta de exponentes, unidades derivadas, factores de conversión, precisión/redondeo y comportamiento de overflow. No asumir que `double` es la representación universal ni introducir conversiones silenciosas. Véase [formulas_nativas.md](formulas_nativas.md). Todo este apartado es diseño planificado, no soporte implementado.
+
+## Decisiones de identidad y nombres canónicos
+
+Las decisiones normativas detalladas están en [contratos_tipos.md](contratos_tipos.md), sección 12, y su inventario de estado en [INVENTARIO_TIPOS.md](INVENTARIO_TIPOS.md):
+
+- `String` es el propietario de un buffer UTF-8; `str` es una vista prestada inmutable. Son tipos distintos, no se unifican ni convierten implícitamente. El type checker ya aplica identidad nominal exacta; el soporte integral de préstamos/vistas continúa pendiente.
+- `List[T]` es la secuencia dinámica canónica. `Vector[T]` no se aprueba como alias ni como contenedor alternativo; `VectorN[T]` identifica el vector matemático. `Vector[T,Dimension]` no es forma canónica.
+- `Array[T,N]` exige un argumento de tipo y uno constante. No está habilitado porque el AST/type checker actual no representa const generics.
+- `Byte` se define como alias exacto de `UInt8`; `Color` y `Pixel` se reservan como tipos nominales con contratos propios. Las grafías abreviadas `i8/u8/f32/f64` no son nombres canónicos habilitados.
+- Los tipos numéricos registrados no comparten automáticamente operadores. En la implementación auditada, `require_numeric` acepta solo `Int` y `Float`; las reglas de overflow, conversiones, división, resto, bitwise, shifts y redondeo deben cerrarse antes de ampliar operaciones.
+
+Estas decisiones fijan identidad y clasificación; no adelantan soporte de runtime, layout, IR, backend o certificación.

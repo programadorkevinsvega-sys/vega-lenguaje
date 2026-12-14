@@ -392,7 +392,7 @@ def main() -> None:
                     raise SystemExit(f"Backend ASM diverge del oráculo: {fixture.name}")
                 asm_checked += 1
             elif not any(word in asm.stderr.lower() for word in
-                         ("no admite", "no soporta", "unsupported", "no implementado", "no puede bajar drop glue", "todavía no tiene representación en la ir scalar ssa", "sin lowering ASM Resource")):
+                         ("no admite", "no soporta", "unsupported", "no implementado", "no puede bajar drop glue", "todavía no tiene representación en la ir scalar ssa", "sin lowering asm resource")):
                 preserve_failure(f"fixture-{fixture.stem}-asm", fixture,
                                  asm.stderr, SEED)
                 raise SystemExit(

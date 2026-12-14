@@ -154,7 +154,7 @@ Operaciones futuras propuestas:
 - `map(fn(own T) -> U)`, `map_err(fn(own E) -> F)`.
 - `and_then(fn(own T) -> Result[U,E])`, `or_else(fn(own E) -> Result[T,F])`.
 - `ok() -> Option[T]`, `err() -> Option[E]`.
-- `? ` propaga Err y usa `From` únicamente si la conversión está implementada y verificada.
+- `?` propaga Err y usa `From` únicamente si la conversión está implementada y verificada.
 
 Las transformaciones mueven el payload activo y destruyen exactamente una vez el payload que se descarta. `unwrap` no debe copiar un valor propietario.
 
@@ -167,7 +167,7 @@ Las transformaciones mueven el payload activo y destruyen exactamente una vez el
 - Límites comprobados salvo que el compilador demuestre estáticamente el rango.
 - Movimiento/reasignación por elemento según estado de inicialización.
 - Drop recursivo solo de elementos inicializados; admite inicialización parcial segura.
-- `N=0) debe tener semántica definida.
+- `N=0` debe tener semántica definida.
 
 ### 5.2 Tuple[T1,...,Tn]
 
@@ -246,9 +246,9 @@ Superficie propuesta: `len`, `is_empty`, `capacity`, `reserve`, `try_reserve`, `
 
 ### 6.3 Set[T], SortedMap[K,V], SortedSet[T]
 
-- `Set[T]`: requiere `T: Hash + Eq); no garantiza orden.
-- `SortedMap[K,V]`: requiere `K: Ord); recorrido ordenado y búsqueda/inserción/eliminación con complejidad esperada O(log n) para árbol balanceado.
-- `SortedSet[T]`: requiere `T: Ord); unicidad conforme a comparación.
+- `Set[T]`: requiere `T: Hash + Eq`. no garantiza orden.
+- `SortedMap[K,V]`: requiere `K: Ord`. recorrido ordenado y búsqueda/inserción/eliminación con complejidad esperada O(log n) para árbol balanceado.
+- `SortedSet[T]`: requiere `T: Ord`. unicidad conforme a comparación.
 - Si `Ord` considera iguales dos valores, la colección debe tratarlos como una misma clave/elemento; `Ord` debe ser coherente con `Eq`.
 - Operaciones de conjuntos: unión, intersección, diferencia y diferencia simétrica son API propuestas; deben especificar si producen nueva colección o mutan el receptor.
 

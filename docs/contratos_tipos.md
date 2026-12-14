@@ -1,6 +1,6 @@
 # Contratos funcionales del sistema de tipos de Vega
 
-> Estado: especificación funcional ampliada y propuesta de API. Este documento completa el catálogo de `docs/tipos.md`; no declara que las APIs estén implementadas ni certificadas. Las firmas marcadas como propuestas requieren aprobación normativa antes de convertirse en sintaxis/stdlib estable. Las decisiones marcadas **PENDIENTE** bloquean la exposición de una API ambigua.
+> **Autoridad:** este documento contiene los contratos detallados del sistema de tipos de Vega v0 y desarrolla las decisiones generales de [ESPECIFICACION_V0.md](ESPECIFICACION_V0.md). `docs/tipos.md` es el catálogo y la matriz de estado; `docs/coleciones_estructuras.md` desarrolla el roadmap de contenedores. Ninguno de esos catálogos puede redefinir silenciosamente un contrato establecido aquí. Las firmas marcadas **PROPUESTA** o **PENDIENTE** no forman parte de la API v0 habilitada. La presencia de una firma en el frontend no demuestra que tenga lowering, runtime o soporte de backend.
 
 ## 1. Reglas comunes para todos los tipos
 
@@ -34,6 +34,20 @@ Cada tipo debe especificar, sin excepciones:
 - Los fallos de asignación deben tener una política uniforme y observable. Las APIs que los exponen deben devolver `Result`; no se permite dejar un contenedor parcialmente actualizado.
 - `unwrap`/`expect` son operaciones explícitas que pueden terminar la ejecución por ausencia/error; no sustituyen el manejo normal de `Option`/`Result`.
 
+### 1.4 Terminología y reglas de composición
+
+Para evitar que los documentos usen palabras distintas para la misma garantía, se aplican estas definiciones en todo el proyecto:
+
+- **Tipo:** conjunto de valores válidos y operaciones admitidas. El nombre registrado en el parser/typeck no demuestra que exista una representación ejecutable.
+- **Valor:** instancia concreta de un tipo durante la ejecución.
+- **Propietario:** único responsable de la vida útil y destrucción de un valor no-`Copy`. Un movimiento transfiere esa responsabilidad; no duplica el valor.
+- **Préstamo/vista:** acceso temporal a un valor o región propiedad de otro. `read` no modifica; `mut` exige exclusividad. Una vista no se convierte en propietaria por almacenarse, copiarse o pasar por un backend.
+- **Recurso:** valor cuya vida útil requiere una acción de destrucción/liberación. Su Drop debe ejecutarse exactamente una vez, salvo que haya sido movido a un nuevo propietario.
+- **Composición:** un tipo compuesto conserva recursivamente las reglas de sus campos, elementos o payloads. Solo la variante activa de un tipo suma contiene payload vivo; solo los campos/elementos inicializados participan en lectura, movimiento y Drop.
+- **Combinación genérica:** cada parámetro debe satisfacer las cotas exigidas por la operación concreta. No se infiere `Copy`, `Clone`, `Eq`, `Hash`, `Ord` o `Send` por el mero hecho de estar dentro de otro tipo.
+- **Soporte:** se informa por separado como **especificado**, **reconocido por frontend**, **bajado a IR/Resource SSA**, **soportado por backend/runtime** y **certificado**. No se abrevia esa cadena a “soportado” si falta alguna etapa necesaria para la afirmación.
+
+Regla general de composición: un agregado, colección o envoltorio no puede ampliar los permisos de su payload. Si un tipo interno es prestado, no-`Copy`, no-`Send` o requiere Drop, el tipo compuesto debe preservar esa restricción y su ciclo de vida. Una combinación no definida expresamente se rechaza de forma conservadora; no se le asigna una semántica por analogía con otro lenguaje.
 ### 1.3 Traits estructurales relevantes
 
 - `Copy`: copia implícita permitida por las reglas del tipo.

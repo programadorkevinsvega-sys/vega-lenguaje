@@ -487,7 +487,6 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
                     "static inline {} {}({} *source) {{ if (source == NULL) lg_panic(\"move de struct nulo\"); {} moved = *source; memset(source, 0, sizeof(*source)); return moved; }}\n",
                     cty, layout_move_name(&layout.name), cty, cty
                 ));
-                ));
             }
             FrontendTypeLayoutKind::Enum { variants } => {
                 for (index, variant) in variants.iter().enumerate() {
@@ -522,7 +521,6 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
                 output.push_str(&format!(
                     "static inline {} {}({} *source) {{ if (source == NULL) lg_panic(\"move de enum nulo\"); {} moved = *source; memset(source, 0, sizeof(*source)); source->tag = -1; return moved; }}\n",
                     cty, layout_move_name(&layout.name), cty, cty
-                ));
                 ));
             }
         }

@@ -66,7 +66,7 @@ Los mapas hash requieren contratos para Hash y Eq coherentes, semilla/aleatoriza
 | `keys()` | `List[K]` | Devuelve lista propietaria clonando las claves. |
 | `values()` | `List[V]` | Devuelve lista propietaria clonando los valores. |
 | `clear()` | `Unit` | Destruye entradas vivas y libera almacenamiento interno. |
-| `clone()` | `Map[K,V]` | Clonación explícita del mapa y de sus entradas. |
+| `clone()` | El frontend infiere `Map[K,V]` | El checker reconoce el método, pero Resource SSA todavía no representa `MapClone`; no se considera disponible en los backends. |
 
 El reemplazo no devuelve el valor anterior: conserva la clave canónica, destruye la clave entrante equivalente, retira la identidad y destruye el valor anterior, y luego instala el valor nuevo. `remove` sí transfiere el valor al `Option` resultado. Estas diferencias son normativas para la API implementada y no deben sustituirse por firmas propuestas distintas.
 
@@ -83,7 +83,7 @@ El reemplazo no devuelve el valor anterior: conserva la clave canónica, destruy
 
 #### Fuera de la API implementada
 
-No se deben presentar como disponibles `get_mut`, `remove_entry`, `get_cloned`, `keys_cloned`, `values_cloned`, `iter`, `iter_mut`, `into_iter`, `capacity`, `reserve`, `try_reserve`, `try_insert` ni `shrink_to_fit`. Requieren contratos específicos de préstamos, clonación, transferencia, fallos y/o invalidación antes de incorporarse.
+No se deben presentar como disponibles `clone` en los backends de producción, `get_mut`, `remove_entry`, `get_cloned`, `keys_cloned`, `values_cloned`, `iter`, `iter_mut`, `into_iter`, `capacity`, `reserve`, `try_reserve`, `try_insert` ni `shrink_to_fit`. Requieren contratos específicos de préstamos, clonación, transferencia, fallos y/o invalidación antes de incorporarse.
 
 ### 2.2 Contrato funcional de SortedMap, Set y SortedSet
 

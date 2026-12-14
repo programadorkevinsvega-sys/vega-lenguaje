@@ -267,19 +267,19 @@ fi
 echo "List[Int] mantuvo sus IDs y liberó el almacenamiento exactamente una vez."
 echo "::endgroup::"
 
-echo "::group::Map sigue rechazado explícitamente en Resource SSA C"
-map_source="tests/seguridad/positivos/colecciones_limites.lang"
+echo "::group::Map rechaza valores fuera del subconjunto Resource SSA C"
+map_source="tests/seguridad/negativos/resource_ssa_map_unsupported.lang"
 if "$compiler" --emit-c "$map_source" > "$work/unsupported-map.c" 2> "$work/unsupported-map.err"; then
-  echo "::error::Map se aceptó fuera del alcance List[Int]"
+  echo "::error::Map[String, Float] se aceptó fuera del subconjunto verificado"
   exit 1
 fi
 if ! grep -Fq "head: \"Map\"" "$work/unsupported-map.err" \
   || ! grep -Fq "sin fallback al AST" "$work/unsupported-map.err"; then
-  echo "::error::Map no produjo el rechazo Resource SSA esperado"
+  echo "::error::Map[String, Float] no produjo el rechazo Resource SSA esperado"
   cat "$work/unsupported-map.err"
   exit 1
 fi
-echo "Map continúa fuera del subconjunto y no usa fallback al AST."
+echo "Map[String, Float] sigue rechazado; los Map soportados no se bloquean globalmente."
 echo "::endgroup::"
 
 echo "::group::Auditoría generativa de programas aceptados en C y ASM"

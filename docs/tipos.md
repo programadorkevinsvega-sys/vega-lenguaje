@@ -42,7 +42,7 @@ Este apartado fija la dirección del lenguaje; no adelanta fases de implementaci
 
 ### Estado real de escalares y sintaxis numérica
 
-La semántica normativa completa de los escalares numéricos está en [contratos_tipos.md](contratos_tipos.md), secciones 2.1–2.8. Incluye identidad y aliases, rangos, layout, overflow checked, división/resto, bitwise, shifts, IEEE-754, conversiones exactas, literales, composición y matriz de certificación.
+La semántica normativa completa de los escalares numéricos está en [contratos_tipos.md](contratos_tipos.md), secciones 2.1–2.9. Incluye identidad y aliases, rangos, layout, overflow checked, división/resto, bitwise, shifts, IEEE-754, conversiones exactas, literales, composición y matriz de certificación.
 
 - Identidad normativa: `Int = Int64`, `UInt = UInt64`, `Float = Float64`. Son aliases exactos, no tipos con semánticas independientes. La normalización de estos aliases aún no está completa en typeck.
 - Enteros: overflow produce `Overflow`; división por cero produce `DivisionByZero`; shifts inválidos producen `InvalidShift`. No hay wrapping, saturación ni promoción implícitos.

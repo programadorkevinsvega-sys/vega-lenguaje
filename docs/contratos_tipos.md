@@ -308,6 +308,12 @@ La auditoría del PR #10 encontró diferencias que deben cerrarse antes de afirm
 4. `String.len()` y `str.len()` aparecen tipados como `Int`, mientras el contrato general de longitudes/índices apunta a `UIntPtr`; elegir y unificar una firma.
 5. La documentación lista operaciones de colecciones que aún no tienen firmas/modos/retornos/errores completos en typeck y checker.
 6. La especificación de colecciones todavía no formaliza un modelo general de vistas/iteradores prestados. Hasta resolverlo, no exponer APIs que devuelvan referencias genéricas implícitas.
+7. `typeck.rs::lower` valida que el nombre de tipo exista y baja sus argumentos, pero no comprueba de forma general la aridad genérica ni las cotas intrínsecas de `Map[K,V]`, `Set[T]` o `SortedMap[K,V]`. Las restricciones `Hash + Eq` y `Ord` descritas aquí todavía deben hacerse cumplir por typeck.
+8. `typeck.rs::method_call` deja caer métodos desconocidos de tipos builtin a `Dyn` en vez de producir un error específico. Eso no es aceptable para certificar una API: un método no declarado debe rechazarse o resolverse mediante una firma estándar explícita.
+9. `checker.rs` solo tiene contratos de ownership para un subconjunto de operaciones Map; `get`/ `contains_key` usan actualmente clasificación `Unknown`. Los modos de préstamo/mutación deben coincidir con cada firma tipada.
+10. `Map.insert` se tipa actualmente con retorno `Unit`, mientras que el contrato propuesto devuelve el valor anterior opcional al reemplazar. Elegir una firma y hacer coincidir typeck, checker, stdlib, documentación y pruebas.
+11. `Map.get` se tipa actualmente como `Option[V]`, y `keys`/`values` como `List[K]`/`List[V]`, sin exigir Clone ni modelar vistas prestadas. No usar estas firmas para valores no-Copy hasta cerrar el contrato.
+12. El PR contiene una prueba que exige que Map siga siendo rechazado por el camino Resource SSA/backend C fuera del subconjunto soportado. Por tanto, los métodos reconocidos por typeck no significan que Map esté integrado en runtime o backend.
 
 Estos son hallazgos de coherencia documental/técnica, no una afirmación de que la implementación actual ya los haya resuelto.
 

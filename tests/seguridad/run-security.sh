@@ -273,7 +273,7 @@ if "$compiler" --emit-c "$map_source" > "$work/unsupported-map.c" 2> "$work/unsu
   echo "::error::Map[String, Float] se aceptó fuera del subconjunto verificado"
   exit 1
 fi
-if ! grep -Fq "head: \"Map\"" "$work/unsupported-map.err" \
+if ! grep -Fq "Map value type" "$work/unsupported-map.err" \
   || ! grep -Fq "sin fallback al AST" "$work/unsupported-map.err"; then
   echo "::error::Map[String, Float] no produjo el rechazo Resource SSA esperado"
   cat "$work/unsupported-map.err"

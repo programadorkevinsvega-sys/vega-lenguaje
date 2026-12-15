@@ -217,13 +217,49 @@ fn is_supported_map(ty: &Type) -> bool {
     })
 }
 
+fn result_types(ty: &Type) -> Option<(&Type, &Type)> {
+    match ty {
+        Type::Vega {
+            head: "Result",
+            args,
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        } if args.len() == 2 => Some((&args[0], &args[1])),
+        _ => None,
+    }
+}
+
+fn is_error_type(ty: &Type) -> bool {
+    matches!(ty, Type::Resource(name) if name == "Error")
+        || matches!(ty, Type::Vega { head, args, .. } if head == "Error" && args.is_empty())
+}
+
+fn is_supported_result(ty: &Type) -> bool {
+    result_types(ty).is_some_and(|(ok, error)| {
+        is_error_type(error)
+            && !matches!(ok, Type::Vega { head, .. } if head == "Result")
+            && c_owned_type(ok, None).is_some()
+            && (ok.is_copy() || c_owned_drop(ok).is_some())
+    })
+}
+
 fn type_mangle(ty: &Type) -> Option<String> {
     match ty {
+        Type::Unit => Some("Unit".into()),
         Type::I64 => Some("Int".into()),
         Type::Bool => Some("Bool".into()),
         Type::String => Some("Str".into()),
         ty if is_supported_list(ty) => Some(format!("List_{}", list_element_mangle(ty)?)),
         ty if is_supported_map(ty) => map_mangle(ty),
+        ty if is_supported_result(ty) => {
+            let (ok, error) = result_types(ty)?;
+            Some(format!("Result_{}_{}", type_mangle(ok)?, type_mangle(error)?))
+        }
+        Type::Resource(name) => Some(ident(name)),
+        Type::Vega {
+            head,
+            args,
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        } if args.is_empty() => Some(ident(head)),
         _ => None,
     }
 }
@@ -254,6 +290,9 @@ fn owned_map_type(ty: &Type) -> Option<String> {
 }
 
 fn c_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
+    if is_supported_result(ty) {
+        return Some(format!("lg_{}", type_mangle(ty)?));
+    }
     match ty {
         Type::String => Some(if mode == Some(ParamMode::Read) {
             "lg_str".into()
@@ -274,6 +313,9 @@ fn c_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
 }
 
 fn c_owned_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
+    if is_supported_result(ty) {
+        return Some(format!("lg_{}", type_mangle(ty)?));
+    }
     map_storage_type(ty)
         .and_then(|storage| match mode {
             Some(ParamMode::Read) => Some(storage),
@@ -305,6 +347,12 @@ fn c_owned_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
 }
 
 fn c_owned_drop(ty: &Type) -> Option<String> {
+    if is_supported_result(ty) {
+        return Some(format!("lg_drop_{}", type_mangle(ty)?));
+    }
+    if is_error_type(ty) {
+        return Some("lg_drop_Error".into());
+    }
     match ty {
         Type::String => Some("lg_owned_str_drop".into()),
         Type::Vega { head, args, .. } if head == "String" && args.is_empty() => {
@@ -335,6 +383,12 @@ fn c_owned_drop(ty: &Type) -> Option<String> {
 }
 
 fn c_move_symbol(ty: &Type) -> Option<String> {
+    if is_supported_result(ty) {
+        return Some(format!("lg_move_{}", type_mangle(ty)?));
+    }
+    if is_error_type(ty) {
+        return Some("lg_move_Error".into());
+    }
     match ty {
         Type::String => Some("lg_owned_str_move".into()),
         Type::Vega { head, args, .. } if head == "String" && args.is_empty() => {
@@ -677,6 +731,68 @@ fn emit_layout_drop_glue(frontend: &FrontendModule) -> Result<String> {
             }
             FrontendTypeLayoutKind::Opaque { .. } => unreachable!(),
         }
+    }
+    Ok(output)
+}
+
+fn emit_result_helpers(frontend: &FrontendModule) -> Result<String> {
+    let mut results = BTreeSet::new();
+    let mut collect = |ty: &Type| {
+        if is_supported_result(ty) {
+            results.insert(ty.clone());
+        }
+    };
+    for function in &frontend.functions {
+        collect(&function.return_type);
+        for local in &function.locals {
+            collect(&local.ty);
+        }
+        for expression in &function.expressions {
+            collect(&expression.ty);
+        }
+    }
+    if results.is_empty() {
+        return Ok(String::new());
+    }
+
+    let mut output = String::from(
+        "static inline lg_Error lg_move_Error(lg_Error *source) { if (source == NULL) lg_panic(\\"move Error nulo\\"); lg_Error moved = *source; memset(source, 0, sizeof(*source)); return moved; }\\n",
+    );
+    output.push_str(
+        "static inline void lg_drop_Error(lg_Error *value) { if (value == NULL) return; lg_drop_str(&value->msg); memset(value, 0, sizeof(*value)); }\\n",
+    );
+    for ty in results {
+        let (ok, error) = result_types(&ty).expect("collected Result type");
+        let name = format!("lg_{}", type_mangle(&ty).expect("supported Result mangle"));
+        let ok_type = c_owned_type(ok, None)
+            .ok_or_else(|| err("<Result>", format!("payload Ok sin C: {:?}", ok)))?;
+        let error_type = c_owned_type(error, None)
+            .ok_or_else(|| err("<Result>", format!("payload Err sin C: {:?}", error)))?;
+        output.push_str(&format!(
+            "typedef struct {{ bool ok; union {{ {} ok_v; {} err_v; }} as; }} {};\\n",
+            ok_type, error_type, name
+        ));
+        output.push_str(&format!(
+            "static inline {} lg_move_{}({} *source) {{ if (source == NULL) lg_panic(\\"move Result nulo\\"); {} moved = *source; memset(source, 0, sizeof(*source)); return moved; }}\\n",
+            name,
+            type_mangle(&ty).expect("supported Result mangle"),
+            name,
+            name
+        ));
+        let mut drop_ok = String::new();
+        if let Some(drop) = c_owned_drop(ok) {
+            drop_ok = format!("{}(&value->as.ok_v);", drop);
+        }
+        let drop_error = c_owned_drop(error)
+            .map(|drop| format!("{}(&value->as.err_v);", drop))
+            .unwrap_or_default();
+        output.push_str(&format!(
+            "static inline void lg_drop_{}({} *value) {{ if (value == NULL) return; if (value->ok) {{ {} }} else {{ {} }} memset(value, 0, sizeof(*value)); }}\\n",
+            type_mangle(&ty).expect("supported Result mangle"),
+            name,
+            drop_ok,
+            drop_error
+        ));
     }
     Ok(output)
 }
@@ -4329,6 +4445,7 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
     let mut output = emit_opaque_layouts(frontend)?;
     output.push_str(&emit_map_helpers(frontend));
     output.push_str(&emit_layout_drop_glue(frontend)?);
+    output.push_str(&emit_result_helpers(frontend)?);
     output.push_str(&emit_external_prototypes(frontend)?);
     for function in &frontend.functions {
         let resource = resources

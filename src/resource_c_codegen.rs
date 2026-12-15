@@ -4416,10 +4416,15 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
         ));
     }
     if let Some(declaration) = frontend.declarations.iter().find(|declaration| {
+        let supported_struct = declaration.kind == FrontendDeclarationKind::Struct
+            && frontend.layouts.iter().any(|layout| {
+                layout.name == declaration.name
+                    && matches!(layout.kind, FrontendTypeLayoutKind::Struct { .. })
+            });
         !matches!(
             declaration.kind,
             FrontendDeclarationKind::Import | FrontendDeclarationKind::Extern
-        )
+        ) && !supported_struct
     }) {
         return Some(format!(
             "declaración {:?} '{}' sin lowering C Resource SSA",

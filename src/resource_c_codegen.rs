@@ -4883,3 +4883,64 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
     }
     None
 }
+
+
+#[cfg(test)]
+mod generated_drop_tests {
+    use super::*;
+    use crate::verified_ir::{
+        FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField, LayoutType,
+    };
+
+    #[test]
+    fn struct_drop_clears_owner_before_recursively_dropping_fields() {
+        let frontend = FrontendModule {
+            functions: Vec::new(),
+            declarations: Vec::new(),
+            layouts: vec![
+                FrontendTypeLayout {
+                    name: "Child".into(),
+                    generic_params: Vec::new(),
+                    derives_copy: false,
+                    kind: FrontendTypeLayoutKind::Struct {
+                        fields: vec![LayoutField {
+                            name: "text".into(),
+                            ty: LayoutType::String,
+                        }],
+                    },
+                },
+                FrontendTypeLayout {
+                    name: "Parent".into(),
+                    generic_params: Vec::new(),
+                    derives_copy: false,
+                    kind: FrontendTypeLayoutKind::Struct {
+                        fields: vec![LayoutField {
+                            name: "child".into(),
+                            ty: LayoutType::Named {
+                                name: "Child".into(),
+                                args: Vec::new(),
+                            },
+                        }],
+                    },
+                },
+            ],
+            borrow_contracts: Vec::new(),
+            external_calls: Vec::new(),
+            monomorphized_instances: Vec::new(),
+        };
+
+        let generated = emit_layout_drop_glue(&frontend).expect("Drop glue generation");
+        let parent = generated
+            .split("static inline void lg_drop_Parent(lg_Parent *value)")
+            .nth(1)
+            .expect("Parent Drop implementation");
+
+        let clear = parent
+            .find("memset(value, 0, sizeof(*value));")
+            .expect("owner is invalidated before field destruction");
+        let child_drop = parent
+            .find("lg_drop_Child(&remaining.f_child);")
+            .expect("nested field uses its verified destructor");
+        assert!(clear < child_drop, "owner invalidation must precede recursive Drop");
+    }
+}

@@ -252,7 +252,11 @@ fn type_mangle(ty: &Type) -> Option<String> {
         ty if is_supported_map(ty) => map_mangle(ty),
         ty if is_supported_result(ty) => {
             let (ok, error) = result_types(ty)?;
-            Some(format!("Result_{}_{}", type_mangle(ok)?, type_mangle(error)?))
+            Some(format!(
+                "Result_{}_{}",
+                type_mangle(ok)?,
+                type_mangle(error)?
+            ))
         }
         Type::Resource(name) => Some(ident(name)),
         Type::Vega {
@@ -2524,7 +2528,10 @@ impl<'a> FunctionEmitter<'a> {
     ) -> Result<()> {
         let result = self.expression(receiver)?.clone();
         let (ok_type, _) = result_types(&result.ty).ok_or_else(|| {
-            err(&self.source.name, format!("ValueId {} no es Result", receiver.0))
+            err(
+                &self.source.name,
+                format!("ValueId {} no es Result", receiver.0),
+            )
         })?;
         if !arguments.is_empty() {
             return Err(err(
@@ -2557,9 +2564,8 @@ impl<'a> FunctionEmitter<'a> {
                     .push_str(&format!("    {} = {};\n", ssa_name(call), predicate));
             }
             "unwrap" if return_type == ok_type => {
-                let result_c_type = c_owned_type(&result.ty, None).ok_or_else(|| {
-                    err(&self.source.name, "Result sin tipo C")
-                })?;
+                let result_c_type = c_owned_type(&result.ty, None)
+                    .ok_or_else(|| err(&self.source.name, "Result sin tipo C"))?;
                 let result_drop = c_owned_drop(&result.ty)
                     .ok_or_else(|| err(&self.source.name, "Result sin Drop C"))?;
                 let payload_move = c_move_symbol(ok_type);
@@ -2577,7 +2583,10 @@ impl<'a> FunctionEmitter<'a> {
                     .unwrap_or_else(|| ssa_name(call));
                 if ok_type.is_resource() {
                     let move_symbol = payload_move.ok_or_else(|| {
-                        err(&self.source.name, format!("payload Result sin move C: {:?}", ok_type))
+                        err(
+                            &self.source.name,
+                            format!("payload Result sin move C: {:?}", ok_type),
+                        )
                     })?;
                     self.output.push_str(&format!(
                         "    {} = {}(&{}.as.ok_v);\n",
@@ -3217,13 +3226,7 @@ impl<'a> FunctionEmitter<'a> {
             } => {
                 if let FrontendCallable::Method { receiver, name } = callee {
                     if result_types(&self.expression(receiver)?.ty).is_some() {
-                        self.emit_result_method(
-                            id,
-                            receiver,
-                            &name,
-                            &arguments,
-                            &expression.ty,
-                        )?;
+                        self.emit_result_method(id, receiver, &name, &arguments, &expression.ty)?;
                     } else if is_option_i64(&self.expression(receiver)?.ty) {
                         self.emit_option_i64_method(
                             id,
@@ -3566,7 +3569,9 @@ impl<'a> FunctionEmitter<'a> {
                         format!("ConstructResult ValueId {} no es Result soportado", value.0),
                     )
                 })?;
-                let expected = if variant == "Ok" { ok_type } else if variant == "Err" {
+                let expected = if variant == "Ok" {
+                    ok_type
+                } else if variant == "Err" {
                     error_type
                 } else {
                     return Err(err(
@@ -3603,9 +3608,8 @@ impl<'a> FunctionEmitter<'a> {
                 self.output.push_str(&format!(
                     "    {} = (lg_{}){{ .ok = {}, .as = {{ .{} = {} }} }};\n",
                     destination,
-                    type_mangle(&result_type).ok_or_else(|| {
-                        err(&self.source.name, "Result sin nombre C")
-                    })?,
+                    type_mangle(&result_type)
+                        .ok_or_else(|| { err(&self.source.name, "Result sin nombre C") })?,
                     if variant == "Ok" { "true" } else { "false" },
                     field,
                     payload_value
@@ -3745,10 +3749,7 @@ impl<'a> FunctionEmitter<'a> {
             ResourceInstruction::BindPattern { source, local } => {
                 let (result_type, _) = self.local_type(source.local)?;
                 let (ok_type, error_type) = result_types(result_type).ok_or_else(|| {
-                    err(
-                        &self.source.name,
-                        "BindPattern C requiere un origen Result",
-                    )
+                    err(&self.source.name, "BindPattern C requiere un origen Result")
                 })?;
                 let [crate::ownership_cfg::Projection::VariantField { variant, index: 0 }] =
                     source.projections.as_slice()
@@ -3771,15 +3772,17 @@ impl<'a> FunctionEmitter<'a> {
                 if self.local_type(*local)?.0 != payload_type {
                     return Err(err(
                         &self.source.name,
-                        format!("binding {} no coincide con payload Result::{variant}", local.0),
+                        format!(
+                            "binding {} no coincide con payload Result::{variant}",
+                            local.0
+                        ),
                     ));
                 }
                 let field = if variant == "Ok" { "ok_v" } else { "err_v" };
                 let source_value = format!("{}.as.{}", local_name(source.local), field);
                 if payload_type.is_resource() {
-                    let move_symbol = c_move_symbol(payload_type).ok_or_else(|| {
-                        err(&self.source.name, "payload Result sin movimiento C")
-                    })?;
+                    let move_symbol = c_move_symbol(payload_type)
+                        .ok_or_else(|| err(&self.source.name, "payload Result sin movimiento C"))?;
                     self.output.push_str(&format!(
                         "    {} = {}(&{});\n",
                         local_name(*local),
@@ -4446,7 +4449,10 @@ impl<'a> FunctionEmitter<'a> {
             } => {
                 let operand_type = self.expression(*operand)?.ty.clone();
                 let (ok_type, error_type) = result_types(&operand_type).ok_or_else(|| {
-                    err(&self.source.name, "el operador ? requiere Result soportado en C")
+                    err(
+                        &self.source.name,
+                        "el operador ? requiere Result soportado en C",
+                    )
                 })?;
                 let (_, return_error) = result_types(&self.resource.owner_model.return_type)
                     .ok_or_else(|| err(&self.source.name, "la función debe retornar Result para usar ?"))?;
@@ -4501,11 +4507,17 @@ impl<'a> FunctionEmitter<'a> {
             Term::Propagate { operand } => {
                 let operand_type = self.expression(*operand)?.ty.clone();
                 let (_, error_type) = result_types(&operand_type).ok_or_else(|| {
-                    err(&self.source.name, "propagación requiere Result soportado en C")
+                    err(
+                        &self.source.name,
+                        "propagación requiere Result soportado en C",
+                    )
                 })?;
-                let (_, return_error) =
-                    result_types(&self.resource.owner_model.return_type).ok_or_else(|| {
-                        err(&self.source.name, "la función que propaga debe retornar Result")
+                let (_, return_error) = result_types(&self.resource.owner_model.return_type)
+                    .ok_or_else(|| {
+                        err(
+                            &self.source.name,
+                            "la función que propaga debe retornar Result",
+                        )
                     })?;
                 if error_type != return_error {
                     return Err(err(
@@ -5270,7 +5282,10 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     }
                     if result_constructor {
                         let Some((ok, error)) = result_types(&expression.ty) else {
-                            return Some(format!("constructor Result '{}' sin tipos concretos", name));
+                            return Some(format!(
+                                "constructor Result '{}' sin tipos concretos",
+                                name
+                            ));
                         };
                         let expected = if name == "Ok" { ok } else { error };
                         if arguments.len() != 1
@@ -5595,12 +5610,13 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         .get(operand.0 as usize)
                         .map(|value| &value.ty);
                     let valid_operand = operand_type.is_some_and(|ty| is_supported_result(ty));
-                    let valid_return = result_types(&resource.owner_model.return_type)
-                        .is_some_and(|(_, error)| {
+                    let valid_return = result_types(&resource.owner_model.return_type).is_some_and(
+                        |(_, error)| {
                             operand_type
                                 .and_then(result_types)
                                 .is_some_and(|(_, operand_error)| operand_error == error)
-                        });
+                        },
+                    );
                     if !valid_operand || !valid_return {
                         return Some(format!(
                             "propagación ? de '{}' requiere Result C con tipo de error compatible",

@@ -517,10 +517,16 @@ fn emit_value(
         } if matches!(&expr.ty, Type::Vega { head, args, ownership: crate::verified_ir::ValueOwnership::Owned } if head == "Result" && args.len() == 2 && matches!(name.as_str(), "Ok" | "Err")) =>
         {
             let payload = arguments.first().copied().ok_or_else(|| {
-                format!("constructor Result::{} sin payload en ValueId {}", name, id.0)
+                format!(
+                    "constructor Result::{} sin payload en ValueId {}",
+                    name, id.0
+                )
             })?;
             if arguments.len() != 1 {
-                return Err(format!("constructor Result::{} requiere exactamente un payload", name));
+                return Err(format!(
+                    "constructor Result::{} requiere exactamente un payload",
+                    name
+                ));
             }
             output.push(ResourceInstruction::ConstructResult {
                 value: id,

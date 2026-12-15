@@ -1192,6 +1192,7 @@ struct FunctionEmitter<'a> {
     next_transfer: usize,
     output: String,
     external_calls: &'a [String],
+    layouts: &'a [crate::verified_ir::FrontendTypeLayout],
 }
 
 impl<'a> FunctionEmitter<'a> {
@@ -1201,6 +1202,7 @@ impl<'a> FunctionEmitter<'a> {
         functions: &'a HashMap<String, &'a FrontendFunction>,
         symbols: &'a HashMap<String, String>,
         external_calls: &'a [String],
+        layouts: &'a [crate::verified_ir::FrontendTypeLayout],
     ) -> Self {
         let mut value_slots = resource
             .owner_model
@@ -1320,6 +1322,7 @@ impl<'a> FunctionEmitter<'a> {
             next_transfer: 0,
             output: String::new(),
             external_calls,
+            layouts,
         }
     }
 
@@ -3334,6 +3337,87 @@ impl<'a> FunctionEmitter<'a> {
                 self.emitted.insert(*call);
                 Ok(())
             }
+            ResourceInstruction::ConstructStruct {
+                value,
+                name,
+                arguments,
+                owner_slot,
+            } => {
+                let layout = self
+                    .layouts
+                    .iter()
+                    .find(|layout| layout.name == *name)
+                    .ok_or_else(|| {
+                        err(
+                            &self.source.name,
+                            format!("constructor Struct '{}' sin layout verificado", name),
+                        )
+                    })?;
+                let crate::verified_ir::FrontendTypeLayoutKind::Struct { fields } = &layout.kind else {
+                    return Err(err(
+                        &self.source.name,
+                        format!("constructor '{}' no corresponde a un Struct", name),
+                    ));
+                };
+                if fields.len() != arguments.len() {
+                    return Err(err(
+                        &self.source.name,
+                        format!(
+                            "constructor '{}' recibe {} campos, layout requiere {}",
+                            name,
+                            arguments.len(),
+                            fields.len()
+                        ),
+                    ));
+                }
+                let mut initializers = Vec::with_capacity(fields.len());
+                for (field, argument) in fields.iter().zip(arguments) {
+                    let expected = layout_type_resource_type(&field.ty).ok_or_else(|| {
+                        err(
+                            &self.source.name,
+                            format!("tipo de campo no soportado: {}.{}", name, field.name),
+                        )
+                    })?;
+                    let actual = &self.expression(*argument)?.ty;
+                    if actual != &expected {
+                        return Err(err(
+                            &self.source.name,
+                            format!(
+                                "campo {}.{} espera {:?}, recibió {:?}",
+                                name, field.name, expected, actual
+                            ),
+                        ));
+                    }
+                    let initializer = if actual.is_resource() {
+                        self.owned_expression(*argument)?
+                    } else {
+                        self.emit_expression(*argument)?;
+                        ssa_name(*argument)
+                    };
+                    initializers.push(format!(
+                        ".f_{} = {}",
+                        ident(&field.name),
+                        initializer
+                    ));
+                }
+                if let Some(slot) = owner_slot {
+                    self.value_slots.insert(*value, *slot);
+                }
+                let destination = self
+                    .value_slots
+                    .get(value)
+                    .copied()
+                    .map(local_name)
+                    .unwrap_or_else(|| ssa_name(*value));
+                self.output.push_str(&format!(
+                    "    {} = (lg_{}){{ {} }};\\n",
+                    destination,
+                    ident(name),
+                    initializers.join(", ")
+                ));
+                self.emitted.insert(*value);
+                Ok(())
+            }
             ResourceInstruction::ListInsert {
                 container,
                 element,
@@ -4301,6 +4385,7 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
                 &functions,
                 &symbols,
                 &frontend.external_calls,
+                &frontend.layouts,
             )
             .emit()?,
         );
@@ -4626,14 +4711,42 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     arguments,
                     ..
                 } => {
+                    let struct_layout = frontend.layouts.iter().find(|layout| {
+                        layout.name == *name
+                            && matches!(layout.kind, FrontendTypeLayoutKind::Struct { .. })
+                    });
                     if name != "print"
+                        && struct_layout.is_none()
                         && !known_functions.contains(name.as_str())
                         && !frontend.external_calls.contains(name)
                     {
                         return Some(format!(
-                            "llamada '{}' sin cuerpo Vega ni contrato externo",
+                            "llamada '{}' sin cuerpo Vega, constructor Struct ni contrato externo",
                             name
                         ));
+                    }
+                    if let Some(layout) = struct_layout {
+                        let FrontendTypeLayoutKind::Struct { fields } = &layout.kind else {
+                            unreachable!()
+                        };
+                        if !matches!(
+                            &expression.ty,
+                            Type::Vega {
+                                head,
+                                ownership: ValueOwnership::Owned,
+                                ..
+                            } if head == name
+                        ) || fields.len() != arguments.len()
+                            || fields.iter().zip(arguments).any(|(field, argument)| {
+                                layout_type_resource_type(&field.ty).as_ref()
+                                    != source.expressions.get(argument.0 as usize).map(|value| &value.ty)
+                            })
+                        {
+                            return Some(format!(
+                                "constructor Struct '{}' no coincide con su layout tipado",
+                                name
+                            ));
+                        }
                     }
                     if frontend.external_calls.contains(name)
                         && arguments.iter().any(|argument| {
@@ -4976,7 +5089,8 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         .expressions
                         .get(value.0 as usize)
                         .is_some_and(|value| is_supported_map(&value.ty)),
-                    ResourceInstruction::AllocateString { .. }
+                    ResourceInstruction::ConstructStruct { .. }
+                    | ResourceInstruction::AllocateString { .. }
                     | ResourceInstruction::InitializeOwner { .. }
                     | ResourceInstruction::ReadOwner { .. }
                     | ResourceInstruction::MoveOwner { .. }

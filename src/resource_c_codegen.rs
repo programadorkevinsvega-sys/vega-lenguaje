@@ -591,9 +591,15 @@ fn emit_layout_drop_glue(frontend: &FrontendModule) -> Result<String> {
         let cty = format!("lg_{}", ident(&layout.name));
         match &layout.kind {
             FrontendTypeLayoutKind::Struct { fields } => {
+                // Make the owner slot inert before running any user/resource
+                // destructor. This gives struct Drop the same at-most-once
+                // property as enum Drop and makes already-moved fields safe:
+                // a moved field is zeroed by its move operation and the
+                // remaining live fields are transferred to this private copy.
                 output.push_str(&format!(
-                    "static inline void {}({} *value) {{\n    if (value == NULL) return;\n",
+                    "static inline void {}({} *value) {{\\n    if (value == NULL) return;\\n    {} remaining = *value;\\n    memset(value, 0, sizeof(*value));\\n",
                     layout_drop_name(&layout.name),
+                    cty,
                     cty
                 ));
                 for field in fields.iter().rev() {
@@ -608,7 +614,7 @@ fn emit_layout_drop_glue(frontend: &FrontendModule) -> Result<String> {
                     })?;
                     if let Some(drop_fn) = c_owned_drop(&field_ty) {
                         output.push_str(&format!(
-                            "    {}(&value->f_{});\n",
+                            "    {}(&remaining.f_{});\n",
                             drop_fn,
                             ident(&field.name)
                         ));

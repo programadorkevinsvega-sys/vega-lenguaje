@@ -2525,7 +2525,7 @@ impl<'a> FunctionEmitter<'a> {
                 err(&self.source.name, format!("campo propietario sin move C: {:?}", expression.ty))
             })?;
             self.output.push_str(&format!(
-                "    {} = {}(&{});\\n",
+                "    {} = {}(&{});\n",
                 ssa_name(id), move_symbol, source
             ));
             return Ok(format!("{}(&{})", move_symbol, ssa_name(id)));
@@ -5001,7 +5001,7 @@ mod generated_drop_tests {
 
         let generated = emit_layout_drop_glue(&frontend).expect("Drop glue generation");
         let parent = generated
-            .split("static inline void lg_drop_Parent(lg_Parent *value)")
+            .split("static inline void lg_drop_Parent(lg_Parent *value) {")
             .nth(1)
             .expect("Parent Drop implementation");
 

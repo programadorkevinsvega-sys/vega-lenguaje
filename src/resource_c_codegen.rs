@@ -3453,6 +3453,66 @@ impl<'a> FunctionEmitter<'a> {
                 self.emitted.insert(*call);
                 Ok(())
             }
+            ResourceInstruction::ConstructResult {
+                value,
+                variant,
+                payload,
+                owner_slot,
+            } => {
+                let result_type = self.expression(*value)?.ty.clone();
+                let (ok_type, error_type) = result_types(&result_type).ok_or_else(|| {
+                    err(
+                        &self.source.name,
+                        format!("ConstructResult ValueId {} no es Result soportado", value.0),
+                    )
+                })?;
+                let expected = if variant == "Ok" { ok_type } else if variant == "Err" {
+                    error_type
+                } else {
+                    return Err(err(
+                        &self.source.name,
+                        format!("variante Result desconocida: {}", variant),
+                    ));
+                };
+                let actual = &self.expression(*payload)?.ty;
+                if actual != expected {
+                    return Err(err(
+                        &self.source.name,
+                        format!(
+                            "Result::{} espera {:?}, recibió {:?}",
+                            variant, expected, actual
+                        ),
+                    ));
+                }
+                let payload_value = if actual.is_resource() {
+                    self.owned_expression(*payload)?
+                } else {
+                    self.emit_expression(*payload)?;
+                    ssa_name(*payload)
+                };
+                if let Some(slot) = owner_slot {
+                    self.value_slots.insert(*value, *slot);
+                }
+                let destination = self
+                    .value_slots
+                    .get(value)
+                    .copied()
+                    .map(local_name)
+                    .unwrap_or_else(|| ssa_name(*value));
+                let field = if variant == "Ok" { "ok_v" } else { "err_v" };
+                self.output.push_str(&format!(
+                    "    {} = (lg_{}){{ .ok = {}, .as = {{ .{} = {} }} }};\\n",
+                    destination,
+                    type_mangle(&result_type).ok_or_else(|| {
+                        err(&self.source.name, "Result sin nombre C")
+                    })?,
+                    if variant == "Ok" { "true" } else { "false" },
+                    field,
+                    payload_value
+                ));
+                self.emitted.insert(*value);
+                Ok(())
+            }
             ResourceInstruction::ConstructStruct {
                 value,
                 name,
@@ -4840,15 +4900,35 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         layout.name == *name
                             && matches!(layout.kind, FrontendTypeLayoutKind::Struct { .. })
                     });
+                    let result_constructor = matches!(name.as_str(), "Ok" | "Err")
+                        && is_supported_result(&expression.ty);
                     if name != "print"
                         && struct_layout.is_none()
+                        && !result_constructor
                         && !known_functions.contains(name.as_str())
                         && !frontend.external_calls.contains(name)
                     {
                         return Some(format!(
-                            "llamada '{}' sin cuerpo Vega, constructor Struct ni contrato externo",
+                            "llamada '{}' sin cuerpo Vega, constructor Struct/Result ni contrato externo",
                             name
                         ));
+                    }
+                    if result_constructor {
+                        let Some((ok, error)) = result_types(&expression.ty) else {
+                            return Some(format!("constructor Result '{}' sin tipos concretos", name));
+                        };
+                        let expected = if name == "Ok" { ok } else { error };
+                        if arguments.len() != 1
+                            || source
+                                .expressions
+                                .get(arguments[0].0 as usize)
+                                .is_none_or(|argument| &argument.ty != expected)
+                        {
+                            return Some(format!(
+                                "constructor Result::{} no coincide con el payload verificado",
+                                name
+                            ));
+                        }
                     }
                     if let Some(layout) = struct_layout {
                         let FrontendTypeLayoutKind::Struct { fields } = &layout.kind else {
@@ -5218,6 +5298,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         .get(value.0 as usize)
                         .is_some_and(|value| is_supported_map(&value.ty)),
                     ResourceInstruction::ConstructStruct { .. }
+                    | ResourceInstruction::ConstructResult { .. }
                     | ResourceInstruction::AllocateString { .. }
                     | ResourceInstruction::InitializeOwner { .. }
                     | ResourceInstruction::ReadOwner { .. }

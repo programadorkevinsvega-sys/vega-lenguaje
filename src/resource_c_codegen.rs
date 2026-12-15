@@ -4453,7 +4453,12 @@ impl<'a> FunctionEmitter<'a> {
                     )
                 })?;
                 let (_, return_error) = result_types(&self.resource.owner_model.return_type)
-                    .ok_or_else(|| err(&self.source.name, "la función debe retornar Result para usar ?"))?;
+                    .ok_or_else(|| {
+                        err(
+                            &self.source.name,
+                            "la función debe retornar Result para usar ?",
+                        )
+                    })?;
                 if error_type != return_error {
                     return Err(err(
                         &self.source.name,
@@ -4496,8 +4501,10 @@ impl<'a> FunctionEmitter<'a> {
                     self.output
                         .push_str(&format!("    {} = {}.as.ok_v;\n", destination, temporary));
                 }
-                self.output
-                    .push_str(&format!("    {}(&{});\n    goto vega_block_{};\n", result_drop, temporary, success));
+                self.output.push_str(&format!(
+                    "    {}(&{});\n    goto vega_block_{};\n",
+                    result_drop, temporary, success
+                ));
                 self.emitted.insert(try_value);
             }
             Term::Propagate { operand } => {

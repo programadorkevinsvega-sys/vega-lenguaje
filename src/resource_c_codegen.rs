@@ -621,7 +621,7 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
             FrontendTypeLayoutKind::Struct { .. } | FrontendTypeLayoutKind::Enum { .. }
         ) {
             output.push_str(&format!(
-                "static inline void {}(lg_{} *value);\\n",
+                "static inline void {}(lg_{} *value);\n",
                 layout_drop_name(&layout.name),
                 ident(&layout.name)
             ));

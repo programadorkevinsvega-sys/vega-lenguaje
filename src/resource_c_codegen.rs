@@ -220,10 +220,10 @@ fn is_supported_map(ty: &Type) -> bool {
 fn result_types(ty: &Type) -> Option<(&Type, &Type)> {
     match ty {
         Type::Vega {
-            head: "Result",
+            head,
             args,
             ownership: crate::verified_ir::ValueOwnership::Owned,
-        } if args.len() == 2 => Some((&args[0], &args[1])),
+        } if head == "Result" && args.len() == 2 => Some((&args[0], &args[1])),
         _ => None,
     }
 }
@@ -2560,8 +2560,6 @@ impl<'a> FunctionEmitter<'a> {
                 let result_c_type = c_owned_type(&result.ty, None).ok_or_else(|| {
                     err(&self.source.name, "Result sin tipo C")
                 })?;
-                let result_move = c_move_symbol(&result.ty)
-                    .ok_or_else(|| err(&self.source.name, "Result sin move C"))?;
                 let result_drop = c_owned_drop(&result.ty)
                     .ok_or_else(|| err(&self.source.name, "Result sin Drop C"))?;
                 let payload_move = c_move_symbol(ok_type);
@@ -4369,7 +4367,7 @@ impl<'a> FunctionEmitter<'a> {
                 let (_, error_type) = result_types(&operand_type).ok_or_else(|| {
                     err(&self.source.name, "propagación requiere Result soportado en C")
                 })?;
-                let (return_ok, return_error) =
+                let (_, return_error) =
                     result_types(&self.resource.owner_model.return_type).ok_or_else(|| {
                         err(&self.source.name, "la función que propaga debe retornar Result")
                     })?;
@@ -5532,12 +5530,6 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             source.name
                         ));
                     }
-                }
-                other => {
-                    return Some(format!(
-                        "terminador {:?} sin lowering en '{}'",
-                        other, source.name
-                    ));
                 }
             }
             for instruction in &block.instructions {

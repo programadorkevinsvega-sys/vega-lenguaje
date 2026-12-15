@@ -5008,7 +5008,6 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
     None
 }
 
-
 #[cfg(test)]
 mod generated_drop_tests {
     use super::*;

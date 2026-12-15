@@ -3312,6 +3312,12 @@ impl<'a> FunctionEmitter<'a> {
                             ));
                         }
                         let message = self.view_expression(arguments[0])?;
+                        let destination = self
+                            .value_slots
+                            .get(&id)
+                            .copied()
+                            .map(local_name)
+                            .unwrap_or_else(|| ssa_name(id));
                         self.output.push_str(&format!(
                             "    {} = lg_error(lg_clone_str({}));\n",
                             destination, message

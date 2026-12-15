@@ -3381,7 +3381,46 @@ impl<'a> FunctionEmitter<'a> {
                 *inserted_value_id,
             ),
             ResourceInstruction::AssignPlace { target, value } => {
-                let target_expression = self.expression(*target)?;
+                let target_expression = self.expression(*target)?.clone();
+                if matches!(&target_expression.kind, FrontendExpressionKind::Field { .. }) {
+                    let (local, fields) = self.local_field_path(*target).ok_or_else(|| {
+                        err(&self.source.name, "asignación de campo requiere una proyección local")
+                    })?;
+                    let destination = format!(
+                        "{}.{}",
+                        local_name(local),
+                        fields
+                            .iter()
+                            .map(|field| format!("f_{}", ident(field)))
+                            .collect::<Vec<_>>()
+                            .join(".")
+                    );
+                    let value_type = &self.expression(*value)?.ty;
+                    if value_type != &target_expression.ty {
+                        return Err(err(
+                            &self.source.name,
+                            format!(
+                                "AssignPlace cambia el tipo del campo {:?} a {:?}",
+                                target_expression.ty, value_type
+                            ),
+                        ));
+                    }
+                    if target_expression.ty.is_resource() {
+                        let transferred = self.owned_expression(*value)?;
+                        self.output.push_str(&format!(
+                            "    {} = {};\\n",
+                            destination, transferred
+                        ));
+                    } else {
+                        self.emit_expression(*value)?;
+                        self.output.push_str(&format!(
+                            "    {} = {};\\n",
+                            destination,
+                            ssa_name(*value)
+                        ));
+                    }
+                    return Ok(());
+                }
                 let FrontendExpressionKind::Index { base, index } = &target_expression.kind else {
                     return Err(err(
                         &self.source.name,
@@ -3545,6 +3584,33 @@ impl<'a> FunctionEmitter<'a> {
                         // MapInsert/MapMutate execute the verified replacement/removal
                         // and retire the dynamic key/value IDs together with their Drop.
                         // Emitting a second projected drop here would double-free the entry.
+                        return Ok(());
+                    }
+                    if place.projections.iter().all(|projection| {
+                        matches!(projection, crate::ownership_cfg::Projection::Field(_))
+                    }) {
+                        let field_path = format!(
+                            "{}.{}",
+                            local_name(place.local),
+                            place.projections
+                                .iter()
+                                .map(|projection| match projection {
+                                    crate::ownership_cfg::Projection::Field(name) => {
+                                        format!("f_{}", ident(name))
+                                    }
+                                    _ => unreachable!(),
+                                })
+                                .collect::<Vec<_>>()
+                                .join(".")
+                        );
+                        let drop = c_owned_drop(ty).ok_or_else(|| {
+                            err(
+                                &self.source.name,
+                                format!("campo proyectado sin Drop C: {:?} ({:?})", place, ty),
+                            )
+                        })?;
+                        self.output
+                            .push_str(&format!("    {}(&{});\\n", drop, field_path));
                         return Ok(());
                     }
                     return Err(err(
@@ -5034,20 +5100,29 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         source
                             .expressions
                             .get(target.0 as usize)
-                            .is_some_and(|target| {
-                                matches!(
-                                    &target.kind,
-                                    FrontendExpressionKind::Index { base, index }
-                                        if source.expressions.get(base.0 as usize)
-                                            .is_some_and(|base| is_list_i64(&base.ty))
-                                            && source.expressions.get(index.0 as usize)
-                                                .is_some_and(|index| index.ty == Type::I64)
-                                )
+                            .zip(source.expressions.get(value.0 as usize))
+                            .is_some_and(|(target, value)| {
+                                if target.ty != value.ty {
+                                    return false;
+                                }
+                                match &target.kind {
+                                    FrontendExpressionKind::Index { base, index } => {
+                                        is_list_i64(
+                                            &source.expressions[base.0 as usize].ty,
+                                        ) && source.expressions[index.0 as usize].ty == Type::I64
+                                            && value.ty == Type::I64
+                                    }
+                                    FrontendExpressionKind::Field { .. } => {
+                                        if target.ty.is_resource() {
+                                            c_owned_drop(&target.ty).is_some()
+                                                && c_move_symbol(&target.ty).is_some()
+                                        } else {
+                                            matches!(target.ty, Type::Bool | Type::I64)
+                                        }
+                                    }
+                                    _ => false,
+                                }
                             })
-                            && source
-                                .expressions
-                                .get(value.0 as usize)
-                                .is_some_and(|value| value.ty == Type::I64)
                     }
                     _ => false,
                 };

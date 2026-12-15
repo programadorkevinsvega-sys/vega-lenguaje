@@ -3305,7 +3305,6 @@ impl<'a> FunctionEmitter<'a> {
                         name.as_str(),
                         "fs.exists" | "fs.read_to_string" | "fs.write"
                     ) {
-                        let path = self.view_expression(arguments[0])?;
                         let destination = self
                             .value_slots
                             .get(&id)
@@ -3320,6 +3319,7 @@ impl<'a> FunctionEmitter<'a> {
                                         "fs.exists requiere una ruta y retorna Bool",
                                     ));
                                 }
+                                let path = self.view_expression(arguments[0])?;
                                 self.output.push_str(&format!(
                                     "    {} = lg_fs_exists({});\n",
                                     destination, path
@@ -3337,6 +3337,7 @@ impl<'a> FunctionEmitter<'a> {
                                         "fs.read_to_string requiere Result[String, Error]",
                                     ));
                                 }
+                                let path = self.view_expression(arguments[0])?;
                                 let owner = self.owner_for(id, &expression.ty)?;
                                 let result_name = type_mangle(&expression.ty)
                                     .ok_or_else(|| err(&self.source.name, "Result fs sin tipo C"))?;
@@ -3372,6 +3373,7 @@ impl<'a> FunctionEmitter<'a> {
                                         "fs.write requiere ruta/contenido y retorna Result[Unit, Error]",
                                     ));
                                 }
+                                let path = self.view_expression(arguments[0])?;
                                 let data = self.view_expression(arguments[1])?;
                                 let error_value = format!("fs_error_{}", id.0);
                                 let result_name = type_mangle(&expression.ty)

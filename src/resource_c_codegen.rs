@@ -4760,10 +4760,8 @@ impl<'a> FunctionEmitter<'a> {
                 let ty = &self.expression(*operand)?.ty;
                 let cty = c_owned_type(ty, None)
                     .ok_or_else(|| err(&self.source.name, "Try sin tipo C"))?;
-                self.output.push_str(&format!(
-                    "    {} try_result_{} = {{0}};\n",
-                    cty, block.id
-                ));
+                self.output
+                    .push_str(&format!("    {} try_result_{} = {{0}};\n", cty, block.id));
             }
             if matches!(
                 &block.terminator,

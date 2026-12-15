@@ -4182,76 +4182,159 @@ impl<'a> FunctionEmitter<'a> {
                 arms,
                 otherwise,
             } => {
-                if !is_option_i64(&self.expression(*scrutinee)?.ty) {
-                    return Err(err(
-                        &self.source.name,
-                        "Match C solo admite Option[Int] de get/pop de List[Int]",
-                    ));
-                }
-                self.emit_expression(*scrutinee)?;
-                let mut seen_some = false;
-                let mut seen_none = false;
-                let mut seen_wildcard = false;
-                for (pattern, target) in arms {
-                    match pattern {
-                        crate::verified_ir::FrontendPattern::Variant { name, args }
-                            if name == "Some" && args.len() == 1 && !seen_some =>
-                        {
-                            seen_some = true;
-                            match &args[0] {
-                                crate::verified_ir::FrontendPattern::Bind(local) => {
-                                    if self.local_type(*local)?.0 != &Type::I64 {
-                                        return Err(err(
-                                            &self.source.name,
-                                            "Some(value) de Option[Int] requiere binding Int",
-                                        ));
-                                    }
-                                    self.output.push_str(&format!(
-                                        "    if (ssa_{}.is_some) {{ {} = ssa_{}.value; goto vega_block_{}; }}\n",
-                                        scrutinee.0,
-                                        local_name(*local),
-                                        scrutinee.0,
-                                        target
-                                    ));
-                                }
-                                crate::verified_ir::FrontendPattern::Wildcard => {
-                                    self.output.push_str(&format!(
-                                        "    if (ssa_{}.is_some) goto vega_block_{};\n",
-                                        scrutinee.0, target
-                                    ));
-                                }
-                                _ => {
+                let scrutinee_type = self.expression(*scrutinee)?.ty.clone();
+                if let Some((ok_type, error_type)) = result_types(&scrutinee_type) {
+                    self.emit_expression(*scrutinee)?;
+                    let expression = self.expression(*scrutinee)?;
+                    let source = if let FrontendExpressionKind::Local(local) = expression.kind {
+                        if expression.access == FrontendAccess::Own {
+                            ssa_name(*scrutinee)
+                        } else {
+                            local_name(local)
+                        }
+                    } else {
+                        self.value_slots
+                            .get(scrutinee)
+                            .copied()
+                            .map(local_name)
+                            .unwrap_or_else(|| ssa_name(*scrutinee))
+                    };
+                    let mut seen_ok = false;
+                    let mut seen_err = false;
+                    let mut seen_wildcard = false;
+                    for (pattern, target) in arms {
+                        match pattern {
+                            crate::verified_ir::FrontendPattern::Variant { name, args }
+                                if (name == "Ok" || name == "Err") && args.len() == 1 =>
+                            {
+                                let (seen, payload) = if name == "Ok" {
+                                    (&mut seen_ok, ok_type)
+                                } else {
+                                    (&mut seen_err, error_type)
+                                };
+                                if *seen {
                                     return Err(err(
                                         &self.source.name,
-                                        "patrón Some no soportado para Option[Int]",
+                                        format!("variante Result::{} duplicada en Match", name),
                                     ));
                                 }
+                                *seen = true;
+                                match &args[0] {
+                                    crate::verified_ir::FrontendPattern::Bind(local) => {
+                                        if self.local_type(*local)?.0 != payload {
+                                            return Err(err(
+                                                &self.source.name,
+                                                format!(
+                                                    "binding de Result::{} tiene tipo incompatible",
+                                                    name
+                                                ),
+                                            ));
+                                        }
+                                    }
+                                    crate::verified_ir::FrontendPattern::Wildcard => {}
+                                    _ => {
+                                        return Err(err(
+                                            &self.source.name,
+                                            format!("patrón Result::{} no soportado", name),
+                                        ));
+                                    }
+                                }
+                                let condition = if name == "Ok" {
+                                    format!("{}.ok", source)
+                                } else {
+                                    format!("(!{}.ok)", source)
+                                };
+                                self.output.push_str(&format!(
+                                    "    if ({}) goto vega_block_{};\n",
+                                    condition, target
+                                ));
+                            }
+                            crate::verified_ir::FrontendPattern::Wildcard if !seen_wildcard => {
+                                seen_wildcard = true;
+                                self.output
+                                    .push_str(&format!("    goto vega_block_{};\n", target));
+                            }
+                            _ => {
+                                return Err(err(
+                                    &self.source.name,
+                                    "patrones Match duplicados o no soportados para Result",
+                                ));
                             }
                         }
-                        crate::verified_ir::FrontendPattern::Variant { name, args }
-                            if name == "None" && args.is_empty() && !seen_none =>
-                        {
-                            seen_none = true;
-                            self.output.push_str(&format!(
-                                "    if (!ssa_{}.is_some) goto vega_block_{};\n",
-                                scrutinee.0, target
-                            ));
-                        }
-                        crate::verified_ir::FrontendPattern::Wildcard if !seen_wildcard => {
-                            seen_wildcard = true;
-                            self.output
-                                .push_str(&format!("    goto vega_block_{};\n", target));
-                        }
-                        _ => {
-                            return Err(err(
-                                &self.source.name,
-                                "patrones Match duplicados o no soportados para Option[Int]",
-                            ));
+                    }
+                    self.output
+                        .push_str(&format!("    goto vega_block_{};\n", otherwise));
+                } else if is_option_i64(&scrutinee_type) {
+                    self.emit_expression(*scrutinee)?;
+                    let mut seen_some = false;
+                    let mut seen_none = false;
+                    let mut seen_wildcard = false;
+                    for (pattern, target) in arms {
+                        match pattern {
+                            crate::verified_ir::FrontendPattern::Variant { name, args }
+                                if name == "Some" && args.len() == 1 && !seen_some =>
+                            {
+                                seen_some = true;
+                                match &args[0] {
+                                    crate::verified_ir::FrontendPattern::Bind(local) => {
+                                        if self.local_type(*local)?.0 != &Type::I64 {
+                                            return Err(err(
+                                                &self.source.name,
+                                                "Some(value) de Option[Int] requiere binding Int",
+                                            ));
+                                        }
+                                        self.output.push_str(&format!(
+                                            "    if (ssa_{}.is_some) {{ {} = ssa_{}.value; goto vega_block_{}; }}\n",
+                                            scrutinee.0,
+                                            local_name(*local),
+                                            scrutinee.0,
+                                            target
+                                        ));
+                                    }
+                                    crate::verified_ir::FrontendPattern::Wildcard => {
+                                        self.output.push_str(&format!(
+                                            "    if (ssa_{}.is_some) goto vega_block_{};\n",
+                                            scrutinee.0, target
+                                        ));
+                                    }
+                                    _ => {
+                                        return Err(err(
+                                            &self.source.name,
+                                            "patrón Some no soportado para Option[Int]",
+                                        ));
+                                    }
+                                }
+                            }
+                            crate::verified_ir::FrontendPattern::Variant { name, args }
+                                if name == "None" && args.is_empty() && !seen_none =>
+                            {
+                                seen_none = true;
+                                self.output.push_str(&format!(
+                                    "    if (!ssa_{}.is_some) goto vega_block_{};\n",
+                                    scrutinee.0, target
+                                ));
+                            }
+                            crate::verified_ir::FrontendPattern::Wildcard if !seen_wildcard => {
+                                seen_wildcard = true;
+                                self.output
+                                    .push_str(&format!("    goto vega_block_{};\n", target));
+                            }
+                            _ => {
+                                return Err(err(
+                                    &self.source.name,
+                                    "patrones Match duplicados o no soportados para Option[Int]",
+                                ));
+                            }
                         }
                     }
+                    self.output
+                        .push_str(&format!("    goto vega_block_{};\n", otherwise));
+                } else {
+                    return Err(err(
+                        &self.source.name,
+                        "Match C requiere Option[Int] o Result con payload verificado",
+                    ));
                 }
-                self.output
-                    .push_str(&format!("    goto vega_block_{};\n", otherwise));
             }
             Term::ForNext {
                 iterable,

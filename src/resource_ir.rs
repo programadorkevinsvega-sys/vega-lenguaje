@@ -81,6 +81,13 @@ pub enum ResourceInstruction {
         byte_len: u32,
         capacity: u32,
     },
+    /// Constructs a nominal struct from its checked, declaration-ordered fields.
+    ConstructStruct {
+        value: ValueId,
+        name: String,
+        arguments: Vec<ValueId>,
+        owner_slot: Option<LocalId>,
+    },
     ListInsert {
         container: ValueId,
         element: ValueId,
@@ -495,6 +502,18 @@ fn emit_value(
                     },
                 });
             }
+        }
+        FrontendExpressionKind::Call {
+            callee: FrontendCallable::Named(name),
+            arguments,
+            ..
+        } if matches!(&expr.ty, Type::Vega { head, ownership: crate::verified_ir::ValueOwnership::Owned, .. } if head == name) => {
+            output.push(ResourceInstruction::ConstructStruct {
+                value: id,
+                name: name.clone(),
+                arguments: arguments.clone(),
+                owner_slot,
+            });
         }
         FrontendExpressionKind::Call {
             callee: FrontendCallable::Method { receiver, name },
@@ -986,7 +1005,7 @@ fn lower_function(
                 )?;
             }
             crate::ownership_cfg::OwnershipTerminator::Return(Some(value))
-                if expression(function, *value)?.ty == Type::String =>
+                if expression(function, *value)?.ty.is_resource() =>
             {
                 emit_value(
                     function,
@@ -1085,6 +1104,45 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                             errors.push(ResourceIrError {
                                 function: function.name.clone(),
                                 message,
+                            });
+                        }
+                    }
+                    ResourceInstruction::ConstructStruct {
+                        value,
+                        name,
+                        arguments,
+                        owner_slot,
+                    } => {
+                        if !value_ids.insert(*value)
+                            || owner_slot.is_some_and(|slot| slot.0 as usize >= local_count)
+                            || arguments.iter().any(|argument| argument == value)
+                        {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message: "ConstructStruct contiene ValueId o slot inválido".into(),
+                            });
+                        }
+                        let binding = function
+                            .owner_model
+                            .value_bindings
+                            .iter()
+                            .find(|binding| binding.value == *value);
+                        if !binding.is_some_and(|binding| {
+                            matches!(
+                                &binding.ty,
+                                Type::Vega {
+                                    head,
+                                    ownership: crate::verified_ir::ValueOwnership::Owned,
+                                    ..
+                                } if head == name
+                            ) && binding.owner.is_some()
+                        }) {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message: format!(
+                                    "ConstructStruct '{}' no conserva el OwnerId tipado de ValueId {}",
+                                    name, value.0
+                                ),
                             });
                         }
                     }

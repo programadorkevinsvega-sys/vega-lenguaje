@@ -760,7 +760,7 @@ fn emit_result_helpers(frontend: &FrontendModule) -> Result<String> {
     }
 
     let mut output = String::from(
-        "static inline lg_Error lg_move_Error(lg_Error *source) { if (source == NULL) lg_panic(\"move Error nulo\"); lg_Error moved = *source; memset(source, 0, sizeof(*source)); return moved; }\n",
+        "static inline lg_Error lg_move_Error(lg_Error *source) { if (source == NULL) lg_panic(\"move Error nulo\"); lg_str_validate(source->msg); lg_Error moved = *source; memset(source, 0, sizeof(*source)); return moved; }\n",
     );
     for ty in results {
         let (ok, error) = result_types(&ty).expect("collected Result type");
@@ -4469,8 +4469,8 @@ impl<'a> FunctionEmitter<'a> {
                 let moved = self.owned_expression(*operand)?;
                 let temporary = format!("try_result_{}", block_id);
                 self.output.push_str(&format!(
-                    "    {} {} = {};\n    if (!{}.ok) goto vega_block_{};\n",
-                    result_c_type, temporary, moved, temporary, error
+                    "    {} = {};\n    if (!{}.ok) goto vega_block_{};\n",
+                    temporary, moved, temporary, error
                 ));
                 let try_value = self
                     .source
@@ -4530,27 +4530,27 @@ impl<'a> FunctionEmitter<'a> {
                 let error_c_type = c_owned_type(error_type, None)
                     .ok_or_else(|| err(&self.source.name, "payload Err sin representación C"))?;
                 let error_move = c_move_symbol(error_type);
-                let predecessor = self
+                let predecessors = self
                     .resource
                     .blocks
                     .iter()
-                    .find(|block| {
+                    .filter(|block| {
                         matches!(
                             &block.terminator,
                             Term::Try {
                                 operand: source,
-                                error,
                                 ..
-                            } if source == operand && *error == block_id
+                            } if source == operand
                         )
                     })
-                    .ok_or_else(|| {
-                        err(
-                            &self.source.name,
-                            "Propagate sin bloque Try predecesor para transferir su payload",
-                        )
-                    })?;
-                let temporary = format!("try_result_{}", predecessor.id);
+                    .collect::<Vec<_>>();
+                if predecessors.len() != 1 {
+                    return Err(err(
+                        &self.source.name,
+                        "Propagate requiere exactamente un Try productor del mismo ValueId",
+                    ));
+                }
+                let temporary = format!("try_result_{}", predecessors[0].id);
                 let result_name = type_mangle(&self.resource.owner_model.return_type)
                     .ok_or_else(|| err(&self.source.name, "retorno Result sin nombre C"))?;
                 self.output.push_str(&format!(
@@ -4756,6 +4756,17 @@ impl<'a> FunctionEmitter<'a> {
             }
         }
         for block in &self.resource.blocks {
+            if let crate::ownership_cfg::OwnershipTerminator::Try { operand, .. } =
+                &block.terminator
+            {
+                let ty = &self.expression(*operand)?.ty;
+                let cty = c_owned_type(ty, None)
+                    .ok_or_else(|| err(&self.source.name, "Try sin tipo C"))?;
+                self.output.push_str(&format!(
+                    "    {} try_result_{} = {{0}};\n",
+                    cty, block.id
+                ));
+            }
             if matches!(
                 &block.terminator,
                 crate::ownership_cfg::OwnershipTerminator::ForNext { .. }

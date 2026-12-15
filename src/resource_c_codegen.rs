@@ -5061,7 +5061,7 @@ mod generated_drop_tests {
             .find("memset(value, 0, sizeof(*value));")
             .expect("owner is invalidated before field destruction");
         let child_drop = parent
-            .find("lg_drop_child(&remaining.f_child);")
+            .find("lg_drop_Child(&remaining.f_child);")
             .expect("nested field uses its verified destructor");
         assert!(
             clear < child_drop,

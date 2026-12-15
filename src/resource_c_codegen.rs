@@ -3339,8 +3339,9 @@ impl<'a> FunctionEmitter<'a> {
                                 }
                                 let path = self.view_expression(arguments[0])?;
                                 let owner = self.owner_for(id, &expression.ty)?;
-                                let result_name = type_mangle(&expression.ty)
-                                    .ok_or_else(|| err(&self.source.name, "Result fs sin tipo C"))?;
+                                let result_name = type_mangle(&expression.ty).ok_or_else(|| {
+                                    err(&self.source.name, "Result fs sin tipo C")
+                                })?;
                                 let output_value = format!("fs_output_{}", id.0);
                                 let error_value = format!("fs_error_{}", id.0);
                                 self.output.push_str(&format!(
@@ -3376,8 +3377,9 @@ impl<'a> FunctionEmitter<'a> {
                                 let path = self.view_expression(arguments[0])?;
                                 let data = self.view_expression(arguments[1])?;
                                 let error_value = format!("fs_error_{}", id.0);
-                                let result_name = type_mangle(&expression.ty)
-                                    .ok_or_else(|| err(&self.source.name, "Result fs sin tipo C"))?;
+                                let result_name = type_mangle(&expression.ty).ok_or_else(|| {
+                                    err(&self.source.name, "Result fs sin tipo C")
+                                })?;
                                 self.output.push_str(&format!(
                                     "    lg_Error {} = {{0}};\n    if (lg_fs_write({}, {}, &{})) {{\n        {} = (lg_{}){{ .ok = true, .as = {{ .ok_v = 0 }} }};\n    }} else {{\n        {} = (lg_{}){{ .ok = false, .as = {{ .err_v = lg_move_Error(&{}) }} }};\n    }}\n",
                                     error_value,

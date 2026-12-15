@@ -4329,7 +4329,7 @@ impl<'a> FunctionEmitter<'a> {
                 let moved = self.owned_expression(*operand)?;
                 let temporary = format!("try_result_{}", block_id);
                 self.output.push_str(&format!(
-                    "    {} {} = {};\\n    if (!{}.ok) goto vega_block_{};\\n",
+                    "    {} {} = {};\n    if (!{}.ok) goto vega_block_{};\n",
                     result_c_type, temporary, moved, temporary, error
                 ));
                 let try_value = self
@@ -4351,17 +4351,17 @@ impl<'a> FunctionEmitter<'a> {
                     let move_symbol = c_move_symbol(ok_type)
                         .ok_or_else(|| err(&self.source.name, "payload Ok sin move C"))?;
                     self.output.push_str(&format!(
-                        "    {} = {}(&{}.as.ok_v);\\n",
+                        "    {} = {}(&{}.as.ok_v);\n",
                         destination, move_symbol, temporary
                     ));
                 } else {
                     self.output.push_str(&format!(
-                        "    {} = {}.as.ok_v;\\n",
+                        "    {} = {}.as.ok_v;\n",
                         destination, temporary
                     ));
                 }
                 self.output
-                    .push_str(&format!("    {}(&{});\\n    goto vega_block_{};\\n", result_drop, temporary, success));
+                    .push_str(&format!("    {}(&{});\n    goto vega_block_{};\n", result_drop, temporary, success));
                 self.emitted.insert(try_value);
             }
             Term::Propagate { operand } => {
@@ -4379,20 +4379,37 @@ impl<'a> FunctionEmitter<'a> {
                         "la propagación Result requiere el mismo tipo de error; From no está certificado en este lowering",
                     ));
                 }
-                let result_c_type = c_owned_type(&operand_type, None)
-                    .ok_or_else(|| err(&self.source.name, "Result sin representación C"))?;
                 let result_drop = c_owned_drop(&operand_type)
                     .ok_or_else(|| err(&self.source.name, "Result sin Drop C"))?;
+                let error_c_type = c_owned_type(error_type, None)
+                    .ok_or_else(|| err(&self.source.name, "payload Err sin representación C"))?;
                 let error_move = c_move_symbol(error_type);
-                let moved = self.owned_expression(*operand)?;
-                let temporary = format!("propagate_result_{}", block_id);
-                let return_type = c_owned_type(&self.resource.owner_model.return_type, None)
-                    .ok_or_else(|| err(&self.source.name, "retorno Result sin representación C"))?;
+                let predecessor = self
+                    .resource
+                    .blocks
+                    .iter()
+                    .find(|block| {
+                        matches!(
+                            &block.terminator,
+                            Term::Try {
+                                operand: source,
+                                error,
+                                ..
+                            } if source == operand && *error == block_id
+                        )
+                    })
+                    .ok_or_else(|| {
+                        err(
+                            &self.source.name,
+                            "Propagate sin bloque Try predecesor para transferir su payload",
+                        )
+                    })?;
+                let temporary = format!("try_result_{}", predecessor.id);
                 let result_name = type_mangle(&self.resource.owner_model.return_type)
                     .ok_or_else(|| err(&self.source.name, "retorno Result sin nombre C"))?;
                 self.output.push_str(&format!(
-                    "    {} {} = {};\\n    if ({}.ok) lg_panic(\\"propagación desde Result::Ok\\");\\n",
-                    result_c_type, temporary, moved, temporary
+                    "    if ({}.ok) lg_panic(\"propagación desde Result::Ok\");\n",
+                    temporary
                 ));
                 let error_value = if error_type.is_resource() {
                     let move_symbol = error_move
@@ -4401,12 +4418,17 @@ impl<'a> FunctionEmitter<'a> {
                 } else {
                     format!("{}.as.err_v", temporary)
                 };
+                let propagated = format!("propagated_error_{}", block_id);
                 self.output.push_str(&format!(
-                    "    {}(&{});\\n    return (lg_{}){{ .ok = false, .as = {{ .err_v = {} }} }};\\n",
-                    result_drop, temporary, result_name, error_value
+                    "    {} {} = {};\n    {}(&{});\n    return (lg_{}){{ .ok = false, .as = {{ .err_v = {} }} }};\n",
+                    error_c_type,
+                    propagated,
+                    error_value,
+                    result_drop,
+                    temporary,
+                    result_name,
+                    propagated
                 ));
-                let _ = return_ok;
-                let _ = return_type;
             }
             Term::Return(Some(value)) if self.resource.owner_model.return_type.is_resource() => {
                 let returned = self.owned_expression(*value)?;

@@ -597,7 +597,7 @@ fn emit_layout_drop_glue(frontend: &FrontendModule) -> Result<String> {
                 // a moved field is zeroed by its move operation and the
                 // remaining live fields are transferred to this private copy.
                 output.push_str(&format!(
-                    "static inline void {}({} *value) {{\\n    if (value == NULL) return;\\n    {} remaining = *value;\\n    memset(value, 0, sizeof(*value));\\n",
+                    "static inline void {}({} *value) {{\n    if (value == NULL) return;\n    {} remaining = *value;\n    memset(value, 0, sizeof(*value));\n",
                     layout_drop_name(&layout.name),
                     cty,
                     cty

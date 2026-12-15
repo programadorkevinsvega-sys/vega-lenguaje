@@ -2504,29 +2504,53 @@ impl<'a> FunctionEmitter<'a> {
         let expression = self.expression(id)?.clone();
         if matches!(expression.kind, FrontendExpressionKind::Field { .. }) {
             let (local, fields) = self.local_field_path(id).ok_or_else(|| {
-                err(&self.source.name, "movimiento de campo requiere una proyección local directa")
+                err(
+                    &self.source.name,
+                    "movimiento de campo requiere una proyección local directa",
+                )
             })?;
             let source = format!(
                 "{}.{}",
                 local_name(local),
-                fields.iter().map(|field| format!("f_{}", ident(field))).collect::<Vec<_>>().join(".")
+                fields
+                    .iter()
+                    .map(|field| format!("f_{}", ident(field)))
+                    .collect::<Vec<_>>()
+                    .join(".")
             );
-            let pending = self.pending_moves.get_mut(&local).and_then(|moves| moves.pop());
+            let pending = self
+                .pending_moves
+                .get_mut(&local)
+                .and_then(|moves| moves.pop());
             if pending.as_deref() != Some(source.as_str()) {
                 return Err(err(
                     &self.source.name,
-                    format!("Resource SSA no registró el movimiento del campo {}", source),
+                    format!(
+                        "Resource SSA no registró el movimiento del campo {}",
+                        source
+                    ),
                 ));
             }
             if !self.consumed_owned_values.insert(id) {
-                return Err(err(&self.source.name, format!("campo propietario ValueId {} consumido más de una vez", id.0)));
+                return Err(err(
+                    &self.source.name,
+                    format!(
+                        "campo propietario ValueId {} consumido más de una vez",
+                        id.0
+                    ),
+                ));
             }
             let move_symbol = c_move_symbol(&expression.ty).ok_or_else(|| {
-                err(&self.source.name, format!("campo propietario sin move C: {:?}", expression.ty))
+                err(
+                    &self.source.name,
+                    format!("campo propietario sin move C: {:?}", expression.ty),
+                )
             })?;
             self.output.push_str(&format!(
                 "    {} = {}(&{});\n",
-                ssa_name(id), move_symbol, source
+                ssa_name(id),
+                move_symbol,
+                source
             ));
             return Ok(format!("{}(&{})", move_symbol, ssa_name(id)));
         }
@@ -3385,38 +3409,65 @@ impl<'a> FunctionEmitter<'a> {
                                 ..
                             }
                     ) {
-                        return Err(err(&self.source.name, "MoveOwner requiere un slot propietario"));
+                        return Err(err(
+                            &self.source.name,
+                            "MoveOwner requiere un slot propietario",
+                        ));
                     }
                     local_name(place.local)
                 } else {
                     let mut fields = Vec::with_capacity(place.projections.len());
                     for projection in &place.projections {
                         match projection {
-                            crate::ownership_cfg::Projection::Field(name) => fields.push(name.clone()),
-                            _ => return Err(err(
-                                &self.source.name,
-                                format!("proyección MoveOwner no soportada por C: {:?}", projection),
-                            )),
+                            crate::ownership_cfg::Projection::Field(name) => {
+                                fields.push(name.clone())
+                            }
+                            _ => {
+                                return Err(err(
+                                    &self.source.name,
+                                    format!(
+                                        "proyección MoveOwner no soportada por C: {:?}",
+                                        projection
+                                    ),
+                                ))
+                            }
                         }
                     }
                     let expected = format!(
                         "{}.{}",
                         local_name(place.local),
-                        fields.iter().map(|field| format!("f_{}", ident(field))).collect::<Vec<_>>().join(".")
+                        fields
+                            .iter()
+                            .map(|field| format!("f_{}", ident(field)))
+                            .collect::<Vec<_>>()
+                            .join(".")
                     );
-                    let field_expression = self.source.expressions.iter().find(|expression| {
-                        self.local_field_path(expression.id)
-                            .is_some_and(|(local, path)| local == place.local && path == fields)
-                    }).ok_or_else(|| err(
-                        &self.source.name,
-                        format!("MoveOwner no encuentra expresión tipada para el campo {}", expected),
-                    ))?;
+                    let field_expression = self
+                        .source
+                        .expressions
+                        .iter()
+                        .find(|expression| {
+                            self.local_field_path(expression.id)
+                                .is_some_and(|(local, path)| local == place.local && path == fields)
+                        })
+                        .ok_or_else(|| {
+                            err(
+                                &self.source.name,
+                                format!(
+                                    "MoveOwner no encuentra expresión tipada para el campo {}",
+                                    expected
+                                ),
+                            )
+                        })?;
                     if c_move_symbol(&field_expression.ty).is_none()
                         || field_expression.access != FrontendAccess::Own
                     {
                         return Err(err(
                             &self.source.name,
-                            format!("campo {} no tiene movimiento propietario C verificado", expected),
+                            format!(
+                                "campo {} no tiene movimiento propietario C verificado",
+                                expected
+                            ),
                         ));
                     }
                     expected
@@ -3428,7 +3479,10 @@ impl<'a> FunctionEmitter<'a> {
                 if *completed > 0 {
                     *completed -= 1;
                 } else {
-                    self.pending_moves.entry(place.local).or_default().push(source);
+                    self.pending_moves
+                        .entry(place.local)
+                        .or_default()
+                        .push(source);
                 }
                 Ok(())
             }
@@ -4958,9 +5012,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
 #[cfg(test)]
 mod generated_drop_tests {
     use super::*;
-    use crate::verified_ir::{
-        FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField, LayoutType,
-    };
+    use crate::verified_ir::{FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField, LayoutType};
 
     #[test]
     fn struct_drop_clears_owner_before_recursively_dropping_fields() {
@@ -5009,8 +5061,11 @@ mod generated_drop_tests {
             .find("memset(value, 0, sizeof(*value));")
             .expect("owner is invalidated before field destruction");
         let child_drop = parent
-            .find("lg_drop_Child(&remaining.f_child);")
+            .find("lg_drop_child(&remaining.f_child);")
             .expect("nested field uses its verified destructor");
-        assert!(clear < child_drop, "owner invalidation must precede recursive Drop");
+        assert!(
+            clear < child_drop,
+            "owner invalidation must precede recursive Drop"
+        );
     }
 }

@@ -3742,6 +3742,59 @@ impl<'a> FunctionEmitter<'a> {
                 *inserted_key_id,
                 *inserted_value_id,
             ),
+            ResourceInstruction::BindPattern { source, local } => {
+                let (result_type, _) = self.local_type(source.local)?;
+                let (ok_type, error_type) = result_types(result_type).ok_or_else(|| {
+                    err(
+                        &self.source.name,
+                        "BindPattern C requiere un origen Result",
+                    )
+                })?;
+                let [crate::ownership_cfg::Projection::VariantField { variant, index: 0 }] =
+                    source.projections.as_slice()
+                else {
+                    return Err(err(
+                        &self.source.name,
+                        format!("proyección BindPattern Result no soportada: {:?}", source),
+                    ));
+                };
+                let payload_type = match variant.as_str() {
+                    "Ok" => ok_type,
+                    "Err" => error_type,
+                    _ => {
+                        return Err(err(
+                            &self.source.name,
+                            format!("variante BindPattern Result desconocida: {}", variant),
+                        ))
+                    }
+                };
+                if self.local_type(*local)?.0 != payload_type {
+                    return Err(err(
+                        &self.source.name,
+                        format!("binding {} no coincide con payload Result::{variant}", local.0),
+                    ));
+                }
+                let field = if variant == "Ok" { "ok_v" } else { "err_v" };
+                let source_value = format!("{}.as.{}", local_name(source.local), field);
+                if payload_type.is_resource() {
+                    let move_symbol = c_move_symbol(payload_type).ok_or_else(|| {
+                        err(&self.source.name, "payload Result sin movimiento C")
+                    })?;
+                    self.output.push_str(&format!(
+                        "    {} = {}(&{});\n",
+                        local_name(*local),
+                        move_symbol,
+                        source_value
+                    ));
+                } else {
+                    self.output.push_str(&format!(
+                        "    {} = {};\n",
+                        local_name(*local),
+                        source_value
+                    ));
+                }
+                Ok(())
+            }
             ResourceInstruction::AssignPlace { target, value } => {
                 let target_expression = self.expression(*target)?.clone();
                 if matches!(
@@ -4186,11 +4239,11 @@ impl<'a> FunctionEmitter<'a> {
                 if let Some((ok_type, error_type)) = result_types(&scrutinee_type) {
                     self.emit_expression(*scrutinee)?;
                     let expression = self.expression(*scrutinee)?;
-                    let source = if let FrontendExpressionKind::Local(local) = expression.kind {
+                    let source = if let FrontendExpressionKind::Local(local) = &expression.kind {
                         if expression.access == FrontendAccess::Own {
                             ssa_name(*scrutinee)
                         } else {
-                            local_name(local)
+                            local_name(*local)
                         }
                     } else {
                         self.value_slots

@@ -3471,9 +3471,15 @@ impl<'a> FunctionEmitter<'a> {
             ),
             ResourceInstruction::AssignPlace { target, value } => {
                 let target_expression = self.expression(*target)?.clone();
-                if matches!(&target_expression.kind, FrontendExpressionKind::Field { .. }) {
+                if matches!(
+                    &target_expression.kind,
+                    FrontendExpressionKind::Field { .. }
+                ) {
                     let (local, fields) = self.local_field_path(*target).ok_or_else(|| {
-                        err(&self.source.name, "asignación de campo requiere una proyección local")
+                        err(
+                            &self.source.name,
+                            "asignación de campo requiere una proyección local",
+                        )
                     })?;
                     let destination = format!(
                         "{}.{}",
@@ -3496,10 +3502,8 @@ impl<'a> FunctionEmitter<'a> {
                     }
                     if target_expression.ty.is_resource() {
                         let transferred = self.owned_expression(*value)?;
-                        self.output.push_str(&format!(
-                            "    {} = {};\n",
-                            destination, transferred
-                        ));
+                        self.output
+                            .push_str(&format!("    {} = {};\n", destination, transferred));
                     } else {
                         self.emit_expression(*value)?;
                         self.output.push_str(&format!(
@@ -3681,7 +3685,8 @@ impl<'a> FunctionEmitter<'a> {
                         let field_path = format!(
                             "{}.{}",
                             local_name(place.local),
-                            place.projections
+                            place
+                                .projections
                                 .iter()
                                 .map(|projection| match projection {
                                     crate::ownership_cfg::Projection::Field(name) => {

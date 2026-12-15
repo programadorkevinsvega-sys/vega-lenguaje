@@ -756,10 +756,10 @@ fn emit_result_helpers(frontend: &FrontendModule) -> Result<String> {
     }
 
     let mut output = String::from(
-        "static inline lg_Error lg_move_Error(lg_Error *source) { if (source == NULL) lg_panic(\\"move Error nulo\\"); lg_Error moved = *source; memset(source, 0, sizeof(*source)); return moved; }\\n",
+        "static inline lg_Error lg_move_Error(lg_Error *source) { if (source == NULL) lg_panic(\"move Error nulo\"); lg_Error moved = *source; memset(source, 0, sizeof(*source)); return moved; }\n",
     );
     output.push_str(
-        "static inline void lg_drop_Error(lg_Error *value) { if (value == NULL) return; lg_drop_str(&value->msg); memset(value, 0, sizeof(*value)); }\\n",
+        "static inline void lg_drop_Error(lg_Error *value) { if (value == NULL) return; lg_drop_str(&value->msg); memset(value, 0, sizeof(*value)); }\n",
     );
     for ty in results {
         let (ok, error) = result_types(&ty).expect("collected Result type");
@@ -769,11 +769,11 @@ fn emit_result_helpers(frontend: &FrontendModule) -> Result<String> {
         let error_type = c_owned_type(error, None)
             .ok_or_else(|| err("<Result>", format!("payload Err sin C: {:?}", error)))?;
         output.push_str(&format!(
-            "typedef struct {{ bool ok; union {{ {} ok_v; {} err_v; }} as; }} {};\\n",
+            "typedef struct {{ bool ok; union {{ {} ok_v; {} err_v; }} as; }} {};\n",
             ok_type, error_type, name
         ));
         output.push_str(&format!(
-            "static inline {} lg_move_{}({} *source) {{ if (source == NULL) lg_panic(\\"move Result nulo\\"); {} moved = *source; memset(source, 0, sizeof(*source)); return moved; }}\\n",
+            "static inline {} lg_move_{}({} *source) {{ if (source == NULL) lg_panic(\"move Result nulo\"); {} moved = *source; memset(source, 0, sizeof(*source)); return moved; }}\n",
             name,
             type_mangle(&ty).expect("supported Result mangle"),
             name,
@@ -787,7 +787,7 @@ fn emit_result_helpers(frontend: &FrontendModule) -> Result<String> {
             .map(|drop| format!("{}(&value->as.err_v);", drop))
             .unwrap_or_default();
         output.push_str(&format!(
-            "static inline void lg_drop_{}({} *value) {{ if (value == NULL) return; if (value->ok) {{ {} }} else {{ {} }} memset(value, 0, sizeof(*value)); }}\\n",
+            "static inline void lg_drop_{}({} *value) {{ if (value == NULL) return; if (value->ok) {{ {} }} else {{ {} }} memset(value, 0, sizeof(*value)); }}\n",
             type_mangle(&ty).expect("supported Result mangle"),
             name,
             drop_ok,
@@ -4623,6 +4623,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 && head == "List"
                 && args.as_slice() == [Type::I64])
                 || is_supported_option(ty)
+                || is_supported_result(ty)
                 || is_supported_map(ty)
                 || is_list_string(ty)
                 || is_supported_recursive_list(ty)

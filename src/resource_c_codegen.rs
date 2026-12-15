@@ -5611,29 +5611,70 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 Term::Match {
                     scrutinee, arms, ..
                 } => {
-                    if source
+                    let valid = source
                         .expressions
                         .get(scrutinee.0 as usize)
-                        .is_none_or(|value| !is_option_i64(&value.ty))
-                        || arms.iter().any(|(pattern, _)| match pattern {
-                            crate::verified_ir::FrontendPattern::Wildcard => false,
-                            crate::verified_ir::FrontendPattern::Variant { name, args } => {
-                                !((name == "Some"
-                                    && args.len() == 1
-                                    && matches!(
-                                        args.first(),
-                                        Some(
-                                            crate::verified_ir::FrontendPattern::Bind(_)
-                                                | crate::verified_ir::FrontendPattern::Wildcard
-                                        )
-                                    ))
-                                    || (name == "None" && args.is_empty()))
+                        .is_some_and(|value| {
+                            if let Some((ok_type, error_type)) = result_types(&value.ty) {
+                                let mut seen_ok = false;
+                                let mut seen_err = false;
+                                let mut seen_wildcard = false;
+                                arms.iter().all(|(pattern, _)| match pattern {
+                                    crate::verified_ir::FrontendPattern::Variant { name, args }
+                                        if (name == "Ok" || name == "Err") && args.len() == 1 =>
+                                    {
+                                        let (seen, payload) = if name == "Ok" {
+                                            (&mut seen_ok, ok_type)
+                                        } else {
+                                            (&mut seen_err, error_type)
+                                        };
+                                        if *seen {
+                                            return false;
+                                        }
+                                        *seen = true;
+                                        match &args[0] {
+                                            crate::verified_ir::FrontendPattern::Wildcard => true,
+                                            crate::verified_ir::FrontendPattern::Bind(local) => {
+                                                resource
+                                                    .locals
+                                                    .get(local.0 as usize)
+                                                    .is_some_and(|(_, ty, _)| ty == payload)
+                                            }
+                                            _ => false,
+                                        }
+                                    }
+                                    crate::verified_ir::FrontendPattern::Wildcard
+                                        if !seen_wildcard =>
+                                    {
+                                        seen_wildcard = true;
+                                        true
+                                    }
+                                    _ => false,
+                                })
+                            } else if is_option_i64(&value.ty) {
+                                arms.iter().all(|(pattern, _)| match pattern {
+                                    crate::verified_ir::FrontendPattern::Wildcard => true,
+                                    crate::verified_ir::FrontendPattern::Variant { name, args } => {
+                                        (name == "Some"
+                                            && args.len() == 1
+                                            && matches!(
+                                                args.first(),
+                                                Some(
+                                                    crate::verified_ir::FrontendPattern::Bind(_)
+                                                        | crate::verified_ir::FrontendPattern::Wildcard
+                                                )
+                                            ))
+                                            || (name == "None" && args.is_empty())
+                                    }
+                                    _ => false,
+                                })
+                            } else {
+                                false
                             }
-                            _ => true,
-                        })
-                    {
+                        });
+                    if !valid {
                         return Some(format!(
-                            "Match de '{}' fuera del subconjunto Option[Int]",
+                            "Match de '{}' fuera del subconjunto Option[Int]/Result",
                             source.name
                         ));
                     }
@@ -5807,6 +5848,21 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                     && matches!(name.as_str(), "insert" | "remove" | "clear")
                             )
                         }),
+                    ResourceInstruction::BindPattern { source: place, local } => {
+                        let root_type = resource.locals.get(place.local.0 as usize).map(|entry| &entry.1);
+                        let target_type = resource.locals.get(local.0 as usize).map(|entry| &entry.1);
+                        match (root_type.and_then(result_types), target_type, place.projections.as_slice()) {
+                            (
+                                Some((ok, error)),
+                                Some(target),
+                                [crate::ownership_cfg::Projection::VariantField { variant, index: 0 }],
+                            ) => {
+                                (variant == "Ok" && target == ok)
+                                    || (variant == "Err" && target == error)
+                            }
+                            _ => false,
+                        }
+                    }
                     ResourceInstruction::AssignPlace { target, value } => {
                         source
                             .expressions

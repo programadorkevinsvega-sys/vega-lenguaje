@@ -812,7 +812,12 @@ fn emit_external_prototypes(frontend: &FrontendModule) -> Result<String> {
             else {
                 continue;
             };
-            if !frontend.external_calls.contains(name) {
+            if !frontend.external_calls.contains(name)
+                || matches!(
+                    name.as_str(),
+                    "fs.exists" | "fs.read_to_string" | "fs.write"
+                )
+            {
                 continue;
             }
             if arguments.len() != expected_argument_types.len()
@@ -3296,6 +3301,96 @@ impl<'a> FunctionEmitter<'a> {
                             }
                         };
                         self.output.push_str(&format!("    {};\n", call));
+                    } else if matches!(
+                        name.as_str(),
+                        "fs.exists" | "fs.read_to_string" | "fs.write"
+                    ) {
+                        let path = self.view_expression(arguments[0])?;
+                        let destination = self
+                            .value_slots
+                            .get(&id)
+                            .copied()
+                            .map(local_name)
+                            .unwrap_or_else(|| ssa_name(id));
+                        match name.as_str() {
+                            "fs.exists" => {
+                                if arguments.len() != 1 || expression.ty != Type::Bool {
+                                    return Err(err(
+                                        &self.source.name,
+                                        "fs.exists requiere una ruta y retorna Bool",
+                                    ));
+                                }
+                                self.output.push_str(&format!(
+                                    "    {} = lg_fs_exists({});\n",
+                                    destination, path
+                                ));
+                            }
+                            "fs.read_to_string" => {
+                                if arguments.len() != 1
+                                    || !matches!(
+                                        result_types(&expression.ty),
+                                        Some((Type::String, error)) if is_error_type(error)
+                                    )
+                                {
+                                    return Err(err(
+                                        &self.source.name,
+                                        "fs.read_to_string requiere Result[String, Error]",
+                                    ));
+                                }
+                                let owner = self.owner_for(id, &expression.ty)?;
+                                let result_name = type_mangle(&expression.ty)
+                                    .ok_or_else(|| err(&self.source.name, "Result fs sin tipo C"))?;
+                                let output_value = format!("fs_output_{}", id.0);
+                                let error_value = format!("fs_error_{}", id.0);
+                                self.output.push_str(&format!(
+                                    "    lg_str {} = {{0}};\n    lg_Error {} = {{0}};\n    if (lg_fs_read_to_string({}, &{}, &{})) {{\n        {} = (lg_{}){{ .ok = true, .as = {{ .ok_v = lg_owned_str_init({}, {}u, {}u, {}u) }} }};\n    }} else {{\n        {} = (lg_{}){{ .ok = false, .as = {{ .err_v = lg_move_Error(&{}) }} }};\n    }}\n",
+                                    output_value,
+                                    error_value,
+                                    path,
+                                    output_value,
+                                    error_value,
+                                    destination,
+                                    result_name,
+                                    output_value,
+                                    owner.function,
+                                    owner.index,
+                                    owner_kind(owner.kind),
+                                    destination,
+                                    result_name,
+                                    error_value
+                                ));
+                            }
+                            "fs.write" => {
+                                if arguments.len() != 2
+                                    || !matches!(
+                                        result_types(&expression.ty),
+                                        Some((Type::Unit, error)) if is_error_type(error)
+                                    )
+                                {
+                                    return Err(err(
+                                        &self.source.name,
+                                        "fs.write requiere ruta/contenido y retorna Result[Unit, Error]",
+                                    ));
+                                }
+                                let data = self.view_expression(arguments[1])?;
+                                let error_value = format!("fs_error_{}", id.0);
+                                let result_name = type_mangle(&expression.ty)
+                                    .ok_or_else(|| err(&self.source.name, "Result fs sin tipo C"))?;
+                                self.output.push_str(&format!(
+                                    "    lg_Error {} = {{0}};\n    if (lg_fs_write({}, {}, &{})) {{\n        {} = (lg_{}){{ .ok = true, .as = {{ .ok_v = 0 }} }};\n    }} else {{\n        {} = (lg_{}){{ .ok = false, .as = {{ .err_v = lg_move_Error(&{}) }} }};\n    }}\n",
+                                    error_value,
+                                    path,
+                                    data,
+                                    error_value,
+                                    destination,
+                                    result_name,
+                                    destination,
+                                    result_name,
+                                    error_value
+                                ));
+                            }
+                            _ => unreachable!(),
+                        }
                     } else if self.external_calls.contains(&name) {
                         let FrontendExpressionKind::Call {
                             argument_modes,

@@ -3367,23 +3367,24 @@ impl<'a> FunctionEmitter<'a> {
                         }
                         let argument = arguments[0];
                         let argument_type = self.expression(argument)?.ty.clone();
-                        let converted = match argument_type {
-                            Type::String => {
-                                format!("lg_clone_str({})", self.view_expression(argument)?)
-                            }
-                            Type::Bool => {
-                                self.emit_expression(argument)?;
-                                format!("lg_clone_str(lg_bool_to_str(ssa_{}))", argument.0)
-                            }
-                            Type::I64 => {
-                                self.emit_expression(argument)?;
-                                format!("lg_int_to_str(ssa_{})", argument.0)
-                            }
-                            _ => return Err(err(
-                                &self.source.name,
-                                "to_string solo admite String, Bool e Int en Resource SSA C",
-                            )),
-                        };
+                        let converted =
+                            match argument_type {
+                                Type::String => {
+                                    format!("lg_clone_str({})", self.view_expression(argument)?)
+                                }
+                                Type::Bool => {
+                                    self.emit_expression(argument)?;
+                                    format!("lg_clone_str(lg_bool_to_str(ssa_{}))", argument.0)
+                                }
+                                Type::I64 => {
+                                    self.emit_expression(argument)?;
+                                    format!("lg_int_to_str(ssa_{})", argument.0)
+                                }
+                                _ => return Err(err(
+                                    &self.source.name,
+                                    "to_string solo admite String, Bool e Int en Resource SSA C",
+                                )),
+                            };
                         let owner = self.owner_for(id, &expression.ty)?;
                         let destination = self
                             .value_slots

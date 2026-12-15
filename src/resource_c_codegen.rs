@@ -2554,7 +2554,7 @@ impl<'a> FunctionEmitter<'a> {
                     format!("(!{}.ok)", source)
                 };
                 self.output
-                    .push_str(&format!("    {} = {};\\n", ssa_name(call), predicate));
+                    .push_str(&format!("    {} = {};\n", ssa_name(call), predicate));
             }
             "unwrap" if return_type == ok_type => {
                 let result_c_type = c_owned_type(&result.ty, None).ok_or_else(|| {
@@ -2568,7 +2568,7 @@ impl<'a> FunctionEmitter<'a> {
                 let moved = self.owned_expression(receiver)?;
                 let temporary = format!("result_unwrap_{}", call.0);
                 self.output.push_str(&format!(
-                    "    {} {} = {};\\n    if (!{}.ok) lg_panic(\\"unwrap sobre Err\\");\\n",
+                    "    {} {} = {};\n    if (!{}.ok) lg_panic(\"unwrap sobre Err\");\n",
                     result_c_type, temporary, moved, temporary
                 ));
                 let destination = self
@@ -2582,17 +2582,17 @@ impl<'a> FunctionEmitter<'a> {
                         err(&self.source.name, format!("payload Result sin move C: {:?}", ok_type))
                     })?;
                     self.output.push_str(&format!(
-                        "    {} = {}(&{}.as.ok_v);\\n",
+                        "    {} = {}(&{}.as.ok_v);\n",
                         destination, move_symbol, temporary
                     ));
                 } else if *ok_type != Type::Unit {
                     self.output.push_str(&format!(
-                        "    {} = {}.as.ok_v;\\n",
+                        "    {} = {}.as.ok_v;\n",
                         destination, temporary
                     ));
                 }
                 self.output
-                    .push_str(&format!("    {}(&{});\\n", result_drop, temporary));
+                    .push_str(&format!("    {}(&{});\n", result_drop, temporary));
             }
             _ => {
                 return Err(err(
@@ -3603,7 +3603,7 @@ impl<'a> FunctionEmitter<'a> {
                     .unwrap_or_else(|| ssa_name(*value));
                 let field = if variant == "Ok" { "ok_v" } else { "err_v" };
                 self.output.push_str(&format!(
-                    "    {} = (lg_{}){{ .ok = {}, .as = {{ .{} = {} }} }};\\n",
+                    "    {} = (lg_{}){{ .ok = {}, .as = {{ .{} = {} }} }};\n",
                     destination,
                     type_mangle(&result_type).ok_or_else(|| {
                         err(&self.source.name, "Result sin nombre C")
@@ -4304,6 +4304,109 @@ impl<'a> FunctionEmitter<'a> {
                     "        ++for_index_{};\n        goto vega_block_{};\n    }} else {{\n        for_started_{} = false;\n        for_index_{} = 0;\n        goto vega_block_{};\n    }}\n",
                     block_id, body, block_id, block_id, exit
                 ));
+            }
+            Term::Try {
+                operand,
+                success,
+                error,
+            } => {
+                let operand_type = self.expression(*operand)?.ty.clone();
+                let (ok_type, error_type) = result_types(&operand_type).ok_or_else(|| {
+                    err(&self.source.name, "el operador ? requiere Result soportado en C")
+                })?;
+                let (_, return_error) = result_types(&self.resource.owner_model.return_type)
+                    .ok_or_else(|| err(&self.source.name, "la función debe retornar Result para usar ?"))?;
+                if error_type != return_error {
+                    return Err(err(
+                        &self.source.name,
+                        "la propagación Result requiere el mismo tipo de error; From no está certificado en este lowering",
+                    ));
+                }
+                let result_c_type = c_owned_type(&operand_type, None)
+                    .ok_or_else(|| err(&self.source.name, "Result sin representación C"))?;
+                let result_drop = c_owned_drop(&operand_type)
+                    .ok_or_else(|| err(&self.source.name, "Result sin Drop C"))?;
+                let moved = self.owned_expression(*operand)?;
+                let temporary = format!("try_result_{}", block_id);
+                self.output.push_str(&format!(
+                    "    {} {} = {};\\n    if (!{}.ok) goto vega_block_{};\\n",
+                    result_c_type, temporary, moved, temporary, error
+                ));
+                let try_value = self
+                    .source
+                    .expressions
+                    .iter()
+                    .find(|expression| {
+                        matches!(&expression.kind, FrontendExpressionKind::Try(value) if *value == *operand)
+                    })
+                    .map(|expression| expression.id)
+                    .ok_or_else(|| err(&self.source.name, "CFG Try sin expresión frontend asociada"))?;
+                let destination = self
+                    .value_slots
+                    .get(&try_value)
+                    .copied()
+                    .map(local_name)
+                    .unwrap_or_else(|| ssa_name(try_value));
+                if ok_type.is_resource() {
+                    let move_symbol = c_move_symbol(ok_type)
+                        .ok_or_else(|| err(&self.source.name, "payload Ok sin move C"))?;
+                    self.output.push_str(&format!(
+                        "    {} = {}(&{}.as.ok_v);\\n",
+                        destination, move_symbol, temporary
+                    ));
+                } else {
+                    self.output.push_str(&format!(
+                        "    {} = {}.as.ok_v;\\n",
+                        destination, temporary
+                    ));
+                }
+                self.output
+                    .push_str(&format!("    {}(&{});\\n    goto vega_block_{};\\n", result_drop, temporary, success));
+                self.emitted.insert(try_value);
+            }
+            Term::Propagate { operand } => {
+                let operand_type = self.expression(*operand)?.ty.clone();
+                let (_, error_type) = result_types(&operand_type).ok_or_else(|| {
+                    err(&self.source.name, "propagación requiere Result soportado en C")
+                })?;
+                let (return_ok, return_error) =
+                    result_types(&self.resource.owner_model.return_type).ok_or_else(|| {
+                        err(&self.source.name, "la función que propaga debe retornar Result")
+                    })?;
+                if error_type != return_error {
+                    return Err(err(
+                        &self.source.name,
+                        "la propagación Result requiere el mismo tipo de error; From no está certificado en este lowering",
+                    ));
+                }
+                let result_c_type = c_owned_type(&operand_type, None)
+                    .ok_or_else(|| err(&self.source.name, "Result sin representación C"))?;
+                let result_drop = c_owned_drop(&operand_type)
+                    .ok_or_else(|| err(&self.source.name, "Result sin Drop C"))?;
+                let error_move = c_move_symbol(error_type);
+                let moved = self.owned_expression(*operand)?;
+                let temporary = format!("propagate_result_{}", block_id);
+                let return_type = c_owned_type(&self.resource.owner_model.return_type, None)
+                    .ok_or_else(|| err(&self.source.name, "retorno Result sin representación C"))?;
+                let result_name = type_mangle(&self.resource.owner_model.return_type)
+                    .ok_or_else(|| err(&self.source.name, "retorno Result sin nombre C"))?;
+                self.output.push_str(&format!(
+                    "    {} {} = {};\\n    if ({}.ok) lg_panic(\\"propagación desde Result::Ok\\");\\n",
+                    result_c_type, temporary, moved, temporary
+                ));
+                let error_value = if error_type.is_resource() {
+                    let move_symbol = error_move
+                        .ok_or_else(|| err(&self.source.name, "payload Err sin move C"))?;
+                    format!("{}(&{}.as.err_v)", move_symbol, temporary)
+                } else {
+                    format!("{}.as.err_v", temporary)
+                };
+                self.output.push_str(&format!(
+                    "    {}(&{});\\n    return (lg_{}){{ .ok = false, .as = {{ .err_v = {} }} }};\\n",
+                    result_drop, temporary, result_name, error_value
+                ));
+                let _ = return_ok;
+                let _ = return_type;
             }
             Term::Return(Some(value)) if self.resource.owner_model.return_type.is_resource() => {
                 let returned = self.owned_expression(*value)?;
@@ -5336,6 +5439,25 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
         for block in &resource.blocks {
             match &block.terminator {
                 Term::Jump(_) | Term::Branch { .. } | Term::Return(_) | Term::Unreachable => {}
+                Term::Try { operand, .. } | Term::Propagate { operand } => {
+                    let operand_type = source
+                        .expressions
+                        .get(operand.0 as usize)
+                        .map(|value| &value.ty);
+                    let valid_operand = operand_type.is_some_and(|ty| is_supported_result(ty));
+                    let valid_return = result_types(&resource.owner_model.return_type)
+                        .is_some_and(|(_, error)| {
+                            operand_type
+                                .and_then(result_types)
+                                .is_some_and(|(_, operand_error)| operand_error == error)
+                        });
+                    if !valid_operand || !valid_return {
+                        return Some(format!(
+                            "propagación ? de '{}' requiere Result C con tipo de error compatible",
+                            source.name
+                        ));
+                    }
+                }
                 Term::Match {
                     scrutinee, arms, ..
                 } => {

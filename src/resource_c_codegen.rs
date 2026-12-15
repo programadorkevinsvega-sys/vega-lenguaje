@@ -2493,7 +2493,7 @@ impl<'a> FunctionEmitter<'a> {
             }
             return Ok(format!("lg_owned_str_borrow(&{})", local_name(*local)));
         }
-        if matches!(expression.kind, FrontendExpressionKind::Field { .. }) {
+        if matches!(&expression.kind, FrontendExpressionKind::Field { .. }) {
             let (local, fields) = self.local_field_path(id).ok_or_else(|| {
                 err(&self.source.name, "vista de campo requiere una proyección local")
             })?;
@@ -2517,7 +2517,7 @@ impl<'a> FunctionEmitter<'a> {
 
     fn owned_expression(&mut self, id: ValueId) -> Result<String> {
         let expression = self.expression(id)?.clone();
-        if matches!(expression.kind, FrontendExpressionKind::Field { .. }) {
+        if matches!(&expression.kind, FrontendExpressionKind::Field { .. }) {
             let (local, fields) = self.local_field_path(id).ok_or_else(|| {
                 err(
                     &self.source.name,
@@ -2756,7 +2756,7 @@ impl<'a> FunctionEmitter<'a> {
                 );
                 match expression.ty {
                     Type::Bool | Type::I64 => self.output.push_str(&format!(
-                        "    {} = {};\\n",
+                        "    {} = {};\n",
                         ssa_name(id),
                         source
                     )),

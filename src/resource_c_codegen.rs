@@ -3408,13 +3408,13 @@ impl<'a> FunctionEmitter<'a> {
                     if target_expression.ty.is_resource() {
                         let transferred = self.owned_expression(*value)?;
                         self.output.push_str(&format!(
-                            "    {} = {};\\n",
+                            "    {} = {};\n",
                             destination, transferred
                         ));
                     } else {
                         self.emit_expression(*value)?;
                         self.output.push_str(&format!(
-                            "    {} = {};\\n",
+                            "    {} = {};\n",
                             destination,
                             ssa_name(*value)
                         ));
@@ -3610,7 +3610,7 @@ impl<'a> FunctionEmitter<'a> {
                             )
                         })?;
                         self.output
-                            .push_str(&format!("    {}(&{});\\n", drop, field_path));
+                            .push_str(&format!("    {}(&{});\n", drop, field_path));
                         return Ok(());
                     }
                     return Err(err(
@@ -5107,9 +5107,14 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                 }
                                 match &target.kind {
                                     FrontendExpressionKind::Index { base, index } => {
-                                        is_list_i64(
-                                            &source.expressions[base.0 as usize].ty,
-                                        ) && source.expressions[index.0 as usize].ty == Type::I64
+                                        source
+                                            .expressions
+                                            .get(base.0 as usize)
+                                            .is_some_and(|base| is_list_i64(&base.ty))
+                                            && source
+                                                .expressions
+                                                .get(index.0 as usize)
+                                                .is_some_and(|index| index.ty == Type::I64)
                                             && value.ty == Type::I64
                                     }
                                     FrontendExpressionKind::Field { .. } => {

@@ -3351,6 +3351,49 @@ impl<'a> FunctionEmitter<'a> {
                             }
                         };
                         self.output.push_str(&format!("    {};\n", call));
+                    } else if name == "to_string" {
+                        if arguments.len() != 1 || expression.ty != Type::String {
+                            return Err(err(
+                                &self.source.name,
+                                "to_string requiere un argumento y retorna String",
+                            ));
+                        }
+                        let argument = arguments[0];
+                        let argument_type = self.expression(argument)?.ty.clone();
+                        let converted = match argument_type {
+                            Type::String => {
+                                format!("lg_clone_str({})", self.view_expression(argument)?)
+                            }
+                            Type::Bool => {
+                                self.emit_expression(argument)?;
+                                format!("lg_clone_str(lg_bool_to_str(ssa_{}))", argument.0)
+                            }
+                            Type::I64 => {
+                                self.emit_expression(argument)?;
+                                format!("lg_int_to_str(ssa_{})", argument.0)
+                            }
+                            _ => {
+                                return Err(err(
+                                    &self.source.name,
+                                    "to_string solo admite String, Bool e Int en Resource SSA C",
+                                ))
+                            }
+                        };
+                        let owner = self.owner_for(id, &expression.ty)?;
+                        let destination = self
+                            .value_slots
+                            .get(&id)
+                            .copied()
+                            .map(local_name)
+                            .unwrap_or_else(|| ssa_name(id));
+                        self.output.push_str(&format!(
+                            "    {} = lg_owned_str_init({}, {}u, {}u, {}u);\n",
+                            destination,
+                            converted,
+                            owner.function,
+                            owner.index,
+                            owner_kind(owner.kind)
+                        ));
                     } else if name == "error" {
                         if arguments.len() != 1
                             || !is_error_type(&expression.ty)
@@ -5477,6 +5520,12 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     });
                     let result_constructor = matches!(name.as_str(), "Ok" | "Err")
                         && is_supported_result(&expression.ty);
+                    let standard_to_string = name == "to_string"
+                        && expression.ty == Type::String
+                        && arguments.len() == 1
+                        && source.expressions.get(arguments[0].0 as usize).is_some_and(|argument| {
+                            matches!(argument.ty, Type::String | Type::Bool | Type::I64)
+                        });
                     let standard_fs_call = matches!(
                         name.as_str(),
                         "fs.exists"
@@ -5489,6 +5538,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     let error_constructor = name == "error" && is_error_type(&expression.ty);
                     if name != "print"
                         && !standard_fs_call
+                        && !standard_to_string
                         && !error_constructor
                         && struct_layout.is_none()
                         && !result_constructor

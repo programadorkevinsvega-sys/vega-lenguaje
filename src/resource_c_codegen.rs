@@ -762,9 +762,6 @@ fn emit_result_helpers(frontend: &FrontendModule) -> Result<String> {
     let mut output = String::from(
         "static inline lg_Error lg_move_Error(lg_Error *source) { if (source == NULL) lg_panic(\"move Error nulo\"); lg_Error moved = *source; memset(source, 0, sizeof(*source)); return moved; }\n",
     );
-    output.push_str(
-        "static inline void lg_drop_Error(lg_Error *value) { if (value == NULL) return; lg_drop_str(&value->msg); memset(value, 0, sizeof(*value)); }\n",
-    );
     for ty in results {
         let (ok, error) = result_types(&ty).expect("collected Result type");
         let name = format!("lg_{}", type_mangle(&ty).expect("supported Result mangle"));

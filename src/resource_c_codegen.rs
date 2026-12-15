@@ -3325,6 +3325,7 @@ impl<'a> FunctionEmitter<'a> {
                     } else if matches!(
                         name.as_str(),
                         "fs.exists" | "fs.read_to_string" | "fs.write"
+                            | "fs::exists" | "fs::read_to_string" | "fs::write"
                     ) {
                         let destination = self
                             .value_slots
@@ -3333,7 +3334,7 @@ impl<'a> FunctionEmitter<'a> {
                             .map(local_name)
                             .unwrap_or_else(|| ssa_name(id));
                         match name.as_str() {
-                            "fs.exists" => {
+                            "fs.exists" | "fs::exists" => {
                                 if arguments.len() != 1 || expression.ty != Type::Bool {
                                     return Err(err(
                                         &self.source.name,
@@ -3346,7 +3347,7 @@ impl<'a> FunctionEmitter<'a> {
                                     destination, path
                                 ));
                             }
-                            "fs.read_to_string" => {
+                            "fs.read_to_string" | "fs::read_to_string" => {
                                 if arguments.len() != 1
                                     || !matches!(
                                         result_types(&expression.ty),
@@ -3383,7 +3384,7 @@ impl<'a> FunctionEmitter<'a> {
                                     error_value
                                 ));
                             }
-                            "fs.write" => {
+                            "fs.write" | "fs::write" => {
                                 if arguments.len() != 2
                                     || !matches!(
                                         result_types(&expression.ty),
@@ -5262,6 +5263,24 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 | FrontendExpressionKind::I64(_)
                 | FrontendExpressionKind::String(_)
                 | FrontendExpressionKind::Local(_) => {}
+                FrontendExpressionKind::Try(operand) => {
+                    let operand_type = source
+                        .expressions
+                        .get(operand.0 as usize)
+                        .map(|value| &value.ty);
+                    let valid_result = operand_type
+                        .and_then(result_types)
+                        .is_some_and(|(ok, _)| ok == &expression.ty);
+                    let has_cfg_terminator = resource.blocks.iter().any(|block| {
+                        matches!(&block.terminator, Term::Try { operand: value, .. } if value == operand)
+                    });
+                    if !valid_result || !has_cfg_terminator {
+                        return Some(format!(
+                            "Try ValueId {} no tiene Result tipado y terminador CFG verificado",
+                            expression.id.0
+                        ));
+                    }
+                }
                 FrontendExpressionKind::Field { .. } => {
                     let supported_move = expression.access == FrontendAccess::Own
                         && c_move_symbol(&expression.ty).is_some();
@@ -5400,6 +5419,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     let standard_fs_call = matches!(
                         name.as_str(),
                         "fs.exists" | "fs.read_to_string" | "fs.write"
+                            | "fs::exists" | "fs::read_to_string" | "fs::write"
                     );
                     let error_constructor = name == "error" && is_error_type(&expression.ty);
                     if name != "print"

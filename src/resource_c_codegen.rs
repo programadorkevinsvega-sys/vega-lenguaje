@@ -1323,6 +1323,19 @@ impl<'a> FunctionEmitter<'a> {
         }
     }
 
+    fn local_field_path(&self, id: ValueId) -> Option<(crate::verified_ir::LocalId, Vec<String>)> {
+        let expression = self.source.expressions.get(id.0 as usize)?;
+        match &expression.kind {
+            FrontendExpressionKind::Local(local) => Some((*local, Vec::new())),
+            FrontendExpressionKind::Field { base, name } => {
+                let (local, mut fields) = self.local_field_path(*base)?;
+                fields.push(name.clone());
+                Some((local, fields))
+            }
+            _ => None,
+        }
+    }
+
     fn expression(&self, id: ValueId) -> Result<&'a FrontendExpression> {
         self.expressions
             .get(&id)
@@ -2489,6 +2502,34 @@ impl<'a> FunctionEmitter<'a> {
 
     fn owned_expression(&mut self, id: ValueId) -> Result<String> {
         let expression = self.expression(id)?.clone();
+        if matches!(expression.kind, FrontendExpressionKind::Field { .. }) {
+            let (local, fields) = self.local_field_path(id).ok_or_else(|| {
+                err(&self.source.name, "movimiento de campo requiere una proyección local directa")
+            })?;
+            let source = format!(
+                "{}.{}",
+                local_name(local),
+                fields.iter().map(|field| format!("f_{}", ident(field))).collect::<Vec<_>>().join(".")
+            );
+            let pending = self.pending_moves.get_mut(&local).and_then(|moves| moves.pop());
+            if pending.as_deref() != Some(source.as_str()) {
+                return Err(err(
+                    &self.source.name,
+                    format!("Resource SSA no registró el movimiento del campo {}", source),
+                ));
+            }
+            if !self.consumed_owned_values.insert(id) {
+                return Err(err(&self.source.name, format!("campo propietario ValueId {} consumido más de una vez", id.0)));
+            }
+            let move_symbol = c_move_symbol(&expression.ty).ok_or_else(|| {
+                err(&self.source.name, format!("campo propietario sin move C: {:?}", expression.ty))
+            })?;
+            self.output.push_str(&format!(
+                "    {} = {}(&{});\\n",
+                ssa_name(id), move_symbol, source
+            ));
+            return Ok(format!("{}(&{})", move_symbol, ssa_name(id)));
+        }
         if expression.ty != Type::String {
             let move_symbol = c_move_symbol(&expression.ty).ok_or_else(|| {
                 err(
@@ -3326,28 +3367,60 @@ impl<'a> FunctionEmitter<'a> {
                 Ok(())
             }
             ResourceInstruction::MoveOwner { place } => {
-                if !place.projections.is_empty() {
+                let (_, mode) = self.local_type(place.local)?;
+                if mode == Some(ParamMode::Read) {
                     return Err(err(
                         &self.source.name,
-                        "MoveOwner proyectado String no tiene lowering",
+                        "MoveOwner no puede consumir un parámetro read",
                     ));
                 }
-                let (ty, mode) = self.local_type(place.local)?;
-                if !matches!(
-                    ty,
-                    Type::String
-                        | Type::Resource(_)
-                        | Type::Vega {
-                            ownership: crate::verified_ir::ValueOwnership::Owned,
-                            ..
+                let source = if place.projections.is_empty() {
+                    let (ty, _) = self.local_type(place.local)?;
+                    if !matches!(
+                        ty,
+                        Type::String
+                            | Type::Resource(_)
+                            | Type::Vega {
+                                ownership: crate::verified_ir::ValueOwnership::Owned,
+                                ..
+                            }
+                    ) {
+                        return Err(err(&self.source.name, "MoveOwner requiere un slot propietario"));
+                    }
+                    local_name(place.local)
+                } else {
+                    let mut fields = Vec::with_capacity(place.projections.len());
+                    for projection in &place.projections {
+                        match projection {
+                            crate::ownership_cfg::Projection::Field(name) => fields.push(name.clone()),
+                            _ => return Err(err(
+                                &self.source.name,
+                                format!("proyección MoveOwner no soportada por C: {:?}", projection),
+                            )),
                         }
-                ) || mode == Some(ParamMode::Read)
-                {
-                    return Err(err(
+                    }
+                    let expected = format!(
+                        "{}.{}",
+                        local_name(place.local),
+                        fields.iter().map(|field| format!("f_{}", ident(field))).collect::<Vec<_>>().join(".")
+                    );
+                    let field_expression = self.source.expressions.iter().find(|expression| {
+                        self.local_field_path(expression.id)
+                            .is_some_and(|(local, path)| local == place.local && path == fields)
+                    }).ok_or_else(|| err(
                         &self.source.name,
-                        "MoveOwner requiere un slot propietario con move C",
-                    ));
-                }
+                        format!("MoveOwner no encuentra expresión tipada para el campo {}", expected),
+                    ))?;
+                    if c_move_symbol(&field_expression.ty).is_none()
+                        || field_expression.access != FrontendAccess::Own
+                    {
+                        return Err(err(
+                            &self.source.name,
+                            format!("campo {} no tiene movimiento propietario C verificado", expected),
+                        ));
+                    }
+                    expected
+                };
                 if let Some(remaining) = self.remaining_move_events.get_mut(&place.local) {
                     *remaining = remaining.saturating_sub(1);
                 }
@@ -3355,10 +3428,7 @@ impl<'a> FunctionEmitter<'a> {
                 if *completed > 0 {
                     *completed -= 1;
                 } else {
-                    self.pending_moves
-                        .entry(place.local)
-                        .or_default()
-                        .push(local_name(place.local));
+                    self.pending_moves.entry(place.local).or_default().push(source);
                 }
                 Ok(())
             }

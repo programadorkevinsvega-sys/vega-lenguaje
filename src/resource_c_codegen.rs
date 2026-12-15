@@ -2493,6 +2493,21 @@ impl<'a> FunctionEmitter<'a> {
             }
             return Ok(format!("lg_owned_str_borrow(&{})", local_name(*local)));
         }
+        if matches!(expression.kind, FrontendExpressionKind::Field { .. }) {
+            let (local, fields) = self.local_field_path(id).ok_or_else(|| {
+                err(&self.source.name, "vista de campo requiere una proyección local")
+            })?;
+            let source = format!(
+                "{}.{}",
+                local_name(local),
+                fields
+                    .iter()
+                    .map(|field| format!("f_{}", ident(field)))
+                    .collect::<Vec<_>>()
+                    .join(".")
+            );
+            return Ok(format!("lg_owned_str_borrow(&{})", source));
+        }
         self.emit_expression(id)?;
         if let Some(slot) = self.value_slots.get(&id) {
             return Ok(format!("lg_owned_str_borrow(&{})", local_name(*slot)));
@@ -2725,6 +2740,34 @@ impl<'a> FunctionEmitter<'a> {
             FrontendExpressionKind::I64(value) => {
                 self.output
                     .push_str(&format!("    {} = INT64_C({});\n", ssa_name(id), value));
+            }
+            FrontendExpressionKind::Field { .. } => {
+                let (local, fields) = self.local_field_path(id).ok_or_else(|| {
+                    err(&self.source.name, "lectura de campo requiere una proyección local")
+                })?;
+                let source = format!(
+                    "{}.{}",
+                    local_name(local),
+                    fields
+                        .iter()
+                        .map(|field| format!("f_{}", ident(field)))
+                        .collect::<Vec<_>>()
+                        .join(".")
+                );
+                match expression.ty {
+                    Type::Bool | Type::I64 => self.output.push_str(&format!(
+                        "    {} = {};\\n",
+                        ssa_name(id),
+                        source
+                    )),
+                    Type::String if expression.access == FrontendAccess::Read => {}
+                    _ => {
+                        return Err(err(
+                            &self.source.name,
+                            format!("lectura de campo no soportada: {:?}", expression.ty),
+                        ))
+                    }
+                }
             }
             FrontendExpressionKind::Local(local) => {
                 let (ty, mode) = self.local_type(local)?;
@@ -4383,6 +4426,18 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 | FrontendExpressionKind::I64(_)
                 | FrontendExpressionKind::String(_)
                 | FrontendExpressionKind::Local(_) => {}
+                FrontendExpressionKind::Field { .. } => {
+                    let supported_move = expression.access == FrontendAccess::Own
+                        && c_move_symbol(&expression.ty).is_some();
+                    let supported_read = expression.access == FrontendAccess::Read
+                        && matches!(expression.ty, Type::String | Type::Bool | Type::I64);
+                    if !supported_move && !supported_read {
+                        return Some(format!(
+                            "campo ValueId {} sin lowering C de lectura/movimiento verificado",
+                            expression.id.0
+                        ));
+                    }
+                }
                 FrontendExpressionKind::List(items) => {
                     let element_type = list_element_type(&expression.ty);
                     if !is_supported_list(&expression.ty)

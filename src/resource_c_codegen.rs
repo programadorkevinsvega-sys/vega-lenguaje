@@ -3365,7 +3365,8 @@ impl<'a> FunctionEmitter<'a> {
                         }
                         let argument = arguments[0];
                         let argument_type = self.expression(argument)?.ty.clone();
-                        let converted = match argument_type {
+                        let converted =
+                            match argument_type {
                             Type::String => {
                                 format!("lg_clone_str({})", self.view_expression(argument)?)
                             }

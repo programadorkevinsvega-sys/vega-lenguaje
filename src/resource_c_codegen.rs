@@ -101,9 +101,21 @@ fn list_element_type(ty: &Type) -> Option<&Type> {
     }
 }
 
+fn is_nominal_owned_type(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Vega {
+            args,
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+            ..
+        } if args.is_empty()
+    )
+}
+
 fn is_supported_list(ty: &Type) -> bool {
     list_element_type(ty).is_some_and(|element| {
         matches!(element, Type::I64 | Type::Bool | Type::String)
+            || is_nominal_owned_type(element)
             || is_supported_list(element)
             || is_supported_map(element)
     })
@@ -112,8 +124,28 @@ fn is_supported_list(ty: &Type) -> bool {
 fn is_supported_recursive_list(ty: &Type) -> bool {
     list_element_type(ty).is_some_and(|element| {
         matches!(element, Type::I64 | Type::Bool | Type::String)
+            || is_nominal_owned_type(element)
             || is_supported_recursive_list(element)
     })
+}
+
+fn list_elements_have_verified_struct_layout(ty: &Type, structs: &BTreeSet<String>) -> bool {
+    let Some(element) = list_element_type(ty) else {
+        return false;
+    };
+    if matches!(element, Type::I64 | Type::Bool | Type::String) {
+        return true;
+    }
+    if let Type::Vega {
+        head,
+        args,
+        ownership: crate::verified_ir::ValueOwnership::Owned,
+    } = element
+    {
+        return args.is_empty() && structs.contains(head);
+    }
+    is_supported_recursive_list(element)
+        && list_elements_have_verified_struct_layout(element, structs)
 }
 
 fn list_element_mangle(ty: &Type) -> Option<String> {
@@ -583,6 +615,18 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
             }
         }
     }
+    for layout in &frontend.layouts {
+        if matches!(
+            &layout.kind,
+            FrontendTypeLayoutKind::Struct { .. } | FrontendTypeLayoutKind::Enum { .. }
+        ) {
+            output.push_str(&format!(
+                "static inline void {}(lg_{} *value);\\n",
+                layout_drop_name(&layout.name),
+                ident(&layout.name)
+            ));
+        }
+    }
     Ok(output)
 }
 
@@ -941,7 +985,13 @@ fn emit_owned_list_instance(element: &Type) -> String {
     let Some(element_c) = c_owned_type(element, None) else {
         return String::new();
     };
-    let Some(clone_body) = map_value_clone(element, "value") else {
+    let Some(clone_body) = map_value_clone(element, "value").or_else(|| {
+        is_nominal_owned_type(element).then(|| {
+            format!(
+                "lg_panic(\"clonación de tipo propietario no soportada\"); return ({element_c}){{ 0 }};"
+            )
+        })
+    }) else {
         return String::new();
     };
     let Some(storage_drop) = c_owned_drop(element) else {
@@ -5170,6 +5220,12 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
         .iter()
         .map(|layout| layout.name.as_str())
         .collect::<BTreeSet<_>>();
+    let struct_names = frontend
+        .layouts
+        .iter()
+        .filter(|layout| matches!(&layout.kind, FrontendTypeLayoutKind::Struct { .. }))
+        .map(|layout| layout.name.clone())
+        .collect::<BTreeSet<_>>();
     let allowed_type = |ty: &Type| match ty {
         Type::String | Type::Bool | Type::I64 | Type::Unit => true,
         Type::Resource(name) => opaque_names.contains(name.as_str()),
@@ -5186,7 +5242,8 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 || is_error_type(ty)
                 || is_supported_map(ty)
                 || is_list_string(ty)
-                || is_supported_recursive_list(ty)
+                || (is_supported_recursive_list(ty)
+                    && list_elements_have_verified_struct_layout(ty, &struct_names))
                 || (is_supported_list(ty) && auxiliary_lists.contains(ty))
                 || (args.is_empty()
                     && *ownership == ValueOwnership::Owned

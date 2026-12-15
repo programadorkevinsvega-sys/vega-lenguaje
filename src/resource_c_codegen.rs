@@ -4462,8 +4462,6 @@ impl<'a> FunctionEmitter<'a> {
                         "la propagación Result requiere el mismo tipo de error; From no está certificado en este lowering",
                     ));
                 }
-                let result_c_type = c_owned_type(&operand_type, None)
-                    .ok_or_else(|| err(&self.source.name, "Result sin representación C"))?;
                 let result_drop = c_owned_drop(&operand_type)
                     .ok_or_else(|| err(&self.source.name, "Result sin Drop C"))?;
                 let moved = self.owned_expression(*operand)?;
@@ -5062,6 +5060,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 && args.as_slice() == [Type::I64])
                 || is_supported_option(ty)
                 || is_supported_result(ty)
+                || is_error_type(ty)
                 || is_supported_map(ty)
                 || is_list_string(ty)
                 || is_supported_recursive_list(ty)

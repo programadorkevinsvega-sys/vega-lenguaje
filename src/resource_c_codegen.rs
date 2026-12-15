@@ -2495,7 +2495,10 @@ impl<'a> FunctionEmitter<'a> {
         }
         if matches!(&expression.kind, FrontendExpressionKind::Field { .. }) {
             let (local, fields) = self.local_field_path(id).ok_or_else(|| {
-                err(&self.source.name, "vista de campo requiere una proyección local")
+                err(
+                    &self.source.name,
+                    "vista de campo requiere una proyección local",
+                )
             })?;
             let source = format!(
                 "{}.{}",
@@ -2743,7 +2746,10 @@ impl<'a> FunctionEmitter<'a> {
             }
             FrontendExpressionKind::Field { .. } => {
                 let (local, fields) = self.local_field_path(id).ok_or_else(|| {
-                    err(&self.source.name, "lectura de campo requiere una proyección local")
+                    err(
+                        &self.source.name,
+                        "lectura de campo requiere una proyección local",
+                    )
                 })?;
                 let source = format!(
                     "{}.{}",
@@ -2755,11 +2761,10 @@ impl<'a> FunctionEmitter<'a> {
                         .join(".")
                 );
                 match expression.ty {
-                    Type::Bool | Type::I64 => self.output.push_str(&format!(
-                        "    {} = {};\n",
-                        ssa_name(id),
-                        source
-                    )),
+                    Type::Bool | Type::I64 => {
+                        self.output
+                            .push_str(&format!("    {} = {};\n", ssa_name(id), source))
+                    }
                     Type::String if expression.access == FrontendAccess::Read => {}
                     _ => {
                         return Err(err(

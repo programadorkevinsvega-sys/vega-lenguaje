@@ -142,10 +142,12 @@ fn list_elements_have_verified_struct_layout(ty: &Type, structs: &BTreeSet<Strin
         ownership: crate::verified_ir::ValueOwnership::Owned,
     } = element
     {
+        if head == "List" && args.len() == 1 {
+            return list_elements_have_verified_struct_layout(element, structs);
+        }
         return args.is_empty() && structs.contains(head);
     }
-    is_supported_recursive_list(element)
-        && list_elements_have_verified_struct_layout(element, structs)
+    false
 }
 
 fn list_element_mangle(ty: &Type) -> Option<String> {
@@ -3365,8 +3367,7 @@ impl<'a> FunctionEmitter<'a> {
                         }
                         let argument = arguments[0];
                         let argument_type = self.expression(argument)?.ty.clone();
-                        let converted =
-                            match argument_type {
+                        let converted = match argument_type {
                             Type::String => {
                                 format!("lg_clone_str({})", self.view_expression(argument)?)
                             }

@@ -2514,6 +2514,100 @@ impl<'a> FunctionEmitter<'a> {
         Ok(())
     }
 
+    fn emit_result_method(
+        &mut self,
+        call: ValueId,
+        receiver: ValueId,
+        name: &str,
+        arguments: &[ValueId],
+        return_type: &Type,
+    ) -> Result<()> {
+        let result = self.expression(receiver)?.clone();
+        let (ok_type, _) = result_types(&result.ty).ok_or_else(|| {
+            err(&self.source.name, format!("ValueId {} no es Result", receiver.0))
+        })?;
+        if !arguments.is_empty() {
+            return Err(err(
+                &self.source.name,
+                format!("Result.{name} no admite argumentos"),
+            ));
+        }
+        match name {
+            "is_ok" | "is_err" if *return_type == Type::Bool => {
+                self.emit_expression(receiver)?;
+                let source = if let FrontendExpressionKind::Local(local) = result.kind {
+                    if result.access == FrontendAccess::Own {
+                        ssa_name(receiver)
+                    } else {
+                        local_name(local)
+                    }
+                } else {
+                    self.value_slots
+                        .get(&receiver)
+                        .copied()
+                        .map(local_name)
+                        .unwrap_or_else(|| ssa_name(receiver))
+                };
+                let predicate = if name == "is_ok" {
+                    format!("{}.ok", source)
+                } else {
+                    format!("(!{}.ok)", source)
+                };
+                self.output
+                    .push_str(&format!("    {} = {};\\n", ssa_name(call), predicate));
+            }
+            "unwrap" if return_type == ok_type => {
+                let result_c_type = c_owned_type(&result.ty, None).ok_or_else(|| {
+                    err(&self.source.name, "Result sin tipo C")
+                })?;
+                let result_move = c_move_symbol(&result.ty)
+                    .ok_or_else(|| err(&self.source.name, "Result sin move C"))?;
+                let result_drop = c_owned_drop(&result.ty)
+                    .ok_or_else(|| err(&self.source.name, "Result sin Drop C"))?;
+                let payload_move = c_move_symbol(ok_type);
+                let moved = self.owned_expression(receiver)?;
+                let temporary = format!("result_unwrap_{}", call.0);
+                self.output.push_str(&format!(
+                    "    {} {} = {};\\n    if (!{}.ok) lg_panic(\\"unwrap sobre Err\\");\\n",
+                    result_c_type, temporary, moved, temporary
+                ));
+                let destination = self
+                    .value_slots
+                    .get(&call)
+                    .copied()
+                    .map(local_name)
+                    .unwrap_or_else(|| ssa_name(call));
+                if ok_type.is_resource() {
+                    let move_symbol = payload_move.ok_or_else(|| {
+                        err(&self.source.name, format!("payload Result sin move C: {:?}", ok_type))
+                    })?;
+                    self.output.push_str(&format!(
+                        "    {} = {}(&{}.as.ok_v);\\n",
+                        destination, move_symbol, temporary
+                    ));
+                } else if *ok_type != Type::Unit {
+                    self.output.push_str(&format!(
+                        "    {} = {}.as.ok_v;\\n",
+                        destination, temporary
+                    ));
+                }
+                self.output
+                    .push_str(&format!("    {}(&{});\\n", result_drop, temporary));
+            }
+            _ => {
+                return Err(err(
+                    &self.source.name,
+                    format!(
+                        "método Result.{name} no soportado o con retorno {:?}",
+                        return_type
+                    ),
+                ));
+            }
+        }
+        self.emitted.insert(call);
+        Ok(())
+    }
+
     fn emit_owned_option_method(
         &mut self,
         call: ValueId,
@@ -3124,7 +3218,15 @@ impl<'a> FunctionEmitter<'a> {
                 callee, arguments, ..
             } => {
                 if let FrontendCallable::Method { receiver, name } = callee {
-                    if is_option_i64(&self.expression(receiver)?.ty) {
+                    if result_types(&self.expression(receiver)?.ty).is_some() {
+                        self.emit_result_method(
+                            id,
+                            receiver,
+                            &name,
+                            &arguments,
+                            &expression.ty,
+                        )?;
+                    } else if is_option_i64(&self.expression(receiver)?.ty) {
                         self.emit_option_i64_method(
                             id,
                             receiver,
@@ -5201,11 +5303,26 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             "unwrap" => option_payload_type(&receiver.ty) == Some(&expression.ty),
                             _ => false,
                         };
+                    let supported_result = is_supported_result(&receiver.ty)
+                        && arguments.is_empty()
+                        && match name.as_str() {
+                            "is_ok" | "is_err" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && expression.ty == Type::Bool
+                            }
+                            "unwrap" => {
+                                *receiver_mode == Some(ParamMode::Own)
+                                    && result_types(&receiver.ty)
+                                        .is_some_and(|(ok, _)| ok == &expression.ty)
+                            }
+                            _ => false,
+                        };
                     if !supported
                         && !supported_list_string
                         && !supported_generic_list
                         && !supported_map
                         && !supported_option
+                        && !supported_result
                     {
                         return Some(format!(
                             "método List/Map/Option del subconjunto C {} no soportado o con firma incompatible",

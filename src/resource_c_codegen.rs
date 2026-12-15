@@ -3324,8 +3324,12 @@ impl<'a> FunctionEmitter<'a> {
                         ));
                     } else if matches!(
                         name.as_str(),
-                        "fs.exists" | "fs.read_to_string" | "fs.write"
-                            | "fs::exists" | "fs::read_to_string" | "fs::write"
+                        "fs.exists"
+                            | "fs.read_to_string"
+                            | "fs.write"
+                            | "fs::exists"
+                            | "fs::read_to_string"
+                            | "fs::write"
                     ) {
                         let destination = self
                             .value_slots
@@ -5418,8 +5422,12 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         && is_supported_result(&expression.ty);
                     let standard_fs_call = matches!(
                         name.as_str(),
-                        "fs.exists" | "fs.read_to_string" | "fs.write"
-                            | "fs::exists" | "fs::read_to_string" | "fs::write"
+                        "fs.exists"
+                            | "fs.read_to_string"
+                            | "fs.write"
+                            | "fs::exists"
+                            | "fs::read_to_string"
+                            | "fs::write"
                     );
                     let error_constructor = name == "error" && is_error_type(&expression.ty);
                     if name != "print"

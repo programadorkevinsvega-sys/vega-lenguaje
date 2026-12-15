@@ -88,6 +88,13 @@ pub enum ResourceInstruction {
         arguments: Vec<ValueId>,
         owner_slot: Option<LocalId>,
     },
+    /// Constructs an active Result discriminant and transfers exactly its payload.
+    ConstructResult {
+        value: ValueId,
+        variant: String,
+        payload: ValueId,
+        owner_slot: Option<LocalId>,
+    },
     ListInsert {
         container: ValueId,
         element: ValueId,
@@ -502,6 +509,25 @@ fn emit_value(
                     },
                 });
             }
+        }
+        FrontendExpressionKind::Call {
+            callee: FrontendCallable::Named(name),
+            arguments,
+            ..
+        } if matches!(&expr.ty, Type::Vega { head, args, ownership: crate::verified_ir::ValueOwnership::Owned } if head == "Result" && args.len() == 2 && matches!(name.as_str(), "Ok" | "Err")) =>
+        {
+            let payload = arguments.first().copied().ok_or_else(|| {
+                format!("constructor Result::{} sin payload en ValueId {}", name, id.0)
+            })?;
+            if arguments.len() != 1 {
+                return Err(format!("constructor Result::{} requiere exactamente un payload", name));
+            }
+            output.push(ResourceInstruction::ConstructResult {
+                value: id,
+                variant: name.clone(),
+                payload,
+                owner_slot,
+            });
         }
         FrontendExpressionKind::Call {
             callee: FrontendCallable::Named(name),
@@ -1105,6 +1131,46 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                             errors.push(ResourceIrError {
                                 function: function.name.clone(),
                                 message,
+                            });
+                        }
+                    }
+                    ResourceInstruction::ConstructResult {
+                        value,
+                        variant,
+                        payload,
+                        owner_slot,
+                    } => {
+                        if !value_ids.insert(*value)
+                            || value == payload
+                            || owner_slot.is_some_and(|slot| slot.0 as usize >= local_count)
+                            || !matches!(variant.as_str(), "Ok" | "Err")
+                        {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message: "ConstructResult contiene discriminante, ValueId o slot inválido".into(),
+                            });
+                        }
+                        let binding = function
+                            .owner_model
+                            .value_bindings
+                            .iter()
+                            .find(|binding| binding.value == *value);
+                        if !binding.is_some_and(|binding| {
+                            matches!(
+                                &binding.ty,
+                                Type::Vega {
+                                    head,
+                                    ownership: crate::verified_ir::ValueOwnership::Owned,
+                                    args,
+                                } if head == "Result" && args.len() == 2
+                            ) && binding.owner.is_some()
+                        }) {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message: format!(
+                                    "ConstructResult {} no conserva el OwnerId tipado de ValueId {}",
+                                    variant, value.0
+                                ),
                             });
                         }
                     }

@@ -6006,8 +6006,8 @@ __attribute__((destructor)) static void verify_ffi_drop_count(void) {
     #[test]
     fn c_backend_rejects_string_program_outside_resource_subset_without_ast_fallback() {
         let source = r#"
-struct Wrapper:
-    text: String
+struct Wrapper[T]:
+    text: T
 
 fn main():
     print("Resource SSA only")
@@ -6045,7 +6045,7 @@ fn main():
         );
         assert!(
             crate::resource_c_codegen::support_error(frontend, &resources).is_some(),
-            "la declaración struct debe permanecer fuera del subconjunto implementado"
+            "las declaraciones genéricas deben permanecer fuera del subconjunto implementado"
         );
         let direct_error = crate::resource_c_codegen::generate(frontend, &resources)
             .expect_err("el emisor directo también debe rechazar módulos no soportados");

@@ -2593,10 +2593,8 @@ impl<'a> FunctionEmitter<'a> {
                         destination, move_symbol, temporary
                     ));
                 } else if *ok_type != Type::Unit {
-                    self.output.push_str(&format!(
-                        "    {} = {}.as.ok_v;\n",
-                        destination, temporary
-                    ));
+                    self.output
+                        .push_str(&format!("    {} = {}.as.ok_v;\n", destination, temporary));
                 }
                 self.output
                     .push_str(&format!("    {}(&{});\n", result_drop, temporary));
@@ -4495,10 +4493,8 @@ impl<'a> FunctionEmitter<'a> {
                         destination, move_symbol, temporary
                     ));
                 } else {
-                    self.output.push_str(&format!(
-                        "    {} = {}.as.ok_v;\n",
-                        destination, temporary
-                    ));
+                    self.output
+                        .push_str(&format!("    {} = {}.as.ok_v;\n", destination, temporary));
                 }
                 self.output
                     .push_str(&format!("    {}(&{});\n    goto vega_block_{};\n", result_drop, temporary, success));
@@ -5609,7 +5605,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         .expressions
                         .get(operand.0 as usize)
                         .map(|value| &value.ty);
-                    let valid_operand = operand_type.is_some_and(|ty| is_supported_result(ty));
+                    let valid_operand = operand_type.is_some_and(is_supported_result);
                     let valid_return = result_types(&resource.owner_model.return_type).is_some_and(
                         |(_, error)| {
                             operand_type
@@ -5912,7 +5908,6 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                 }
                             })
                     }
-                    _ => false,
                 };
                 if !supported {
                     return Some(format!(

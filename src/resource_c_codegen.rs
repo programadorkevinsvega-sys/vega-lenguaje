@@ -3301,6 +3301,21 @@ impl<'a> FunctionEmitter<'a> {
                             }
                         };
                         self.output.push_str(&format!("    {};\n", call));
+                    } else if name == "error" {
+                        if arguments.len() != 1
+                            || !is_error_type(&expression.ty)
+                            || self.expression(arguments[0])?.ty != Type::String
+                        {
+                            return Err(err(
+                                &self.source.name,
+                                "error requiere un String y retorna Error",
+                            ));
+                        }
+                        let message = self.view_expression(arguments[0])?;
+                        self.output.push_str(&format!(
+                            "    {} = lg_error(lg_clone_str({}));\n",
+                            destination, message
+                        ));
                     } else if matches!(
                         name.as_str(),
                         "fs.exists" | "fs.read_to_string" | "fs.write"
@@ -5380,8 +5395,10 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         name.as_str(),
                         "fs.exists" | "fs.read_to_string" | "fs.write"
                     );
+                    let error_constructor = name == "error" && is_error_type(&expression.ty);
                     if name != "print"
                         && !standard_fs_call
+                        && !error_constructor
                         && struct_layout.is_none()
                         && !result_constructor
                         && !known_functions.contains(name.as_str())

@@ -859,7 +859,12 @@ fn emit_external_prototypes(frontend: &FrontendModule) -> Result<String> {
             if !frontend.external_calls.contains(name)
                 || matches!(
                     name.as_str(),
-                    "fs.exists" | "fs.read_to_string" | "fs.write"
+                    "fs.exists"
+                        | "fs.read_to_string"
+                        | "fs.write"
+                        | "fs::exists"
+                        | "fs::read_to_string"
+                        | "fs::write"
                 )
             {
                 continue;

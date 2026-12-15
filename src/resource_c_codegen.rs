@@ -3410,7 +3410,7 @@ impl<'a> FunctionEmitter<'a> {
                     .map(local_name)
                     .unwrap_or_else(|| ssa_name(*value));
                 self.output.push_str(&format!(
-                    "    {} = (lg_{}){{ {} }};\\n",
+                    "    {} = (lg_{}){{ {} }};\n",
                     destination,
                     ident(name),
                     initializers.join(", ")

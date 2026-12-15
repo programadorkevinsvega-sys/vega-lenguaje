@@ -4451,12 +4451,6 @@ impl<'a> FunctionEmitter<'a> {
                 ));
             }
             Term::Unreachable => self.output.push_str("    __builtin_unreachable();\n"),
-            other => {
-                return Err(err(
-                    &self.source.name,
-                    format!("terminador sin lowering C Resource SSA: {:?}", other),
-                ))
-            }
         }
         Ok(())
     }

@@ -1,0 +1,7 @@
+{
+  "label": "fixture-colecciones_limites-c",
+  "mode": "backend-audit",
+  "seed": 50266,
+  "reason": "Falló /home/kevins-dev/ARCHIVOS-KEVINS/PROYECTOS-DEV/vega-lenguaje/target/debug/lenguaje --build --backend=c -o /tmp/vega-backend-audit-lswiljjt/fixture-colecciones_limites-c /home/kevins-dev/ARCHIVOS-KEVINS/PROYECTOS-DEV/vega-lenguaje/tests/seguridad/positivos/colecciones_limites.lang\n\nerror del backend C en `<Resource SSA C>`: local 14 de 'main' tiene tipo no soportado: Vega { head: \"Map\", args: [String, I64], ownership: Owned }; sin fallback al AST (no existe fallback al AST)\n",
+  "expected_accept": true
+}

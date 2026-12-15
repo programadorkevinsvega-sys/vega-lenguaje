@@ -1,5 +1,5 @@
 # Gramática inicial del lenguaje (v0)
-Borrador del subconjunto inicial para empezar el lexer y el parser en Rust. Las palabras `NEWLINE`, `INDENT` y `DEDENT` las genera el lexer.
+Borrador histórico del subconjunto gramatical inicial para empezar el lexer y el parser en Rust. Las palabras `NEWLINE`, `INDENT` y `DEDENT` las genera el lexer. Para la norma vigente prevalecen [ESPECIFICACION_V0.md](ESPECIFICACION_V0.md) y [contratos_tipos.md](contratos_tipos.md); este borrador no sustituye la gramática/parser actual ni determina por sí solo qué está implementado.
 ## Decisiones de diseño ya tomadas
 - Un dueño por valor, con movimiento. Los tipos pequeños (`Int`, `Float`, `Bool`) se copian.
 - Parámetros en modo lectura por defecto; `mut` y `own` explícitos.
@@ -8,6 +8,8 @@ Borrador del subconjunto inicial para empezar el lexer y el parser en Rust. Las 
 - Traits sencillos, generics con límites, monomorfización.
 - Errores con `Result[T, E]` explícito, `?` con conversión `From`.
 - Variables locales inmutables por defecto; se declaran mutables con `var`.
+
+Estas líneas fijan decisiones de diseño, no certifican su implementación. En particular, `Shared[T]`, `Weak[T]`, `Send` y la transferencia segura entre hilos no están habilitados end-to-end; véase [concurrencia](../tests/seguridad/concurrencia/README.md). La presencia de un nombre en esta lista no equivale a soporte de frontend, runtime o backend.
 
 ## Gramática (EBNF)
 ```
@@ -103,8 +105,8 @@ primario   = LITERAL | IDENT | "(" expr ")"
 - Literales: enteros (`1_000`), flotantes, strings con `"..."`, `true` y `false`.
 - Palabras reservadas: `fn struct enum trait impl import if elif else while for in match return break continue async await var mut own self from and or not true false`.
 
-## Fuera de la v0 a propósito
-Closures con bloques, `unsafe`, `extern` (FFI), módulos anidados y visibilidad (`pub`).
+## Fuera de este borrador gramatical inicial
+Closures con bloques, `unsafe`, módulos anidados y visibilidad (`pub`). Las declaraciones `extern`/FFI se especifican por separado en [FFI_ABI.md](FFI_ABI.md); el ABI C v2 y un subconjunto inicial de ABI Rust nativo tienen implementación propia. Por tanto, su ausencia en esta EBNF histórica no significa que FFI esté excluido de Vega v0.
 ## Casos de prueba del verificador de ownership
 ```
 a = Buffer(8); b = a; print(a)        # uso tras mover

@@ -135,26 +135,26 @@ Hay que distinguir el progreso del CFG frontend de la IR low-level SSA:
 
 - El módulo producido por el lowering contiene `Module.frontend`, con expresiones tipadas, operaciones ejecutables (`Declare`, `AssignLocal`, `AssignPlace`, `Evaluate`) y un CFG de ownership por función.
 - Cada bloque del CFG conserva una sola secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`, más su terminador para ramas, bucles, patrones y salidas. El verificador reconstruye el CFG esperado y procesa los eventos en orden, comprobando estados por proyección, préstamos, uniones y caminos de limpieza.
-- El backend ASM de producción consume directamente `verified_ir::Module.frontend` y `FrontendFunction.ownership_cfg` para su subconjunto escalar. Ya no usa `src/ir.rs` en el binario normal; ese lowering histórico se conserva solo como regresión de tests.
-- El backend C existente continúa generando desde el AST verificado. Los backends Rust/FFI también conservan sus generadores actuales. Por tanto, **ASM ya consume el CFG frontend verificado, pero C todavía no consume esa misma representación**.
+- El backend ASM de producción consume `verified_ir::Module.frontend` y `FrontendFunction.ownership_cfg` para escalares. Sus emisores nativos de `String` y `Map` consumen además la `ResourceSsaModule` verificada dentro de los subconjuntos concretos descritos en `BACKENDS_C_ASM.md`. No usa `src/ir.rs` en el binario normal ni convierte la entrada a C.
+- El backend C de producción consume la `ResourceSsaModule` canónica para `String`, `List[Int]` y especializaciones recursivas concretas de `Map` con claves `Int`/`String` y valores admitidos `Int`, `Bool`, `String`, `List`/`Map`; no recibe el AST y rechaza tipos u operaciones fuera de ese subconjunto sin fallback. Los backends Rust/FFI conservan sus generadores actuales. ASM escalar y C aún no consumen una única IR low-level común.
 - La IR low-level SSA de `Module.functions` sigue siendo un modelo separado y todavía no se llena desde programas fuente. El CFG frontend ejecutable es el consumidor actual de ASM; no debemos afirmar que la migración completa a SSA común está terminada.
 
 El CFG v0 modela proyecciones de campos y payloads de variantes, movimientos parciales, uniones y análisis de liveness con punto fijo. `FrontendModule.layouts` conserva los layouts de structs, enums y tipos externos; el verificador comprueba su forma y materializa tamaños, alineaciones y offsets para x86-64 Linux/System V. `DropGluePlan` genera el grafo recursivo por tipo/variante y el verificador exige un plan para cada evento Drop. Hay pruebas instrumentadas y un probe C compilado/ejecutado que cuenta llamadas reales. Los opacos Rust nativos conservan su destructor Rust, pero no reciben un layout C inventado. El builtin de red `Request` también entra al registro con cuatro campos `String` y glue recursivo; `Listener` y `Conn` conservan su representación de handles del runtime.
 
-Este avance todavía no conecta el glue con los generadores de producción: ASM sigue en escalares Copy y C sigue generando desde AST. Faltan especialización genérica completa, integración de liberación de contenedores/FFI en runtime y pruebas de exactamente una destrucción por camino del CFG completo. `Future[T]` queda identificado como Drop diferido hasta el lowering de su state machine; no se inventa layout físico ni destructor ejecutable.
+El glue de producción está conectado al subconjunto String de C/ASM y a `List[Int]` en C; los backends C/ASM también implementan Drop recursivo para las especializaciones concretas de Map enumeradas en `BACKENDS_C_ASM.md`. Esto no implica soporte universal de colecciones ni de todos los layouts/recursos. Siguen pendientes la especialización genérica completa, la integración de otros contenedores/FFI en runtime y la certificación de exactamente una destrucción en todos los caminos del CFG. `Future[T]` queda identificado como Drop diferido hasta el lowering de su state machine; no se inventa layout físico ni destructor ejecutable.
 
 La transición se hará por etapas pequeñas y verificables:
 
 1. **Lowering frontend y gate obligatorio:** implementados.
 2. **CFG, operaciones y eventos de ownership:** implementada la secuencia ordenada y la unión conservadora de préstamos persistentes por titular/modo. Sigue pendiente endurecer ramas anidadas, patrones, loops y caminos de terminación, además de las pruebas exhaustivas.
 3. **Layouts y Drop glue verificados:** implementados los descriptores fuente, el cálculo x86-64, los planes recursivos, el ejecutor instrumentable y el probe C ejecutado. Pendientes especialización genérica completa, runtime de producción y cobertura exactly-once de todos los caminos.
-4. **Ampliar ASM sobre el CFG verificado:** implementado para escalares Copy, llamadas directas y control `if/while`; quedan `for`, `match`, recursos y tipos compuestos.
-5. **Portar C a la misma representación:** migrar el generador C desde AST de forma independiente, sin reducir las capacidades existentes ni omitir los eventos verificados.
+4. **Ampliar ASM sobre el CFG verificado:** implementado para escalares Copy, llamadas directas y control `if/while`, además de un subconjunto String nativo desde Resource SSA; quedan `for`, `match`, otros recursos y tipos compuestos.
+5. **Ampliar el backend C desde Resource SSA:** extender la cobertura sin reducir el subconjunto actual ni omitir operaciones y eventos verificados.
 6. **Consolidar consumidores:** unificar C y ASM en una IR semántica común y retirar las rutas temporales tras demostrar paridad por familias de características.
 
 
 
-No es necesario modificar ni reutilizar el generador C para avanzar el backend ASM. La migración de C a la IR es una etapa posterior y separada.
+No es necesario modificar ni reutilizar el generador C para ampliar el backend ASM. La IR low-level común que ambos consumirán sigue siendo una etapa posterior y separada.
 
 
 ## 6. Pruebas y criterios de aceptación

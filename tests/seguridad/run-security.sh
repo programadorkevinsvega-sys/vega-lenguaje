@@ -34,6 +34,254 @@ echo "::group::Oráculo independiente de movimientos, préstamos y Drop"
 python3 tests/seguridad/oracle_resources.py
 echo "::endgroup::"
 
+echo "::group::Contabilidad de String Resource SSA entre funciones"
+string_source="tests/seguridad/positivos/resource_ssa_string_transfer.lang"
+string_c="$work/resource-ssa-string.c"
+string_wrapper="$work/resource-ssa-string-wrapper.c"
+string_binary="$work/resource-ssa-string-accounted"
+"$compiler" --emit-c "$string_source" > "$string_c"
+cat > "$string_wrapper" <<EOF
+#define LG_TEST_MEMORY_ACCOUNTING
+#define main vega_resource_string_main
+#include "$string_c"
+#undef main
+int main(void) {
+    int status = vega_resource_string_main();
+    long long live = (long long)lg_test_allocations - (long long)lg_test_frees;
+    printf("MEMORY_ALLOCATIONS=%zu\\n", lg_test_allocations);
+    printf("MEMORY_FREES=%zu\\n", lg_test_frees);
+    printf("MEMORY_LIVE=%lld\\n", live);
+    return status;
+}
+EOF
+cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -g "$string_wrapper" -o "$string_binary"
+timeout 30s "$string_binary" > "$work/resource-ssa-string.out"
+if ! grep -Fxq "MEMORY_ALLOCATIONS=6" "$work/resource-ssa-string.out" || ! grep -Fxq "MEMORY_FREES=6" "$work/resource-ssa-string.out" || ! grep -Fxq "MEMORY_LIVE=0" "$work/resource-ssa-string.out"; then
+  echo "::error::Resource SSA String no liberó exactamente una vez cada buffer asignado"
+  cat "$work/resource-ssa-string.out"
+  exit 1
+fi
+grep -v '^MEMORY_' "$work/resource-ssa-string.out" > "$work/resource-ssa-string.program.out"
+if ! diff -u tests/seguridad/positivos/resource_ssa_string_transfer.expected "$work/resource-ssa-string.program.out"; then
+  echo "::error::Salida incorrecta en transferencia String entre funciones"
+  exit 1
+fi
+echo "OwnerId, own/return y Drop balanceados en C generado desde Resource SSA."
+echo "::endgroup::"
+
+echo "::group::Certificación diferencial C/ASM de String"
+"$compiler" --build --backend=c -o "$work/resource-ssa-string-c" "$string_source"
+"$compiler" --build --backend=asm -o "$work/resource-ssa-string-asm" "$string_source"
+timeout 30s "$work/resource-ssa-string-c" > "$work/resource-ssa-string-c.out"
+timeout 30s "$work/resource-ssa-string-asm" > "$work/resource-ssa-string-asm.out"
+if ! diff -u "$work/resource-ssa-string-c.out" "$work/resource-ssa-string-asm.out"; then
+  echo "::error::C y ASM divergen para el mismo programa String"
+  exit 1
+fi
+if ! diff -u tests/seguridad/positivos/resource_ssa_string_transfer.expected "$work/resource-ssa-string-asm.out"; then
+  echo "::error::Salida incorrecta en la ejecución String de ASM"
+  exit 1
+fi
+
+sanitized_string_binary="$(compile_sanitized "$string_source" resource-ssa-string-c-sanitized)"
+timeout 30s "$sanitized_string_binary" > "$work/resource-ssa-string-c-sanitized.out"
+if ! diff -u tests/seguridad/positivos/resource_ssa_string_transfer.expected "$work/resource-ssa-string-c-sanitized.out"; then
+  echo "::error::La ejecución C de String bajo ASan/UBSan diverge del resultado esperado"
+  exit 1
+fi
+
+string_asm="$work/resource-ssa-string.s"
+string_asm_object="$work/resource-ssa-string.o"
+string_asm_accounted_object="$work/resource-ssa-string-accounted.o"
+"$compiler" --emit-asm "$string_source" > "$string_asm"
+cc -c "$string_asm" -o "$string_asm_object"
+cp "$string_asm_object" "$string_asm_accounted_object"
+objcopy --redefine-sym main=vega_resource_string_main "$string_asm_accounted_object"
+cat > "$work/resource-ssa-string-asm-wrapper.c" <<'EOF'
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static size_t allocations;
+static size_t frees;
+static int tracking;
+static int fail_next;
+
+void *__real_malloc(size_t size);
+void __real_free(void *pointer);
+extern int vega_resource_string_main(void);
+
+void *__wrap_malloc(size_t size) {
+    if (tracking && fail_next) {
+        fail_next = 0;
+        return NULL;
+    }
+    void *pointer = __real_malloc(size);
+    if (tracking && pointer) allocations++;
+    return pointer;
+}
+
+void __wrap_free(void *pointer) {
+    if (tracking && pointer) frees++;
+    __real_free(pointer);
+}
+
+int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    fail_next = getenv("VEGA_TEST_FAIL_ALLOC") != NULL;
+    tracking = 1;
+    int status = vega_resource_string_main();
+    tracking = 0;
+    printf("MEMORY_ALLOCATIONS=%zu\n", allocations);
+    printf("MEMORY_FREES=%zu\n", frees);
+    printf("MEMORY_LIVE=%lld\n", (long long)allocations - (long long)frees);
+    return status;
+}
+EOF
+cc -std=gnu11 -Wall -Wextra -Werror \
+  "$string_asm_accounted_object" "$work/resource-ssa-string-asm-wrapper.c" \
+  -Wl,--wrap=malloc -Wl,--wrap=free -o "$work/resource-ssa-string-asm-accounted"
+timeout 30s "$work/resource-ssa-string-asm-accounted" > "$work/resource-ssa-string-asm-accounted.out"
+if ! grep -Fxq "MEMORY_ALLOCATIONS=6" "$work/resource-ssa-string-asm-accounted.out" \
+  || ! grep -Fxq "MEMORY_FREES=6" "$work/resource-ssa-string-asm-accounted.out" \
+  || ! grep -Fxq "MEMORY_LIVE=0" "$work/resource-ssa-string-asm-accounted.out"; then
+  echo "::error::ASM String no liberó exactamente una vez cada buffer asignado"
+  cat "$work/resource-ssa-string-asm-accounted.out"
+  exit 1
+fi
+grep -v '^MEMORY_' "$work/resource-ssa-string-asm-accounted.out" > "$work/resource-ssa-string-asm-accounted-program.out"
+if ! diff -u tests/seguridad/positivos/resource_ssa_string_transfer.expected "$work/resource-ssa-string-asm-accounted-program.out"; then
+  echo "::error::La salida ASM instrumentada difiere del resultado esperado"
+  exit 1
+fi
+
+cc -fsanitize=address,undefined -fno-omit-frame-pointer -g \
+  "$string_asm_object" -o "$work/resource-ssa-string-asm-sanitized"
+timeout 30s "$work/resource-ssa-string-asm-sanitized" > "$work/resource-ssa-string-asm-sanitized.out"
+if ! diff -u tests/seguridad/positivos/resource_ssa_string_transfer.expected "$work/resource-ssa-string-asm-sanitized.out"; then
+  echo "::error::La ejecución ASM con runtimes de sanitización difiere del resultado esperado"
+  exit 1
+fi
+
+cat > "$work/resource-ssa-string-c-failure.c" <<EOF
+#include <stddef.h>
+#include <stdlib.h>
+#define main vega_resource_string_main
+#include "$string_c"
+#undef main
+static int fail_next;
+void *__real_malloc(size_t size);
+void *__wrap_malloc(size_t size) {
+    if (fail_next) {
+        fail_next = 0;
+        return NULL;
+    }
+    return __real_malloc(size);
+}
+int main(void) {
+    fail_next = 1;
+    return vega_resource_string_main();
+}
+EOF
+cc -std=gnu11 -Wall -Wextra -Werror \
+  "$work/resource-ssa-string-c-failure.c" -Wl,--wrap=malloc \
+  -o "$work/resource-ssa-string-c-failure"
+if timeout 15s "$work/resource-ssa-string-c-failure" \
+  > "$work/resource-ssa-string-c-failure.out" \
+  2> "$work/resource-ssa-string-c-failure.err"; then
+  string_c_failure_status=0
+else
+  string_c_failure_status=$?
+fi
+if [[ "$string_c_failure_status" -ne 101 ]] \
+  || ! grep -Fxq "panic: fallo al concatenar String" "$work/resource-ssa-string-c-failure.err" \
+  || [[ -s "$work/resource-ssa-string-c-failure.out" ]]; then
+  echo "::error::C no informó correctamente el fallo de asignación String"
+  cat "$work/resource-ssa-string-c-failure.err"
+  exit 1
+fi
+
+if VEGA_TEST_FAIL_ALLOC=1 timeout 15s "$work/resource-ssa-string-asm-accounted" \
+  > "$work/resource-ssa-string-asm-failure.out" \
+  2> "$work/resource-ssa-string-asm-failure.err"; then
+  string_asm_failure_status=0
+else
+  string_asm_failure_status=$?
+fi
+if [[ "$string_asm_failure_status" -ne 101 ]] \
+  || ! grep -Fxq "panic: fallo al concatenar String" "$work/resource-ssa-string-asm-failure.err" \
+  || [[ -s "$work/resource-ssa-string-asm-failure.out" ]]; then
+  echo "::error::ASM no informó correctamente el fallo de asignación String"
+  cat "$work/resource-ssa-string-asm-failure.err"
+  exit 1
+fi
+echo "C/ASM equivalentes; 6 asignaciones liberadas; ASan/UBSan C y fallos de asignación verificados."
+echo "::endgroup::"
+
+echo "::group::List[Int] Resource SSA con IDs dinámicos y Drop"
+list_source="tests/seguridad/positivos/resource_ssa_list_int.lang"
+list_c="$work/resource-ssa-list-int.c"
+list_wrapper="$work/resource-ssa-list-int-wrapper.c"
+list_binary="$work/resource-ssa-list-int"
+"$compiler" --emit-c "$list_source" > "$list_c"
+cat > "$list_wrapper" <<EOF
+#define LG_TEST_MEMORY_ACCOUNTING
+#define main vega_resource_list_main
+#include "$list_c"
+#undef main
+int main(void) {
+    int status = vega_resource_list_main();
+    lg_owned_list_i64 original = lg_owned_list_i64_init(lg_list_i64_new(0), 71, 19, 3);
+    lg_owner_id expected_owner = original.owner;
+    lg_owned_list_i64 returned = vega_relay(lg_owned_list_i64_move(&original));
+    if (original.active != 0
+        || returned.owner.function != expected_owner.function
+        || returned.owner.index != expected_owner.index
+        || returned.owner.kind != expected_owner.kind) {
+        return 97;
+    }
+    lg_owned_list_i64_drop(&returned);
+    long long live = (long long)lg_test_allocations - (long long)lg_test_frees;
+    printf("LIST_IDS=%llu/%llu\\n",
+        (unsigned long long)lg_test_dynamic_ids_created,
+        (unsigned long long)lg_test_dynamic_ids_retired);
+    printf("LIST_LIVE=%lld\\n", live);
+    if (lg_test_dynamic_ids_created != 8 || lg_test_dynamic_ids_retired != 8 || live != 0) {
+        return 98;
+    }
+    return status;
+}
+EOF
+cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -g "$list_wrapper" -o "$list_binary"
+timeout 30s "$list_binary" > "$work/resource-ssa-list-int.out"
+grep -v '^LIST_' "$work/resource-ssa-list-int.out" > "$work/resource-ssa-list-int.program.out"
+if ! diff -u tests/seguridad/positivos/resource_ssa_list_int.expected "$work/resource-ssa-list-int.program.out"; then
+  echo "::error::Salida incorrecta en List[Int] generado desde Resource SSA"
+  exit 1
+fi
+if ! grep -Fxq "LIST_IDS=8/8" "$work/resource-ssa-list-int.out" || ! grep -Fxq "LIST_LIVE=0" "$work/resource-ssa-list-int.out"; then
+  echo "::error::List[Int] dejó IDs dinámicos o almacenamiento sin retirar"
+  cat "$work/resource-ssa-list-int.out"
+  exit 1
+fi
+echo "List[Int] mantuvo sus IDs y liberó el almacenamiento exactamente una vez."
+echo "::endgroup::"
+
+echo "::group::Map rechaza valores fuera del subconjunto Resource SSA C"
+map_source="tests/seguridad/negativos/resource_ssa_map_unsupported.lang"
+if "$compiler" --emit-c "$map_source" > "$work/unsupported-map.c" 2> "$work/unsupported-map.err"; then
+  echo "::error::Map[String, Float] se aceptó fuera del subconjunto verificado"
+  exit 1
+fi
+if ! grep -Fq "Map value type" "$work/unsupported-map.err" \
+  || ! grep -Fq "sin fallback al AST" "$work/unsupported-map.err"; then
+  echo "::error::Map[String, Float] no produjo el rechazo Resource SSA esperado"
+  cat "$work/unsupported-map.err"
+  exit 1
+fi
+echo "Map[String, Float] sigue rechazado; los Map soportados no se bloquean globalmente."
+echo "::endgroup::"
+
 echo "::group::Auditoría generativa de programas aceptados en C y ASM"
 python3 tests/seguridad/audit_accepted_backends.py
 echo "::endgroup::"
@@ -96,6 +344,8 @@ done
 }
 echo "::endgroup::"
 
+
+
 echo "::group::Pruebas positivas de préstamos, Option, Result y colecciones"
 positive_count=0
 for source in tests/seguridad/positivos/*.lang; do
@@ -123,6 +373,8 @@ done
   exit 1
 }
 echo "::endgroup::"
+
+
 
 echo "::group::Contabilidad exacta de asignaciones y liberaciones"
 accounted_source="tests/seguridad/positivos/destruccion_caminos.lang"
@@ -185,6 +437,11 @@ cc -std=gnu11 -Wall -Wextra -Werror \
   tests/seguridad/runtime.c -o "$work/runtime-security"
 "$work/runtime-security"
 echo "Pruebas del runtime C superadas."
+cc -std=gnu11 -Wall -Wextra -Werror \
+  -fsanitize=address,undefined -fno-omit-frame-pointer -g \
+  tests/seguridad/runtime_owned_string.c -o "$work/runtime-owned-string"
+"$work/runtime-owned-string"
+echo "Transferencia lg_owned_str/OwnerId correcta bajo ASan y UBSan."
 echo "::endgroup::"
 
 echo "::group::Frontera FFI C: ABI, movimientos y destructores externos"

@@ -48,6 +48,14 @@ def preserve_failure(
         json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+    emitted = subprocess.run(
+        [str(COMPILER), "--emit-c", str(source)], cwd=ROOT,
+        capture_output=True, text=True, timeout=15, check=False,
+    )
+    if emitted.returncode == 0:
+        (corpus / f"backend-{safe}.generated.c").write_text(
+            emitted.stdout, encoding="utf-8"
+        )
 
 
 
@@ -384,10 +392,12 @@ def main() -> None:
                     raise SystemExit(f"Backend ASM diverge del oráculo: {fixture.name}")
                 asm_checked += 1
             elif not any(word in asm.stderr.lower() for word in
-                         ("no admite", "no soporta", "unsupported", "no implementado", "no puede bajar drop glue", "todavía no tiene representación en la ir scalar ssa")):
+                         ("no admite", "no soporta", "unsupported", "no implementado", "no puede bajar drop glue", "todavía no tiene representación en la ir scalar ssa", "sin lowering asm resource")):
                 preserve_failure(f"fixture-{fixture.stem}-asm", fixture,
                                  asm.stderr, SEED)
-                raise SystemExit(f"ASM falló sin rechazo explícito: {fixture.name}")
+                raise SystemExit(
+                    f"ASM falló sin rechazo explícito: {fixture.name}\n{asm.stderr}"
+                )
         print(f"Fixtures aceptados auditados: C={c_checked}; ASM={asm_checked}; "
               f"semilla={SEED}; ASM restante rechazado explícitamente.")
 

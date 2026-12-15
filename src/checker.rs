@@ -194,7 +194,6 @@ fn builtin_fn_sig(name: &str) -> Option<FnSig> {
     })
 }
 
-
 /// Contratos intrínsecos completos de métodos de colecciones y String.
 /// Un método que no figure aquí necesita una firma declarada o contrato externo.
 fn builtin_method_sig(head: &str, name: &str) -> Option<FnSig> {
@@ -202,34 +201,28 @@ fn builtin_method_sig(head: &str, name: &str) -> Option<FnSig> {
         ("List", "push") => (Mode::Mut, vec![Mode::Own], Ty::Copy),
         ("List", "contains") => (Mode::Read, vec![Mode::Read], Ty::Copy),
         ("List", "get") => (Mode::Read, vec![Mode::Read], Ty::Owned),
-        ("List", "len") | ("List", "is_empty") =>
-            (Mode::Read, vec![], Ty::Copy),
+        ("List", "len") | ("List", "is_empty") => (Mode::Read, vec![], Ty::Copy),
         ("List", "pop") => (Mode::Mut, vec![], Ty::Owned),
         ("List", "clear") => (Mode::Mut, vec![], Ty::Copy),
         ("List", "clone") => (Mode::Read, vec![], Ty::Owned),
         ("Map", "insert") => (Mode::Mut, vec![Mode::Own, Mode::Own], Ty::Copy),
-        ("Map", "get") | ("Map", "contains_key") =>
-            (Mode::Read, vec![Mode::Read], Ty::Unknown),
+        ("Map", "get") | ("Map", "contains_key") => (Mode::Read, vec![Mode::Read], Ty::Unknown),
         ("Map", "remove") => (Mode::Mut, vec![Mode::Read], Ty::Owned),
-        ("Map", "keys") | ("Map", "values") | ("Map", "clone") =>
-            (Mode::Read, vec![], Ty::Owned),
+        ("Map", "keys") | ("Map", "values") | ("Map", "clone") => (Mode::Read, vec![], Ty::Owned),
         ("Map", "len") | ("Map", "is_empty") => (Mode::Read, vec![], Ty::Copy),
         ("Map", "clear") => (Mode::Mut, vec![], Ty::Copy),
-        ("String", "push") | ("String", "push_str") =>
-            (Mode::Mut, vec![Mode::Read], Ty::Copy),
+        ("String", "push") | ("String", "push_str") => (Mode::Mut, vec![Mode::Read], Ty::Copy),
         ("String", "clear") => (Mode::Mut, vec![], Ty::Copy),
         ("String", "insert") => (Mode::Mut, vec![Mode::Read, Mode::Read], Ty::Copy),
         ("String", "truncate") => (Mode::Mut, vec![Mode::Read], Ty::Copy),
-        ("String", "len") | ("String", "is_empty") | ("str", "len") | ("str", "is_empty") =>
-            (Mode::Read, vec![], Ty::Copy),
-        ("String", "to_int") | ("str", "to_int") =>
-            (Mode::Read, vec![], Ty::Owned),
+        ("String", "len") | ("String", "is_empty") | ("str", "len") | ("str", "is_empty") => {
+            (Mode::Read, vec![], Ty::Copy)
+        }
+        ("String", "to_int") | ("str", "to_int") => (Mode::Read, vec![], Ty::Owned),
         ("String", "clone") => (Mode::Read, vec![], Ty::Owned),
-        ("Option", "is_some") | ("Option", "is_none") =>
-            (Mode::Read, vec![], Ty::Copy),
+        ("Option", "is_some") | ("Option", "is_none") => (Mode::Read, vec![], Ty::Copy),
         ("Option", "unwrap") => (Mode::Own, vec![], Ty::Owned),
-        ("Result", "is_ok") | ("Result", "is_err") =>
-            (Mode::Read, vec![], Ty::Copy),
+        ("Result", "is_ok") | ("Result", "is_err") => (Mode::Read, vec![], Ty::Copy),
         ("Result", "unwrap") => (Mode::Own, vec![], Ty::Owned),
         _ => return None,
     };
@@ -245,10 +238,13 @@ fn builtin_method_sig(head: &str, name: &str) -> Option<FnSig> {
 
 fn builtin_method_ret_head(head: &str, name: &str) -> Option<String> {
     let result = match (head, name) {
-        ("List", "push" | "clear") | ("Map", "insert" | "clear")
+        ("List", "push" | "clear")
+        | ("Map", "insert" | "clear")
         | ("String", "push" | "push_str" | "clear" | "insert" | "truncate") => "Unit",
-        ("List", "contains" | "is_empty") | ("Map", "contains_key" | "is_empty")
-        | ("String", "is_empty") | ("Option", "is_some" | "is_none")
+        ("List", "contains" | "is_empty")
+        | ("Map", "contains_key" | "is_empty")
+        | ("String", "is_empty")
+        | ("Option", "is_some" | "is_none")
         | ("Result", "is_ok" | "is_err") => "Bool",
         ("List", "len") | ("Map", "len") | ("String", "len") => "Int",
         ("List", "get" | "pop") | ("Map", "get" | "remove") => "Option",
@@ -318,8 +314,7 @@ struct Checker {
 
 impl Checker {
     fn new(program: &Program, facts: TypeFacts) -> Self {
-        let mut copy_types: HashSet<String> =
-            COPY_BUILTINS.iter().map(|s| s.to_string()).collect();
+        let mut copy_types: HashSet<String> = COPY_BUILTINS.iter().map(|s| s.to_string()).collect();
         for item in &program.items {
             match item {
                 Item::Struct(s) if derives_copy(&s.attrs) => {
@@ -337,14 +332,20 @@ impl Checker {
             match item {
                 Item::Struct(structure) => {
                     for field in &structure.fields {
-                        field_types.insert((structure.name.clone(), field.name.clone()), field.ty.clone());
+                        field_types.insert(
+                            (structure.name.clone(), field.name.clone()),
+                            field.ty.clone(),
+                        );
                     }
                 }
                 Item::Extern(external) => {
                     for external_type in &external.types {
                         for field in &external_type.fields {
                             field_types.insert(
-                                (format!("{}.{}", external.module, external_type.name), field.name.clone()),
+                                (
+                                    format!("{}.{}", external.module, external_type.name),
+                                    field.name.clone(),
+                                ),
                                 field.ty.clone(),
                             );
                         }
@@ -380,7 +381,11 @@ impl Checker {
                     for generic in &f.generics {
                         c.generic_traits.insert(
                             (f.name.clone(), generic.name.clone()),
-                            generic.bounds.iter().map(|bound| bound.name.clone()).collect(),
+                            generic
+                                .bounds
+                                .iter()
+                                .map(|bound| bound.name.clone())
+                                .collect(),
                         );
                     }
                 }
@@ -394,7 +399,8 @@ impl Checker {
                 }
                 Item::Trait(t) => {
                     for f in &t.fns {
-                        c.trait_methods.insert((t.name.clone(), f.name.clone()), c.sig_of(f));
+                        c.trait_methods
+                            .insert((t.name.clone(), f.name.clone()), c.sig_of(f));
                     }
                 }
                 Item::Extern(external) => {
@@ -402,10 +408,12 @@ impl Checker {
                         let sig = c.sig_of(function);
                         if let Some(receiver) = function.params.iter().find(|p| p.name == "self") {
                             if let Some(receiver_ty) = &receiver.ty {
-                                c.methods_by_type.insert((receiver_ty.name.clone(), function.name.clone()), sig);
+                                c.methods_by_type
+                                    .insert((receiver_ty.name.clone(), function.name.clone()), sig);
                             }
                         } else {
-                            c.external_fns.insert((external.module.clone(), function.name.clone()), sig);
+                            c.external_fns
+                                .insert((external.module.clone(), function.name.clone()), sig);
                         }
                     }
                 }
@@ -416,19 +424,34 @@ impl Checker {
     }
 
     fn ty_of(&self, t: &TypeRef) -> Ty {
-        if t.name == "str" || t.name == "Slice" { Ty::View }
-        else if self.copy_types.contains(&t.name) { Ty::Copy }
-        else { Ty::Owned }
+        if t.name == "str" || t.name == "Slice" {
+            Ty::View
+        } else if self.copy_types.contains(&t.name) {
+            Ty::Copy
+        } else {
+            Ty::Owned
+        }
     }
 
     fn sig_of(&self, f: &FnDecl) -> FnSig {
         FnSig {
-            params: f.params.iter().filter(|p| p.name != "self").map(|p| p.mode).collect(),
+            params: f
+                .params
+                .iter()
+                .filter(|p| p.name != "self")
+                .map(|p| p.mode)
+                .collect(),
             self_mode: f.params.iter().find(|p| p.name == "self").map(|p| p.mode),
-            ret: match &f.ret { Some(t) => self.ty_of(t), None => Ty::Copy },
+            ret: match &f.ret {
+                Some(t) => self.ty_of(t),
+                None => Ty::Copy,
+            },
             ret_head: f.ret.as_ref().map(|t| t.name.clone()),
             from: f.from.as_ref().and_then(|name| {
-                f.params.iter().filter(|p| p.name != "self").position(|p| &p.name == name)
+                f.params
+                    .iter()
+                    .filter(|p| p.name != "self")
+                    .position(|p| &p.name == name)
             }),
             from_self: f.from.as_deref() == Some("self"),
         }
@@ -467,11 +490,17 @@ impl Checker {
         self.frozen.clear();
         self.live_after.clear();
         self.cur_return_from = f.from.clone();
-        self.cur_return_view = f.ret.as_ref().is_some_and(|t| t.name == "str" || t.name == "Slice");
+        self.cur_return_view = f
+            .ret
+            .as_ref()
+            .is_some_and(|t| t.name == "str" || t.name == "Slice");
         if f.is_async
             && (self.cur_return_view
                 || f.params.iter().any(|param| {
-                    param.ty.as_ref().is_some_and(|ty| ty.name == "str" || ty.name == "Slice")
+                    param
+                        .ty
+                        .as_ref()
+                        .is_some_and(|ty| ty.name == "str" || ty.name == "Slice")
                 }))
         {
             self.err("una función async no puede recibir ni retornar vistas".to_string());
@@ -487,7 +516,11 @@ impl Checker {
                     None => Ty::Unknown,
                 }
             };
-            let param_ty = if ty == Ty::View { Ty::View } else { self.fact_ty(&p.name).unwrap_or(ty) };
+            let param_ty = if ty == Ty::View {
+                Ty::View
+            } else {
+                self.fact_ty(&p.name).unwrap_or(ty)
+            };
             env.vars.insert(
                 p.name.clone(),
                 Var {
@@ -499,14 +532,23 @@ impl Checker {
             );
             if p.mode != Mode::Own {
                 env.loans.push(Loan {
-                    place: PlacePath { root: p.name.clone(), projections: Vec::new() },
-                    kind: if p.mode == Mode::Mut { LoanKind::Mutable } else { LoanKind::Shared },
+                    place: PlacePath {
+                        root: p.name.clone(),
+                        projections: Vec::new(),
+                    },
+                    kind: if p.mode == Mode::Mut {
+                        LoanKind::Mutable
+                    } else {
+                        LoanKind::Shared
+                    },
                     holder: Some(p.name.clone()),
                 });
             }
         }
         self.block(body, &mut env);
-        self.ownership_facts.checked_functions.insert(self.cur_fn.clone());
+        self.ownership_facts
+            .checked_functions
+            .insert(self.cur_fn.clone());
     }
 
     fn record_expression_access(&mut self, expr: &Expr, access: OwnershipAccess) {
@@ -539,7 +581,14 @@ impl Checker {
 
     /// Clase de la variable según `typeck`, si la conoce.
     fn fact_ty(&self, name: &str) -> Option<Ty> {
-        if self.facts.heads.get(&(self.cur_fn.clone(), name.to_string())).is_some_and(|h| h == "str" || h == "Slice") { return Some(Ty::View); }
+        if self
+            .facts
+            .heads
+            .get(&(self.cur_fn.clone(), name.to_string()))
+            .is_some_and(|h| h == "str" || h == "Slice")
+        {
+            return Some(Ty::View);
+        }
         match self
             .facts
             .kinds
@@ -561,18 +610,31 @@ impl Checker {
     }
 
     fn check_active_loan_access(&mut self, expr: &Expr, access: Access, env: &Env) {
-        let place = match place_path(expr) { Some(place) => place, None => return };
-        let conflicts: Vec<LoanKind> = env.loans.iter().filter_map(|loan| {
-            // El binding titular puede acceder a través de su propio préstamo.
-            if loan.holder.as_deref() == Some(place.root.as_str()) || !places_overlap(&loan.place, &place) {
-                return None;
-            }
-            let conflict = match access {
-                Access::Read => loan.kind == LoanKind::Mutable,
-                Access::Mut | Access::Own => true,
-            };
-            if conflict { Some(loan.kind) } else { None }
-        }).collect();
+        let place = match place_path(expr) {
+            Some(place) => place,
+            None => return,
+        };
+        let conflicts: Vec<LoanKind> = env
+            .loans
+            .iter()
+            .filter_map(|loan| {
+                // El binding titular puede acceder a través de su propio préstamo.
+                if loan.holder.as_deref() == Some(place.root.as_str())
+                    || !places_overlap(&loan.place, &place)
+                {
+                    return None;
+                }
+                let conflict = match access {
+                    Access::Read => loan.kind == LoanKind::Mutable,
+                    Access::Mut | Access::Own => true,
+                };
+                if conflict {
+                    Some(loan.kind)
+                } else {
+                    None
+                }
+            })
+            .collect();
         for kind in conflicts {
             let description = match kind {
                 LoanKind::Shared => "compartido",
@@ -636,7 +698,11 @@ impl Checker {
         env.vars.retain(|k, _| before.contains(k));
         env.callables.retain(|k, _| before.contains(k));
         env.places.retain(|place, _| before.contains(&place.root));
-        env.loans.retain(|loan| loan.holder.as_ref().is_none_or(|holder| before.contains(holder)));
+        env.loans.retain(|loan| {
+            loan.holder
+                .as_ref()
+                .is_none_or(|holder| before.contains(holder))
+        });
         diverged
     }
 
@@ -654,19 +720,37 @@ impl Checker {
                     Some(t) => self.ty_of(t),
                     None => self.infer(value, env),
                 };
-                let inferred = if t == Ty::View { Ty::View } else { self.fact_ty(name).unwrap_or(t) };
-                env.vars.insert(name.clone(), Var { mutable: *mutable, ty: inferred, borrowed: inferred == Ty::View, state: State::Live });
+                let inferred = if t == Ty::View {
+                    Ty::View
+                } else {
+                    self.fact_ty(name).unwrap_or(t)
+                };
+                env.vars.insert(
+                    name.clone(),
+                    Var {
+                        mutable: *mutable,
+                        ty: inferred,
+                        borrowed: inferred == Ty::View,
+                        state: State::Live,
+                    },
+                );
                 env.places.retain(|place, _| place.root != *name);
                 env.callables.remove(name);
                 if let Expr::Name(function) = value {
-                    if let Some(sig) = self.fns.get(function).cloned() { env.callables.insert(name.clone(), sig); }
+                    if let Some(sig) = self.fns.get(function).cloned() {
+                        env.callables.insert(name.clone(), sig);
+                    }
                 }
                 if inferred == Ty::View {
                     let sources = self.view_sources(value, env);
                     if sources.is_empty() {
-                        self.err(format!("no se puede demostrar el origen de la vista `{}`", name));
+                        self.err(format!(
+                            "no se puede demostrar el origen de la vista `{}`",
+                            name
+                        ));
                     } else {
-                        env.loans.retain(|loan| loan.holder.as_deref() != Some(name.as_str()));
+                        env.loans
+                            .retain(|loan| loan.holder.as_deref() != Some(name.as_str()));
                         for place in sources {
                             env.loans.push(Loan {
                                 place,
@@ -734,7 +818,9 @@ impl Checker {
                                 });
                             }
                         } else {
-                            self.err("no se puede demostrar el lugar del campo reasignado".to_string());
+                            self.err(
+                                "no se puede demostrar el lugar del campo reasignado".to_string(),
+                            );
                         }
                     }
                     other => {
@@ -753,14 +839,23 @@ impl Checker {
                 }
                 if let Expr::Name(n) = target {
                     if let Expr::Name(function) = value {
-                        if let Some(sig) = self.fns.get(function).cloned() { env.callables.insert(n.clone(), sig); }
-                        else { env.callables.remove(n); }
-                    } else { env.callables.remove(n); }
+                        if let Some(sig) = self.fns.get(function).cloned() {
+                            env.callables.insert(n.clone(), sig);
+                        } else {
+                            env.callables.remove(n);
+                        }
+                    } else {
+                        env.callables.remove(n);
+                    }
                     if env.vars.get(n).is_some_and(|var| var.ty == Ty::View) {
                         let sources = self.view_sources(value, env);
-                        env.loans.retain(|loan| loan.holder.as_deref() != Some(n.as_str()));
+                        env.loans
+                            .retain(|loan| loan.holder.as_deref() != Some(n.as_str()));
                         if sources.is_empty() {
-                            self.err(format!("no se puede demostrar el nuevo origen de la vista `{}`", n));
+                            self.err(format!(
+                                "no se puede demostrar el nuevo origen de la vista `{}`",
+                                n
+                            ));
                         } else {
                             for place in sources {
                                 env.loans.push(Loan {
@@ -797,7 +892,10 @@ impl Checker {
                         }
                     } else {
                         if self.infer(e, env) == Ty::View {
-                            self.err("una vista no puede escapar mediante un retorno propietario".to_string());
+                            self.err(
+                                "una vista no puede escapar mediante un retorno propietario"
+                                    .to_string(),
+                            );
                         }
                         self.eval(e, Ctx::Move, env);
                     }
@@ -951,8 +1049,12 @@ impl Checker {
 
             for (n, _) in binds {
                 match entry.vars.get(n) {
-                    Some(v) => { backedge.vars.insert(n.clone(), v.clone()); }
-                    None => { backedge.vars.remove(n); }
+                    Some(v) => {
+                        backedge.vars.insert(n.clone(), v.clone());
+                    }
+                    None => {
+                        backedge.vars.remove(n);
+                    }
                 }
             }
 
@@ -986,11 +1088,14 @@ impl Checker {
         match e {
             Expr::Lit(_) => {}
             Expr::Name(n) => {
-                let path = PlacePath { root: n.clone(), projections: Vec::new() };
+                let path = PlacePath {
+                    root: n.clone(),
+                    projections: Vec::new(),
+                };
                 if self.place_available(&path, env) {
                     self.use_name(n, ctx, env);
                 }
-            },
+            }
             Expr::Unary { expr, .. } => self.eval(expr, Ctx::Read, env),
             Expr::Binary { lhs, rhs, .. } => {
                 self.eval(lhs, Ctx::Read, env);
@@ -1028,7 +1133,10 @@ impl Checker {
                         .is_some_and(|var| var.ty == Ty::View)
                 });
                 if active_view {
-                    self.err("no se puede suspender con una vista viva en el estado de la tarea".to_string());
+                    self.err(
+                        "no se puede suspender con una vista viva en el estado de la tarea"
+                            .to_string(),
+                    );
                 }
                 self.eval(inner, ctx, env);
             }
@@ -1040,7 +1148,10 @@ impl Checker {
                 }
                 for name in captured {
                     if env.vars.get(&name).is_some_and(|var| var.ty == Ty::View) {
-                        self.err(format!("una vista no puede escapar capturada por una función: {}", name));
+                        self.err(format!(
+                            "una vista no puede escapar capturada por una función: {}",
+                            name
+                        ));
                     }
                 }
                 let mut inner = env.clone();
@@ -1074,12 +1185,20 @@ impl Checker {
                     }
                     self.eval(
                         key,
-                        if self.infer(key, env) == Ty::View { Ctx::Read } else { Ctx::Move },
+                        if self.infer(key, env) == Ty::View {
+                            Ctx::Read
+                        } else {
+                            Ctx::Move
+                        },
                         env,
                     );
                     self.eval(
                         value,
-                        if self.infer(value, env) == Ty::View { Ctx::Read } else { Ctx::Move },
+                        if self.infer(value, env) == Ty::View {
+                            Ctx::Read
+                        } else {
+                            Ctx::Move
+                        },
                         env,
                     );
                 }
@@ -1100,7 +1219,10 @@ impl Checker {
             let message = if *state == State::Moved {
                 format!("el campo {} se usa después de haberse movido", place)
             } else {
-                format!("el campo {} pudo haberse movido en una rama o iteración", place)
+                format!(
+                    "el campo {} pudo haberse movido en una rama o iteración",
+                    place
+                )
             };
             self.err(message);
             false
@@ -1132,11 +1254,17 @@ impl Checker {
         let path = match place_path(expr) {
             Some(path) if !path.projections.is_empty() => path,
             _ => {
-                self.err("no se puede demostrar el origen del campo que se intenta mover".to_string());
+                self.err(
+                    "no se puede demostrar el origen del campo que se intenta mover".to_string(),
+                );
                 return;
             }
         };
-        if path.projections.iter().any(|p| matches!(p, Projection::IndexUnknown)) {
+        if path
+            .projections
+            .iter()
+            .any(|p| matches!(p, Projection::IndexUnknown))
+        {
             self.err("no se puede mover un elemento por índice desconocido".to_string());
             return;
         }
@@ -1151,7 +1279,9 @@ impl Checker {
                 return;
             }
             Ty::Unknown => {
-                self.err("no se puede demostrar el tipo del campo que se intenta mover".to_string());
+                self.err(
+                    "no se puede demostrar el tipo del campo que se intenta mover".to_string(),
+                );
                 return;
             }
         }
@@ -1209,7 +1339,10 @@ impl Checker {
             State::Live => {}
         }
         if ctx == Ctx::Move && var.ty == Ty::View {
-            self.err(format!("no se puede mover ni almacenar la vista `{}`; su vida está ligada al origen", n));
+            self.err(format!(
+                "no se puede mover ni almacenar la vista `{}`; su vida está ligada al origen",
+                n
+            ));
             return;
         }
         if ctx == Ctx::Move && var.ty == Ty::Owned {
@@ -1249,10 +1382,7 @@ impl Checker {
                         Some(Mode::Own) => Access::Own,
                         _ => Access::Read,
                     };
-                    uses.push(ArgUse {
-                        expr: obj,
-                        access,
-                    });
+                    uses.push(ArgUse { expr: obj, access });
                 }
                 Callee::Unknown => {
                     self.eval(obj, Ctx::Read, env);
@@ -1287,7 +1417,10 @@ impl Checker {
                 Callee::Unknown => Access::Read,
             };
             if a.mutable
-                && matches!(resolved, Callee::Func(_) | Callee::Method(_) | Callee::Ctor(_))
+                && matches!(
+                    resolved,
+                    Callee::Func(_) | Callee::Method(_) | Callee::Ctor(_)
+                )
                 && access != Access::Mut
             {
                 self.err(format!(
@@ -1312,15 +1445,19 @@ impl Checker {
                     Access::Mut => LoanKind::Mutable,
                     Access::Own => LoanKind::Owned,
                 };
-                Some(Loan { place, kind, holder: None })
+                Some(Loan {
+                    place,
+                    kind,
+                    holder: None,
+                })
             })
             .collect();
 
         let mut conflicts = HashSet::new();
         for i in 0..loans.len() {
             for j in (i + 1)..loans.len() {
-                let compatible = loans[i].kind == LoanKind::Shared
-                    && loans[j].kind == LoanKind::Shared;
+                let compatible =
+                    loans[i].kind == LoanKind::Shared && loans[j].kind == LoanKind::Shared;
                 if !compatible
                     && places_overlap(&loans[i].place, &loans[j].place)
                     && conflicts.insert(loans[i].place.root.clone())
@@ -1391,7 +1528,10 @@ impl Checker {
             }
             Expr::Field { obj, name } => {
                 if let Expr::Name(module_or_type) = &**obj {
-                    if let Some(sig) = self.external_fns.get(&(module_or_type.clone(), name.clone())) {
+                    if let Some(sig) = self
+                        .external_fns
+                        .get(&(module_or_type.clone(), name.clone()))
+                    {
                         return Callee::Func(sig.clone());
                     }
                     if let Some(contract) = self
@@ -1511,7 +1651,11 @@ impl Checker {
             Some(path) => path,
             None => return Ty::Unknown,
         };
-        let mut head = match self.facts.heads.get(&(self.cur_fn.clone(), path.root.clone())) {
+        let mut head = match self
+            .facts
+            .heads
+            .get(&(self.cur_fn.clone(), path.root.clone()))
+        {
             Some(head) if head != "?" => head.clone(),
             _ => return Ty::Unknown,
         };
@@ -1559,28 +1703,46 @@ impl Checker {
     }
 }
 
-
 fn expr_uses(expr: &Expr, out: &mut HashSet<String>) {
     match expr {
         Expr::Lit(_) => {}
-        Expr::Name(name) => { out.insert(name.clone()); }
+        Expr::Name(name) => {
+            out.insert(name.clone());
+        }
         Expr::Unary { expr, .. } | Expr::Try(expr) | Expr::Await(expr) => expr_uses(expr, out),
-        Expr::Binary { lhs, rhs, .. } => { expr_uses(lhs, out); expr_uses(rhs, out); }
+        Expr::Binary { lhs, rhs, .. } => {
+            expr_uses(lhs, out);
+            expr_uses(rhs, out);
+        }
         Expr::Call { callee, args } => {
             expr_uses(callee, out);
-            for arg in args { expr_uses(&arg.value, out); }
+            for arg in args {
+                expr_uses(&arg.value, out);
+            }
         }
         Expr::Field { obj, .. } => expr_uses(obj, out),
-        Expr::Index { obj, index } => { expr_uses(obj, out); expr_uses(index, out); }
+        Expr::Index { obj, index } => {
+            expr_uses(obj, out);
+            expr_uses(index, out);
+        }
         Expr::Lambda { params, body } => {
             let mut captured = HashSet::new();
             expr_uses(body, &mut captured);
-            for param in params { captured.remove(param); }
+            for param in params {
+                captured.remove(param);
+            }
             out.extend(captured);
         }
-        Expr::List(items) => { for item in items { expr_uses(item, out); } }
+        Expr::List(items) => {
+            for item in items {
+                expr_uses(item, out);
+            }
+        }
         Expr::Map(items) => {
-            for (key, value) in items { expr_uses(key, out); expr_uses(value, out); }
+            for (key, value) in items {
+                expr_uses(key, out);
+                expr_uses(value, out);
+            }
         }
     }
 }
@@ -1612,14 +1774,19 @@ fn compute_live_after(
             StmtKind::Assign { target, value } => {
                 let mut uses = HashSet::new();
                 expr_uses(value, &mut uses);
-                if let Expr::Name(name) = target { live.remove(name); }
-                else { expr_uses(target, &mut uses); }
+                if let Expr::Name(name) = target {
+                    live.remove(name);
+                } else {
+                    expr_uses(target, &mut uses);
+                }
                 live.extend(uses);
                 live
             }
             StmtKind::Return(value) => {
                 let mut uses = HashSet::new();
-                if let Some(value) = value { expr_uses(value, &mut uses); }
+                if let Some(value) = value {
+                    expr_uses(value, &mut uses);
+                }
                 uses
             }
             StmtKind::Expr(expr) => {
@@ -1628,7 +1795,10 @@ fn compute_live_after(
                 live.extend(uses);
                 live
             }
-            StmtKind::If { branches, else_body } => {
+            StmtKind::If {
+                branches,
+                else_body,
+            } => {
                 let mut incoming = live.clone();
                 if let Some(body) = else_body {
                     incoming.extend(compute_live_after(body, &live, after));
@@ -1646,23 +1816,36 @@ fn compute_live_after(
                     let mut next = live.clone();
                     next.extend(body_in);
                     expr_uses(cond, &mut next);
-                    if next == head { break; }
+                    if next == head {
+                        break;
+                    }
                     head = next;
                 }
                 head
             }
-            StmtKind::For { pattern, iter, body, .. } => {
+            StmtKind::For {
+                pattern,
+                iter,
+                body,
+                ..
+            } => {
                 let bound = pattern_bound_names(pattern);
                 let mut head = live.clone();
                 loop {
                     let mut body_out = head.clone();
-                    for name in &bound { body_out.remove(name); }
+                    for name in &bound {
+                        body_out.remove(name);
+                    }
                     let mut body_in = compute_live_after(body, &body_out, after);
-                    for name in &bound { body_in.remove(name); }
+                    for name in &bound {
+                        body_in.remove(name);
+                    }
                     let mut next = live.clone();
                     next.extend(body_in);
                     expr_uses(iter, &mut next);
-                    if next == head { break; }
+                    if next == head {
+                        break;
+                    }
                     head = next;
                 }
                 head
@@ -1673,9 +1856,13 @@ fn compute_live_after(
                 for arm in arms {
                     let bound = pattern_bound_names(&arm.pattern);
                     let mut arm_out = live.clone();
-                    for name in &bound { arm_out.remove(name); }
+                    for name in &bound {
+                        arm_out.remove(name);
+                    }
                     let mut arm_in = compute_live_after(&arm.body, &arm_out, after);
-                    for name in &bound { arm_in.remove(name); }
+                    for name in &bound {
+                        arm_in.remove(name);
+                    }
                     incoming.extend(arm_in);
                 }
                 incoming
@@ -1697,7 +1884,9 @@ fn merge(base: &Env, envs: &[Env]) -> Env {
     out.callables.clear();
     if let Some(first) = envs.first() {
         for (name, sig) in &first.callables {
-            if envs.iter().all(|e| e.callables.get(name) == Some(sig)) { out.callables.insert(name.clone(), sig.clone()); }
+            if envs.iter().all(|e| e.callables.get(name) == Some(sig)) {
+                out.callables.insert(name.clone(), sig.clone());
+            }
         }
     }
     for e in envs {
@@ -1857,12 +2046,18 @@ mod tests {
         compute_live_after(body, &HashSet::new(), &mut checker.live_after);
         let mut env = Env::default();
         env.loans.push(Loan {
-            place: PlacePath { root: "a".into(), projections: vec![] },
+            place: PlacePath {
+                root: "a".into(),
+                projections: vec![],
+            },
             kind: LoanKind::Shared,
             holder: Some("a".into()),
         });
         checker.block(body, &mut env);
-        assert!(env.loans.is_empty(), "el préstamo debe terminar tras print(a)");
+        assert!(
+            env.loans.is_empty(),
+            "el préstamo debe terminar tras print(a)"
+        );
     }
 
     #[test]
@@ -1877,7 +2072,10 @@ mod tests {
         let mut after = HashMap::new();
         compute_live_after(body, &HashSet::new(), &mut after);
         let if_line = body[0].line;
-        assert!(after[&if_line].contains("a"), "el uso posterior a la rama mantiene vivo el préstamo");
+        assert!(
+            after[&if_line].contains("a"),
+            "el uso posterior a la rama mantiene vivo el préstamo"
+        );
         let branch_body = match &body[0].kind {
             StmtKind::If { branches, .. } => &branches[0].1,
             _ => panic!("if"),
@@ -1906,7 +2104,10 @@ mod tests {
         let env = Env {
             vars: HashMap::new(),
             loans: vec![Loan {
-                place: PlacePath { root: "data".into(), projections: vec![] },
+                place: PlacePath {
+                    root: "data".into(),
+                    projections: vec![],
+                },
                 kind: LoanKind::Shared,
                 holder: Some("vista".into()),
             }],
@@ -1914,7 +2115,14 @@ mod tests {
             places: HashMap::new(),
         };
         checker.check_active_loan_access(&Expr::Name("data".into()), Access::Mut, &env);
-        assert!(checker.errors.iter().any(|e| e.msg.contains("préstamo compartido")), "{:?}", checker.errors);
+        assert!(
+            checker
+                .errors
+                .iter()
+                .any(|e| e.msg.contains("préstamo compartido")),
+            "{:?}",
+            checker.errors
+        );
     }
 
     #[test]
@@ -1953,9 +2161,18 @@ fn main():
 
     #[test]
     fn rutas_de_lugares_respetan_campos_y_prefijos() {
-        let root = PlacePath { root: "p".into(), projections: vec![] };
-        let a = PlacePath { root: "p".into(), projections: vec![Projection::Field("a".into())] };
-        let b = PlacePath { root: "p".into(), projections: vec![Projection::Field("b".into())] };
+        let root = PlacePath {
+            root: "p".into(),
+            projections: vec![],
+        };
+        let a = PlacePath {
+            root: "p".into(),
+            projections: vec![Projection::Field("a".into())],
+        };
+        let b = PlacePath {
+            root: "p".into(),
+            projections: vec![Projection::Field("b".into())],
+        };
         assert!(places_overlap(&root, &a));
         assert!(places_overlap(&a, &root));
         assert!(!places_overlap(&a, &b));
@@ -1963,10 +2180,16 @@ fn main():
 
     #[test]
     fn indices_desconocidos_se_consideran_potencialmente_aliasados() {
-        let a = PlacePath { root: "xs".into(), projections: vec![Projection::IndexUnknown] };
+        let a = PlacePath {
+            root: "xs".into(),
+            projections: vec![Projection::IndexUnknown],
+        };
         let b = a.clone();
         assert!(places_overlap(&a, &b));
-        let campo = PlacePath { root: "xs".into(), projections: vec![Projection::Field("items".into())] };
+        let campo = PlacePath {
+            root: "xs".into(),
+            projections: vec![Projection::Field("items".into())],
+        };
         assert!(!places_overlap(&a, &campo));
     }
 
@@ -1994,7 +2217,11 @@ fn main():
     #[test]
     fn uso_despues_de_mover() {
         let e = errores("fn f():\n    a = Buffer(8)\n    b = a\n    print(a)\n");
-        assert!(contiene(&e, "`a` se usa después de haberse movido"), "{:?}", e);
+        assert!(
+            contiene(&e, "`a` se usa después de haberse movido"),
+            "{:?}",
+            e
+        );
     }
 
     #[test]
@@ -2072,30 +2299,42 @@ fn main():
     #[test]
     fn mut_requiere_variable_mutable() {
         let pre = "fn llenar(b: mut Buffer):\n    return\n\n";
-        let e = errores(&format!("{}fn f():\n    x = Buffer(1)\n    llenar(mut x)\n", pre));
+        let e = errores(&format!(
+            "{}fn f():\n    x = Buffer(1)\n    llenar(mut x)\n",
+            pre
+        ));
         assert!(contiene(&e, "no es mutable"), "{:?}", e);
-        let ok = errores(&format!("{}fn f():\n    var x = Buffer(1)\n    llenar(mut x)\n", pre));
+        let ok = errores(&format!(
+            "{}fn f():\n    var x = Buffer(1)\n    llenar(mut x)\n",
+            pre
+        ));
         assert!(ok.is_empty(), "{:?}", ok);
     }
 
     #[test]
     fn mut_sobrante_en_la_llamada() {
-        let src = "fn leer(b: Buffer):\n    return\n\nfn f():\n    var x = Buffer(1)\n    leer(mut x)\n";
+        let src =
+            "fn leer(b: Buffer):\n    return\n\nfn f():\n    var x = Buffer(1)\n    leer(mut x)\n";
         let e = errores(src);
         assert!(contiene(&e, "el parámetro no es `mut`"), "{:?}", e);
     }
 
     #[test]
     fn lista_congelada_durante_el_for() {
-        let e = errores("fn f():\n    var lista: List[Int] = []\n    for x in lista:\n        lista.push(x)\n");
+        let e = errores(
+            "fn f():\n    var lista: List[Int] = []\n    for x in lista:\n        lista.push(x)\n",
+        );
         assert!(contiene(&e, "congelada"), "{:?}", e);
     }
 
     #[test]
     fn modificar_campo_de_self_exige_mut_self() {
-        let mal = errores("impl User:\n    fn renombrar(self, n: own String):\n        self.name = n\n");
+        let mal =
+            errores("impl User:\n    fn renombrar(self, n: own String):\n        self.name = n\n");
         assert!(contiene(&mal, "no puedes modificar `self`"), "{:?}", mal);
-        let bien = errores("impl User:\n    fn renombrar(mut self, n: own String):\n        self.name = n\n");
+        let bien = errores(
+            "impl User:\n    fn renombrar(mut self, n: own String):\n        self.name = n\n",
+        );
         assert!(bien.is_empty(), "{:?}", bien);
     }
 
@@ -2103,7 +2342,11 @@ fn main():
     fn metodo_own_self_mueve_el_receptor() {
         let src = "struct Cuenta:\n    id: Int\n\nimpl Cuenta:\n    fn cerrar(own self):\n        return\n\nfn f():\n    c = Cuenta(1)\n    c.cerrar()\n    c.cerrar()\n";
         let e = errores(src);
-        assert!(contiene(&e, "`c` se usa después de haberse movido"), "{:?}", e);
+        assert!(
+            contiene(&e, "`c` se usa después de haberse movido"),
+            "{:?}",
+            e
+        );
     }
 
     fn completos(src: &str) -> Vec<CheckError> {
@@ -2131,7 +2374,11 @@ fn main():
     fn metodos_con_el_mismo_nombre_en_tipos_distintos() {
         let src = "struct A:\n    x: Int\n\nstruct B:\n    x: Int\n\nimpl A:\n    fn cerrar(own self):\n        return\n\nimpl B:\n    fn cerrar(self):\n        return\n\nfn f():\n    a = A(1)\n    a.cerrar()\n    a.cerrar()\n    b = B(1)\n    b.cerrar()\n    b.cerrar()\n";
         let e = errores(src);
-        assert!(contiene(&e, "`a` se usa después de haberse movido"), "{:?}", e);
+        assert!(
+            contiene(&e, "`a` se usa después de haberse movido"),
+            "{:?}",
+            e
+        );
         assert!(!contiene(&e, "`b`"), "{:?}", e);
     }
 
@@ -2146,7 +2393,11 @@ fn main():
     fn push_mueve_el_argumento_a_la_lista() {
         let src = "fn f():\n    var xs: List[String] = []\n    s = \"a\" + \"b\"\n    xs.push(s)\n    print(s)\n";
         let e = errores(src);
-        assert!(contiene(&e, "`s` se usa después de haberse movido"), "{:?}", e);
+        assert!(
+            contiene(&e, "`s` se usa después de haberse movido"),
+            "{:?}",
+            e
+        );
     }
 
     #[test]
@@ -2198,14 +2449,19 @@ fn main():
         let src = "import db\n\nstruct Caja:\n    valor: Int\n\nfn f(conn: db.Conn, caja: own Caja):\n    conn.consume(caja)\n    print(caja.valor)\n";
         let tokens = Lexer::new(src).tokenize().expect("lexer");
         let program = Parser::new(tokens).parse_program().expect("parser");
-        let contracts = ContractRegistry::parse(
-            "method db.Conn.consume(Caja) -> Unit ; self=read ; modes=own",
-        ).expect("contrato");
-        let (type_errors, facts) =
-            crate::typeck::analyze_with_contracts(&program, contracts);
+        let contracts =
+            ContractRegistry::parse("method db.Conn.consume(Caja) -> Unit ; self=read ; modes=own")
+                .expect("contrato");
+        let (type_errors, facts) = crate::typeck::analyze_with_contracts(&program, contracts);
         assert!(type_errors.is_empty(), "{:?}", type_errors);
         let errors = check_program_with(&program, facts);
-        assert!(errors.iter().any(|e| e.msg.contains("se usa después de haberse movido")), "{:?}", errors);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.msg.contains("se usa después de haberse movido")),
+            "{:?}",
+            errors
+        );
     }
 
     #[test]
@@ -2216,11 +2472,14 @@ fn main():
         let contracts = ContractRegistry::parse(
             "method db.Request.param(String) -> str ; self=read ; modes=read ; from=self\nmethod db.Request.touch() -> Unit ; self=mut ; modes=",
         ).expect("contratos");
-        let (type_errors, facts) =
-            crate::typeck::analyze_with_contracts(&program, contracts);
+        let (type_errors, facts) = crate::typeck::analyze_with_contracts(&program, contracts);
         assert!(type_errors.is_empty(), "{:?}", type_errors);
         let errors = check_program_with(&program, facts);
-        assert!(errors.iter().any(|e| e.msg.contains("préstamo compartido")), "{:?}", errors);
+        assert!(
+            errors.iter().any(|e| e.msg.contains("préstamo compartido")),
+            "{:?}",
+            errors
+        );
     }
 
     #[test]
@@ -2231,8 +2490,7 @@ fn main():
         let contracts = ContractRegistry::parse(
             "method db.Request.param(String) -> str ; self=read ; modes=read ; from=self\nmethod db.Request.touch() -> Unit ; self=mut ; modes=",
         ).expect("contratos");
-        let (type_errors, facts) =
-            crate::typeck::analyze_with_contracts(&program, contracts);
+        let (type_errors, facts) = crate::typeck::analyze_with_contracts(&program, contracts);
         assert!(type_errors.is_empty(), "{:?}", type_errors);
         let errors = check_program_with(&program, facts);
         assert!(errors.is_empty(), "{:?}", errors);
@@ -2326,7 +2584,11 @@ fn main():
     fn todas_las_rutas_de_un_alias_de_vista_deben_respetar_from() {
         let src = "fn vista(s: String) -> str from s:\n    return s\n\nfn f(cond: Bool, a: String, b: String) -> str from a:\n    var v = vista(a)\n    if cond:\n        v = vista(b)\n    return v\n";
         let e = errores(src);
-        assert!(contiene(&e, "todas las rutas de la vista retornada"), "{:?}", e);
+        assert!(
+            contiene(&e, "todas las rutas de la vista retornada"),
+            "{:?}",
+            e
+        );
     }
 
     #[test]
@@ -2383,5 +2645,4 @@ fn main():
         let e = errores(src);
         assert!(contiene(&e, "se usa después de haberse movido"), "{:?}", e);
     }
-
 }

@@ -20,7 +20,7 @@ El programador puede seleccionar el backend de salida sin cambiar el programa Ve
 
 El frontend, análisis de tipos, contratos y verificador de ownership son comunes y obligatorios. Un backend no puede aceptar una construcción que otro rechaza por razones de seguridad ni modificar la semántica de ownership para facilitar el codegen. Las operaciones sin representación verificada se rechazan explícitamente; no hay fallback automático entre backends.
 
-El backend ASM inicial implementado está limitado a x86-64 Linux/System V/GNU AT&T y al subconjunto escalar documentado en [BACKENDS_C_ASM.md](BACKENDS_C_ASM.md). No implica que todos los programas aceptados por C puedan compilarse aún a ASM. La IR escalar inicial la consume ASM; el backend C todavía genera desde el AST y la migración del C codegen a una IR compartida permanece pendiente.
+El backend ASM inicial implementado está limitado a x86-64 Linux/System V/GNU AT&T y a los subconjuntos escalar, String y Map documentados en [BACKENDS_C_ASM.md](BACKENDS_C_ASM.md). No implica que todos los programas aceptados por C puedan compilarse aún a ASM. C consume Resource SSA para String, List[Int] y especializaciones concretas de Map; ASM consume el CFG frontend para escalares y Resource SSA para String/Map. La IR low-level SSA común de `Module.functions` todavía no recibe el lowering completo de programas fuente, por lo que C y ASM aún no comparten una única IR low-level de codegen.
 
 La interoperabilidad `extern "Rust"` es una ruta nativa independiente de Cargo/rustc; no es una variante del backend C ni ASM. No se habilitan programas mixtos C/Rust en esta etapa. C++ tampoco forma parte de estos dos backends.
 
@@ -36,7 +36,9 @@ El self-hosting no forma parte del alcance actual: el compilador continúa imple
 | Parámetros | Préstamo de solo lectura por defecto |
 | Préstamo mutable | Marcador mut |
 | Transferencia de propiedad | Marcador own |
-| Ownership | Un dueño por valor no-Copy; transferirlo lo mueve |
+| Sistema de tipos | Especificación de tipos definida por Vega, con inferencia local, tipos explícitos y reglas de conversión verificadas. |
+| Ownership | Adopta los principios de propietario único para valores no-Copy y movimientos explícitos, siguiendo como referencia fundamental el modelo de Rust. La especificación normativa y sus límites son los de Vega. |
+| Préstamos y vidas útiles | Adopta el análisis estático de préstamos y vidas útiles como fundamento, con reglas Vega para inferencia de duración/último uso y verificación de flujo de control. |
 | Tipos Copy | Se copian en lugar de moverse |
 | Clone | Copia explícita mediante .clone() |
 | Ausencia | Option[T], sin null |
@@ -49,17 +51,109 @@ El self-hosting no forma parte del alcance actual: el compilador continúa imple
 | Concurrencia | Transferencia solo de valores seguros (Send) |
 | Reflexión | Sin reflexión en runtime; derivaciones en compilación |
 
+
+
+### Relación de Vega con Rust
+
+Vega adopta como fundamento los principios de propiedad única, movimientos, préstamos compartidos y mutables, vidas útiles y destrucción determinista desarrollados y popularizados por Rust. No presenta esos fundamentos como una invención de Vega ni afirma que sean el único modelo posible para lograr seguridad de memoria sin garbage collector.
+
+Vega define su propia especificación normativa sobre esos principios: sintaxis, reglas de tipos y conversiones, contratos de llamadas, inferencia permitida, análisis de flujo, representación intermedia, destrucción y condiciones de aceptación de cada backend. Por tanto, Vega no es una reproducción de Rust ni una implementación automáticamente equivalente a su compilador; tampoco es correcto describir sus fundamentos de ownership como si fueran completamente distintos de Rust.
+
+Las diferencias de diseño que Vega persigue son la experiencia de escritura de alto nivel, la inferencia que sus reglas permitan demostrar, los contratos explícitos para fronteras nativas/FFI y una semántica común verificada para los backends C y ASM. Estas son decisiones y objetivos de diseño, no afirmaciones de superioridad o de capacidades ya certificadas. Cada diferencia solo se considera implementada cuando existe soporte integrado y pruebas de extremo a extremo.
+
 ## 3. Sistema de tipos
 
 ### 3.1 Tipos
 
-Tipos previstos: Int, Float, Bool, String, str (vista), List[T], Map[K, V], Option[T], Result[T, E] y enteros de tamaño fijo como Int32 y UInt8.
+El inventario transversal de tipos, familias, aridades y estado observado está en [INVENTARIO_TIPOS.md](INVENTARIO_TIPOS.md). Los contratos funcionales por tipo (operaciones, restricciones genéricas, combinaciones, ownership y errores) están en [contratos_tipos.md](contratos_tipos.md); [tipos.md](tipos.md) y [coleciones_estructuras.md](coleciones_estructuras.md) contienen el catálogo y roadmap. Estos documentos distinguen diseño/especificación de implementación y certificación; no habilitan automáticamente APIs fuera del alcance normativo de v0.
 
-Las firmas de funciones y los campos de structs llevan tipos explícitos. Los tipos locales pueden inferirse.
+
+### Dos niveles de utilización de tipos
+
+Vega ofrece tipos habituales para escribir la mayoría de los programas con una API sencilla y tipos explícitos para los casos que requieren control preciso de representación, memoria, interoperabilidad o concurrencia. Esta distinción describe la experiencia de uso; no establece una proporción obligatoria de código ni implica que todos los tipos estén ya implementados.
+
+**Tipos habituales:** `Int`, `UInt`, `Float`, `Bool`, `Char`, `String`, `str`, `List[T]`, `Map[K, V]`, `Set[T]`, `Option[T]` y `Result[T, E]`. `Int`, `UInt` y `Float` tienen las representaciones fijas definidas en esta sección. `String` es propietario y `str` es una vista prestada; no son nombres intercambiables.
+
+**Tipos explícitos:** `Int8`…`Int128`, `UInt8`…`UInt128`, `IntPtr`, `UIntPtr`, `Float32`, `Float64`, `Box[T]`, `Shared[T]`, `Weak[T]` y `Mutex[T]`. Se utilizan cuando el programa necesita anchuras exactas, interoperabilidad ABI, almacenamiento indirecto, propiedad compartida explícita o sincronización.
+
+El compilador puede inferir tipos locales y analiza/verifica las reglas de propiedad, movimientos y préstamos. Esa inferencia no introduce silenciosamente `Box`, compartición, conteo de referencias, locks ni asignaciones que cambien la semántica, el coste observable, la identidad, la destrucción o el ABI. `Box[T]` se expresa explícitamente; compartir requiere `Shared[T]`/`Weak[T]`; el acceso sincronizado requiere `Mutex[T]`.
+
+Vega no adopta automáticamente tipos ni semánticas de otros lenguajes por similitud de nombres. En particular, `Rc`, `Arc`, `RefCell` y `RwLock` no forman parte del conjunto aprobado por esta especificación. `Unit` y `Never` son tipos especiales con funciones distintas, documentados junto a los tipos primitivos.
+
+La presencia de un tipo en esta clasificación significa que forma parte del diseño del lenguaje, no que esté soportado en todos los backends. Su soporte solo se declara completo cuando está integrado en typeck, layout, Verified IR/Resource SSA, ownership, Drop, backend y certificación según corresponda.
+
+#### Tipos numéricos y primitivos
+
+La API ordinaria de Vega debe ser sencilla y predecible, sin eliminar el acceso a anchuras exactas ni a detalles de plataforma:
+
+| Tipo Vega | Representación semántica | Regla |
+|---|---:|---|
+| `Int` | entero con signo de 64 bits | Entero general predeterminado; no cambia entre plataformas. |
+| `Int8`, `Int16`, `Int32`, `Int64`, `Int128` | anchura indicada | Enteros con signo explícitos. |
+| `UInt` | entero sin signo de 64 bits | Entero sin signo general. |
+| `UInt8`, `UInt16`, `UInt32`, `UInt64`, `UInt128` | anchura indicada | Enteros sin signo explícitos. |
+| `IntPtr`, `UIntPtr` | anchura del puntero del target | Tipos dependientes de la plataforma para tamaños, offsets y ABI; equivalentes conceptuales a `isize`/`usize`, no sustitutos de `Int`/`UInt`. |
+| `Float` | IEEE-754 binary64 | Flotante general predeterminado. |
+| `Float32` | IEEE-754 binary32 | Flotante de 32 bits explícito. |
+| `Float64` | IEEE-754 binary64 | Nombre explícito equivalente a `Float`. |
+| `Bool` | booleano lógico | Representación física definida por el ABI, no asumir que ocupa un byte en todos los ABI. |
+| `Char` | valor escalar Unicode | No es un byte UTF-8; debe rechazar valores que no sean escalares Unicode válidos. |
+| `Unit` | ausencia de valor útil | Tipo de retorno/valor unitario. |
+
+`Int` siempre es de 64 bits y `Float` siempre es binary64, incluso en targets de 32 bits. Los tipos `IntPtr`/`UIntPtr` sí dependen del target. Los protocolos binarios, formatos persistentes y contratos FFI deben usar anchuras explícitas cuando el formato las requiera; nunca depender del tamaño de un puntero ni del tipo general por accidente.
+
+Los enteros de anchura fija usan overflow checked: una operación cuyo resultado no cabe produce trap/panic determinista. No hay wrapping ni saturación implícitos. La división entera trunca hacia cero y la división/resto por cero o `MIN / -1` falla de forma controlada. `Float`/`Float64` usan IEEE-754 binary64 y `Float32` binary32, con round-to-nearest, ties-to-even; los casos NaN, infinitos, subnormales y ceros con signo conservan las reglas IEEE-754. Estas reglas son independientes de C/ASM.
+
+#### Conversiones numéricas
+
+El contrato normativo completo de conversiones, overflow y redondeo está en [contratos_tipos.md](contratos_tipos.md), secciones 2.1–2.4. En v0 no hay promociones numéricas implícitas; `as` no forma parte de la gramática actual. Una conversión potencialmente no representable debe ser comprobada y devolver `Result`; nunca trunca, envuelve ni cambia de signo silenciosamente. La política de overflow entero es checked con trap/panic determinista, común a C y ASM. Las operaciones flotantes observan IEEE-754 binary32/binary64.
+
+#### Texto, propiedad y vistas
+
+`String` y `str` contienen UTF-8 válido. `len()` cuenta bytes UTF-8 (no escalares Unicode ni grafemas); los offsets y límites de bajo nivel también son bytes. Las APIs por escalar o grafema deben usar nombres/unidades distintos. Una operación de mutación o truncado solo puede cortar en un límite UTF-8 válido. El contrato de bytes y el estado de métodos disponibles se detalla en [contratos_tipos.md](contratos_tipos.md), sección 3.
+
+- Un literal de texto escrito como `"Hola"` es la forma directa de expresar texto en el código. Cuando se materializa como valor `String`, produce un valor propietario con buffer y ciclo de vida propios; el contexto de préstamo puede exponerlo como `str` sin transferir la propiedad.
+- `String("Hola")` no se define como constructor especial ni como conversión implícita del lenguaje: la sintaxis de llamada ordinaria no debe confundirse con una operación de construcción de `String`. No se prescribe una API `String::from`/`String::new` hasta que sus firmas y soporte estén definidos explícitamente en la biblioteca estándar.
+- `String` es texto propietario, dueño de su buffer y responsable de su destrucción exactamente una vez.
+- `str` es una vista prestada e inmutable sobre texto existente; no posee ni libera el buffer.
+- Una vista `str` conserva su préstamo hasta el último uso comprobable y no puede escapar de su origen salvo mediante la regla explícita `from`.
+- No usar `Str` como nombre alternativo de `String`: se mantienen diferenciados el propietario `String` y la vista `str`.
+
+#### Tipos compuestos y colecciones previstos
+
+- `List[T]`: colección dinámica secuencial, equivalente conceptual a un vector.
+- `Map[K, V]`: mapa hash sin orden garantizado.
+- `Set[T]`: conjunto hash sin orden garantizado.
+- `SortedMap[K, V]` y `SortedSet[T]`: variantes con orden definido.
+- `Deque[T]`: cola doble.
+- No se incorpora `LinkedList` a la biblioteca estándar inicial; solo se reconsiderará con un caso de uso y evidencia de que aporta ventajas.
+- `Option[T]` y `Result[T, E]` son los mecanismos explícitos de ausencia y error.
+- Arrays, slices, structs, enums, tuplas y genéricos conservan sus reglas de tipo, layout, préstamo y propiedad; su presencia en esta lista de diseño no declara que todos estén implementados.
+
+#### Memoria, compartición y concurrencia
+
+- Los valores no-`Copy` tienen un único propietario y se transfieren mediante movimientos; duplicar un valor requiere `.clone()` cuando el tipo implementa esa operación.
+- `Box[T]` expresa propiedad única con almacenamiento indirecto. El compilador puede elegir almacenamiento físico cuando la semántica observable no cambia, pero no puede introducir heap allocation o boxing silencioso que altere coste, identidad, destrucción o ABI.
+- `Shared[T]` y `Weak[T]` son los mecanismos explícitos de propiedad compartida ya elegidos para Vega. Crear un segundo dueño mediante una asignación/movimiento ordinario es error; compartir requiere construir/obtener un `Shared[T]` explícito y clonar el handle conforme a sus reglas.
+- No inferir `Rc`/`Arc` ni introducir conteo de referencias silenciosamente. El programador debe poder ver dónde cambia la semántica de propiedad.
+- `Mutex[T]` proporciona acceso mutable sincronizado mediante guards con duración verificada. Cualquier otro mecanismo de interior mutability o sincronización requiere una decisión explícita de diseño; no importar automáticamente la semántica de `Cell`, `RefCell` o `RwLock` de Rust.
+- Las abstracciones de concurrencia deben satisfacer las reglas Vega de transferencia segura, aliasing, exclusividad y ausencia de data races.
+
+#### Tipos de las APIs estándar y FFI
+
+- Las APIs estándar usan tipos generales solo cuando el dominio también es general. No forzar `Int` para todos los tamaños, longitudes, índices o códigos externos.
+- Longitudes, capacidades e índices de colecciones usan `UIntPtr`; tamaños de archivo usan `UInt64` cuando el contrato del sistema los define así; códigos de protocolo usan la anchura especificada por ese protocolo (por ejemplo, un status HTTP puede exponerse como `UInt16` si esa es la firma elegida).
+- Los contadores y cantidades ordinarias pueden usar `Int` cuando el dominio sea realmente un entero general.
+- FFI debe mapear cada tipo C según el target y ABI seleccionados. Tipos como `c_long` no tienen una anchura universal: el compilador resuelve el mapeo del perfil ABI concreto y lo registra/verifica en el manifiesto. No hacer que el usuario dependa de una suposición Linux/Windows.
+- Los contratos FFI nunca debilitan ownership, préstamos, exclusividad ni destrucción; los tipos o perfiles no demostrados se rechazan.
+
+Las firmas de funciones y los campos de structs llevan tipos explícitos. Los tipos locales pueden inferirse. La especificación describe el contrato previsto. El estado de cada capacidad se comunica con la escala común del repositorio: **especificado**, **reconocido por frontend**, **representado y verificado en IR/Resource SSA**, **implementado en backend/runtime** (con target y subconjunto explícitos) y **certificado** mediante pruebas positivas/negativas, diferenciales cuando correspondan y CI observado.
 
 ### 3.2 Structs, enums y match
 
-Los structs agrupan campos tipados. Los enums admiten variantes unitarias y variantes con campos nombrados o posicionales. El compilador debe validar constructores y campos. Los match deben ser exhaustivos.
+Los structs agrupan campos tipados con estado de inicialización independiente; un movimiento parcial invalida solo el campo movido y su reasignación lo reinicializa. Los enums son sumas discriminadas cerradas: solo la variante activa y su payload están inicializados. Los constructores deben inicializar todos los campos requeridos y limpiar los campos ya inicializados si la construcción falla. Drop destruye exactamente los campos o payloads vivos, una sola vez y en orden inverso de inicialización.
+
+Los match deben ser exhaustivos: todas las variantes de un enum conocido, o un catch-all; para Bool, true y false, o catch-all. Extraer un payload propietario lo mueve; no se permite copia implícita. Layout, discriminante, padding y alineamiento se resuelven mediante el perfil de target verificado. La cobertura actual de frontend no implica codegen de producción para Struct/Enum; véase [contratos_tipos.md](contratos_tipos.md), secciones 4 y 5.
 
 ### 3.3 Funciones, métodos y self
 
@@ -82,7 +176,7 @@ Los traits de v0 son sencillos: declaran funciones requeridas y pueden permitir 
 
 ### 3.6 Errores
 
-La decisión de diseño es Result[T, E] explícito, no un tipo de error global implícito. Se prevén estas ayudas:
+La decisión normativa es `Result[T, E]` explícito, no un tipo de error global implícito. `Ok(T)` y `Err(E)` son variantes exclusivas; solo el payload activo está inicializado y se destruye. `?` propaga `Err` mediante `From` verificado, y `unwrap()` consume el resultado y produce trap/panic si es Err. `Option[T]` usa `Some(T)`/`None`; `?` propaga None solo desde funciones que retornan Option y unwrap sobre None produce trap/panic. Se prevén estas ayudas:
 1. Alias de tipos, por ejemplo un Result especializado para un módulo.
 2. Conversión mediante From[Origen].
 3. El operador ? propaga errores y puede convertirlos mediante From.
@@ -333,9 +427,18 @@ NEWLINE, INDENT y DEDENT los genera el lexer.
 - Literales: enteros (incluido 1_000), flotantes, strings con comillas dobles y true/false.
 - Reservadas: fn struct enum trait impl import if elif else while for in match return break continue async await mut own self from and or not true false.
 
+## Política de operaciones inseguras y frontera FFI en v0
+
+- Vega v0 no incluye bloques ni expresiones `unsafe`. El compilador no ofrece una vía para omitir el análisis de tipos, propiedad, préstamos, vidas útiles, aliasing, layout o destrucción.
+- Una declaración `extern`, un manifiesto o un contrato FFI describe la frontera y las obligaciones esperadas; no demuestra por sí mismo que la biblioteca binaria las cumpla ni convierte automáticamente la llamada en segura.
+- No se admiten marcadores `trusted` o `extern_verified` como sustitutos de auditoría, pruebas de conformidad o verificación del contrato real. Ninguna anotación puede elevar por sí sola una implementación externa a código verificado.
+- Un posible diseño futuro de `unsafe` deberá ser explícito y acotado: solo podrá autorizar operaciones inseguras enumeradas, manteniendo activos el chequeo de tipos y las reglas de propiedad donde sean aplicables. Deberá definir obligaciones verificables para punteros, validez, alineamiento, aliasing, duración, inicialización, allocator/deallocator, concurrencia y destrucción.
+- Las abstracciones seguras deberán encapsular esas operaciones y demostrar sus invariantes mediante contratos, pruebas positivas y negativas y revisión del adaptador. La presencia futura de `unsafe` no eliminará la frontera de confianza FFI ni permitirá asumir que una biblioteca externa cumple su contrato.
+- Este diseño futuro no habilita sintaxis ni capacidades en v0. Cualquier incorporación requiere una decisión de diseño y una fase de implementación/certificación aprobadas por separado.
+
 ## 9. Fuera de alcance de v0
 
-Se dejan fuera deliberadamente: closures con bloques, unsafe, ABI FFI asíncrono/futures, métodos externos genéricos, callbacks C con valores función, módulos anidados y visibilidad pub. El ABI C v2 síncrono para funciones y métodos externos declarados, tipos opacos, registros externos, transferencia `own` y destructores está implementado y se especifica en [FFI_C_ABI.md](FFI_C_ABI.md).
+Se dejan fuera deliberadamente: closures con bloques, bloques/expresiones `unsafe`, ABI FFI asíncrono/futures, métodos externos genéricos, callbacks C con valores función, módulos anidados y visibilidad pub. El ABI C v2 síncrono para funciones y métodos externos declarados, tipos opacos, registros externos, transferencia `own` y destructores está implementado y se especifica en [FFI_C_ABI.md](FFI_C_ABI.md).
 
 ## 10. Obligaciones del compilador y runtime
 
@@ -364,3 +467,27 @@ Antes de cambiar el lenguaje:
 8. No afirmar que una garantía existe hasta que esté implementada y probada.
 
 Nunca cambiar silenciosamente la sintaxis, debilitar ownership, aceptar errores de tipos, omitir pruebas, confundir pruebas C con garantías de Vega ni declarar CI exitoso sin evidencia.
+
+
+## 3.2 Catálogo ampliado y estructuras de datos planificadas
+
+El catálogo ampliado de tipos numéricos, precisión arbitraria, decimales, racionales, complejos, bits y autodiferenciación se mantiene en [tipos.md](tipos.md). El catálogo de colecciones, contenedores, árboles, grafos, tensores, estructuras sparse, texto Unicode avanzado, literales y backpropagation se mantiene en [coleciones_estructuras.md](coleciones_estructuras.md).
+
+Estos catálogos son roadmap de diseño, no habilitación automática de sintaxis ni afirmación de soporte en v0. Se mantienen los nombres ya aprobados (`List`, `Map`, `Set`, `SortedMap`, `SortedSet`, `Deque`), el modelo de propiedad/IR/Drop vigente y la regla de rechazo conservador. Cualquier cambio que convierta una entrada planificada en parte normativa de v0 requiere especificación de semántica, implementación y certificación de extremo a extremo.
+
+
+## Subsistema planificado de fórmulas nativas y unidades
+
+La arquitectura normativa de diseño, sus etapas y sus criterios de aceptación se describen en [formulas_nativas.md](formulas_nativas.md). Este subsistema no forma parte del soporte implementado de v0 por el hecho de documentarse.
+
+Las fórmulas científicas, geométricas y estadísticas se definirán como código Vega en un catálogo embebido. Durante la etapa actual, el compilador escrito en Rust aporta la infraestructura de análisis dimensional, unidades, validación del catálogo y lowering; no contiene una implementación Rust individual de cada fórmula. En la futura etapa de self-hosting, esa infraestructura podrá migrarse a Vega cuando el compilador pueda compilarse a sí mismo. Las fórmulas del catálogo no cambian de lenguaje entre etapas.
+
+Las definiciones y llamadas deberán pasar por el frontend y convertirse a la Verified IR/Resource SSA común antes de llegar a C o ASM. No se permite una semántica matemática o backend paralelo. La documentación fija un diseño y un orden futuro; no habilita sintaxis, tipos ni capacidades de v0 ni altera las fases activas de PR #10.
+
+---
+
+## Referencia normativa del catálogo y contratos de tipos
+
+La especificación v0 establece los principios generales y el alcance del lenguaje. Las fichas operativas por familia, sus invariantes, operaciones, ownership, préstamos, layout, errores, composición y criterios de conformidad se centralizan en [contratos_tipos.md](contratos_tipos.md), secciones 1–13. El catálogo y el estado observado se mantienen en [INVENTARIO_TIPOS.md](INVENTARIO_TIPOS.md); la explicación y roadmap en [tipos.md](tipos.md); las colecciones y estructuras en [coleciones_estructuras.md](coleciones_estructuras.md).
+
+En caso de diferencia, la regla normativa específica de contratos_tipos.md gobierna el contrato del tipo; esta especificación gobierna los principios y límites generales de v0. Ningún documento de catálogo o roadmap habilita por sí solo una característica. El soporte se declara por separado para frontend, IR verificada, runtime/backend y certificación, con target y especialización identificados. Las familias futuras permanecen planificadas hasta que el pipeline completo y sus pruebas lo demuestren. Esta actualización es documental y no cambia sintaxis, fases, implementación ni criterios técnicos del PR.

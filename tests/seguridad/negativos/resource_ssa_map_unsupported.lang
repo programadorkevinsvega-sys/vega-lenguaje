@@ -1,0 +1,2 @@
+fn main():
+    var unsupported: Map[String, Float] = {}

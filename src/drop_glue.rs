@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::verified_ir::{
-    DestructorContract, FrontendFunction, FrontendModule, FrontendTypeLayout, FrontendTypeLayoutKind,
-    LayoutField, LayoutType, LocalId,
+    DestructorContract, FrontendFunction, FrontendModule, FrontendTypeLayout,
+    FrontendTypeLayoutKind, LayoutField, LayoutType, LocalId,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,13 +32,15 @@ pub fn verify_type_layouts(
     let mut errors = Vec::new();
     let mut by_name = BTreeMap::new();
 
-
     for layout in layouts {
         if layout.name.trim().is_empty() {
             errors.push("layout con nombre vacío".to_string());
             continue;
         }
-        if by_name.insert(layout.name.clone(), layout.clone()).is_some() {
+        if by_name
+            .insert(layout.name.clone(), layout.clone())
+            .is_some()
+        {
             errors.push(format!("layout duplicado para '{}'", layout.name));
         }
 
@@ -51,7 +53,11 @@ pub fn verify_type_layouts(
                 ));
             }
             let mut bounds = BTreeSet::new();
-            if parameter.bounds.iter().any(|bound| !bounds.insert(bound.clone())) {
+            if parameter
+                .bounds
+                .iter()
+                .any(|bound| !bounds.insert(bound.clone()))
+            {
                 errors.push(format!(
                     "cota genérica duplicada para '{}.{}'",
                     layout.name, parameter.name
@@ -66,7 +72,8 @@ pub fn verify_type_layouts(
             FrontendTypeLayoutKind::Enum { variants } => {
                 let mut variant_names = BTreeSet::new();
                 for variant in variants {
-                    if variant.name.trim().is_empty() || !variant_names.insert(variant.name.clone()) {
+                    if variant.name.trim().is_empty() || !variant_names.insert(variant.name.clone())
+                    {
                         errors.push(format!(
                             "variante vacía o duplicada en enum '{}'",
                             layout.name
@@ -107,14 +114,19 @@ pub fn verify_type_layouts(
                 }
             }
         }
-
-
     }
 
     for layout in layouts {
         if layout.derives_copy {
-            let parameter_bounds = layout.generic_params.iter()
-                .map(|parameter| (parameter.name.as_str(), parameter.bounds.iter().any(|bound| bound == "Copy")))
+            let parameter_bounds = layout
+                .generic_params
+                .iter()
+                .map(|parameter| {
+                    (
+                        parameter.name.as_str(),
+                        parameter.bounds.iter().any(|bound| bound == "Copy"),
+                    )
+                })
                 .collect::<BTreeMap<_, _>>();
             match &layout.kind {
                 FrontendTypeLayoutKind::Struct { fields } => {
@@ -149,7 +161,11 @@ pub fn verify_type_layouts(
         }
     }
     for layout in layouts {
-        let parameters = layout.generic_params.iter().map(|p| p.name.clone()).collect::<BTreeSet<_>>();
+        let parameters = layout
+            .generic_params
+            .iter()
+            .map(|p| p.name.clone())
+            .collect::<BTreeSet<_>>();
         let mut check = |ty: &LayoutType, where_: &str| {
             validate_layout_type(ty, &parameters, &by_name, where_, &mut errors);
         };
@@ -178,15 +194,25 @@ pub fn verify_type_layouts(
         verify_no_inline_recursion(&verified, &mut errors);
         if errors.is_empty() {
             let target = TargetDataLayout::x86_64_sysv();
-            for layout in verified.layouts.values().filter(|layout| layout.generic_params.is_empty()) {
-                let ty = LayoutType::Named { name: layout.name.clone(), args: Vec::new() };
+            for layout in verified
+                .layouts
+                .values()
+                .filter(|layout| layout.generic_params.is_empty())
+            {
+                let ty = LayoutType::Named {
+                    name: layout.name.clone(),
+                    args: Vec::new(),
+                };
                 if layout_contains_rust_native_abi(&verified, &ty) {
                     // rustc, no el perfil C/System V de Vega, es la autoridad
                     // sobre el layout de un tipo Rust nativo.
                     continue;
                 }
                 if let Err(error) = compute_type_layout(&verified, &ty, &target) {
-                    errors.push(format!("layout '{}' no se puede materializar: {error}", layout.name));
+                    errors.push(format!(
+                        "layout '{}' no se puede materializar: {error}",
+                        layout.name
+                    ));
                 }
             }
         }
@@ -242,10 +268,9 @@ fn builtin_arity(name: &str) -> Option<usize> {
     match name {
         "Option" | "List" | "Future" => Some(1),
         "Result" | "Map" => Some(2),
-        "Unit" | "Bool" | "Int8" | "Int16" | "Int32" | "Int" | "Int64" |
-        "UInt8" | "UInt16" | "UInt32" | "UInt" | "UInt64" | "Char" |
-        "Float32" | "Float" | "Float64" | "String" | "Error" |
-        "Listener" | "Conn" => Some(0),
+        "Unit" | "Bool" | "Int8" | "Int16" | "Int32" | "Int" | "Int64" | "UInt8" | "UInt16"
+        | "UInt32" | "UInt" | "UInt64" | "Char" | "Float32" | "Float" | "Float64" | "String"
+        | "Error" | "Listener" | "Conn" => Some(0),
         _ => None,
     }
 }
@@ -267,21 +292,30 @@ fn validate_layout_type(
             }
         }
         LayoutType::View => {
-            errors.push(format!("{}: una vista no puede almacenarse en un layout propietario", where_));
+            errors.push(format!(
+                "{}: una vista no puede almacenarse en un layout propietario",
+                where_
+            ));
         }
         LayoutType::Named { name, args } => {
             if let Some(arity) = builtin_arity(name) {
                 if args.len() != arity {
                     errors.push(format!(
                         "{}: '{}' requiere {} argumentos de tipo, recibió {}",
-                        where_, name, arity, args.len()
+                        where_,
+                        name,
+                        arity,
+                        args.len()
                     ));
                 }
             } else if let Some(layout) = layouts.get(name) {
                 if args.len() != layout.generic_params.len() {
                     errors.push(format!(
                         "{}: '{}' requiere {} argumentos genéricos, recibió {}",
-                        where_, name, layout.generic_params.len(), args.len()
+                        where_,
+                        name,
+                        layout.generic_params.len(),
+                        args.len()
                     ));
                 }
             } else {
@@ -317,18 +351,34 @@ fn layout_type_is_copy(
     layouts: &BTreeMap<String, FrontendTypeLayout>,
 ) -> bool {
     match ty {
-        LayoutType::Unit | LayoutType::Bool
-        | LayoutType::I8 | LayoutType::I16 | LayoutType::I32 | LayoutType::I64
-        | LayoutType::U8 | LayoutType::U16 | LayoutType::U32 | LayoutType::U64
-        | LayoutType::F32 | LayoutType::F64 | LayoutType::Char => true,
+        LayoutType::Unit
+        | LayoutType::Bool
+        | LayoutType::I8
+        | LayoutType::I16
+        | LayoutType::I32
+        | LayoutType::I64
+        | LayoutType::U8
+        | LayoutType::U16
+        | LayoutType::U32
+        | LayoutType::U64
+        | LayoutType::F32
+        | LayoutType::F64
+        | LayoutType::Char => true,
         LayoutType::Parameter(name) => parameters.get(name.as_str()).copied().unwrap_or(false),
-        LayoutType::Named { name, args } if name == "Option" || name == "Result" => {
-            args.iter().all(|arg| layout_type_is_copy(arg, parameters, layouts))
-        }
+        LayoutType::Named { name, args } if name == "Option" || name == "Result" => args
+            .iter()
+            .all(|arg| layout_type_is_copy(arg, parameters, layouts)),
         LayoutType::Named { name, args } => {
-            let Some(layout) = layouts.get(name) else { return false; };
-            if !layout.derives_copy { return false; }
-            if args.iter().any(|arg| !layout_type_is_copy(arg, parameters, layouts)) {
+            let Some(layout) = layouts.get(name) else {
+                return false;
+            };
+            if !layout.derives_copy {
+                return false;
+            }
+            if args
+                .iter()
+                .any(|arg| !layout_type_is_copy(arg, parameters, layouts))
+            {
                 return false;
             }
             true
@@ -337,10 +387,7 @@ fn layout_type_is_copy(
     }
 }
 
-fn verify_no_inline_recursion(
-    layouts: &VerifiedTypeLayouts,
-    errors: &mut Vec<String>,
-) {
+fn verify_no_inline_recursion(layouts: &VerifiedTypeLayouts, errors: &mut Vec<String>) {
     fn visit(
         ty: &LayoutType,
         layouts: &VerifiedTypeLayouts,
@@ -356,7 +403,9 @@ fn verify_no_inline_recursion(
             return;
         }
         match ty {
-            LayoutType::Named { name, args: _ } if name == "Future" || name == "List" || name == "Map" => {
+            LayoutType::Named { name, args: _ }
+                if name == "Future" || name == "List" || name == "Map" =>
+            {
                 // Estos contenedores almacenan sus elementos fuera del layout
                 // inline. La recursión de elementos se destruye en runtime.
             }
@@ -369,7 +418,10 @@ fn verify_no_inline_recursion(
                 let _ = args;
             }
             LayoutType::Named { name, args } => {
-                let key = LayoutType::Named { name: name.clone(), args: args.clone() };
+                let key = LayoutType::Named {
+                    name: name.clone(),
+                    args: args.clone(),
+                };
                 if stack.contains(&key) {
                     errors.push(format!(
                         "layout con recursión por valor sin indirección: '{}'",
@@ -377,21 +429,38 @@ fn verify_no_inline_recursion(
                     ));
                     return;
                 }
-                let Some(layout) = layouts.get(name) else { return; };
-                let substitutions = layout.generic_params.iter().zip(args.iter())
+                let Some(layout) = layouts.get(name) else {
+                    return;
+                };
+                let substitutions = layout
+                    .generic_params
+                    .iter()
+                    .zip(args.iter())
                     .map(|(parameter, argument)| (parameter.name.clone(), argument.clone()))
                     .collect::<BTreeMap<_, _>>();
                 stack.push(key);
                 match &layout.kind {
                     FrontendTypeLayoutKind::Struct { fields } => {
                         for field in fields {
-                            visit(&substitute(&field.ty, &substitutions), layouts, stack, depth + 1, errors);
+                            visit(
+                                &substitute(&field.ty, &substitutions),
+                                layouts,
+                                stack,
+                                depth + 1,
+                                errors,
+                            );
                         }
                     }
                     FrontendTypeLayoutKind::Enum { variants } => {
                         for variant in variants {
                             for field in &variant.fields {
-                                visit(&substitute(&field.ty, &substitutions), layouts, stack, depth + 1, errors);
+                                visit(
+                                    &substitute(&field.ty, &substitutions),
+                                    layouts,
+                                    stack,
+                                    depth + 1,
+                                    errors,
+                                );
                             }
                         }
                     }
@@ -421,7 +490,9 @@ fn verify_no_inline_recursion(
     for layout in layouts.layouts.values() {
         let root = LayoutType::Named {
             name: layout.name.clone(),
-            args: layout.generic_params.iter()
+            args: layout
+                .generic_params
+                .iter()
                 .map(|parameter| LayoutType::Parameter(parameter.name.clone()))
                 .collect(),
         };
@@ -429,15 +500,18 @@ fn verify_no_inline_recursion(
     }
 }
 
-fn substitute(
-    ty: &LayoutType,
-    substitutions: &BTreeMap<String, LayoutType>,
-) -> LayoutType {
+fn substitute(ty: &LayoutType, substitutions: &BTreeMap<String, LayoutType>) -> LayoutType {
     match ty {
-        LayoutType::Parameter(name) => substitutions.get(name).cloned().unwrap_or_else(|| ty.clone()),
+        LayoutType::Parameter(name) => substitutions
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| ty.clone()),
         LayoutType::Named { name, args } => LayoutType::Named {
             name: name.clone(),
-            args: args.iter().map(|argument| substitute(argument, substitutions)).collect(),
+            args: args
+                .iter()
+                .map(|argument| substitute(argument, substitutions))
+                .collect(),
         },
         _ => ty.clone(),
     }
@@ -499,10 +573,16 @@ impl TargetDataLayout {
             ("usize", self.usize_size, self.usize_align),
             ("bool", self.bool_size, self.bool_align),
             ("enum tag", self.enum_tag_size, self.enum_tag_align),
-            ("file descriptor", self.file_descriptor_size, self.file_descriptor_align),
+            (
+                "file descriptor",
+                self.file_descriptor_size,
+                self.file_descriptor_align,
+            ),
         ] {
             if size == 0 || align == 0 || !align.is_power_of_two() {
-                return Err(format!("TargetDataLayout inválido para {name}: size={size}, align={align}"));
+                return Err(format!(
+                    "TargetDataLayout inválido para {name}: size={size}, align={align}"
+                ));
             }
         }
         Ok(())
@@ -533,14 +613,22 @@ pub enum ComputedLayoutKind {
     Error,
     Opaque,
     BuiltinHandle,
-    Struct { fields: Vec<ComputedFieldLayout> },
+    Struct {
+        fields: Vec<ComputedFieldLayout>,
+    },
     Enum {
         tag_offset: u64,
         payload_offset: Option<u64>,
         variants: Vec<ComputedVariantLayout>,
     },
-    Option { tag_offset: u64, payload_offset: u64 },
-    Result { tag_offset: u64, payload_offset: u64 },
+    Option {
+        tag_offset: u64,
+        payload_offset: u64,
+    },
+    Result {
+        tag_offset: u64,
+        payload_offset: u64,
+    },
     List,
     Map {
         entry_fields: Vec<ComputedFieldLayout>,
@@ -578,29 +666,34 @@ pub fn compute_type_layout(
     compute_type_layout_inner(layouts, ty, target, &mut Vec::new(), 0)
 }
 
-pub fn layout_contains_deferred_async(
-    layouts: &VerifiedTypeLayouts,
-    ty: &LayoutType,
-) -> bool {
+pub fn layout_contains_deferred_async(layouts: &VerifiedTypeLayouts, ty: &LayoutType) -> bool {
     fn visit(
         layouts: &VerifiedTypeLayouts,
         ty: &LayoutType,
         seen: &mut BTreeSet<LayoutType>,
         depth: usize,
     ) -> bool {
-        if depth > 128 || !seen.insert(ty.clone()) { return false; }
+        if depth > 128 || !seen.insert(ty.clone()) {
+            return false;
+        }
         match ty {
             LayoutType::Named { name, args: _ } if name == "Future" => true,
             LayoutType::Named { name, args } => {
-                if args.iter().any(|arg| visit(layouts, arg, seen, depth + 1)) { return true; }
+                if args.iter().any(|arg| visit(layouts, arg, seen, depth + 1)) {
+                    return true;
+                }
                 match name.as_str() {
                     "List" | "Map" | "Option" | "Result" => false,
                     _ => {
-                        let Some(layout) = layouts.get(name) else { return false; };
+                        let Some(layout) = layouts.get(name) else {
+                            return false;
+                        };
                         match &layout.kind {
-                            FrontendTypeLayoutKind::Struct { fields } => fields.iter()
+                            FrontendTypeLayoutKind::Struct { fields } => fields
+                                .iter()
                                 .any(|field| visit(layouts, &field.ty, seen, depth + 1)),
-                            FrontendTypeLayoutKind::Enum { variants } => variants.iter()
+                            FrontendTypeLayoutKind::Enum { variants } => variants
+                                .iter()
                                 .flat_map(|variant| variant.fields.iter())
                                 .any(|field| visit(layouts, &field.ty, seen, depth + 1)),
                             FrontendTypeLayoutKind::Opaque { .. } => false,
@@ -608,20 +701,28 @@ pub fn layout_contains_deferred_async(
                     }
                 }
             }
-            LayoutType::Unit | LayoutType::Bool
-            | LayoutType::I8 | LayoutType::I16 | LayoutType::I32 | LayoutType::I64
-            | LayoutType::U8 | LayoutType::U16 | LayoutType::U32 | LayoutType::U64
-            | LayoutType::F32 | LayoutType::F64 | LayoutType::Char
-            | LayoutType::String | LayoutType::Parameter(_) | LayoutType::View => false,
+            LayoutType::Unit
+            | LayoutType::Bool
+            | LayoutType::I8
+            | LayoutType::I16
+            | LayoutType::I32
+            | LayoutType::I64
+            | LayoutType::U8
+            | LayoutType::U16
+            | LayoutType::U32
+            | LayoutType::U64
+            | LayoutType::F32
+            | LayoutType::F64
+            | LayoutType::Char
+            | LayoutType::String
+            | LayoutType::Parameter(_)
+            | LayoutType::View => false,
         }
     }
     visit(layouts, ty, &mut BTreeSet::new(), 0)
 }
 
-pub fn layout_contains_rust_native_abi(
-    layouts: &VerifiedTypeLayouts,
-    ty: &LayoutType,
-) -> bool {
+pub fn layout_contains_rust_native_abi(layouts: &VerifiedTypeLayouts, ty: &LayoutType) -> bool {
     fn visit(
         layouts: &VerifiedTypeLayouts,
         ty: &LayoutType,
@@ -639,14 +740,18 @@ pub fn layout_contains_rust_native_abi(
                 match name.as_str() {
                     "List" | "Map" | "Option" | "Result" => false,
                     _ => {
-                        let Some(layout) = layouts.get(name) else { return false; };
+                        let Some(layout) = layouts.get(name) else {
+                            return false;
+                        };
                         match &layout.kind {
                             FrontendTypeLayoutKind::Opaque {
-                                destructor: DestructorContract::RustNative { .. }
+                                destructor: DestructorContract::RustNative { .. },
                             } => true,
-                            FrontendTypeLayoutKind::Struct { fields } => fields.iter()
+                            FrontendTypeLayoutKind::Struct { fields } => fields
+                                .iter()
                                 .any(|field| visit(layouts, &field.ty, seen, depth + 1)),
-                            FrontendTypeLayoutKind::Enum { variants } => variants.iter()
+                            FrontendTypeLayoutKind::Enum { variants } => variants
+                                .iter()
                                 .flat_map(|variant| variant.fields.iter())
                                 .any(|field| visit(layouts, &field.ty, seen, depth + 1)),
                             FrontendTypeLayoutKind::Opaque { .. } => false,
@@ -654,11 +759,22 @@ pub fn layout_contains_rust_native_abi(
                     }
                 }
             }
-            LayoutType::Unit | LayoutType::Bool
-            | LayoutType::I8 | LayoutType::I16 | LayoutType::I32 | LayoutType::I64
-            | LayoutType::U8 | LayoutType::U16 | LayoutType::U32 | LayoutType::U64
-            | LayoutType::F32 | LayoutType::F64 | LayoutType::Char
-            | LayoutType::String | LayoutType::Parameter(_) | LayoutType::View => false,
+            LayoutType::Unit
+            | LayoutType::Bool
+            | LayoutType::I8
+            | LayoutType::I16
+            | LayoutType::I32
+            | LayoutType::I64
+            | LayoutType::U8
+            | LayoutType::U16
+            | LayoutType::U32
+            | LayoutType::U64
+            | LayoutType::F32
+            | LayoutType::F64
+            | LayoutType::Char
+            | LayoutType::String
+            | LayoutType::Parameter(_)
+            | LayoutType::View => false,
         }
     }
     visit(layouts, ty, &mut BTreeSet::new(), 0)
@@ -669,7 +785,8 @@ fn align_up(value: u64, align: u64) -> Result<u64, String> {
         return Err(format!("alineación inválida {align}"));
     }
     let mask = align - 1;
-    value.checked_add(mask)
+    value
+        .checked_add(mask)
         .map(|value| value & !mask)
         .ok_or_else(|| "overflow al alinear un layout".to_string())
 }
@@ -696,7 +813,8 @@ fn layout_fields(
             size: field_layout.size,
             align: field_layout.align,
         });
-        offset = offset.checked_add(field_layout.size)
+        offset = offset
+            .checked_add(field_layout.size)
             .ok_or_else(|| "overflow en el tamaño de un campo".to_string())?;
         aggregate_align = aggregate_align.max(field_layout.align);
     }
@@ -704,7 +822,11 @@ fn layout_fields(
         // El backend C v0 materializa structs vacíos con un byte de relleno.
         return Ok((computed, 1, 1));
     }
-    Ok((computed, align_up(offset, aggregate_align)?, aggregate_align))
+    Ok((
+        computed,
+        align_up(offset, aggregate_align)?,
+        aggregate_align,
+    ))
 }
 
 fn compute_type_layout_inner(
@@ -715,10 +837,14 @@ fn compute_type_layout_inner(
     depth: usize,
 ) -> Result<ComputedTypeLayout, String> {
     if depth > 128 {
-        return Err(format!("layout concreto supera el límite de expansión: {ty:?}"));
+        return Err(format!(
+            "layout concreto supera el límite de expansión: {ty:?}"
+        ));
     }
     if stack.contains(ty) {
-        return Err(format!("recursión inline al calcular layout concreto de {ty:?}"));
+        return Err(format!(
+            "recursión inline al calcular layout concreto de {ty:?}"
+        ));
     }
 
     let scalar = |size, align| ComputedTypeLayout {
@@ -737,16 +863,26 @@ fn compute_type_layout_inner(
             // runtime.h: const char *ptr; int64_t len; uint8_t heap; tail padding.
             let len_offset = align_up(target.pointer_size, target.usize_align)?;
             let heap_offset = align_up(
-                len_offset.checked_add(target.usize_size).ok_or_else(|| "overflow en String".to_string())?,
+                len_offset
+                    .checked_add(target.usize_size)
+                    .ok_or_else(|| "overflow en String".to_string())?,
                 target.bool_align,
             )?;
-            let align = target.pointer_align.max(target.usize_align).max(target.bool_align);
+            let align = target
+                .pointer_align
+                .max(target.usize_align)
+                .max(target.bool_align);
             let size = align_up(
-                heap_offset.checked_add(target.bool_size).ok_or_else(|| "overflow en String".to_string())?,
+                heap_offset
+                    .checked_add(target.bool_size)
+                    .ok_or_else(|| "overflow en String".to_string())?,
                 align,
             )?;
             Ok(ComputedTypeLayout {
-                ty: ty.clone(), size, align, kind: ComputedLayoutKind::String,
+                ty: ty.clone(),
+                size,
+                align,
+                kind: ComputedLayoutKind::String,
             })
         }
         LayoutType::View => Err("no se calcula layout propietario para una vista".into()),
@@ -757,15 +893,25 @@ fn compute_type_layout_inner(
             match name.as_str() {
                 "Future" => {
                     return Err(
-                        "Future no tiene layout físico hasta bajar su state machine async".into()
+                        "Future no tiene layout físico hasta bajar su state machine async".into(),
                     );
                 }
                 "String" => {
-                    return compute_type_layout_inner(layouts, &LayoutType::String, target, stack, depth + 1);
+                    return compute_type_layout_inner(
+                        layouts,
+                        &LayoutType::String,
+                        target,
+                        stack,
+                        depth + 1,
+                    );
                 }
                 "Error" => {
                     let string_layout = compute_type_layout_inner(
-                        layouts, &LayoutType::String, target, stack, depth + 1
+                        layouts,
+                        &LayoutType::String,
+                        target,
+                        stack,
+                        depth + 1,
                     )?;
                     return Ok(ComputedTypeLayout {
                         ty: ty.clone(),
@@ -783,7 +929,9 @@ fn compute_type_layout_inner(
                     });
                 }
                 "List" => {
-                    if args.len() != 1 { return Err("List necesita exactamente un argumento".into()); }
+                    if args.len() != 1 {
+                        return Err("List necesita exactamente un argumento".into());
+                    }
                     // ptr, len, cap, ids; cada slot conserva la identidad
                     // dinámica del elemento además de su valor.
                     let fields = [
@@ -796,17 +944,23 @@ fn compute_type_layout_inner(
                     let mut aggregate_align = 1u64;
                     for (field_size, field_align) in fields {
                         offset = align_up(offset, field_align)?;
-                        offset = offset.checked_add(field_size)
+                        offset = offset
+                            .checked_add(field_size)
                             .ok_or_else(|| "overflow en List".to_string())?;
                         aggregate_align = aggregate_align.max(field_align);
                     }
                     let size = align_up(offset, aggregate_align)?;
                     return Ok(ComputedTypeLayout {
-                        ty: ty.clone(), size, align: aggregate_align, kind: ComputedLayoutKind::List,
+                        ty: ty.clone(),
+                        size,
+                        align: aggregate_align,
+                        kind: ComputedLayoutKind::List,
                     });
                 }
                 "Map" => {
-                    if args.len() != 2 { return Err("Map necesita exactamente dos argumentos".into()); }
+                    if args.len() != 2 {
+                        return Err("Map necesita exactamente dos argumentos".into());
+                    }
                     // ents*, n, ecap, idx*, icap, len (map_template.h).
                     // The backing entry separately stores key, value, hash,
                     // key_id, value_id and live; its physical layout is kept
@@ -825,23 +979,30 @@ fn compute_type_layout_inner(
                     let mut header_align = 1u64;
                     for (field_size, field_align) in header_fields {
                         header_offset = align_up(header_offset, field_align)?;
-                        header_offset = header_offset.checked_add(field_size)
+                        header_offset = header_offset
+                            .checked_add(field_size)
                             .ok_or_else(|| "overflow en Map".to_string())?;
                         header_align = header_align.max(field_align);
                     }
 
                     stack.push(ty.clone());
-                    let key_layout = compute_type_layout_inner(
-                        layouts, &args[0], target, stack, depth + 1
-                    )?;
-                    let value_layout = compute_type_layout_inner(
-                        layouts, &args[1], target, stack, depth + 1
-                    )?;
+                    let key_layout =
+                        compute_type_layout_inner(layouts, &args[0], target, stack, depth + 1)?;
+                    let value_layout =
+                        compute_type_layout_inner(layouts, &args[1], target, stack, depth + 1)?;
                     let u64_layout = compute_type_layout_inner(
-                        layouts, &LayoutType::U64, target, stack, depth + 1
+                        layouts,
+                        &LayoutType::U64,
+                        target,
+                        stack,
+                        depth + 1,
                     )?;
                     let bool_layout = compute_type_layout_inner(
-                        layouts, &LayoutType::Bool, target, stack, depth + 1
+                        layouts,
+                        &LayoutType::Bool,
+                        target,
+                        stack,
+                        depth + 1,
                     )?;
                     stack.pop();
 
@@ -865,7 +1026,8 @@ fn compute_type_layout_inner(
                             size: field_layout.size,
                             align: field_layout.align,
                         });
-                        entry_offset = entry_offset.checked_add(field_layout.size)
+                        entry_offset = entry_offset
+                            .checked_add(field_layout.size)
                             .ok_or_else(|| "overflow en Map entry".to_string())?;
                         entry_align = entry_align.max(field_layout.align);
                     }
@@ -882,38 +1044,59 @@ fn compute_type_layout_inner(
                     });
                 }
                 "Option" => {
-                    if args.len() != 1 { return Err("Option necesita exactamente un argumento".into()); }
+                    if args.len() != 1 {
+                        return Err("Option necesita exactamente un argumento".into());
+                    }
                     stack.push(ty.clone());
-                    let payload = compute_type_layout_inner(layouts, &args[0], target, stack, depth + 1)?;
+                    let payload =
+                        compute_type_layout_inner(layouts, &args[0], target, stack, depth + 1)?;
                     stack.pop();
                     let payload_offset = align_up(target.bool_size, payload.align)?;
                     let align = target.bool_align.max(payload.align);
                     let size = align_up(
-                        payload_offset.checked_add(payload.size).ok_or_else(|| "overflow en Option".to_string())?,
+                        payload_offset
+                            .checked_add(payload.size)
+                            .ok_or_else(|| "overflow en Option".to_string())?,
                         align,
                     )?;
                     return Ok(ComputedTypeLayout {
-                        ty: ty.clone(), size, align,
-                        kind: ComputedLayoutKind::Option { tag_offset: 0, payload_offset },
+                        ty: ty.clone(),
+                        size,
+                        align,
+                        kind: ComputedLayoutKind::Option {
+                            tag_offset: 0,
+                            payload_offset,
+                        },
                     });
                 }
                 "Result" => {
-                    if args.len() != 2 { return Err("Result necesita exactamente dos argumentos".into()); }
+                    if args.len() != 2 {
+                        return Err("Result necesita exactamente dos argumentos".into());
+                    }
                     stack.push(ty.clone());
-                    let ok = compute_type_layout_inner(layouts, &args[0], target, stack, depth + 1)?;
-                    let error = compute_type_layout_inner(layouts, &args[1], target, stack, depth + 1)?;
+                    let ok =
+                        compute_type_layout_inner(layouts, &args[0], target, stack, depth + 1)?;
+                    let error =
+                        compute_type_layout_inner(layouts, &args[1], target, stack, depth + 1)?;
                     stack.pop();
                     let union_size = ok.size.max(error.size);
                     let union_align = ok.align.max(error.align);
                     let payload_offset = align_up(target.bool_size, union_align)?;
                     let align = target.bool_align.max(union_align);
                     let size = align_up(
-                        payload_offset.checked_add(union_size).ok_or_else(|| "overflow en Result".to_string())?,
+                        payload_offset
+                            .checked_add(union_size)
+                            .ok_or_else(|| "overflow en Result".to_string())?,
                         align,
                     )?;
                     return Ok(ComputedTypeLayout {
-                        ty: ty.clone(), size, align,
-                        kind: ComputedLayoutKind::Result { tag_offset: 0, payload_offset },
+                        ty: ty.clone(),
+                        size,
+                        align,
+                        kind: ComputedLayoutKind::Result {
+                            tag_offset: 0,
+                            payload_offset,
+                        },
                     });
                 }
                 _ => {}
@@ -925,16 +1108,21 @@ fn compute_type_layout_inner(
             if args.len() != layout.generic_params.len() {
                 return Err(format!(
                     "layout '{}': se esperaban {} argumentos y llegaron {}",
-                    name, layout.generic_params.len(), args.len()
+                    name,
+                    layout.generic_params.len(),
+                    args.len()
                 ));
             }
-            let substitutions = layout.generic_params.iter().zip(args.iter())
+            let substitutions = layout
+                .generic_params
+                .iter()
+                .zip(args.iter())
                 .map(|(parameter, argument)| (parameter.name.clone(), argument.clone()))
                 .collect::<BTreeMap<_, _>>();
             stack.push(ty.clone());
             let computed = match &layout.kind {
                 FrontendTypeLayoutKind::Opaque {
-                    destructor: DestructorContract::C { .. }
+                    destructor: DestructorContract::C { .. },
                 } => ComputedTypeLayout {
                     ty: ty.clone(),
                     size: target.pointer_size,
@@ -942,17 +1130,21 @@ fn compute_type_layout_inner(
                     kind: ComputedLayoutKind::Opaque,
                 },
                 FrontendTypeLayoutKind::Opaque {
-                    destructor: DestructorContract::RustNative { .. }
-                } => return Err(format!(
-                    "el tipo opaco Rust '{}' no tiene layout C materializable",
-                    name
-                )),
+                    destructor: DestructorContract::RustNative { .. },
+                } => {
+                    return Err(format!(
+                        "el tipo opaco Rust '{}' no tiene layout C materializable",
+                        name
+                    ))
+                }
                 FrontendTypeLayoutKind::Struct { fields } => {
-                    let (fields, size, align) = layout_fields(
-                        layouts, fields, &substitutions, target, stack, depth
-                    )?;
+                    let (fields, size, align) =
+                        layout_fields(layouts, fields, &substitutions, target, stack, depth)?;
                     ComputedTypeLayout {
-                        ty: ty.clone(), size, align, kind: ComputedLayoutKind::Struct { fields },
+                        ty: ty.clone(),
+                        size,
+                        align,
+                        kind: ComputedLayoutKind::Struct { fields },
                     }
                 }
                 FrontendTypeLayoutKind::Enum { variants } => {
@@ -961,12 +1153,20 @@ fn compute_type_layout_inner(
                     let mut union_align = 1u64;
                     for variant in variants {
                         let (fields, size, align) = layout_fields(
-                            layouts, &variant.fields, &substitutions, target, stack, depth
+                            layouts,
+                            &variant.fields,
+                            &substitutions,
+                            target,
+                            stack,
+                            depth,
                         )?;
                         union_size = union_size.max(size);
                         union_align = union_align.max(align);
                         computed_variants.push(ComputedVariantLayout {
-                            name: variant.name.clone(), fields, size, align,
+                            name: variant.name.clone(),
+                            fields,
+                            size,
+                            align,
                         });
                     }
                     let has_payload = variants.iter().any(|variant| !variant.fields.is_empty());
@@ -975,9 +1175,14 @@ fn compute_type_layout_inner(
                     } else {
                         None
                     };
-                    let align = target.enum_tag_align.max(if has_payload { union_align } else { 1 });
+                    let align =
+                        target
+                            .enum_tag_align
+                            .max(if has_payload { union_align } else { 1 });
                     let unpadded_size = match payload_offset {
-                        Some(offset) => offset.checked_add(union_size).ok_or_else(|| "overflow en enum".to_string())?,
+                        Some(offset) => offset
+                            .checked_add(union_size)
+                            .ok_or_else(|| "overflow en enum".to_string())?,
                         None => target.enum_tag_size,
                     };
                     ComputedTypeLayout {
@@ -985,7 +1190,9 @@ fn compute_type_layout_inner(
                         size: align_up(unpadded_size, align)?,
                         align,
                         kind: ComputedLayoutKind::Enum {
-                            tag_offset: 0, payload_offset, variants: computed_variants,
+                            tag_offset: 0,
+                            payload_offset,
+                            variants: computed_variants,
                         },
                     }
                 }
@@ -1007,16 +1214,34 @@ pub enum DropGlueBody {
     String,
     Error,
     External(DestructorContract),
-    BuiltinHandle { name: String },
-    Struct { fields: Vec<DropFieldCall> },
-    Enum { variants: Vec<DropVariantCall> },
-    Option { payload: Option<LayoutType> },
-    Result { ok: Option<LayoutType>, error: Option<LayoutType> },
-    List { element: Option<LayoutType> },
-    Map { key: Option<LayoutType>, value: Option<LayoutType> },
+    BuiltinHandle {
+        name: String,
+    },
+    Struct {
+        fields: Vec<DropFieldCall>,
+    },
+    Enum {
+        variants: Vec<DropVariantCall>,
+    },
+    Option {
+        payload: Option<LayoutType>,
+    },
+    Result {
+        ok: Option<LayoutType>,
+        error: Option<LayoutType>,
+    },
+    List {
+        element: Option<LayoutType>,
+    },
+    Map {
+        key: Option<LayoutType>,
+        value: Option<LayoutType>,
+    },
     /// Future is a compiler-generated async state machine. Its fields and
     /// cancellation/drop sequence do not exist until async lowering.
-    DeferredAsyncFuture { output: LayoutType },
+    DeferredAsyncFuture {
+        output: LayoutType,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1032,9 +1257,7 @@ pub struct DropVariantCall {
     pub fields: Vec<(usize, LayoutType)>,
 }
 
-pub fn layout_type_from_ir_type(
-    ty: &crate::verified_ir::Type,
-) -> Result<LayoutType, String> {
+pub fn layout_type_from_ir_type(ty: &crate::verified_ir::Type) -> Result<LayoutType, String> {
     use crate::verified_ir::{Type, ValueOwnership};
     match ty {
         Type::Unit => Ok(LayoutType::Unit),
@@ -1042,14 +1265,24 @@ pub fn layout_type_from_ir_type(
         Type::I64 => Ok(LayoutType::I64),
         Type::F64 => Ok(LayoutType::F64),
         Type::String => Ok(LayoutType::String),
-        Type::Resource(name) => Ok(LayoutType::Named { name: name.clone(), args: Vec::new() }),
-        Type::Vega { head, args, ownership } => {
+        Type::Resource(name) => Ok(LayoutType::Named {
+            name: name.clone(),
+            args: Vec::new(),
+        }),
+        Type::Vega {
+            head,
+            args,
+            ownership,
+        } => {
             if *ownership == ValueOwnership::View {
                 return Ok(LayoutType::View);
             }
             Ok(LayoutType::Named {
                 name: head.clone(),
-                args: args.iter().map(layout_type_from_ir_type).collect::<Result<Vec<_>, _>>()?,
+                args: args
+                    .iter()
+                    .map(layout_type_from_ir_type)
+                    .collect::<Result<Vec<_>, _>>()?,
             })
         }
         Type::Ref { .. } => Ok(LayoutType::View),
@@ -1153,9 +1386,9 @@ pub fn build_module_drop_plans(
 
 impl DropGluePlan {
     pub fn is_fully_executable(&self) -> bool {
-        self.functions.values().all(|body| {
-            !matches!(body, DropGlueBody::DeferredAsyncFuture { .. })
-        })
+        self.functions
+            .values()
+            .all(|body| !matches!(body, DropGlueBody::DeferredAsyncFuture { .. }))
     }
 
     pub fn build(
@@ -1175,7 +1408,10 @@ impl DropGluePlan {
             return Err(builder.errors);
         }
         if has_drop {
-            Ok(Some(Self { root, functions: builder.functions }))
+            Ok(Some(Self {
+                root,
+                functions: builder.functions,
+            }))
         } else {
             Ok(None)
         }
@@ -1192,18 +1428,31 @@ struct PlanBuilder<'a> {
 impl PlanBuilder<'_> {
     fn register(&mut self, ty: &LayoutType, depth: usize) -> bool {
         if depth > 128 {
-            self.errors.push(format!("Drop glue supera el límite de expansión para {:?}", ty));
+            self.errors.push(format!(
+                "Drop glue supera el límite de expansión para {:?}",
+                ty
+            ));
             return false;
         }
         if self.functions.contains_key(ty) || self.building.contains(ty) {
             return true;
         }
         match ty {
-            LayoutType::Unit | LayoutType::Bool
-            | LayoutType::I8 | LayoutType::I16 | LayoutType::I32 | LayoutType::I64
-            | LayoutType::U8 | LayoutType::U16 | LayoutType::U32 | LayoutType::U64
-            | LayoutType::F32 | LayoutType::F64 | LayoutType::Char
-            | LayoutType::Parameter(_) | LayoutType::View => false,
+            LayoutType::Unit
+            | LayoutType::Bool
+            | LayoutType::I8
+            | LayoutType::I16
+            | LayoutType::I32
+            | LayoutType::I64
+            | LayoutType::U8
+            | LayoutType::U16
+            | LayoutType::U32
+            | LayoutType::U64
+            | LayoutType::F32
+            | LayoutType::F64
+            | LayoutType::Char
+            | LayoutType::Parameter(_)
+            | LayoutType::View => false,
             LayoutType::String => {
                 self.functions.insert(ty.clone(), DropGlueBody::String);
                 true
@@ -1213,7 +1462,9 @@ impl PlanBuilder<'_> {
                     if args.len() != arity {
                         self.errors.push(format!(
                             "Drop glue: '{}' esperaba {} argumentos, recibió {}",
-                            name, arity, args.len()
+                            name,
+                            arity,
+                            args.len()
                         ));
                         return false;
                     }
@@ -1233,9 +1484,12 @@ impl PlanBuilder<'_> {
     ) -> bool {
         match name {
             "Future" => {
-                self.functions.insert(key.clone(), DropGlueBody::DeferredAsyncFuture {
-                    output: args[0].clone(),
-                });
+                self.functions.insert(
+                    key.clone(),
+                    DropGlueBody::DeferredAsyncFuture {
+                        output: args[0].clone(),
+                    },
+                );
                 true
             }
             "Error" => {
@@ -1248,14 +1502,20 @@ impl PlanBuilder<'_> {
                 true
             }
             "Listener" | "Conn" => {
-                self.functions.insert(key.clone(), DropGlueBody::BuiltinHandle { name: name.to_string() });
+                self.functions.insert(
+                    key.clone(),
+                    DropGlueBody::BuiltinHandle {
+                        name: name.to_string(),
+                    },
+                );
                 true
             }
             "List" => {
                 self.building.insert(key.clone());
                 let element = self.register(&args[0], depth + 1).then(|| args[0].clone());
                 self.building.remove(key);
-                self.functions.insert(key.clone(), DropGlueBody::List { element });
+                self.functions
+                    .insert(key.clone(), DropGlueBody::List { element });
                 true
             }
             "Map" => {
@@ -1263,10 +1523,13 @@ impl PlanBuilder<'_> {
                 let key_drop = self.register(&args[0], depth + 1).then(|| args[0].clone());
                 let value_drop = self.register(&args[1], depth + 1).then(|| args[1].clone());
                 self.building.remove(key);
-                self.functions.insert(key.clone(), DropGlueBody::Map {
-                    key: key_drop,
-                    value: value_drop,
-                });
+                self.functions.insert(
+                    key.clone(),
+                    DropGlueBody::Map {
+                        key: key_drop,
+                        value: value_drop,
+                    },
+                );
                 true
             }
             "Option" => {
@@ -1274,7 +1537,8 @@ impl PlanBuilder<'_> {
                 let payload = self.register(&args[0], depth + 1).then(|| args[0].clone());
                 self.building.remove(key);
                 if payload.is_some() {
-                    self.functions.insert(key.clone(), DropGlueBody::Option { payload });
+                    self.functions
+                        .insert(key.clone(), DropGlueBody::Option { payload });
                     true
                 } else {
                     false
@@ -1286,7 +1550,8 @@ impl PlanBuilder<'_> {
                 let error = self.register(&args[1], depth + 1).then(|| args[1].clone());
                 self.building.remove(key);
                 if ok.is_some() || error.is_some() {
-                    self.functions.insert(key.clone(), DropGlueBody::Result { ok, error });
+                    self.functions
+                        .insert(key.clone(), DropGlueBody::Result { ok, error });
                     true
                 } else {
                     false
@@ -1304,28 +1569,39 @@ impl PlanBuilder<'_> {
         depth: usize,
     ) -> bool {
         let Some(layout) = self.layouts.get(name).cloned() else {
-            self.errors.push(format!("Drop glue: no existe layout para '{}'", name));
+            self.errors
+                .push(format!("Drop glue: no existe layout para '{}'", name));
             return false;
         };
         if args.len() != layout.generic_params.len() {
             self.errors.push(format!(
                 "Drop glue: '{}' requiere {} argumentos, recibió {}",
-                name, layout.generic_params.len(), args.len()
+                name,
+                layout.generic_params.len(),
+                args.len()
             ));
             return false;
         }
-        let substitutions = layout.generic_params.iter().zip(args.iter())
+        let substitutions = layout
+            .generic_params
+            .iter()
+            .zip(args.iter())
             .map(|(parameter, argument)| (parameter.name.clone(), argument.clone()))
             .collect::<BTreeMap<_, _>>();
         self.building.insert(key.clone());
         let body = match &layout.kind {
-            FrontendTypeLayoutKind::Opaque { destructor } => Some(DropGlueBody::External(destructor.clone())),
+            FrontendTypeLayoutKind::Opaque { destructor } => {
+                Some(DropGlueBody::External(destructor.clone()))
+            }
             FrontendTypeLayoutKind::Struct { fields } => {
                 let mut calls = Vec::new();
                 for field in fields {
                     let field_ty = substitute(&field.ty, &substitutions);
                     if self.register(&field_ty, depth + 1) {
-                        calls.push(DropFieldCall { name: field.name.clone(), ty: field_ty });
+                        calls.push(DropFieldCall {
+                            name: field.name.clone(),
+                            ty: field_ty,
+                        });
                     }
                 }
                 (!calls.is_empty()).then_some(DropGlueBody::Struct { fields: calls })
@@ -1372,13 +1648,19 @@ pub fn emit_c_drop_glue_probe(
         let mut out = String::new();
         for (index, character) in name.chars().enumerate() {
             if character.is_ascii_alphanumeric() || character == '_' {
-                if index == 0 && character.is_ascii_digit() { out.push('_'); }
+                if index == 0 && character.is_ascii_digit() {
+                    out.push('_');
+                }
                 out.push(character);
             } else {
                 out.push('_');
             }
         }
-        if out.is_empty() { "_".into() } else { out }
+        if out.is_empty() {
+            "_".into()
+        } else {
+            out
+        }
     }
 
     fn type_name(ty: &LayoutType) -> Result<String, String> {
@@ -1397,8 +1679,12 @@ pub fn emit_c_drop_glue_probe(
             LayoutType::F64 => Ok("double".into()),
             LayoutType::Char => Ok("uint32_t".into()),
             LayoutType::String => Ok("vdl_String".into()),
-            LayoutType::Named { name, args } if name == "String" && args.is_empty() => Ok("vdl_String".into()),
-            LayoutType::Named { name, args } if args.is_empty() => Ok(format!("vdl_{}", ident(name))),
+            LayoutType::Named { name, args } if name == "String" && args.is_empty() => {
+                Ok("vdl_String".into())
+            }
+            LayoutType::Named { name, args } if args.is_empty() => {
+                Ok(format!("vdl_{}", ident(name)))
+            }
             LayoutType::Named { name, .. } => Err(format!(
                 "el probe C todavía no especializa el tipo genérico '{name}'"
             )),
@@ -1416,10 +1702,14 @@ pub fn emit_c_drop_glue_probe(
         visiting: &mut BTreeSet<LayoutType>,
         out: &mut String,
     ) -> Result<(), String> {
-        if emitted.contains(ty) { return Ok(()); }
+        if emitted.contains(ty) {
+            return Ok(());
+        }
         match ty {
             LayoutType::String => {
-                out.push_str("typedef struct { const char *ptr; int64_t len; uint8_t heap; } vdl_String;\n");
+                out.push_str(
+                    "typedef struct { const char *ptr; int64_t len; uint8_t heap; } vdl_String;\n",
+                );
                 emitted.insert(ty.clone());
                 return Ok(());
             }
@@ -1434,20 +1724,35 @@ pub fn emit_c_drop_glue_probe(
             }
             LayoutType::Named { name, args } if args.is_empty() => {}
             LayoutType::Named { name, .. } => {
-                return Err(format!("el probe C no admite el tipo genérico '{name}' sin especializar"));
+                return Err(format!(
+                    "el probe C no admite el tipo genérico '{name}' sin especializar"
+                ));
             }
-            LayoutType::Unit | LayoutType::Bool
-            | LayoutType::I8 | LayoutType::I16 | LayoutType::I32 | LayoutType::I64
-            | LayoutType::U8 | LayoutType::U16 | LayoutType::U32 | LayoutType::U64
-            | LayoutType::F32 | LayoutType::F64 | LayoutType::Char
-            | LayoutType::Parameter(_) | LayoutType::View => return Ok(()),
+            LayoutType::Unit
+            | LayoutType::Bool
+            | LayoutType::I8
+            | LayoutType::I16
+            | LayoutType::I32
+            | LayoutType::I64
+            | LayoutType::U8
+            | LayoutType::U16
+            | LayoutType::U32
+            | LayoutType::U64
+            | LayoutType::F32
+            | LayoutType::F64
+            | LayoutType::Char
+            | LayoutType::Parameter(_)
+            | LayoutType::View => return Ok(()),
         }
 
         if !visiting.insert(ty.clone()) {
             return Err(format!("recursión C por valor no admitida en {:?}", ty));
         }
-        let LayoutType::Named { name, .. } = ty else { unreachable!() };
-        let layout = layouts.get(name)
+        let LayoutType::Named { name, .. } = ty else {
+            unreachable!()
+        };
+        let layout = layouts
+            .get(name)
             .ok_or_else(|| format!("no existe el layout '{}'", name))?;
         match &layout.kind {
             FrontendTypeLayoutKind::Opaque { .. } => {
@@ -1480,16 +1785,22 @@ pub fn emit_c_drop_glue_probe(
                         emit_type_definition(&field.ty, layouts, emitted, visiting, out)?;
                     }
                 }
-                out.push_str(&format!("typedef struct vdl_{} {{\n    int tag;\n", ident(name)));
+                out.push_str(&format!(
+                    "typedef struct vdl_{} {{\n    int tag;\n",
+                    ident(name)
+                ));
                 if variants.iter().any(|variant| !variant.fields.is_empty()) {
                     out.push_str("    union {\n");
                     for variant in variants {
-                        if variant.fields.is_empty() { continue; }
+                        if variant.fields.is_empty() {
+                            continue;
+                        }
                         out.push_str("        struct {\n");
                         for (index, field) in variant.fields.iter().enumerate() {
                             out.push_str(&format!(
                                 "            {} f{};\n",
-                                type_name(&field.ty)?, index
+                                type_name(&field.ty)?,
+                                index
                             ));
                         }
                         out.push_str(&format!("        }} {};\n", ident(&variant.name)));
@@ -1540,13 +1851,25 @@ pub fn emit_c_drop_glue_probe(
             _ => continue,
         };
         match body {
-            DropGlueBody::String | DropGlueBody::Error | DropGlueBody::External(_)
-            | DropGlueBody::BuiltinHandle { .. } | DropGlueBody::Struct { .. }
+            DropGlueBody::String
+            | DropGlueBody::Error
+            | DropGlueBody::External(_)
+            | DropGlueBody::BuiltinHandle { .. }
+            | DropGlueBody::Struct { .. }
             | DropGlueBody::Enum { .. } => {
                 let cty = type_name(ty)?;
-                out.push_str(&format!("static void vdl_drop_{}({} *v);\n", ident(&name), cty));
+                out.push_str(&format!(
+                    "static void vdl_drop_{}({} *v);\n",
+                    ident(&name),
+                    cty
+                ));
             }
-            _ => return Err(format!("el probe C no implementa el glue builtin de {:?}", ty)),
+            _ => {
+                return Err(format!(
+                    "el probe C no implementa el glue builtin de {:?}",
+                    ty
+                ))
+            }
         }
     }
     out.push('\n');
@@ -1558,7 +1881,11 @@ pub fn emit_c_drop_glue_probe(
             _ => continue,
         };
         let cty = type_name(ty)?;
-        out.push_str(&format!("static void vdl_drop_{}({} *v) {{\n", ident(&name), cty));
+        out.push_str(&format!(
+            "static void vdl_drop_{}({} *v) {{\n",
+            ident(&name),
+            cty
+        ));
         match body {
             DropGlueBody::String => {
                 // lg_drop_str is guarded by heap, and leaves ptr untouched.
@@ -1575,10 +1902,16 @@ pub fn emit_c_drop_glue_probe(
                 ));
             }
             DropGlueBody::External(DestructorContract::RustNative { .. }) => {
-                return Err(format!("el probe C no invoca destructores Rust nativos para '{}'", name));
+                return Err(format!(
+                    "el probe C no invoca destructores Rust nativos para '{}'",
+                    name
+                ));
             }
             DropGlueBody::BuiltinHandle { .. } => {
-                return Err(format!("el probe C no emite handles builtin para '{}'", name));
+                return Err(format!(
+                    "el probe C no emite handles builtin para '{}'",
+                    name
+                ));
             }
             DropGlueBody::Struct { fields } => {
                 for field in fields {
@@ -1594,15 +1927,23 @@ pub fn emit_c_drop_glue_probe(
                 }
             }
             DropGlueBody::Enum { variants } => {
-                let LayoutType::Named { name: type_head, .. } = ty else { unreachable!() };
-                let descriptor = layouts.get(type_head)
+                let LayoutType::Named {
+                    name: type_head, ..
+                } = ty
+                else {
+                    unreachable!()
+                };
+                let descriptor = layouts
+                    .get(type_head)
                     .ok_or_else(|| format!("no existe enum '{}'", type_head))?;
                 let FrontendTypeLayoutKind::Enum { variants: declared } = &descriptor.kind else {
                     return Err(format!("'{}' no es enum en su layout", type_head));
                 };
                 out.push_str("    switch (v->tag) {\n");
                 for variant in variants {
-                    let tag = declared.iter().position(|candidate| candidate.name == variant.name)
+                    let tag = declared
+                        .iter()
+                        .position(|candidate| candidate.name == variant.name)
                         .ok_or_else(|| format!("variante '{}' desapareció", variant.name))?;
                     out.push_str(&format!(
                         "    case VDL_{}_TAG_{}:\n",
@@ -1613,11 +1954,17 @@ pub fn emit_c_drop_glue_probe(
                         let child_name = match field_ty {
                             LayoutType::String => "String".to_string(),
                             LayoutType::Named { name, .. } => name.clone(),
-                            _ => return Err(format!("campo de enum no propietario sin glue: {field_ty:?}")),
+                            _ => {
+                                return Err(format!(
+                                    "campo de enum no propietario sin glue: {field_ty:?}"
+                                ))
+                            }
                         };
                         out.push_str(&format!(
                             "        vdl_drop_{}(&v->as.{}.f{});\n",
-                            ident(&child_name), ident(&variant.name), index
+                            ident(&child_name),
+                            ident(&variant.name),
+                            index
                         ));
                     }
                     out.push_str("        break;\n");
@@ -1669,7 +2016,10 @@ pub enum DropValue {
     F64(f64),
     String(String),
     /// String respaldado por una asignación real del allocator común.
-    StringBuffer { allocation: RuntimeAllocation, len: usize },
+    StringBuffer {
+        allocation: RuntimeAllocation,
+        len: usize,
+    },
     Error(String),
     External(u64),
     Struct(BTreeMap<String, Option<Box<DropValue>>>),
@@ -1679,14 +2029,19 @@ pub enum DropValue {
     },
     /// Opaque future handle used only to assert that execution remains blocked
     /// until its compiler-generated async state machine has real Drop glue.
-    Future { handle: u64 },
+    Future {
+        handle: u64,
+    },
     Option(Option<Box<DropValue>>),
     Result(Result<Box<DropValue>, Box<DropValue>>),
     /// Forma legacy instrumentada, útil para pruebas de orden de destrucción.
     List(Vec<DropValue>),
     Map(Vec<(DropValue, DropValue)>),
     /// Forma física: storage real y un ID estable por cada elemento propietario.
-    ListBuffer { storage: RuntimeAllocation, elements: Vec<DynamicDropElement> },
+    ListBuffer {
+        storage: RuntimeAllocation,
+        elements: Vec<DynamicDropElement>,
+    },
     /// Map tiene dos asignaciones independientes: entradas e índice hash.
     MapBuffer {
         entries_storage: RuntimeAllocation,
@@ -1705,11 +2060,17 @@ pub trait DropRuntime {
     fn release_container(&mut self, kind: ContainerKind, elements: usize);
 
     fn release_allocation(&mut self, allocation: RuntimeAllocation) -> Result<(), String> {
-        Err(format!("runtime sin soporte para liberar AllocationId({})", allocation.id.0))
+        Err(format!(
+            "runtime sin soporte para liberar AllocationId({})",
+            allocation.id.0
+        ))
     }
 
     fn retire_dynamic_id(&mut self, id: DynamicElementId) -> Result<(), String> {
-        Err(format!("runtime sin soporte para retirar DynamicElementId({})", id.0))
+        Err(format!(
+            "runtime sin soporte para retirar DynamicElementId({})",
+            id.0
+        ))
     }
 }
 
@@ -1750,9 +2111,7 @@ pub enum DropPathDestination {
         index: usize,
     },
     /// El valor pasa al receptor `own self` de una llamada.
-    CallReceiver {
-        call: crate::verified_ir::ValueId,
-    },
+    CallReceiver { call: crate::verified_ir::ValueId },
 }
 
 #[derive(Debug)]
@@ -1809,7 +2168,9 @@ pub fn execute_verified_drop_path(
     )> = Vec::new();
 
     for (position, block_id) in path.iter().copied().enumerate() {
-        let block = cfg.blocks.get(block_id as usize)
+        let block = cfg
+            .blocks
+            .get(block_id as usize)
             .filter(|block| block.id == block_id)
             .ok_or_else(|| format!("ruta Drop referencia bloque inexistente {block_id}"))?;
 
@@ -1821,12 +2182,19 @@ pub fn execute_verified_drop_path(
                     let slot = slots.get_mut(&place.local).ok_or_else(|| {
                         format!("falta el slot instrumentado para LocalId {}", place.local.0)
                     })?;
-                    let value = take_drop_value_at_path(slot, &place.projections)?
-                        .ok_or_else(|| format!(
-                            "Move en bloque {} no encontró un valor vivo en LocalId {}",
-                            block_id, place.local.0
-                        ))?;
-                    match infer_drop_path_move_destination(function, block, instruction_index, place) {
+                    let value =
+                        take_drop_value_at_path(slot, &place.projections)?.ok_or_else(|| {
+                            format!(
+                                "Move en bloque {} no encontró un valor vivo en LocalId {}",
+                                block_id, place.local.0
+                            )
+                        })?;
+                    match infer_drop_path_move_destination(
+                        function,
+                        block,
+                        instruction_index,
+                        place,
+                    ) {
                         Some(DropPathDestination::Place(destination)) => {
                             if drop_path_places_overlap(place, &destination) {
                                 return Err(format!(
@@ -1848,9 +2216,10 @@ pub fn execute_verified_drop_path(
                 crate::ownership_cfg::OwnershipInstruction::Event(
                     crate::ownership_cfg::OwnershipEvent::Init { place },
                 ) => {
-                    if let Some(index) = pending_transfers.iter().rposition(
-                        |(_, destination, _)| destination == place
-                    ) {
+                    if let Some(index) = pending_transfers
+                        .iter()
+                        .rposition(|(_, destination, _)| destination == place)
+                    {
                         let (source, destination, value) = pending_transfers.remove(index);
                         let slot = slots.get_mut(&destination.local).ok_or_else(|| {
                             format!(
@@ -1859,7 +2228,10 @@ pub fn execute_verified_drop_path(
                             )
                         })?;
                         put_drop_value_at_path(slot, &destination.projections, value)?;
-                        installed_transfers.push(DropPathTransferRecord { source, destination });
+                        installed_transfers.push(DropPathTransferRecord {
+                            source,
+                            destination,
+                        });
                     }
                 }
                 crate::ownership_cfg::OwnershipInstruction::Event(
@@ -1872,9 +2244,9 @@ pub fn execute_verified_drop_path(
                         continue;
                     };
                     let root = layout_type_from_ir_type(ty)?;
-                    let plan = plans.get(&root).ok_or_else(|| {
-                        format!("falta DropGluePlan verificado para {:?}", root)
-                    })?;
+                    let plan = plans
+                        .get(&root)
+                        .ok_or_else(|| format!("falta DropGluePlan verificado para {:?}", root))?;
                     if plan.root != root || !plan.is_fully_executable() {
                         return Err(format!("DropGluePlan inválido o diferido para {:?}", root));
                     }
@@ -1887,14 +2259,20 @@ pub fn execute_verified_drop_path(
 
         let terminal = match &block.terminator {
             crate::ownership_cfg::OwnershipTerminator::Return(_) => Some(DropPathExit::Return),
-            crate::ownership_cfg::OwnershipTerminator::Propagate { .. } => Some(DropPathExit::Propagate),
-            crate::ownership_cfg::OwnershipTerminator::Unreachable => Some(DropPathExit::Unreachable),
+            crate::ownership_cfg::OwnershipTerminator::Propagate { .. } => {
+                Some(DropPathExit::Propagate)
+            }
+            crate::ownership_cfg::OwnershipTerminator::Unreachable => {
+                Some(DropPathExit::Unreachable)
+            }
             _ => None,
         };
 
         if let Some(exit) = terminal {
             if position + 1 != path.len() {
-                return Err(format!("la ruta continúa después del terminador del bloque {block_id}"));
+                return Err(format!(
+                    "la ruta continúa después del terminador del bloque {block_id}"
+                ));
             }
             if !pending_transfers.is_empty() {
                 return Err(format!(
@@ -1902,19 +2280,27 @@ pub fn execute_verified_drop_path(
                     pending_transfers.len()
                 ));
             }
-            return Ok(DropPathResult { exit, transfers, installed_transfers });
+            return Ok(DropPathResult {
+                exit,
+                transfers,
+                installed_transfers,
+            });
         }
 
-        let next = path.get(position + 1).copied()
+        let next = path
+            .get(position + 1)
+            .copied()
             .ok_or_else(|| format!("la ruta termina antes del terminador del bloque {block_id}"))?;
         let valid_edge = match &block.terminator {
             crate::ownership_cfg::OwnershipTerminator::Jump(target) => *target == next,
-            crate::ownership_cfg::OwnershipTerminator::Branch { then_block, else_block, .. } => {
-                *then_block == next || *else_block == next
-            }
-            crate::ownership_cfg::OwnershipTerminator::Match { arms, otherwise, .. } => {
-                *otherwise == next || arms.iter().any(|(_, target)| *target == next)
-            }
+            crate::ownership_cfg::OwnershipTerminator::Branch {
+                then_block,
+                else_block,
+                ..
+            } => *then_block == next || *else_block == next,
+            crate::ownership_cfg::OwnershipTerminator::Match {
+                arms, otherwise, ..
+            } => *otherwise == next || arms.iter().any(|(_, target)| *target == next),
             crate::ownership_cfg::OwnershipTerminator::ForNext { body, exit, .. } => {
                 *body == next || *exit == next
             }
@@ -1926,13 +2312,14 @@ pub fn execute_verified_drop_path(
             | crate::ownership_cfg::OwnershipTerminator::Unreachable => false,
         };
         if !valid_edge {
-            return Err(format!("arista {block_id} -> {next} no corresponde al terminador CFG"));
+            return Err(format!(
+                "arista {block_id} -> {next} no corresponde al terminador CFG"
+            ));
         }
     }
 
     Err("la ruta Drop no alcanzó una salida terminal".into())
 }
-
 
 pub(crate) fn drop_path_place_of(
     function: &FrontendFunction,
@@ -1941,7 +2328,9 @@ pub(crate) fn drop_path_place_of(
     use crate::ownership_cfg::{PlacePath, Projection};
     use crate::verified_ir::FrontendExpressionKind;
 
-    let expression = function.expressions.get(value.0 as usize)
+    let expression = function
+        .expressions
+        .get(value.0 as usize)
         .filter(|expression| expression.id == value)?;
     match &expression.kind {
         FrontendExpressionKind::Local(local) => Some(PlacePath::root(*local)),
@@ -1955,7 +2344,9 @@ pub(crate) fn drop_path_place_of(
             place.projections.push(Projection::DynamicIndex);
             Some(place)
         }
-        _ => function.temporary_values.iter()
+        _ => function
+            .temporary_values
+            .iter()
             .find(|(temporary, _)| *temporary == value)
             .map(|(_, local)| PlacePath::root(*local)),
     }
@@ -1968,7 +2359,9 @@ fn infer_call_transfer_destination(
 ) -> Option<DropPathDestination> {
     use crate::verified_ir::{FrontendCallable, FrontendExpressionKind, ParamMode};
 
-    let expression = function.expressions.get(call.0 as usize)
+    let expression = function
+        .expressions
+        .get(call.0 as usize)
         .filter(|expression| expression.id == call)?;
     let FrontendExpressionKind::Call {
         callee,
@@ -1976,7 +2369,8 @@ fn infer_call_transfer_destination(
         argument_modes,
         receiver_mode,
         ..
-    } = &expression.kind else {
+    } = &expression.kind
+    else {
         return None;
     };
 
@@ -2004,11 +2398,19 @@ pub(crate) fn infer_drop_path_move_destination(
     instruction_index: usize,
     source: &crate::ownership_cfg::PlacePath,
 ) -> Option<DropPathDestination> {
-    use crate::ownership_cfg::{OwnershipInstruction, OwnershipOperation, OwnershipTerminator, PlacePath};
+    use crate::ownership_cfg::{
+        OwnershipInstruction, OwnershipOperation, OwnershipTerminator, PlacePath,
+    };
 
     for instruction in block.instructions.iter().skip(instruction_index + 1) {
-        let OwnershipInstruction::Operation(operation) = instruction else { continue };
-        if let OwnershipOperation::BindPattern { source: bound_source, local } = operation {
+        let OwnershipInstruction::Operation(operation) = instruction else {
+            continue;
+        };
+        if let OwnershipOperation::BindPattern {
+            source: bound_source,
+            local,
+        } = operation
+        {
             if bound_source == source {
                 return Some(DropPathDestination::Place(PlacePath::root(*local)));
             }
@@ -2040,7 +2442,9 @@ pub(crate) fn infer_drop_path_move_destination(
             return Some(destination);
         }
         let return_place = drop_path_place_of(function, *value).or_else(|| {
-            function.temporary_values.iter()
+            function
+                .temporary_values
+                .iter()
                 .find(|(temporary_value, _)| temporary_value == value)
                 .map(|(_, local)| PlacePath::root(*local))
         });
@@ -2050,7 +2454,9 @@ pub(crate) fn infer_drop_path_move_destination(
     }
     if let OwnershipTerminator::Propagate { operand } = &block.terminator {
         let operand_place = drop_path_place_of(function, *operand).or_else(|| {
-            function.temporary_values.iter()
+            function
+                .temporary_values
+                .iter()
                 .find(|(temporary_value, _)| temporary_value == operand)
                 .map(|(_, local)| PlacePath::root(*local))
         });
@@ -2063,13 +2469,11 @@ pub(crate) fn infer_drop_path_move_destination(
     // directly as Init(place), without necessarily emitting a binding Operation.
     for instruction in block.instructions.iter().skip(instruction_index + 1) {
         match instruction {
-            OwnershipInstruction::Event(
-                crate::ownership_cfg::OwnershipEvent::Init { place },
-            ) => return Some(DropPathDestination::Place(place.clone())),
+            OwnershipInstruction::Event(crate::ownership_cfg::OwnershipEvent::Init { place }) => {
+                return Some(DropPathDestination::Place(place.clone()))
+            }
             OwnershipInstruction::Operation(_) => break,
-            OwnershipInstruction::Event(
-                crate::ownership_cfg::OwnershipEvent::Move { .. },
-            ) => break,
+            OwnershipInstruction::Event(crate::ownership_cfg::OwnershipEvent::Move { .. }) => break,
             _ => {}
         }
     }
@@ -2083,7 +2487,10 @@ pub(crate) fn drop_path_places_overlap(
     if left.local != right.local {
         return false;
     }
-    left.projections.iter().zip(&right.projections).all(|(a, b)| a == b)
+    left.projections
+        .iter()
+        .zip(&right.projections)
+        .all(|(a, b)| a == b)
 }
 
 pub(crate) fn put_drop_value_at_path(
@@ -2113,7 +2520,11 @@ pub(crate) fn put_drop_value_at_path(
                 })?
             }
             Projection::VariantField { variant, index } => {
-                let DropValue::Enum { variant: active, fields } = current else {
+                let DropValue::Enum {
+                    variant: active,
+                    fields,
+                } = current
+                else {
                     return Err(format!(
                         "destino de variante '{variant}' sobre un valor que no es Enum"
                     ));
@@ -2128,13 +2539,19 @@ pub(crate) fn put_drop_value_at_path(
                 })?
             }
             Projection::DynamicIndex => {
-                return Err("el harness Drop no puede instalar un índice dinámico sin índice concreto".into())
+                return Err(
+                    "el harness Drop no puede instalar un índice dinámico sin índice concreto"
+                        .into(),
+                )
             }
         };
 
         if rest.is_empty() {
             if slot.is_some() {
-                return Err("Move intentó sobrescribir un destino que todavía conserva un propietario".into());
+                return Err(
+                    "Move intentó sobrescribir un destino que todavía conserva un propietario"
+                        .into(),
+                );
             }
             *slot = Some(Box::new(value));
             Ok(())
@@ -2148,7 +2565,9 @@ pub(crate) fn put_drop_value_at_path(
 
     if projections.is_empty() {
         if root.is_some() {
-            return Err("Move intentó sobrescribir un titular que todavía conserva un propietario".into());
+            return Err(
+                "Move intentó sobrescribir un titular que todavía conserva un propietario".into(),
+            );
         }
         *root = Some(value);
         return Ok(());
@@ -2175,11 +2594,13 @@ pub(crate) fn take_drop_value_at_path(
         match projection {
             Projection::Field(name) => {
                 let DropValue::Struct(fields) = current else {
-                    return Err(format!("proyección Field('{name}') sobre un valor que no es Struct"));
+                    return Err(format!(
+                        "proyección Field('{name}') sobre un valor que no es Struct"
+                    ));
                 };
-                let slot = fields.get_mut(name).ok_or_else(|| {
-                    format!("Drop path: campo '{name}' inexistente en el valor")
-                })?;
+                let slot = fields
+                    .get_mut(name)
+                    .ok_or_else(|| format!("Drop path: campo '{name}' inexistente en el valor"))?;
                 if rest.is_empty() {
                     Ok(slot.take().map(|value| *value))
                 } else {
@@ -2190,8 +2611,14 @@ pub(crate) fn take_drop_value_at_path(
                 }
             }
             Projection::VariantField { variant, index } => {
-                let DropValue::Enum { variant: active, fields } = current else {
-                    return Err(format!("proyección de variante '{variant}' sobre un valor que no es Enum"));
+                let DropValue::Enum {
+                    variant: active,
+                    fields,
+                } = current
+                else {
+                    return Err(format!(
+                        "proyección de variante '{variant}' sobre un valor que no es Enum"
+                    ));
                 };
                 if active != variant {
                     return Ok(None);
@@ -2209,7 +2636,7 @@ pub(crate) fn take_drop_value_at_path(
                 }
             }
             Projection::DynamicIndex => Err(
-                "el harness Drop no puede ejecutar un índice dinámico sin índice concreto".into()
+                "el harness Drop no puede ejecutar un índice dinámico sin índice concreto".into(),
             ),
         }
     }
@@ -2234,17 +2661,20 @@ fn execute_type(
     };
     match (body, value) {
         (DropGlueBody::DeferredAsyncFuture { .. }, _) => {
-            return Err(
-                "Drop de Future diferido: falta el lowering de state machine async".into()
-            );
+            return Err("Drop de Future diferido: falta el lowering de state machine async".into());
         }
         (DropGlueBody::String, DropValue::String(value)) => runtime.drop_string(value),
-        (DropGlueBody::String, DropValue::StringBuffer { allocation, len: _ }) => runtime.release_allocation(allocation)?,
+        (DropGlueBody::String, DropValue::StringBuffer { allocation, len: _ }) => {
+            runtime.release_allocation(allocation)?
+        }
         (DropGlueBody::Error, DropValue::Error(message)) => runtime.drop_string(message),
         (DropGlueBody::External(DestructorContract::C { symbol }), DropValue::External(handle)) => {
             runtime.drop_external(symbol, handle);
         }
-        (DropGlueBody::External(DestructorContract::RustNative { type_path }), DropValue::External(handle)) => {
+        (
+            DropGlueBody::External(DestructorContract::RustNative { type_path }),
+            DropValue::External(handle),
+        ) => {
             runtime.drop_rust_native(type_path, handle);
         }
         (DropGlueBody::BuiltinHandle { name }, DropValue::External(handle)) => {
@@ -2261,12 +2691,16 @@ fn execute_type(
             }
         }
         (DropGlueBody::Enum { variants }, DropValue::Enum { variant, fields }) => {
-            let active = variants.iter().find(|candidate| candidate.name == variant)
+            let active = variants
+                .iter()
+                .find(|candidate| candidate.name == variant)
                 .ok_or_else(|| format!("Drop glue: variante '{}' inexistente", variant))?;
             if fields.len() != active.field_count {
                 return Err(format!(
                     "Drop glue: variante '{}' esperaba {} campos, recibió {}",
-                    variant, active.field_count, fields.len()
+                    variant,
+                    active.field_count,
+                    fields.len()
                 ));
             }
             let mut fields = fields;
@@ -2283,10 +2717,14 @@ fn execute_type(
         }
         (DropGlueBody::Result { ok, error }, DropValue::Result(value)) => match value {
             Ok(value) => {
-                if let Some(ok_ty) = ok { execute_type(ok_ty, *value, functions, runtime)?; }
+                if let Some(ok_ty) = ok {
+                    execute_type(ok_ty, *value, functions, runtime)?;
+                }
             }
             Err(value) => {
-                if let Some(error_ty) = error { execute_type(error_ty, *value, functions, runtime)?; }
+                if let Some(error_ty) = error {
+                    execute_type(error_ty, *value, functions, runtime)?;
+                }
             }
         },
         (DropGlueBody::List { element }, DropValue::List(values)) => {
@@ -2312,14 +2750,23 @@ fn execute_type(
         (DropGlueBody::Map { key, value }, DropValue::Map(entries)) => {
             let len = entries.len();
             for (entry_key, entry_value) in entries {
-                if let Some(key_ty) = key { execute_type(key_ty, entry_key, functions, runtime)?; }
-                if let Some(value_ty) = value { execute_type(value_ty, entry_value, functions, runtime)?; }
+                if let Some(key_ty) = key {
+                    execute_type(key_ty, entry_key, functions, runtime)?;
+                }
+                if let Some(value_ty) = value {
+                    execute_type(value_ty, entry_value, functions, runtime)?;
+                }
             }
             runtime.release_container(ContainerKind::Map, len);
         }
-        (DropGlueBody::Map { key, value }, DropValue::MapBuffer {
-            entries_storage, index_storage, entries,
-        }) => {
+        (
+            DropGlueBody::Map { key, value },
+            DropValue::MapBuffer {
+                entries_storage,
+                index_storage,
+                entries,
+            },
+        ) => {
             let len = entries.len();
             for (key_value, mapped_value) in entries {
                 runtime.retire_dynamic_id(key_value.id)?;
@@ -2369,13 +2816,19 @@ fn value_kind(value: &DropValue) -> &'static str {
 mod tests {
     use super::*;
     use crate::verified_ir::{
-        DestructorContract, FrontendTypeLayout, FrontendTypeLayoutKind,
-        LayoutField, LayoutGenericParameter, LayoutType, LayoutVariant,
+        DestructorContract, FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField,
+        LayoutGenericParameter, LayoutType, LayoutVariant,
     };
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
 
     fn field(name: &str, ty: LayoutType) -> LayoutField {
-        LayoutField { name: name.into(), ty }
+        LayoutField {
+            name: name.into(),
+            ty,
+        }
     }
 
     fn opaque(name: &str, symbol: &str) -> FrontendTypeLayout {
@@ -2384,7 +2837,9 @@ mod tests {
             generic_params: Vec::new(),
             derives_copy: false,
             kind: FrontendTypeLayoutKind::Opaque {
-                destructor: DestructorContract::C { symbol: symbol.into() },
+                destructor: DestructorContract::C {
+                    symbol: symbol.into(),
+                },
             },
         }
     }
@@ -2398,7 +2853,13 @@ mod tests {
                 derives_copy: false,
                 kind: FrontendTypeLayoutKind::Struct {
                     fields: vec![
-                        field("token", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
+                        field(
+                            "token",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
                         field("text", LayoutType::String),
                     ],
                 },
@@ -2412,15 +2873,36 @@ mod tests {
                         LayoutVariant {
                             name: "Data".into(),
                             fields: vec![
-                                field("inner", LayoutType::Named { name: "Inner".into(), args: vec![] }),
-                                field("second", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
+                                field(
+                                    "inner",
+                                    LayoutType::Named {
+                                        name: "Inner".into(),
+                                        args: vec![],
+                                    },
+                                ),
+                                field(
+                                    "second",
+                                    LayoutType::Named {
+                                        name: "probe.Token".into(),
+                                        args: vec![],
+                                    },
+                                ),
                             ],
                         },
                         LayoutVariant {
                             name: "Failed".into(),
-                            fields: vec![field("error", LayoutType::Named { name: "probe.Token".into(), args: vec![] })],
+                            fields: vec![field(
+                                "error",
+                                LayoutType::Named {
+                                    name: "probe.Token".into(),
+                                    args: vec![],
+                                },
+                            )],
                         },
-                        LayoutVariant { name: "Empty".into(), fields: vec![] },
+                        LayoutVariant {
+                            name: "Empty".into(),
+                            fields: vec![],
+                        },
                     ],
                 },
             },
@@ -2463,9 +2945,12 @@ mod tests {
     }
 
     fn struct_value(entries: Vec<(&str, DropValue)>) -> DropValue {
-        DropValue::Struct(entries.into_iter()
-            .map(|(name, value)| (name.into(), Some(Box::new(value))))
-            .collect())
+        DropValue::Struct(
+            entries
+                .into_iter()
+                .map(|(name, value)| (name.into(), Some(Box::new(value))))
+                .collect(),
+        )
     }
 
     fn drop_path_function(
@@ -2479,8 +2964,14 @@ mod tests {
         FrontendFunction {
             name: "drop_path_fixture".into(),
             params: vec![
-                FrontendParameter { local: LocalId(0), mode: ParamMode::Read },
-                FrontendParameter { local: LocalId(1), mode: ParamMode::Own },
+                FrontendParameter {
+                    local: LocalId(0),
+                    mode: ParamMode::Read,
+                },
+                FrontendParameter {
+                    local: LocalId(1),
+                    mode: ParamMode::Own,
+                },
             ],
             generic_params: Vec::new(),
             generic_bounds: Vec::new(),
@@ -2490,20 +2981,30 @@ mod tests {
             return_origin: None,
             locals: vec![
                 FrontendLocal {
-                    id: LocalId(0), name: "condition".into(), ty: Type::Bool,
-                    mutable: false, parameter: Some(ParamMode::Read),
+                    id: LocalId(0),
+                    name: "condition".into(),
+                    ty: Type::Bool,
+                    mutable: false,
+                    parameter: Some(ParamMode::Read),
                 },
                 FrontendLocal {
-                    id: LocalId(1), name: "owner".into(), ty: resource_type,
-                    mutable: true, parameter: Some(ParamMode::Own),
+                    id: LocalId(1),
+                    name: "owner".into(),
+                    ty: resource_type,
+                    mutable: true,
+                    parameter: Some(ParamMode::Own),
                 },
             ],
             expressions: vec![FrontendExpression {
-                id: ValueId(0), ty: Type::Bool, access: FrontendAccess::Read,
+                id: ValueId(0),
+                ty: Type::Bool,
+                access: FrontendAccess::Read,
                 kind: FrontendExpressionKind::Local(LocalId(0)),
             }],
             temporary_values: Vec::new(),
-            body: vec![FrontendStatement { kind: crate::verified_ir::FrontendStatementKind::Return(None) }],
+            body: vec![FrontendStatement {
+                kind: crate::verified_ir::FrontendStatementKind::Return(None),
+            }],
             ownership_cfg,
             ownership_checked: true,
         }
@@ -2574,11 +3075,17 @@ mod tests {
             elements: vec![
                 DynamicDropElement {
                     id: DynamicElementId(1),
-                    value: DropValue::StringBuffer { allocation: allocation(101), len: 5 },
+                    value: DropValue::StringBuffer {
+                        allocation: allocation(101),
+                        len: 5,
+                    },
                 },
                 DynamicDropElement {
                     id: DynamicElementId(2),
-                    value: DropValue::StringBuffer { allocation: allocation(102), len: 7 },
+                    value: DropValue::StringBuffer {
+                        allocation: allocation(102),
+                        len: 7,
+                    },
                 },
             ],
         };
@@ -2600,8 +3107,7 @@ mod tests {
     #[test]
     fn verified_cfg_join_drops_a_nested_owner_exactly_once_on_both_branch_paths() {
         use crate::ownership_cfg::{
-            OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction,
-            OwnershipTerminator,
+            OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction, OwnershipTerminator,
         };
         use crate::verified_ir::{FrontendTypeLayout, FrontendTypeLayoutKind, Type, ValueId};
 
@@ -2613,15 +3119,32 @@ mod tests {
                 derives_copy: false,
                 kind: FrontendTypeLayoutKind::Struct {
                     fields: vec![
-                        field("left", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
-                        field("right", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
+                        field(
+                            "left",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
+                        field(
+                            "right",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
                     ],
                 },
             },
         ];
         let verified = verify_type_layouts(&layouts).expect("layouts verificados");
-        let root = LayoutType::Named { name: "Pair".into(), args: vec![] };
-        let plan = DropGluePlan::build(&verified, root.clone()).unwrap().unwrap();
+        let root = LayoutType::Named {
+            name: "Pair".into(),
+            args: vec![],
+        };
+        let plan = DropGluePlan::build(&verified, root.clone())
+            .unwrap()
+            .unwrap();
         let plans = BTreeMap::from([(root, plan)]);
 
         // Una rama destruye el recurso antes de la unión; la otra lo deja
@@ -2631,26 +3154,32 @@ mod tests {
             entry: 0,
             blocks: vec![
                 OwnershipBlock {
-                    id: 0, instructions: Vec::new(),
+                    id: 0,
+                    instructions: Vec::new(),
                     terminator: OwnershipTerminator::Branch {
-                        condition: ValueId(0), then_block: 1, else_block: 2,
+                        condition: ValueId(0),
+                        then_block: 1,
+                        else_block: 2,
                     },
                 },
                 OwnershipBlock {
                     id: 1,
                     instructions: vec![OwnershipInstruction::Event(OwnershipEvent::Drop {
-                        place: place.clone(), ty: Type::Resource("Pair".into()),
+                        place: place.clone(),
+                        ty: Type::Resource("Pair".into()),
                     })],
                     terminator: OwnershipTerminator::Jump(3),
                 },
                 OwnershipBlock {
-                    id: 2, instructions: Vec::new(),
+                    id: 2,
+                    instructions: Vec::new(),
                     terminator: OwnershipTerminator::Jump(3),
                 },
                 OwnershipBlock {
                     id: 3,
                     instructions: vec![OwnershipInstruction::Event(OwnershipEvent::Drop {
-                        place, ty: Type::Resource("Pair".into()),
+                        place,
+                        ty: Type::Resource("Pair".into()),
                     })],
                     terminator: OwnershipTerminator::Return(None),
                 },
@@ -2668,23 +3197,25 @@ mod tests {
             )]);
             let mut runtime = counting_runtime();
 
-            let exit = execute_verified_drop_path(
-                &function, path, &mut slots, &plans, &mut runtime,
-            ).expect("ruta CFG y Drop glue válidos");
+            let exit =
+                execute_verified_drop_path(&function, path, &mut slots, &plans, &mut runtime)
+                    .expect("ruta CFG y Drop glue válidos");
 
             assert_eq!(exit.exit, DropPathExit::Return);
             assert!(exit.transfers.is_empty());
             assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 2);
             assert_eq!(runtime.order, vec![11, 22]);
-            assert!(slots[&LocalId(1)].is_none(), "el slot debe quedar consumido");
+            assert!(
+                slots[&LocalId(1)].is_none(),
+                "el slot debe quedar consumido"
+            );
         }
     }
 
     #[test]
     fn verified_cfg_drop_skips_a_partially_moved_field_and_drops_the_rest_once() {
         use crate::ownership_cfg::{
-            OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction,
-            OwnershipTerminator,
+            OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction, OwnershipTerminator,
         };
         use crate::verified_ir::{FrontendTypeLayout, FrontendTypeLayoutKind, Type};
 
@@ -2696,17 +3227,39 @@ mod tests {
                 derives_copy: false,
                 kind: FrontendTypeLayoutKind::Struct {
                     fields: vec![
-                        field("left", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
-                        field("right", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
+                        field(
+                            "left",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
+                        field(
+                            "right",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
                     ],
                 },
             },
         ];
         let verified = verify_type_layouts(&layouts).unwrap();
-        let root = LayoutType::Named { name: "Pair".into(), args: vec![] };
-        let plan = DropGluePlan::build(&verified, root.clone()).unwrap().unwrap();
-        let token_root = LayoutType::Named { name: "probe.Token".into(), args: vec![] };
-        let token_plan = DropGluePlan::build(&verified, token_root.clone()).unwrap().unwrap();
+        let root = LayoutType::Named {
+            name: "Pair".into(),
+            args: vec![],
+        };
+        let plan = DropGluePlan::build(&verified, root.clone())
+            .unwrap()
+            .unwrap();
+        let token_root = LayoutType::Named {
+            name: "probe.Token".into(),
+            args: vec![],
+        };
+        let token_plan = DropGluePlan::build(&verified, token_root.clone())
+            .unwrap()
+            .unwrap();
         let plans = BTreeMap::from([(root, plan), (token_root.clone(), token_plan)]);
         let place = crate::ownership_cfg::PlacePath {
             local: LocalId(1),
@@ -2717,7 +3270,9 @@ mod tests {
             blocks: vec![
                 OwnershipBlock {
                     id: 0,
-                    instructions: vec![OwnershipInstruction::Event(OwnershipEvent::Move { place: place.clone() })],
+                    instructions: vec![OwnershipInstruction::Event(OwnershipEvent::Move {
+                        place: place.clone(),
+                    })],
                     terminator: OwnershipTerminator::Jump(1),
                 },
                 OwnershipBlock {
@@ -2740,33 +3295,45 @@ mod tests {
         )]);
         let mut runtime = counting_runtime();
 
-        let result = execute_verified_drop_path(
-            &function, &[0, 1], &mut slots, &plans, &mut runtime,
-        ).expect("Move parcial y Drop recursivo");
+        let result =
+            execute_verified_drop_path(&function, &[0, 1], &mut slots, &plans, &mut runtime)
+                .expect("Move parcial y Drop recursivo");
 
         assert_eq!(result.exit, DropPathExit::Return);
-        assert_eq!(result.transfers.len(), 1, "el campo movido debe pasar al nuevo dueño");
+        assert_eq!(
+            result.transfers.len(),
+            1,
+            "el campo movido debe pasar al nuevo dueño"
+        );
         assert_eq!(result.transfers[0].source, place);
         assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 1);
-        assert_eq!(runtime.order, vec![22], "la limpieza de Pair solo destruye el campo restante");
+        assert_eq!(
+            runtime.order,
+            vec![22],
+            "la limpieza de Pair solo destruye el campo restante"
+        );
 
         let transferred = result.transfers.into_iter().next().unwrap();
         execute_drop_glue(&plans[&token_root], transferred.value, &mut runtime)
             .expect("el nuevo titular destruye el valor movido");
         assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 2);
-        assert_eq!(runtime.order, vec![22, 11], "cada titular ejecuta su destructor una vez");
+        assert_eq!(
+            runtime.order,
+            vec![22, 11],
+            "cada titular ejecuta su destructor una vez"
+        );
         assert!(slots[&LocalId(1)].is_none());
     }
 
     #[test]
     fn verified_cfg_move_installs_the_value_in_its_new_owner_and_drops_it_there() {
         use crate::ownership_cfg::{
-            OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction,
-            OwnershipOperation, OwnershipTerminator, PlacePath, Projection,
+            OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction, OwnershipOperation,
+            OwnershipTerminator, PlacePath, Projection,
         };
         use crate::verified_ir::{
-            FrontendAccess, FrontendExpression, FrontendExpressionKind, FrontendLocal,
-            Type, ValueId,
+            FrontendAccess, FrontendExpression, FrontendExpressionKind, FrontendLocal, Type,
+            ValueId,
         };
 
         let layouts = vec![
@@ -2777,20 +3344,46 @@ mod tests {
                 derives_copy: false,
                 kind: FrontendTypeLayoutKind::Struct {
                     fields: vec![
-                        field("left", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
-                        field("right", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
+                        field(
+                            "left",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
+                        field(
+                            "right",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
                     ],
                 },
             },
         ];
         let verified = verify_type_layouts(&layouts).expect("layouts verificados");
-        let pair_root = LayoutType::Named { name: "Pair".into(), args: vec![] };
-        let token_root = LayoutType::Named { name: "probe.Token".into(), args: vec![] };
+        let pair_root = LayoutType::Named {
+            name: "Pair".into(),
+            args: vec![],
+        };
+        let token_root = LayoutType::Named {
+            name: "probe.Token".into(),
+            args: vec![],
+        };
         let pair_plan = DropGluePlan::build(&verified, pair_root).unwrap().unwrap();
-        let token_plan = DropGluePlan::build(&verified, token_root.clone()).unwrap().unwrap();
+        let token_plan = DropGluePlan::build(&verified, token_root.clone())
+            .unwrap()
+            .unwrap();
         let plans = BTreeMap::from([
             (token_root, token_plan),
-            (LayoutType::Named { name: "Pair".into(), args: vec![] }, pair_plan),
+            (
+                LayoutType::Named {
+                    name: "Pair".into(),
+                    args: vec![],
+                },
+                pair_plan,
+            ),
         ]);
 
         let source = PlacePath {
@@ -2872,17 +3465,15 @@ mod tests {
         ]);
         let mut runtime = counting_runtime();
 
-        let result = execute_verified_drop_path(
-            &function,
-            &[0, 1],
-            &mut slots,
-            &plans,
-            &mut runtime,
-        )
-        .expect("la transferencia al nuevo titular y sus dos Drop son válidos");
+        let result =
+            execute_verified_drop_path(&function, &[0, 1], &mut slots, &plans, &mut runtime)
+                .expect("la transferencia al nuevo titular y sus dos Drop son válidos");
 
         assert_eq!(result.exit, DropPathExit::Return);
-        assert!(result.transfers.is_empty(), "el valor ya no queda fuera del CFG");
+        assert!(
+            result.transfers.is_empty(),
+            "el valor ya no queda fuera del CFG"
+        );
         assert_eq!(result.installed_transfers.len(), 1);
         assert_eq!(result.installed_transfers[0].source, source);
         assert_eq!(result.installed_transfers[0].destination, destination);
@@ -2915,15 +3506,32 @@ mod tests {
                 derives_copy: false,
                 kind: FrontendTypeLayoutKind::Struct {
                     fields: vec![
-                        field("left", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
-                        field("right", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
+                        field(
+                            "left",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
+                        field(
+                            "right",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
                     ],
                 },
             },
         ];
         let verified = verify_type_layouts(&layouts).expect("layouts verificados");
-        let pair_root = LayoutType::Named { name: "Pair".into(), args: vec![] };
-        let pair_plan = DropGluePlan::build(&verified, pair_root.clone()).unwrap().unwrap();
+        let pair_root = LayoutType::Named {
+            name: "Pair".into(),
+            args: vec![],
+        };
+        let pair_plan = DropGluePlan::build(&verified, pair_root.clone())
+            .unwrap()
+            .unwrap();
         let plans = BTreeMap::from([(pair_root, pair_plan)]);
         let owner = PlacePath::root(LocalId(1));
         let cfg = OwnershipCfg {
@@ -2952,7 +3560,9 @@ mod tests {
                         place: owner,
                         ty: Type::Resource("Pair".into()),
                     })],
-                    terminator: OwnershipTerminator::Propagate { operand: ValueId(1) },
+                    terminator: OwnershipTerminator::Propagate {
+                        operand: ValueId(1),
+                    },
                 },
             ],
         };
@@ -2980,14 +3590,9 @@ mod tests {
                 )),
             )]);
             let mut runtime = counting_runtime();
-            let result = execute_verified_drop_path(
-                &function,
-                path,
-                &mut slots,
-                &plans,
-                &mut runtime,
-            )
-            .expect("el camino de Return/? debe limpiar el propietario");
+            let result =
+                execute_verified_drop_path(&function, path, &mut slots, &plans, &mut runtime)
+                    .expect("el camino de Return/? debe limpiar el propietario");
 
             assert_eq!(result.exit, expected_exit);
             assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 2);
@@ -3012,15 +3617,32 @@ mod tests {
                 derives_copy: false,
                 kind: FrontendTypeLayoutKind::Struct {
                     fields: vec![
-                        field("left", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
-                        field("right", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
+                        field(
+                            "left",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
+                        field(
+                            "right",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
                     ],
                 },
             },
         ];
         let verified = verify_type_layouts(&layouts).expect("layouts verificados");
-        let root = LayoutType::Named { name: "Pair".into(), args: vec![] };
-        let plan = DropGluePlan::build(&verified, root.clone()).unwrap().unwrap();
+        let root = LayoutType::Named {
+            name: "Pair".into(),
+            args: vec![],
+        };
+        let plan = DropGluePlan::build(&verified, root.clone())
+            .unwrap()
+            .unwrap();
         let plans = BTreeMap::from([(root, plan)]);
         let owner = PlacePath::root(LocalId(1));
 
@@ -3123,15 +3745,32 @@ mod tests {
                 derives_copy: false,
                 kind: FrontendTypeLayoutKind::Struct {
                     fields: vec![
-                        field("left", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
-                        field("right", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
+                        field(
+                            "left",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
+                        field(
+                            "right",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
                     ],
                 },
             },
         ];
         let verified = verify_type_layouts(&layouts).expect("layouts verificados");
-        let root = LayoutType::Named { name: "Pair".into(), args: vec![] };
-        let plan = DropGluePlan::build(&verified, root.clone()).unwrap().unwrap();
+        let root = LayoutType::Named {
+            name: "Pair".into(),
+            args: vec![],
+        };
+        let plan = DropGluePlan::build(&verified, root.clone())
+            .unwrap()
+            .unwrap();
         let plans = BTreeMap::from([(root, plan)]);
         let cfg = OwnershipCfg {
             entry: 0,
@@ -3154,14 +3793,8 @@ mod tests {
         )]);
         let mut runtime = counting_runtime();
 
-        let result = execute_verified_drop_path(
-            &function,
-            &[0],
-            &mut slots,
-            &plans,
-            &mut runtime,
-        )
-        .expect("Unreachable no puede omitir la limpieza explícita");
+        let result = execute_verified_drop_path(&function, &[0], &mut slots, &plans, &mut runtime)
+            .expect("Unreachable no puede omitir la limpieza explícita");
 
         assert_eq!(result.exit, DropPathExit::Unreachable);
         assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 2);
@@ -3186,15 +3819,32 @@ mod tests {
                 derives_copy: false,
                 kind: FrontendTypeLayoutKind::Struct {
                     fields: vec![
-                        field("left", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
-                        field("right", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
+                        field(
+                            "left",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
+                        field(
+                            "right",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
                     ],
                 },
             },
         ];
         let verified = verify_type_layouts(&layouts).expect("layouts verificados");
-        let root = LayoutType::Named { name: "Pair".into(), args: vec![] };
-        let plan = DropGluePlan::build(&verified, root.clone()).unwrap().unwrap();
+        let root = LayoutType::Named {
+            name: "Pair".into(),
+            args: vec![],
+        };
+        let plan = DropGluePlan::build(&verified, root.clone())
+            .unwrap()
+            .unwrap();
         let plans = BTreeMap::from([(root, plan)]);
         let cfg = OwnershipCfg {
             entry: 0,
@@ -3223,14 +3873,9 @@ mod tests {
             )),
         )]);
         let mut runtime = counting_runtime();
-        let returned = execute_verified_drop_path(
-            &function,
-            &[0],
-            &mut slots,
-            &plans,
-            &mut runtime,
-        )
-        .expect("el propietario debe salir por Return como transferencia");
+        let returned =
+            execute_verified_drop_path(&function, &[0], &mut slots, &plans, &mut runtime)
+                .expect("el propietario debe salir por Return como transferencia");
 
         assert_eq!(returned.exit, DropPathExit::Return);
         assert_eq!(returned.transfers.len(), 1);
@@ -3255,14 +3900,9 @@ mod tests {
         let callee = drop_path_function(Type::Resource("Pair".into()), callee_cfg);
         let transfer = returned.transfers.into_iter().next().unwrap();
         let mut callee_slots = BTreeMap::from([(LocalId(1), Some(transfer.value))]);
-        let caller_result = execute_verified_drop_path(
-            &callee,
-            &[0],
-            &mut callee_slots,
-            &plans,
-            &mut runtime,
-        )
-        .expect("el caller destruye el valor retornado bajo su propia titularidad");
+        let caller_result =
+            execute_verified_drop_path(&callee, &[0], &mut callee_slots, &plans, &mut runtime)
+                .expect("el caller destruye el valor retornado bajo su propia titularidad");
 
         assert_eq!(caller_result.exit, DropPathExit::Return);
         assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 2);
@@ -3289,15 +3929,32 @@ mod tests {
                 derives_copy: false,
                 kind: FrontendTypeLayoutKind::Struct {
                     fields: vec![
-                        field("left", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
-                        field("right", LayoutType::Named { name: "probe.Token".into(), args: vec![] }),
+                        field(
+                            "left",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
+                        field(
+                            "right",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
                     ],
                 },
             },
         ];
         let verified = verify_type_layouts(&layouts).expect("layouts verificados");
-        let root = LayoutType::Named { name: "Pair".into(), args: vec![] };
-        let plan = DropGluePlan::build(&verified, root.clone()).unwrap().unwrap();
+        let root = LayoutType::Named {
+            name: "Pair".into(),
+            args: vec![],
+        };
+        let plan = DropGluePlan::build(&verified, root.clone())
+            .unwrap()
+            .unwrap();
         let plans = BTreeMap::from([(root, plan)]);
         let cfg = OwnershipCfg {
             entry: 0,
@@ -3340,14 +3997,9 @@ mod tests {
             )),
         )]);
         let mut runtime = counting_runtime();
-        let call = execute_verified_drop_path(
-            &function,
-            &[0],
-            &mut caller_slots,
-            &plans,
-            &mut runtime,
-        )
-        .expect("la llamada debe identificar el parámetro own de destino");
+        let call =
+            execute_verified_drop_path(&function, &[0], &mut caller_slots, &plans, &mut runtime)
+                .expect("la llamada debe identificar el parámetro own de destino");
 
         assert_eq!(call.transfers.len(), 1);
         assert_eq!(
@@ -3374,14 +4026,9 @@ mod tests {
         let callee = drop_path_function(Type::Resource("Pair".into()), callee_cfg);
         let transfer = call.transfers.into_iter().next().unwrap();
         let mut callee_slots = BTreeMap::from([(LocalId(1), Some(transfer.value))]);
-        let result = execute_verified_drop_path(
-            &callee,
-            &[0],
-            &mut callee_slots,
-            &plans,
-            &mut runtime,
-        )
-        .expect("la función receptora debe destruir el argumento own una sola vez");
+        let result =
+            execute_verified_drop_path(&callee, &[0], &mut callee_slots, &plans, &mut runtime)
+                .expect("la función receptora debe destruir el argumento own una sola vez");
 
         assert_eq!(result.exit, DropPathExit::Return);
         assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 2);
@@ -3398,7 +4045,8 @@ mod tests {
             entry: 0,
             blocks: vec![
                 OwnershipBlock {
-                    id: 0, instructions: Vec::new(),
+                    id: 0,
+                    instructions: Vec::new(),
                     terminator: OwnershipTerminator::Jump(1),
                 },
                 OwnershipBlock {
@@ -3415,17 +4063,26 @@ mod tests {
         };
         let function = drop_path_function(Type::Resource("Pair".into()), cfg);
         let error = execute_verified_drop_path(
-            &function, &[0, 0, 1], &mut BTreeMap::new(), &BTreeMap::new(),
+            &function,
+            &[0, 0, 1],
+            &mut BTreeMap::new(),
+            &BTreeMap::new(),
             &mut counting_runtime(),
-        ).expect_err("el harness no debe inventar una arista");
+        )
+        .expect_err("el harness no debe inventar una arista");
         assert!(error.contains("arista"));
     }
 
     #[test]
     fn nested_struct_and_active_enum_variant_drop_each_owner_once_in_declaration_order() {
         let verified = verify_type_layouts(&layouts_fixture()).expect("layouts válidos");
-        let root = LayoutType::Named { name: "Envelope".into(), args: vec![] };
-        let plan = DropGluePlan::build(&verified, root).expect("plan").expect("enum propietario");
+        let root = LayoutType::Named {
+            name: "Envelope".into(),
+            args: vec![],
+        };
+        let plan = DropGluePlan::build(&verified, root)
+            .expect("plan")
+            .expect("enum propietario");
         let mut runtime = CountingRuntime {
             external_drops: Arc::new(AtomicUsize::new(0)),
             strings_dropped: Arc::new(AtomicUsize::new(0)),
@@ -3451,7 +4108,10 @@ mod tests {
     #[test]
     fn enum_drop_touches_only_the_active_variant_and_moved_fields_are_skipped() {
         let verified = verify_type_layouts(&layouts_fixture()).expect("layouts válidos");
-        let root = LayoutType::Named { name: "Envelope".into(), args: vec![] };
+        let root = LayoutType::Named {
+            name: "Envelope".into(),
+            args: vec![],
+        };
         let plan = DropGluePlan::build(&verified, root).unwrap().unwrap();
         let mut runtime = CountingRuntime {
             external_drops: Arc::new(AtomicUsize::new(0)),
@@ -3459,10 +4119,15 @@ mod tests {
             released_lists: Arc::new(AtomicUsize::new(0)),
             order: Vec::new(),
         };
-        execute_drop_glue(&plan, DropValue::Enum {
-            variant: "Failed".into(),
-            fields: vec![Some(Box::new(DropValue::External(99)))],
-        }, &mut runtime).unwrap();
+        execute_drop_glue(
+            &plan,
+            DropValue::Enum {
+                variant: "Failed".into(),
+                fields: vec![Some(Box::new(DropValue::External(99)))],
+            },
+            &mut runtime,
+        )
+        .unwrap();
         assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 1);
         assert_eq!(runtime.order, vec![99]);
 
@@ -3472,45 +4137,60 @@ mod tests {
             released_lists: Arc::new(AtomicUsize::new(0)),
             order: Vec::new(),
         };
-        execute_drop_glue(&plan, DropValue::Enum {
-            variant: "Data".into(),
-            fields: vec![
-                Some(Box::new(DropValue::Struct(BTreeMap::from([
-                    ("token".into(), None),
-                    ("text".into(), None),
-                ])))),
-                None,
-            ],
-        }, &mut moved_runtime).unwrap();
+        execute_drop_glue(
+            &plan,
+            DropValue::Enum {
+                variant: "Data".into(),
+                fields: vec![
+                    Some(Box::new(DropValue::Struct(BTreeMap::from([
+                        ("token".into(), None),
+                        ("text".into(), None),
+                    ])))),
+                    None,
+                ],
+            },
+            &mut moved_runtime,
+        )
+        .unwrap();
         assert_eq!(moved_runtime.external_drops.load(Ordering::SeqCst), 0);
         assert_eq!(moved_runtime.strings_dropped.load(Ordering::SeqCst), 0);
     }
 
     #[test]
     fn generic_layouts_are_instantiated_and_list_indirection_allows_recursive_nodes() {
-        let layouts = vec![
-            FrontendTypeLayout {
-                name: "Node".into(),
-                generic_params: vec![LayoutGenericParameter { name: "T".into(), bounds: vec![] }],
-                derives_copy: false,
-                kind: FrontendTypeLayoutKind::Struct {
-                    fields: vec![
-                        field("value", LayoutType::Parameter("T".into())),
-                        field("children", LayoutType::Named {
+        let layouts = vec![FrontendTypeLayout {
+            name: "Node".into(),
+            generic_params: vec![LayoutGenericParameter {
+                name: "T".into(),
+                bounds: vec![],
+            }],
+            derives_copy: false,
+            kind: FrontendTypeLayoutKind::Struct {
+                fields: vec![
+                    field("value", LayoutType::Parameter("T".into())),
+                    field(
+                        "children",
+                        LayoutType::Named {
                             name: "List".into(),
                             args: vec![LayoutType::Named {
                                 name: "Node".into(),
                                 args: vec![LayoutType::Parameter("T".into())],
                             }],
-                        }),
-                    ],
-                },
+                        },
+                    ),
+                ],
             },
-        ];
+        }];
         let verified = verify_type_layouts(&layouts).expect("List corta recursión inline");
-        let root = LayoutType::Named { name: "Node".into(), args: vec![LayoutType::String] };
+        let root = LayoutType::Named {
+            name: "Node".into(),
+            args: vec![LayoutType::String],
+        };
         let plan = DropGluePlan::build(&verified, root).unwrap().unwrap();
-        assert!(plan.functions.keys().any(|ty| matches!(ty, LayoutType::Named { name, .. } if name == "List")));
+        assert!(plan
+            .functions
+            .keys()
+            .any(|ty| matches!(ty, LayoutType::Named { name, .. } if name == "List")));
     }
 
     #[test]
@@ -3520,21 +4200,35 @@ mod tests {
             generic_params: Vec::new(),
             derives_copy: false,
             kind: FrontendTypeLayoutKind::Struct {
-                fields: vec![field("next", LayoutType::Named { name: "Cycle".into(), args: vec![] })],
+                fields: vec![field(
+                    "next",
+                    LayoutType::Named {
+                        name: "Cycle".into(),
+                        args: vec![],
+                    },
+                )],
             },
         }];
         let errors = verify_type_layouts(&recursive).expect_err("recursión inline infinita");
-        assert!(errors.iter().any(|error| error.contains("recursión por valor")));
+        assert!(errors
+            .iter()
+            .any(|error| error.contains("recursión por valor")));
 
         let indirect = vec![FrontendTypeLayout {
             name: "Link".into(),
             generic_params: Vec::new(),
             derives_copy: false,
             kind: FrontendTypeLayoutKind::Struct {
-                fields: vec![field("children", LayoutType::Named {
-                    name: "List".into(),
-                    args: vec![LayoutType::Named { name: "Link".into(), args: vec![] }],
-                })],
+                fields: vec![field(
+                    "children",
+                    LayoutType::Named {
+                        name: "List".into(),
+                        args: vec![LayoutType::Named {
+                            name: "Link".into(),
+                            args: vec![],
+                        }],
+                    },
+                )],
             },
         }];
         verify_type_layouts(&indirect).expect("List es indirección de heap");
@@ -3553,9 +4247,13 @@ mod tests {
                         field("flag", LayoutType::Bool),
                         field("count", LayoutType::I64),
                         field("text", LayoutType::String),
-                        field("token", LayoutType::Named {
-                            name: "probe.Token".into(), args: vec![],
-                        }),
+                        field(
+                            "token",
+                            LayoutType::Named {
+                                name: "probe.Token".into(),
+                                args: vec![],
+                            },
+                        ),
                     ],
                 },
             },
@@ -3565,7 +4263,10 @@ mod tests {
                 derives_copy: false,
                 kind: FrontendTypeLayoutKind::Enum {
                     variants: vec![
-                        LayoutVariant { name: "Empty".into(), fields: vec![] },
+                        LayoutVariant {
+                            name: "Empty".into(),
+                            fields: vec![],
+                        },
                         LayoutVariant {
                             name: "Text".into(),
                             fields: vec![field("text", LayoutType::String)],
@@ -3574,9 +4275,13 @@ mod tests {
                             name: "Pair".into(),
                             fields: vec![
                                 field("id", LayoutType::I64),
-                                field("token", LayoutType::Named {
-                                    name: "probe.Token".into(), args: vec![],
-                                }),
+                                field(
+                                    "token",
+                                    LayoutType::Named {
+                                        name: "probe.Token".into(),
+                                        args: vec![],
+                                    },
+                                ),
                             ],
                         },
                     ],
@@ -3588,52 +4293,113 @@ mod tests {
 
         let aligned = compute_type_layout(
             &verified,
-            &LayoutType::Named { name: "Aligned".into(), args: vec![] },
+            &LayoutType::Named {
+                name: "Aligned".into(),
+                args: vec![],
+            },
             &target,
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!((aligned.size, aligned.align), (48, 8));
         let ComputedLayoutKind::Struct { fields } = aligned.kind else {
             panic!("Aligned debe materializarse como struct");
         };
         assert_eq!(
-            fields.iter().map(|field| (field.name.as_str(), field.offset)).collect::<Vec<_>>(),
+            fields
+                .iter()
+                .map(|field| (field.name.as_str(), field.offset))
+                .collect::<Vec<_>>(),
             vec![("flag", 0), ("count", 8), ("text", 16), ("token", 40)],
         );
 
         let payload = compute_type_layout(
             &verified,
-            &LayoutType::Named { name: "Payload".into(), args: vec![] },
+            &LayoutType::Named {
+                name: "Payload".into(),
+                args: vec![],
+            },
             &target,
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!((payload.size, payload.align), (32, 8));
-        let ComputedLayoutKind::Enum { tag_offset, payload_offset, variants } = payload.kind else {
+        let ComputedLayoutKind::Enum {
+            tag_offset,
+            payload_offset,
+            variants,
+        } = payload.kind
+        else {
             panic!("Payload debe materializarse como enum");
         };
         assert_eq!(tag_offset, 0);
         assert_eq!(payload_offset, Some(8));
-        let pair = variants.iter().find(|variant| variant.name == "Pair").unwrap();
+        let pair = variants
+            .iter()
+            .find(|variant| variant.name == "Pair")
+            .unwrap();
         assert_eq!(
-            pair.fields.iter().map(|field| (field.name.as_str(), field.offset)).collect::<Vec<_>>(),
+            pair.fields
+                .iter()
+                .map(|field| (field.name.as_str(), field.offset))
+                .collect::<Vec<_>>(),
             vec![("id", 0), ("token", 8)],
         );
 
         for (ty, expected_size, expected_align) in [
             (LayoutType::String, 24, 8),
-            (LayoutType::Named { name: "Option".into(), args: vec![LayoutType::String] }, 32, 8),
-            (LayoutType::Named { name: "Result".into(), args: vec![LayoutType::I64, LayoutType::String] }, 32, 8),
-            (LayoutType::Named { name: "List".into(), args: vec![LayoutType::String] }, 32, 8),
-            (LayoutType::Named { name: "Map".into(), args: vec![LayoutType::String, LayoutType::I64] }, 48, 8),
-            (LayoutType::Named { name: "probe.Token".into(), args: vec![] }, 8, 8),
+            (
+                LayoutType::Named {
+                    name: "Option".into(),
+                    args: vec![LayoutType::String],
+                },
+                32,
+                8,
+            ),
+            (
+                LayoutType::Named {
+                    name: "Result".into(),
+                    args: vec![LayoutType::I64, LayoutType::String],
+                },
+                32,
+                8,
+            ),
+            (
+                LayoutType::Named {
+                    name: "List".into(),
+                    args: vec![LayoutType::String],
+                },
+                32,
+                8,
+            ),
+            (
+                LayoutType::Named {
+                    name: "Map".into(),
+                    args: vec![LayoutType::String, LayoutType::I64],
+                },
+                48,
+                8,
+            ),
+            (
+                LayoutType::Named {
+                    name: "probe.Token".into(),
+                    args: vec![],
+                },
+                8,
+                8,
+            ),
         ] {
             let computed = compute_type_layout(&verified, &ty, &target).unwrap();
-            assert_eq!((computed.size, computed.align), (expected_size, expected_align), "{ty:?}");
+            assert_eq!(
+                (computed.size, computed.align),
+                (expected_size, expected_align),
+                "{ty:?}"
+            );
         }
     }
 
     #[test]
     fn aarch64_linux_lp64_profile_computes_verified_storage_layouts() {
-        let verified = verify_type_layouts(&layouts_fixture())
-            .expect("layouts de prueba verificables");
+        let verified =
+            verify_type_layouts(&layouts_fixture()).expect("layouts de prueba verificables");
         let target = TargetDataLayout::aarch64_linux_aapcs64();
         target.verify().expect("perfil AAPCS64 válido");
 
@@ -3660,7 +4426,8 @@ mod tests {
                 args: Vec::new(),
             },
             &target,
-        ).expect("layout AArch64 de Envelope");
+        )
+        .expect("layout AArch64 de Envelope");
         assert_eq!((envelope.size, envelope.align), (48, 8));
 
         let string = compute_type_layout(&verified, &LayoutType::String, &target)
@@ -3674,7 +4441,8 @@ mod tests {
                 args: vec![LayoutType::String],
             },
             &target,
-        ).expect("layout AArch64 de List[String]");
+        )
+        .expect("layout AArch64 de List[String]");
         assert_eq!((list.size, list.align), (32, 8));
     }
 
@@ -3691,18 +4459,14 @@ mod tests {
                 fields: vec![field("value", LayoutType::Parameter("T".into()))],
             },
         }];
-        let verified = verify_type_layouts(&layouts)
-            .expect("plantilla genérica verificable");
+        let verified = verify_type_layouts(&layouts).expect("plantilla genérica verificable");
         let concrete = LayoutType::Named {
             name: "Holder".into(),
             args: vec![LayoutType::String],
         };
 
-        let physical = compute_type_layout(
-            &verified,
-            &concrete,
-            &TargetDataLayout::x86_64_sysv(),
-        ).expect("layout de Holder[String]");
+        let physical = compute_type_layout(&verified, &concrete, &TargetDataLayout::x86_64_sysv())
+            .expect("layout de Holder[String]");
         assert_eq!((physical.size, physical.align), (24, 8));
 
         let plan = DropGluePlan::build(&verified, concrete.clone())
@@ -3715,7 +4479,10 @@ mod tests {
             DropGlueBody::Struct { fields }
                 if fields.len() == 1 && fields[0].ty == LayoutType::String
         )));
-        assert!(!plan.functions.keys().any(|ty| matches!(ty, LayoutType::Parameter(_))));
+        assert!(!plan
+            .functions
+            .keys()
+            .any(|ty| matches!(ty, LayoutType::Parameter(_))));
     }
 
     #[test]
@@ -3727,10 +4494,14 @@ mod tests {
         }
 
         let verified = verify_type_layouts(&layouts_fixture()).expect("layouts verificados");
-        let root = LayoutType::Named { name: "Envelope".into(), args: vec![] };
+        let root = LayoutType::Named {
+            name: "Envelope".into(),
+            args: vec![],
+        };
         let plan = DropGluePlan::build(&verified, root).unwrap().unwrap();
         let mut c = emit_c_drop_glue_probe(&verified, &plan).expect("emisión C del Drop glue");
-        c.push_str(r#"
+        c.push_str(
+            r#"
 #include <stdio.h>
 
 static int external_drop_count;
@@ -3801,12 +4572,11 @@ int main(void) {
         drop_order[0], drop_order[1], drop_order[2], drop_order[3]);
     return 0;
 }
-"#);
+"#,
+        );
 
-        let directory = std::env::temp_dir().join(format!(
-            "vega_drop_glue_c_probe_{}",
-            std::process::id()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("vega_drop_glue_c_probe_{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let source = directory.join("probe.c");
         let executable = directory.join("probe");
@@ -3840,7 +4610,10 @@ int main(void) {
     fn unresolved_generic_layout_is_never_assigned_a_guessed_size() {
         let layouts = vec![FrontendTypeLayout {
             name: "Box".into(),
-            generic_params: vec![LayoutGenericParameter { name: "T".into(), bounds: vec![] }],
+            generic_params: vec![LayoutGenericParameter {
+                name: "T".into(),
+                bounds: vec![],
+            }],
             derives_copy: false,
             kind: FrontendTypeLayoutKind::Struct {
                 fields: vec![field("value", LayoutType::Parameter("T".into()))],
@@ -3851,20 +4624,17 @@ int main(void) {
             name: "Box".into(),
             args: vec![LayoutType::Parameter("T".into())],
         };
-        assert!(compute_type_layout(
-            &verified,
-            &unresolved,
-            &TargetDataLayout::x86_64_sysv(),
-        ).unwrap_err().contains("especializar"));
+        assert!(
+            compute_type_layout(&verified, &unresolved, &TargetDataLayout::x86_64_sysv(),)
+                .unwrap_err()
+                .contains("especializar")
+        );
         let concrete = LayoutType::Named {
             name: "Box".into(),
             args: vec![LayoutType::String],
         };
-        let computed = compute_type_layout(
-            &verified,
-            &concrete,
-            &TargetDataLayout::x86_64_sysv(),
-        ).unwrap();
+        let computed =
+            compute_type_layout(&verified, &concrete, &TargetDataLayout::x86_64_sysv()).unwrap();
         assert_eq!((computed.size, computed.align), (24, 8));
     }
 
@@ -3873,18 +4643,24 @@ int main(void) {
         let verified = verify_type_layouts(&[]).unwrap();
         let future = LayoutType::Named {
             name: "Future".into(),
-            args: vec![LayoutType::Named { name: "Result".into(), args: vec![
-                LayoutType::I64,
-                LayoutType::Named { name: "Error".into(), args: vec![] },
-            ]}],
+            args: vec![LayoutType::Named {
+                name: "Result".into(),
+                args: vec![
+                    LayoutType::I64,
+                    LayoutType::Named {
+                        name: "Error".into(),
+                        args: vec![],
+                    },
+                ],
+            }],
         };
 
         assert!(layout_contains_deferred_async(&verified, &future));
-        assert!(compute_type_layout(
-            &verified,
-            &future,
-            &TargetDataLayout::x86_64_sysv(),
-        ).unwrap_err().contains("state machine async"));
+        assert!(
+            compute_type_layout(&verified, &future, &TargetDataLayout::x86_64_sysv(),)
+                .unwrap_err()
+                .contains("state machine async")
+        );
 
         let plan = DropGluePlan::build(&verified, future).unwrap().unwrap();
         assert!(!plan.is_fully_executable());
@@ -3899,11 +4675,8 @@ int main(void) {
             released_lists: Arc::new(AtomicUsize::new(0)),
             order: Vec::new(),
         };
-        let error = execute_drop_glue(
-            &plan,
-            DropValue::Future { handle: 7 },
-            &mut runtime,
-        ).expect_err("no se debe simular Drop de un future sin state machine");
+        let error = execute_drop_glue(&plan, DropValue::Future { handle: 7 }, &mut runtime)
+            .expect_err("no se debe simular Drop de un future sin state machine");
         assert!(error.contains("falta el lowering de state machine async"));
         assert!(emit_c_drop_glue_probe(&verified, &plan).is_err());
     }
@@ -3927,18 +4700,24 @@ int main(void) {
             kind: FrontendTypeLayoutKind::Struct {
                 fields: vec![field(
                     "counter",
-                    LayoutType::Named { name: "rust_math.Counter".into(), args: vec![] },
+                    LayoutType::Named {
+                        name: "rust_math.Counter".into(),
+                        args: vec![],
+                    },
                 )],
             },
         };
         let verified = verify_type_layouts(&[native, wrapper]).unwrap();
-        let root = LayoutType::Named { name: "CounterBox".into(), args: vec![] };
+        let root = LayoutType::Named {
+            name: "CounterBox".into(),
+            args: vec![],
+        };
         assert!(layout_contains_rust_native_abi(&verified, &root));
-        assert!(compute_type_layout(
-            &verified,
-            &root,
-            &TargetDataLayout::x86_64_sysv(),
-        ).unwrap_err().contains("Rust nativo"));
+        assert!(
+            compute_type_layout(&verified, &root, &TargetDataLayout::x86_64_sysv(),)
+                .unwrap_err()
+                .contains("Rust nativo")
+        );
 
         let plan = DropGluePlan::build(&verified, root).unwrap().unwrap();
         assert!(plan.functions.values().any(|body| matches!(
@@ -3966,7 +4745,13 @@ int main(void) {
             generic_params: Vec::new(),
             derives_copy: false,
             kind: FrontendTypeLayoutKind::Struct {
-                fields: vec![field("value", LayoutType::Named { name: "NotDeclared".into(), args: vec![] })],
+                fields: vec![field(
+                    "value",
+                    LayoutType::Named {
+                        name: "NotDeclared".into(),
+                        args: vec![],
+                    },
+                )],
             },
         }];
         assert!(verify_type_layouts(&unknown_field).is_err());
@@ -3975,7 +4760,10 @@ int main(void) {
     #[test]
     fn builtin_error_drop_releases_its_owned_message_once() {
         let verified = verify_type_layouts(&[]).unwrap();
-        let root = LayoutType::Named { name: "Error".into(), args: vec![] };
+        let root = LayoutType::Named {
+            name: "Error".into(),
+            args: vec![],
+        };
         let plan = DropGluePlan::build(&verified, root).unwrap().unwrap();
         let mut runtime = CountingRuntime {
             external_drops: Arc::new(AtomicUsize::new(0)),
@@ -4009,12 +4797,16 @@ int main(void) {
             entry_fields,
             entry_size,
             entry_align,
-        } = map_layout.kind else {
+        } = map_layout.kind
+        else {
             panic!("Map debe conservar el layout independiente de sus entradas");
         };
         assert_eq!((entry_size, entry_align), (64, 8));
         assert_eq!(
-            entry_fields.iter().map(|field| field.name.as_str()).collect::<Vec<_>>(),
+            entry_fields
+                .iter()
+                .map(|field| field.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["key", "value", "hash", "key_id", "value_id", "live"],
         );
         assert_eq!(entry_fields[3].offset, 40);
@@ -4028,7 +4820,13 @@ int main(void) {
         let root = LayoutType::Named {
             name: "Result".into(),
             args: vec![
-                LayoutType::Named { name: "List".into(), args: vec![LayoutType::Named { name: "probe.Token".into(), args: vec![] }] },
+                LayoutType::Named {
+                    name: "List".into(),
+                    args: vec![LayoutType::Named {
+                        name: "probe.Token".into(),
+                        args: vec![],
+                    }],
+                },
                 LayoutType::String,
             ],
         };
@@ -4039,9 +4837,15 @@ int main(void) {
             released_lists: Arc::new(AtomicUsize::new(0)),
             order: Vec::new(),
         };
-        execute_drop_glue(&plan, DropValue::Result(Ok(Box::new(DropValue::List(vec![
-            DropValue::External(1), DropValue::External(2),
-        ])))), &mut runtime).unwrap();
+        execute_drop_glue(
+            &plan,
+            DropValue::Result(Ok(Box::new(DropValue::List(vec![
+                DropValue::External(1),
+                DropValue::External(2),
+            ])))),
+            &mut runtime,
+        )
+        .unwrap();
         assert_eq!(runtime.external_drops.load(Ordering::SeqCst), 2);
         assert_eq!(runtime.released_lists.load(Ordering::SeqCst), 2);
         assert_eq!(runtime.strings_dropped.load(Ordering::SeqCst), 0);

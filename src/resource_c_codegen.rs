@@ -3377,12 +3377,10 @@ impl<'a> FunctionEmitter<'a> {
                                 self.emit_expression(argument)?;
                                 format!("lg_int_to_str(ssa_{})", argument.0)
                             }
-                            _ => {
-                                return Err(err(
-                                    &self.source.name,
-                                    "to_string solo admite String, Bool e Int en Resource SSA C",
-                                ))
-                            }
+                            _ => return Err(err(
+                                &self.source.name,
+                                "to_string solo admite String, Bool e Int en Resource SSA C",
+                            )),
                         };
                         let owner = self.owner_for(id, &expression.ty)?;
                         let destination = self
@@ -5528,9 +5526,9 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     let standard_to_string = name == "to_string"
                         && expression.ty == Type::String
                         && arguments.len() == 1
-                        && source.expressions.get(arguments[0].0 as usize).is_some_and(|argument| {
-                            matches!(argument.ty, Type::String | Type::Bool | Type::I64)
-                        });
+                        && source.expressions.get(arguments[0].0 as usize).is_some_and(
+                            |argument| matches!(argument.ty, Type::String | Type::Bool | Type::I64),
+                        );
                     let standard_fs_call = matches!(
                         name.as_str(),
                         "fs.exists"

@@ -507,7 +507,8 @@ fn emit_value(
             callee: FrontendCallable::Named(name),
             arguments,
             ..
-        } if matches!(&expr.ty, Type::Vega { head, ownership: crate::verified_ir::ValueOwnership::Owned, .. } if head == name) => {
+        } if matches!(&expr.ty, Type::Vega { head, ownership: crate::verified_ir::ValueOwnership::Owned, .. } if head == name) =>
+        {
             output.push(ResourceInstruction::ConstructStruct {
                 value: id,
                 name: name.clone(),

@@ -3353,7 +3353,8 @@ impl<'a> FunctionEmitter<'a> {
                             format!("constructor Struct '{}' sin layout verificado", name),
                         )
                     })?;
-                let crate::verified_ir::FrontendTypeLayoutKind::Struct { fields } = &layout.kind else {
+                let crate::verified_ir::FrontendTypeLayoutKind::Struct { fields } = &layout.kind
+                else {
                     return Err(err(
                         &self.source.name,
                         format!("constructor '{}' no corresponde a un Struct", name),
@@ -3394,11 +3395,7 @@ impl<'a> FunctionEmitter<'a> {
                         self.emit_expression(*argument)?;
                         ssa_name(*argument)
                     };
-                    initializers.push(format!(
-                        ".f_{} = {}",
-                        ident(&field.name),
-                        initializer
-                    ));
+                    initializers.push(format!(".f_{} = {}", ident(&field.name), initializer));
                 }
                 if let Some(slot) = owner_slot {
                     self.value_slots.insert(*value, *slot);
@@ -4744,7 +4741,10 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         ) || fields.len() != arguments.len()
                             || fields.iter().zip(arguments).any(|(field, argument)| {
                                 layout_type_resource_type(&field.ty).as_ref()
-                                    != source.expressions.get(argument.0 as usize).map(|value| &value.ty)
+                                    != source
+                                        .expressions
+                                        .get(argument.0 as usize)
+                                        .map(|value| &value.ty)
                             })
                         {
                             return Some(format!(

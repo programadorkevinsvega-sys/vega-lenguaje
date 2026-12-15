@@ -5376,7 +5376,12 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     });
                     let result_constructor = matches!(name.as_str(), "Ok" | "Err")
                         && is_supported_result(&expression.ty);
+                    let standard_fs_call = matches!(
+                        name.as_str(),
+                        "fs.exists" | "fs.read_to_string" | "fs.write"
+                    );
                     if name != "print"
+                        && !standard_fs_call
                         && struct_layout.is_none()
                         && !result_constructor
                         && !known_functions.contains(name.as_str())

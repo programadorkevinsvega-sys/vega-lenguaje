@@ -36,7 +36,7 @@ Este apartado fija la dirección del lenguaje; no adelanta fases de implementaci
 
 - Typeck registra Option[T] como `Some(T)`/`None` y Result[T,E] como `Ok(T)`/`Err(E)`. Comprueba `match` exhaustivo para enums conocidos y Bool.
 - `?` sobre Result comprueba el tipo de error de retorno y exige `From` cuando difiere; `?` sobre Option exige retorno Option. `unwrap` está clasificado como consumo por ownership.
-- El runtime/backend no debe inferirse desde el frontend: C Resource SSA y ASM tienen rutas acotadas de Option para Map. `String.to_int` está en el generador AST histórico de pruebas, no en el backend C de producción; ASM tampoco ofrece Result genérico.
+- El runtime/backend no debe inferirse desde el frontend: C Resource SSA implementa rutas acotadas de Option y `String.to_int() -> Result[Int, Error]`, incluida propagación compatible con `?`; esto no habilita Result genérico. ASM tampoco ofrece Result general.
 - Struct/Enum son reconocidos por AST/parser/typeck y existen layouts/planes Drop parciales. Los backends de producción todavía no admiten codegen general de Struct/Enum desde Resource SSA.
 - `Never` es interno al type checker; no se acepta aún como tipo builtin de usuario. La exhaustividad y el flujo divergente se comprueban en frontend, pero su soporte backend depende del pipeline verificado.
 

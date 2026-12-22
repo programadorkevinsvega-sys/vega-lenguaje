@@ -25,8 +25,8 @@ fn offset(slot: usize) -> isize {
     -8 * (slot as isize + 1)
 }
 
-/// Emite ensamblador directamente desde la IR frontend y el CFG de ownership
-/// verificados. Esta ruta no vuelve a recorrer el AST ni la IR escalar histórica.
+/// Emite ensamblador desde la IR low-level CFG/SSA verificada para escalares;
+/// conserva rutas verificadas separadas para recursos que aún no bajan a ella.
 /// Backend entry point that receives the same concrete Drop plans as C.
 /// x86-64 ASM currently implements only scalar Copy values, so any owner plan
 /// is rejected rather than bypassing verified destruction semantics.
@@ -156,6 +156,36 @@ pub fn generate_verified_with_resources(
             .collect::<Vec<_>>()
     })?;
     generate_low_level_verified(&lowered)
+}
+
+/// Production ASM entry point for the same canonical verified backend input
+/// used by C. Scalar SSA and Resource SSA cannot be mixed with separately
+/// lowered ownership or Drop data at this boundary.
+pub fn generate_from_verified_backend(
+    backend: &crate::verified_backend::VerifiedBackendModule,
+) -> Result<String, Vec<String>> {
+    let frontend = backend
+        .source()
+        .frontend
+        .as_ref()
+        .ok_or_else(|| vec!["backend ASM: entrada verificada sin frontend tipado".into()])?;
+    let can_emit_scalar_ssa = backend.scalar_ssa().is_some()
+        && backend.drop_plans().is_empty()
+        && frontend.declarations.is_empty()
+        && frontend.borrow_contracts.is_empty()
+        && backend
+            .resources()
+            .functions
+            .iter()
+            .all(|function| function.owner_model.definitions.is_empty());
+    if can_emit_scalar_ssa {
+        return generate_low_level_verified(
+            backend
+                .scalar_ssa()
+                .expect("scalar SSA validada por VerifiedBackendModule"),
+        );
+    }
+    generate_verified_with_resources(backend.source(), backend.resources(), backend.drop_plans())
 }
 
 /// Emits the verified low-level block/SSA module. SSA values are spilled to

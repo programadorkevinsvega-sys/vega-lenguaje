@@ -105,6 +105,11 @@ pub enum ResourceInstruction {
         source: ValueId,
         owner_slot: Option<LocalId>,
     },
+    MapClone {
+        call: ValueId,
+        source: ValueId,
+        owner_slot: Option<LocalId>,
+    },
     MapInsert {
         container: ValueId,
         key: ValueId,
@@ -560,6 +565,17 @@ fn emit_value(
                 && name == "clone"
             {
                 output.push(ResourceInstruction::ListClone {
+                    call: id,
+                    source: *receiver,
+                    owner_slot,
+                });
+                return Ok(());
+            }
+            if type_head(receiver_type) == Some("Map")
+                && *receiver_mode == Some(ParamMode::Read)
+                && name == "clone"
+            {
+                output.push(ResourceInstruction::MapClone {
                     call: id,
                     source: *receiver,
                     owner_slot,
@@ -1315,6 +1331,42 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                             errors.push(ResourceIrError {
                                 function: function.name.clone(),
                                 message: "ListClone requiere una fuente List propietaria".into(),
+                            });
+                        }
+                    }
+                    ResourceInstruction::MapClone {
+                        call,
+                        source,
+                        owner_slot,
+                    } => {
+                        if call == source
+                            || owner_slot.is_some_and(|slot| slot.0 as usize >= local_count)
+                        {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message: "MapClone contiene ValueId o slot inválido".into(),
+                            });
+                        }
+                        if let Err(message) =
+                            verify_container_owner(function, *call, *owner_slot, ContainerKind::Map)
+                        {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message,
+                            });
+                        }
+                        if !function
+                            .owner_model
+                            .value_bindings
+                            .iter()
+                            .find(|binding| binding.value == *source)
+                            .is_some_and(|binding| {
+                                type_head(&binding.ty) == Some("Map") && resource_owner(&binding.ty)
+                            })
+                        {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message: "MapClone requiere una fuente Map propietaria".into(),
                             });
                         }
                     }

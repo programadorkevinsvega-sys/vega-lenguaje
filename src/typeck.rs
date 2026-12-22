@@ -1118,6 +1118,29 @@ impl Tc {
                         let label = format!("{}.{}", self_ref.name, f.name);
                         self.check_fn(f, Some(st.clone()), label);
                     }
+                    if let Some(trait_type) = &i.for_type {
+                        if let Some(Item::Trait(trait_decl)) = program
+                            .items
+                            .iter()
+                            .find(|item| matches!(item, Item::Trait(t) if t.name == i.target.name))
+                        {
+                            for method in &trait_decl.fns {
+                                if method.body.is_some()
+                                    && !i
+                                        .fns
+                                        .iter()
+                                        .any(|implemented| implemented.name == method.name)
+                                {
+                                    let concrete_self = self.lower(trait_type, &[]);
+                                    self.check_fn(
+                                        method,
+                                        Some(concrete_self),
+                                        format!("{}.{}", trait_type.name, method.name),
+                                    );
+                                }
+                            }
+                        }
+                    }
                 }
                 Item::Trait(t) => {
                     for f in &t.fns {

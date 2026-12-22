@@ -49,6 +49,113 @@ fn external_symbol(name: &str) -> String {
     format!("vega_{}", ident(&normalized))
 }
 
+fn external_method_name(
+    external_calls: &[String],
+    receiver: &Type,
+    method: &str,
+) -> Option<String> {
+    let type_name = match receiver {
+        Type::Resource(type_name) => type_name,
+        Type::Vega {
+            head,
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+            ..
+        } if is_nominal_owned_type(receiver) => head,
+        _ => return None,
+    };
+    let expected = format!("{type_name}::{method}");
+    external_calls
+        .iter()
+        .find(|name| **name == expected)
+        .cloned()
+}
+
+fn unify_external_type(
+    pattern: &Type,
+    actual: &Type,
+    generic_params: &[String],
+    substitutions: &mut HashMap<String, Type>,
+) -> bool {
+    match pattern {
+        Type::Unknown(name) if generic_params.iter().any(|generic| generic == name) => {
+            if matches!(actual, Type::Unknown(_) | Type::AnyRead) {
+                return false;
+            }
+            match substitutions.get(name) {
+                Some(previous) => previous == actual,
+                None => {
+                    substitutions.insert(name.clone(), actual.clone());
+                    true
+                }
+            }
+        }
+        Type::Vega {
+            head: expected_head,
+            args: expected_args,
+            ..
+        } => match actual {
+            Type::Vega { head, args, .. }
+                if head == expected_head && args.len() == expected_args.len() =>
+            {
+                expected_args.iter().zip(args).all(|(pattern, actual)| {
+                    unify_external_type(pattern, actual, generic_params, substitutions)
+                })
+            }
+            _ => false,
+        },
+        Type::Ref {
+            kind: expected_kind,
+            pointee,
+        } => {
+            matches!(actual, Type::Ref { kind, pointee: actual } if kind == expected_kind && unify_external_type(pointee, actual, generic_params, substitutions))
+        }
+        _ => pattern == actual,
+    }
+}
+
+fn external_generic_symbol(
+    declarations: &[crate::verified_ir::FrontendExternalGeneric],
+    name: &str,
+    arguments: &[Type],
+    return_type: &Type,
+) -> Option<String> {
+    let declaration = declarations
+        .iter()
+        .find(|declaration| declaration.name == name)?;
+    if declaration.parameter_types.len() != arguments.len() {
+        return None;
+    }
+    let mut substitutions = HashMap::new();
+    if !declaration
+        .parameter_types
+        .iter()
+        .zip(arguments)
+        .all(|(pattern, actual)| {
+            unify_external_type(
+                pattern,
+                actual,
+                &declaration.generic_params,
+                &mut substitutions,
+            )
+        })
+        || !unify_external_type(
+            &declaration.return_type,
+            return_type,
+            &declaration.generic_params,
+            &mut substitutions,
+        )
+    {
+        return None;
+    }
+    let suffix = declaration
+        .generic_params
+        .iter()
+        .map(|generic| type_mangle(substitutions.get(generic)?))
+        .collect::<Option<Vec<_>>>()?
+        .join("_");
+    Some(format!("{}__{}", external_symbol(name), suffix))
+}
+
 fn c_bytes(bytes: &[u8]) -> String {
     let mut output = String::from("\"");
     for byte in bytes {
@@ -105,10 +212,10 @@ fn is_nominal_owned_type(ty: &Type) -> bool {
     matches!(
         ty,
         Type::Vega {
-            args,
+            head,
             ownership: crate::verified_ir::ValueOwnership::Owned,
             ..
-        } if args.is_empty()
+        } if !matches!(head.as_str(), "String" | "List" | "Map" | "Option" | "Result" | "Box" | "Shared" | "Weak" | "Mutex")
     )
 }
 
@@ -297,7 +404,14 @@ fn type_mangle(ty: &Type) -> Option<String> {
             head,
             args,
             ownership: crate::verified_ir::ValueOwnership::Owned,
-        } if args.is_empty() => Some(ident(head)),
+        } => {
+            let mut name = ident(head);
+            for argument in args {
+                name.push('_');
+                name.push_str(&type_mangle(argument)?);
+            }
+            Some(name)
+        }
         _ => None,
     }
 }
@@ -372,16 +486,26 @@ fn c_owned_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
                 "lg_owned_list_owned_str".into()
             }),
             Type::Resource(name) => Some(format!("lg_{}", ident(name))),
-            Type::Vega {
-                head,
-                args,
-                ownership,
-                ..
-            } if args.is_empty() && *ownership != crate::verified_ir::ValueOwnership::Unknown => {
-                Some(format!("lg_{}", ident(head)))
+            Type::Vega { ownership, .. }
+                if is_nominal_owned_type(ty)
+                    && *ownership != crate::verified_ir::ValueOwnership::Unknown =>
+            {
+                Some(if mode == Some(ParamMode::Read) {
+                    format!("const lg_{} *", type_mangle(ty)?)
+                } else {
+                    format!("lg_{}", type_mangle(ty)?)
+                })
             }
             _ => None,
         })
+}
+
+fn external_abi_type(ty: &Type, mode: ParamMode) -> Option<String> {
+    if *ty == Type::String && mode == ParamMode::Read {
+        Some("lg_str_view".into())
+    } else {
+        c_owned_type(ty, Some(mode))
+    }
 }
 
 fn c_owned_drop(ty: &Type) -> Option<String> {
@@ -408,13 +532,11 @@ fn c_owned_drop(ty: &Type) -> Option<String> {
             ))
         }
         Type::Resource(name) => Some(format!("lg_drop_{}", ident(name))),
-        Type::Vega {
-            head,
-            args,
-            ownership,
-            ..
-        } if args.is_empty() && *ownership == crate::verified_ir::ValueOwnership::Owned => {
-            Some(format!("lg_drop_{}", ident(head)))
+        Type::Vega { ownership, .. }
+            if is_nominal_owned_type(ty)
+                && *ownership == crate::verified_ir::ValueOwnership::Owned =>
+        {
+            Some(format!("lg_drop_{}", type_mangle(ty)?))
         }
         _ => None,
     }
@@ -440,16 +562,21 @@ fn c_move_symbol(ty: &Type) -> Option<String> {
             Some(format!("{}_move", option_type_name_for(ty)?))
         }
         Type::Resource(name) => Some(format!("lg_move_{}", ident(name))),
-        Type::Vega {
-            head,
-            args,
-            ownership,
-            ..
-        } if args.is_empty() && *ownership == crate::verified_ir::ValueOwnership::Owned => {
-            Some(format!("lg_move_{}", ident(head)))
+        Type::Vega { ownership, .. }
+            if is_nominal_owned_type(ty)
+                && *ownership == crate::verified_ir::ValueOwnership::Owned =>
+        {
+            Some(format!("lg_move_{}", type_mangle(ty)?))
         }
         _ => None,
     }
+}
+
+fn c_has_active_state(ty: &Type) -> bool {
+    matches!(ty, Type::String)
+        || is_supported_list(ty)
+        || is_supported_map(ty)
+        || option_payload_type(ty).is_some_and(|payload| *payload != Type::I64)
 }
 
 fn local_name(local: crate::verified_ir::LocalId) -> String {
@@ -475,7 +602,13 @@ fn layout_type_c(ty: &crate::verified_ir::LayoutType) -> Option<String> {
         LayoutType::String => Some("lg_owned_str".into()),
         LayoutType::Named { name, args } => {
             if name == "String" && args.is_empty() {
-                Some("lg_str".into())
+                Some("lg_owned_str".into())
+            } else if name == "List" || name == "Map" {
+                let ty = layout_type_resource_type(&LayoutType::Named {
+                    name: name.clone(),
+                    args: args.clone(),
+                })?;
+                c_owned_type(&ty, None)
             } else if args.is_empty() {
                 Some(format!("lg_{}", ident(name)))
             } else {
@@ -497,6 +630,44 @@ fn layout_type_c(ty: &crate::verified_ir::LayoutType) -> Option<String> {
     }
 }
 
+fn layout_type_ffi_c(ty: &crate::verified_ir::LayoutType) -> Option<String> {
+    use crate::verified_ir::LayoutType;
+    match ty {
+        LayoutType::String => Some("lg_str".into()),
+        LayoutType::Named { name, args } if name == "String" && args.is_empty() => {
+            Some("lg_str".into())
+        }
+        LayoutType::Named { name, args } => {
+            let mut mangled = ident(name);
+            for argument in args {
+                mangled.push('_');
+                mangled.push_str(&layout_type_mangle(argument)?);
+            }
+            Some(format!("lg_{mangled}"))
+        }
+        other => layout_type_c(other),
+    }
+}
+
+fn layout_type_mangle(ty: &crate::verified_ir::LayoutType) -> Option<String> {
+    use crate::verified_ir::LayoutType;
+    match ty {
+        LayoutType::Unit => Some("Unit".into()),
+        LayoutType::Bool => Some("Bool".into()),
+        LayoutType::I64 => Some("Int".into()),
+        LayoutType::String => Some("Str".into()),
+        LayoutType::Named { name, args } => {
+            let mut result = ident(name);
+            for argument in args {
+                result.push('_');
+                result.push_str(&layout_type_mangle(argument)?);
+            }
+            Some(result)
+        }
+        _ => None,
+    }
+}
+
 fn layout_move_name(name: &str) -> String {
     format!("lg_move_{}", ident(name))
 }
@@ -505,16 +676,212 @@ fn layout_drop_name(name: &str) -> String {
     format!("lg_drop_{}", ident(name))
 }
 
-fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
-    use crate::verified_ir::{DestructorContract, FrontendTypeLayoutKind};
-    let mut output = String::new();
-    for layout in &frontend.layouts {
-        if !layout.generic_params.is_empty() {
+fn collect_concrete_types(ty: &Type, output: &mut BTreeSet<Type>) {
+    if let Type::Vega { head, args, .. } = ty {
+        output.insert(ty.clone());
+        for argument in args {
+            collect_concrete_types(argument, output);
+        }
+        let _ = head;
+    }
+}
+
+fn type_to_layout(ty: &Type) -> Option<crate::verified_ir::LayoutType> {
+    use crate::verified_ir::LayoutType;
+    match ty {
+        Type::Unit => Some(LayoutType::Unit),
+        Type::Bool => Some(LayoutType::Bool),
+        Type::I64 => Some(LayoutType::I64),
+        Type::String => Some(LayoutType::String),
+        Type::Resource(name) => Some(LayoutType::Named {
+            name: name.clone(),
+            args: Vec::new(),
+        }),
+        Type::Vega { head, args, .. } => Some(LayoutType::Named {
+            name: head.clone(),
+            args: args
+                .iter()
+                .map(type_to_layout)
+                .collect::<Option<Vec<_>>>()?,
+        }),
+        Type::F64 | Type::Function { .. } | Type::Unknown(_) | Type::AnyRead | Type::Ref { .. } => {
+            None
+        }
+    }
+}
+
+fn substitute_layout_type(
+    ty: &crate::verified_ir::LayoutType,
+    substitutions: &HashMap<String, crate::verified_ir::LayoutType>,
+) -> Option<crate::verified_ir::LayoutType> {
+    use crate::verified_ir::LayoutType;
+    match ty {
+        LayoutType::Parameter(name) => substitutions.get(name).cloned(),
+        LayoutType::Named { name, args } => Some(LayoutType::Named {
+            name: name.clone(),
+            args: args
+                .iter()
+                .map(|argument| substitute_layout_type(argument, substitutions))
+                .collect::<Option<Vec<_>>>()?,
+        }),
+        LayoutType::View => Some(LayoutType::View),
+        _ => Some(ty.clone()),
+    }
+}
+
+fn specialized_layouts(
+    frontend: &FrontendModule,
+) -> Result<Vec<crate::verified_ir::FrontendTypeLayout>> {
+    use crate::verified_ir::{FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField};
+    let generic_layouts = frontend
+        .layouts
+        .iter()
+        .filter(|layout| !layout.generic_params.is_empty())
+        .map(|layout| (layout.name.clone(), layout))
+        .collect::<HashMap<_, _>>();
+    let mut concrete_types = BTreeSet::new();
+    for function in &frontend.functions {
+        collect_concrete_types(&function.return_type, &mut concrete_types);
+        for local in &function.locals {
+            collect_concrete_types(&local.ty, &mut concrete_types);
+        }
+        for expression in &function.expressions {
+            collect_concrete_types(&expression.ty, &mut concrete_types);
+        }
+    }
+    let mut output = frontend
+        .layouts
+        .iter()
+        .filter(|layout| layout.generic_params.is_empty())
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut emitted_names = output
+        .iter()
+        .map(|layout| layout.name.clone())
+        .collect::<BTreeSet<_>>();
+    for ty in concrete_types {
+        let Type::Vega { head, args, .. } = &ty else {
+            continue;
+        };
+        let Some(layout) = generic_layouts.get(head) else {
+            continue;
+        };
+        if layout.generic_params.len() != args.len() {
             return Err(err(
                 "<layouts>",
-                format!("layout genérico sin especialización C: {}", layout.name),
+                format!(
+                    "{} espera {} argumentos genéricos, recibió {}",
+                    head,
+                    layout.generic_params.len(),
+                    args.len()
+                ),
             ));
         }
+        let name = type_mangle(&ty)
+            .ok_or_else(|| err("<layouts>", format!("sin nombre C para {:?}", ty)))?;
+        if !emitted_names.insert(name.clone()) {
+            continue;
+        }
+        let substitutions = layout
+            .generic_params
+            .iter()
+            .zip(args)
+            .map(|(parameter, argument)| {
+                type_to_layout(argument).map(|layout| (parameter.name.clone(), layout))
+            })
+            .collect::<Option<HashMap<_, _>>>()
+            .ok_or_else(|| {
+                err(
+                    "<layouts>",
+                    format!("tipo no representable al especializar {}", name),
+                )
+            })?;
+        let kind = match &layout.kind {
+            FrontendTypeLayoutKind::Struct { fields } => FrontendTypeLayoutKind::Struct {
+                fields: fields
+                    .iter()
+                    .map(|field| {
+                        Some(LayoutField {
+                            name: field.name.clone(),
+                            ty: substitute_layout_type(&field.ty, &substitutions)?,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| err("<layouts>", format!("campo no concretado en {}", name)))?,
+            },
+            FrontendTypeLayoutKind::Enum { variants } => FrontendTypeLayoutKind::Enum {
+                variants: variants
+                    .iter()
+                    .map(|variant| {
+                        Some(crate::verified_ir::LayoutVariant {
+                            name: variant.name.clone(),
+                            fields: variant
+                                .fields
+                                .iter()
+                                .map(|field| {
+                                    Some(LayoutField {
+                                        name: field.name.clone(),
+                                        ty: substitute_layout_type(&field.ty, &substitutions)?,
+                                    })
+                                })
+                                .collect::<Option<Vec<_>>>()?,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| {
+                        err("<layouts>", format!("variante no concretada en {}", name))
+                    })?,
+            },
+            FrontendTypeLayoutKind::Opaque { destructor } => FrontendTypeLayoutKind::Opaque {
+                destructor: destructor.clone(),
+            },
+        };
+        output.push(FrontendTypeLayout {
+            name,
+            generic_params: Vec::new(),
+            derives_copy: layout.derives_copy,
+            kind,
+        });
+    }
+    output.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(output)
+}
+
+fn emit_opaque_layouts(layouts: &[crate::verified_ir::FrontendTypeLayout]) -> Result<String> {
+    use crate::verified_ir::{DestructorContract, FrontendTypeLayoutKind};
+    let mut output = String::new();
+    let mut ordered_layouts = Vec::with_capacity(layouts.len());
+    let mut remaining = layouts.iter().collect::<Vec<_>>();
+    let mut complete_names = BTreeSet::new();
+    while !remaining.is_empty() {
+        let next = remaining.iter().position(|layout| {
+            let FrontendTypeLayoutKind::Struct { fields } = &layout.kind else {
+                return true;
+            };
+            fields.iter().all(|field| match &field.ty {
+                crate::verified_ir::LayoutType::Named { name, args }
+                    if args.is_empty()
+                        && layouts.iter().any(|candidate| {
+                            candidate.name == *name
+                                && matches!(candidate.kind, FrontendTypeLayoutKind::Struct { .. })
+                        }) =>
+                {
+                    complete_names.contains(name)
+                }
+                _ => true,
+            })
+        });
+        let Some(index) = next else {
+            return Err(err(
+                "<layouts>",
+                "layouts C recursivos por valor sin orden topológico verificable",
+            ));
+        };
+        let layout = remaining.remove(index);
+        complete_names.insert(layout.name.clone());
+        ordered_layouts.push(layout);
+    }
+    for layout in &ordered_layouts {
         if matches!(
             layout.name.as_str(),
             "Error" | "Listener" | "Conn" | "String"
@@ -525,7 +892,7 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
         let cty = format!("lg_{}", name);
         output.push_str(&format!("typedef struct {} {};\n", cty, cty));
     }
-    for layout in &frontend.layouts {
+    for layout in &ordered_layouts {
         if matches!(
             layout.name.as_str(),
             "Error" | "Listener" | "Conn" | "String"
@@ -563,7 +930,12 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
             FrontendTypeLayoutKind::Struct { fields } => {
                 output.push_str(&format!("struct {} {{\n", cty));
                 for field in fields {
-                    let field_type = layout_type_c(&field.ty).ok_or_else(|| {
+                    let field_type = (if layout.name.contains('.') {
+                        layout_type_ffi_c(&field.ty)
+                    } else {
+                        layout_type_c(&field.ty)
+                    })
+                    .ok_or_else(|| {
                         err(
                             "<layouts>",
                             format!(
@@ -617,7 +989,7 @@ fn emit_opaque_layouts(frontend: &FrontendModule) -> Result<String> {
             }
         }
     }
-    for layout in &frontend.layouts {
+    for layout in layouts {
         if matches!(
             &layout.kind,
             FrontendTypeLayoutKind::Struct { .. } | FrontendTypeLayoutKind::Enum { .. }
@@ -663,11 +1035,11 @@ fn layout_type_resource_type(ty: &crate::verified_ir::LayoutType) -> Option<Type
 }
 
 /// Emits recursive Drop glue after collection helpers have been generated.
-fn emit_layout_drop_glue(frontend: &FrontendModule) -> Result<String> {
+fn emit_layout_drop_glue(layouts: &[crate::verified_ir::FrontendTypeLayout]) -> Result<String> {
     use crate::verified_ir::FrontendTypeLayoutKind;
     let mut output = String::new();
 
-    for layout in &frontend.layouts {
+    for layout in layouts {
         if matches!(&layout.kind, FrontendTypeLayoutKind::Opaque { .. })
             || matches!(
                 layout.name.as_str(),
@@ -683,7 +1055,7 @@ fn emit_layout_drop_glue(frontend: &FrontendModule) -> Result<String> {
         ));
     }
 
-    for layout in &frontend.layouts {
+    for layout in layouts {
         if matches!(&layout.kind, FrontendTypeLayoutKind::Opaque { .. })
             || matches!(
                 layout.name.as_str(),
@@ -706,6 +1078,7 @@ fn emit_layout_drop_glue(frontend: &FrontendModule) -> Result<String> {
                     cty,
                     cty
                 ));
+                output.push_str("    (void)remaining;\n");
                 for field in fields.iter().rev() {
                     let field_ty = layout_type_resource_type(&field.ty).ok_or_else(|| {
                         err(
@@ -716,7 +1089,12 @@ fn emit_layout_drop_glue(frontend: &FrontendModule) -> Result<String> {
                             ),
                         )
                     })?;
-                    if let Some(drop_fn) = c_owned_drop(&field_ty) {
+                    if is_external_layout_name(&layout.name) && field_ty == Type::String {
+                        output.push_str(&format!(
+                            "    lg_drop_str(&remaining.f_{});\n",
+                            ident(&field.name)
+                        ));
+                    } else if let Some(drop_fn) = c_owned_drop(&field_ty) {
                         output.push_str(&format!(
                             "    {}(&remaining.f_{});\n",
                             drop_fn,
@@ -844,6 +1222,46 @@ fn emit_result_helpers(frontend: &FrontendModule) -> Result<String> {
     Ok(output)
 }
 
+fn emit_net_runtime_helpers(frontend: &FrontendModule) -> String {
+    let calls = frontend
+        .functions
+        .iter()
+        .flat_map(|function| &function.expressions)
+        .collect::<Vec<_>>();
+    let needs_net = calls.iter().any(|expression| {
+        matches!(
+            &expression.kind,
+            FrontendExpressionKind::Call {
+                callee: FrontendCallable::Method { name, .. },
+                ..
+            } if matches!(name.as_str(), "accept" | "read_request" | "respond")
+        ) || matches!(
+            &expression.kind,
+            FrontendExpressionKind::Call {
+                callee: FrontendCallable::Named(name),
+                ..
+            } if matches!(name.as_str(), "net.listen" | "net::listen")
+        )
+    });
+    if !needs_net {
+        return String::new();
+    }
+    let needs_owned_runtime_str = calls.iter().any(|expression| {
+        matches!(
+            &expression.kind,
+            FrontendExpressionKind::Call { callee: FrontendCallable::Method { name, .. }, .. }
+                if name == "read_request"
+        )
+    });
+    let mut output = String::from(
+        "static inline lg_Listener lg_move_Listener(lg_Listener *source) { if (source == NULL || source->fd < 0) lg_panic(\"move de Listener inactivo\"); lg_Listener moved = *source; source->fd = -1; return moved; }\nstatic inline lg_Conn lg_move_Conn(lg_Conn *source) { if (source == NULL || source->fd < 0) lg_panic(\"move de Conn inactiva\"); lg_Conn moved = *source; source->fd = -1; return moved; }\n",
+    );
+    if needs_owned_runtime_str {
+        output.push_str("static inline lg_owned_str lg_owned_str_from_runtime(lg_str value) { lg_owner_id owner = lg_dynamic_owner_id_next(); return lg_owned_str_init(value, owner.function, owner.index, owner.kind); }\n");
+    }
+    output
+}
+
 fn emit_external_prototypes(frontend: &FrontendModule) -> Result<String> {
     let mut signatures = BTreeMap::<String, String>::new();
     for function in &frontend.functions {
@@ -881,7 +1299,7 @@ fn emit_external_prototypes(frontend: &FrontendModule) -> Result<String> {
             }
             let mut params = Vec::new();
             for (ty, mode) in expected_argument_types.iter().zip(argument_modes) {
-                let cty = c_owned_type(ty, Some(*mode)).ok_or_else(|| {
+                let cty = external_abi_type(ty, *mode).ok_or_else(|| {
                     err(
                         &function.name,
                         format!("tipo de parámetro externo no soportado: {:?}", ty),
@@ -895,7 +1313,27 @@ fn emit_external_prototypes(frontend: &FrontendModule) -> Result<String> {
                     format!("retorno externo no soportado: {:?}", expression.ty),
                 )
             })?;
-            let symbol = external_symbol(name);
+            let specialized = external_generic_symbol(
+                &frontend.external_generics,
+                name,
+                expected_argument_types,
+                &expression.ty,
+            );
+            if frontend
+                .external_generics
+                .iter()
+                .any(|declaration| declaration.name == *name)
+                && specialized.is_none()
+            {
+                return Err(err(
+                    &function.name,
+                    format!(
+                        "no se pudo derivar una especialización C verificada para {}",
+                        name
+                    ),
+                ));
+            }
+            let symbol = specialized.unwrap_or_else(|| external_symbol(name));
             let signature = format!(
                 "extern {} {}({});\n",
                 ret,
@@ -911,6 +1349,76 @@ fn emit_external_prototypes(frontend: &FrontendModule) -> Result<String> {
                     return Err(err(
                         &function.name,
                         format!("firmas externas incompatibles para {}", name),
+                    ));
+                }
+            }
+        }
+    }
+    for function in &frontend.functions {
+        for expression in &function.expressions {
+            let FrontendExpressionKind::Call {
+                callee: FrontendCallable::Method { receiver, name },
+                arguments,
+                receiver_mode: Some(receiver_mode),
+                argument_modes,
+                expected_argument_types,
+            } = &expression.kind
+            else {
+                continue;
+            };
+            let receiver_type = &function
+                .expressions
+                .get(receiver.0 as usize)
+                .ok_or_else(|| err(&function.name, "receptor externo inexistente"))?
+                .ty;
+            let Some(external_name) =
+                external_method_name(&frontend.external_calls, receiver_type, name)
+            else {
+                continue;
+            };
+            if !is_nominal_owned_type(receiver_type)
+                || arguments.len() != expected_argument_types.len()
+                || arguments.len() != argument_modes.len()
+            {
+                return Err(err(
+                    &function.name,
+                    format!("firma externa de método inválida: {}", external_name),
+                ));
+            }
+            let receiver_c = c_owned_type(receiver_type, None)
+                .ok_or_else(|| err(&function.name, "handle externo sin tipo C"))?;
+            let mut params = vec![if *receiver_mode == ParamMode::Mut {
+                format!("{} *", receiver_c)
+            } else {
+                receiver_c
+            }];
+            for (ty, mode) in expected_argument_types.iter().zip(argument_modes) {
+                let cty = if is_nominal_owned_type(ty) {
+                    c_owned_type(ty, None)
+                } else {
+                    external_abi_type(ty, *mode)
+                }
+                .ok_or_else(|| {
+                    err(
+                        &function.name,
+                        format!("parámetro de método externo no soportado: {:?}", ty),
+                    )
+                })?;
+                params.push(if *mode == ParamMode::Mut {
+                    format!("{} *", cty)
+                } else {
+                    cty
+                });
+            }
+            let ret = c_owned_type(&expression.ty, None)
+                .ok_or_else(|| err(&function.name, "retorno de método externo no soportado"))?;
+            let symbol = external_symbol(&external_name);
+            let signature = format!("extern {} {}({});\n", ret, symbol, params.join(", "));
+            if let Some(previous) = signatures.insert(symbol.clone(), signature.clone()) {
+                if previous != signature {
+                    return Err(err(
+                        &function.name,
+                        format!("firmas externas incompatibles para {}", external_name),
                     ));
                 }
             }
@@ -995,7 +1503,7 @@ fn emit_owned_list_instance(element: &Type) -> String {
     let Some(clone_body) = map_value_clone(element, "value").or_else(|| {
         is_nominal_owned_type(element).then(|| {
             format!(
-                "lg_panic(\"clonación de tipo propietario no soportada\"); return ({element_c}){{ 0 }};"
+                "(void)value; lg_panic(\"clonación de tipo propietario no soportada\"); return ({element_c}){{ 0 }};"
             )
         })
     }) else {
@@ -1154,7 +1662,7 @@ fn emit_option_helpers(payload: &Type) -> Option<String> {
              }}\n\
          }}\n\
          static inline {value} {name}_unwrap({name} *source) {{\n\
-             if (source == NULL || source->active != 1 || !source->is_some) lg_panic(\"unwrap de Option vacía\");\n\
+             if (source == NULL || source->active != 1 || !source->is_some) lg_panic(\"unwrap sobre None\");\n\
              {value} result = {unwrap_value};\n\
              source->is_some = false;\n\
              return result;\n\
@@ -1365,12 +1873,17 @@ struct FunctionEmitter<'a> {
     owned_values: BTreeSet<ValueId>,
     consumed_owned_values: BTreeSet<ValueId>,
     pending_moves: HashMap<crate::verified_ir::LocalId, Vec<String>>,
+    deferred_return_drops: Vec<(crate::verified_ir::LocalId, Type)>,
+    deferred_expression_drops: Vec<(ValueId, crate::verified_ir::LocalId, Type)>,
+    pending_pattern_reads: Vec<(String, Type)>,
     completed_moves: HashMap<crate::verified_ir::LocalId, usize>,
     remaining_move_events: HashMap<crate::verified_ir::LocalId, usize>,
     for_exits: BTreeMap<u32, Vec<u32>>,
+    for_struct_bindings: HashMap<crate::verified_ir::LocalId, u32>,
     next_transfer: usize,
     output: String,
     external_calls: &'a [String],
+    external_generics: &'a [crate::verified_ir::FrontendExternalGeneric],
     layouts: &'a [crate::verified_ir::FrontendTypeLayout],
 }
 
@@ -1381,6 +1894,7 @@ impl<'a> FunctionEmitter<'a> {
         functions: &'a HashMap<String, &'a FrontendFunction>,
         symbols: &'a HashMap<String, String>,
         external_calls: &'a [String],
+        external_generics: &'a [crate::verified_ir::FrontendExternalGeneric],
         layouts: &'a [crate::verified_ir::FrontendTypeLayout],
     ) -> Self {
         let mut value_slots = resource
@@ -1479,6 +1993,25 @@ impl<'a> FunctionEmitter<'a> {
                 for_exits.entry(*exit).or_default().push(block.id);
             }
         }
+        let for_struct_bindings = resource
+            .blocks
+            .iter()
+            .filter_map(|block| {
+                let crate::ownership_cfg::OwnershipTerminator::ForNext {
+                    iterable,
+                    pattern: crate::verified_ir::FrontendPattern::Bind(local),
+                    ..
+                } = &block.terminator
+                else {
+                    return None;
+                };
+                let element = source
+                    .expressions
+                    .get(iterable.0 as usize)
+                    .and_then(|expression| list_element_type(&expression.ty))?;
+                is_nominal_owned_type(element).then_some((*local, block.id))
+            })
+            .collect();
         Self {
             source,
             resource,
@@ -1495,13 +2028,75 @@ impl<'a> FunctionEmitter<'a> {
             owned_values,
             consumed_owned_values: BTreeSet::new(),
             pending_moves: HashMap::new(),
+            deferred_return_drops: Vec::new(),
+            deferred_expression_drops: Vec::new(),
+            pending_pattern_reads: Vec::new(),
             completed_moves: HashMap::new(),
             remaining_move_events,
             for_exits,
+            for_struct_bindings,
             next_transfer: 0,
             output: String::new(),
             external_calls,
+            external_generics,
             layouts,
+        }
+    }
+
+    fn local_access(&self, local: crate::verified_ir::LocalId) -> String {
+        self.for_struct_bindings
+            .get(&local)
+            .map(|block| format!("(*for_item_{block})"))
+            .unwrap_or_else(|| {
+                if self.local_type(local).is_ok_and(|(ty, mode)| {
+                    (is_nominal_owned_type(ty)
+                        && matches!(mode, Some(ParamMode::Read | ParamMode::Mut)))
+                        || (matches!(ty, Type::Bool | Type::I64) && mode == Some(ParamMode::Mut))
+                }) {
+                    format!("(*{})", local_name(local))
+                } else {
+                    local_name(local)
+                }
+            })
+    }
+
+    fn nominal_read_argument(&mut self, id: ValueId) -> Result<String> {
+        let expression = self.expression(id)?.clone();
+        if !is_nominal_owned_type(&expression.ty) {
+            return Err(err(
+                &self.source.name,
+                "vista nominal requiere un tipo nominal propietario",
+            ));
+        }
+        match &expression.kind {
+            FrontendExpressionKind::Local(local) => {
+                let (_, mode) = self.local_type(*local)?;
+                if mode == Some(ParamMode::Read) {
+                    Ok(local_name(*local))
+                } else {
+                    Ok(format!("&{}", local_name(*local)))
+                }
+            }
+            FrontendExpressionKind::Field { .. } => {
+                let (local, fields) = self.local_field_path(id).ok_or_else(|| {
+                    err(&self.source.name, "vista de campo nominal sin origen local")
+                })?;
+                let access = self.local_access(local);
+                let path = fields
+                    .iter()
+                    .map(|field| format!(".f_{}", ident(field)))
+                    .collect::<String>();
+                Ok(format!("&{}{}", access, path))
+            }
+            _ => {
+                self.emit_expression(id)?;
+                Ok(self
+                    .value_slots
+                    .get(&id)
+                    .copied()
+                    .map(|slot| format!("&{}", local_name(slot)))
+                    .unwrap_or_else(|| format!("&{}", ssa_name(id))))
+            }
         }
     }
 
@@ -2105,6 +2700,25 @@ impl<'a> FunctionEmitter<'a> {
         }
         let view = self.list_string_view_expression(receiver)?;
         match name {
+            "get"
+                if arguments.len() == 1
+                    && self.expression(arguments[0])?.ty == Type::I64
+                    && option_payload_type(return_type) == Some(&Type::String) =>
+            {
+                self.emit_expression(arguments[0])?;
+                let option = option_type_name(&Type::String).expect("Option[String] type");
+                let owner = self.owner_for(call, return_type)?;
+                let destination = self
+                    .value_slots
+                    .get(&call)
+                    .copied()
+                    .map(local_name)
+                    .unwrap_or_else(|| ssa_name(call));
+                self.output.push_str(&format!(
+                    "    {} = ({}){{ .owner = {{ {}u, {}u, {}u }}, .active = 1 }};\n    if (ssa_{} < 0 || ssa_{} >= {}.len) lg_panic(\"List[String].get fuera de rango\");\n    {}.is_some = true;\n    {}.value = lg_owned_str_clone_dynamic(&{}.ptr[ssa_{}]);\n",
+                    destination, option, owner.function, owner.index, owner_kind(owner.kind), arguments[0].0, arguments[0].0, view, destination, destination, view, arguments[0].0
+                ));
+            }
             "len" if arguments.is_empty() && *return_type == Type::I64 => {
                 self.output
                     .push_str(&format!("    {} = {}.len;\n", ssa_name(call), view));
@@ -2558,8 +3172,12 @@ impl<'a> FunctionEmitter<'a> {
                 ssa_name(call),
                 receiver.0
             )),
+            "is_none" if *return_type == Type::Bool => self.output.push_str(&format!(
+                "    {} = !ssa_{}.is_some;\n",
+                ssa_name(call), receiver.0
+            )),
             "unwrap" if *return_type == Type::I64 => self.output.push_str(&format!(
-                "    if (!ssa_{}.is_some) lg_panic(\"unwrap de Option vacía\");\n    {} = ssa_{}.value;\n",
+                "    if (!ssa_{}.is_some) lg_panic(\"unwrap sobre None\");\n    {} = ssa_{}.value;\n",
                 receiver.0,
                 ssa_name(call),
                 receiver.0
@@ -2672,6 +3290,93 @@ impl<'a> FunctionEmitter<'a> {
         Ok(())
     }
 
+    fn emit_net_method(
+        &mut self,
+        call: ValueId,
+        receiver: ValueId,
+        name: &str,
+        arguments: &[ValueId],
+    ) -> Result<()> {
+        let receiver_type = self.expression(receiver)?.ty.clone();
+        let return_type = self.expression(call)?.ty.clone();
+        let receiver_name = match self.expression(receiver)?.kind {
+            FrontendExpressionKind::Local(local) => self.local_access(local),
+            _ => {
+                return Err(err(
+                    &self.source.name,
+                    "receptor net requiere handle local verificado",
+                ))
+            }
+        };
+        let destination = self
+            .value_slots
+            .get(&call)
+            .copied()
+            .map(local_name)
+            .unwrap_or_else(|| ssa_name(call));
+        let result_name = type_mangle(&return_type)
+            .ok_or_else(|| err(&self.source.name, "retorno net sin representación Result C"))?;
+        let error_name = format!("net_error_{}", call.0);
+        match (receiver_type, name, arguments.len()) {
+            (Type::Vega { ref head, .. }, "accept", 0) if head == "Listener" => {
+                let valid = matches!(result_types(&return_type), Some((ok, error))
+                    if matches!(ok, Type::Vega { head, .. } if head == "Conn") && is_error_type(error));
+                if !valid {
+                    return Err(err(
+                        &self.source.name,
+                        "Listener.accept no coincide con el contrato verificado",
+                    ));
+                }
+                self.output.push_str(&format!(
+                    "    lg_Conn net_conn_{} = {{ .fd = -1 }}; lg_Error {} = {{0}};\n    if (lg_net_accept({}, &net_conn_{}, &{})) {} = (lg_{}){{ .ok = true, .as = {{ .ok_v = net_conn_{} }} }}; else {} = (lg_{}){{ .ok = false, .as = {{ .err_v = {} }} }};\n",
+                    call.0, error_name, receiver_name, call.0, error_name,
+                    destination, result_name, call.0,
+                    destination, result_name, error_name
+                ));
+            }
+            (Type::Vega { ref head, .. }, "read_request", 0) if head == "Conn" => {
+                let valid = matches!(result_types(&return_type), Some((ok, error))
+                    if matches!(ok, Type::Vega { head, .. } if head == "Request") && is_error_type(error));
+                if !valid {
+                    return Err(err(
+                        &self.source.name,
+                        "Conn.read_request no coincide con el contrato verificado",
+                    ));
+                }
+                self.output.push_str(&format!(
+                    "    lg_str net_method_{4} = {{0}}, net_path_{4} = {{0}}, net_headers_{4} = {{0}}, net_body_{4} = {{0}}; lg_Error {1} = {{0}};\n    if (lg_net_read_request({0}, &net_method_{4}, &net_path_{4}, &net_headers_{4}, &net_body_{4}, &{1})) {2} = (lg_{3}){{ .ok = true, .as = {{ .ok_v = (lg_Request){{ .f_method = lg_owned_str_from_runtime(net_method_{4}), .f_path = lg_owned_str_from_runtime(net_path_{4}), .f_headers = lg_owned_str_from_runtime(net_headers_{4}), .f_body = lg_owned_str_from_runtime(net_body_{4}) }} }} }}; else {2} = (lg_{3}){{ .ok = false, .as = {{ .err_v = {1} }} }};\n",
+                    receiver_name, error_name, destination, result_name, call.0
+                ));
+            }
+            (Type::Vega { ref head, .. }, "respond", 2) if head == "Conn" => {
+                if arguments.len() != 2
+                    || self.expression(arguments[0])?.ty != Type::I64
+                    || self.expression(arguments[1])?.ty != Type::String
+                    || !matches!(result_types(&return_type), Some((Type::Unit, error)) if is_error_type(error))
+                {
+                    return Err(err(
+                        &self.source.name,
+                        "Conn.respond no coincide con el contrato verificado",
+                    ));
+                }
+                self.emit_expression(arguments[0])?;
+                let body = self.view_expression(arguments[1])?;
+                self.output.push_str(&format!(
+                    "    lg_Error {} = {{0}}; if (lg_net_respond({}, ssa_{}, {}, &{})) {} = (lg_{}){{ .ok = true, .as = {{ .ok_v = 0 }} }}; else {} = (lg_{}){{ .ok = false, .as = {{ .err_v = {} }} }};\n",
+                    error_name, receiver_name, arguments[0].0, body, error_name,
+                    destination, result_name, destination, result_name, error_name
+                ));
+            }
+            _ => {
+                return Err(err(
+                    &self.source.name,
+                    format!("operación net no soportada: {}", name),
+                ))
+            }
+        }
+        Ok(())
+    }
+
     fn emit_owned_option_method(
         &mut self,
         call: ValueId,
@@ -2712,6 +3417,10 @@ impl<'a> FunctionEmitter<'a> {
                 self.output
                     .push_str(&format!("    {} = {}.is_some;\n", ssa_name(call), source))
             }
+            "is_none" if *return_type == Type::Bool => {
+                self.output
+                    .push_str(&format!("    {} = !{}.is_some;\n", ssa_name(call), source))
+            }
             "unwrap" if *payload == Type::Bool && return_type == payload => {
                 let destination = self
                     .value_slots
@@ -2720,7 +3429,7 @@ impl<'a> FunctionEmitter<'a> {
                     .map(local_name)
                     .unwrap_or_else(|| ssa_name(call));
                 self.output.push_str(&format!(
-                    "    if (!{}.is_some) lg_panic(\"unwrap de Option vacía\");\n    {} = {}.value;\n",
+                    "    if (!{}.is_some) lg_panic(\"unwrap sobre None\");\n    {} = {}.value;\n",
                     source, destination, source
                 ));
             }
@@ -2763,6 +3472,26 @@ impl<'a> FunctionEmitter<'a> {
                 format!("ValueId {} no es String", id.0),
             ));
         }
+        if let FrontendExpressionKind::Index { base, index } = expression.kind {
+            let base_type = self.expression(base)?.ty.clone();
+            if map_value_type(&base_type) == Some(&Type::String) {
+                let (key_type, _) = map_types(&base_type)
+                    .ok_or_else(|| err(&self.source.name, "índice Map sin firma concreta"))?;
+                let map = self.map_view_expression(base)?;
+                let key = if *key_type == Type::String {
+                    self.view_expression(index)?
+                } else {
+                    self.emit_expression(index)?;
+                    ssa_name(index)
+                };
+                let map_name = map_mangle(&base_type)
+                    .ok_or_else(|| err(&self.source.name, "Map sin especialización C"))?;
+                return Ok(format!(
+                    "lg_owned_str_borrow(lg_{}_at({}, {}))",
+                    map_name, map, key
+                ));
+            }
+        }
         if let FrontendExpressionKind::Local(local) = &expression.kind {
             let (_, mode) = self.local_type(*local)?;
             if mode == Some(ParamMode::Read) {
@@ -2779,13 +3508,17 @@ impl<'a> FunctionEmitter<'a> {
             })?;
             let source = format!(
                 "{}.{}",
-                local_name(local),
+                self.local_access(local),
                 fields
                     .iter()
                     .map(|field| format!("f_{}", ident(field)))
                     .collect::<Vec<_>>()
                     .join(".")
             );
+            let root_type = self.local_type(local)?.0;
+            if is_external_record_type(root_type) {
+                return Ok(source);
+            }
             return Ok(format!("lg_owned_str_borrow(&{})", source));
         }
         self.emit_expression(id)?;
@@ -2806,18 +3539,20 @@ impl<'a> FunctionEmitter<'a> {
             })?;
             let source = format!(
                 "{}.{}",
-                local_name(local),
+                self.local_access(local),
                 fields
                     .iter()
                     .map(|field| format!("f_{}", ident(field)))
                     .collect::<Vec<_>>()
                     .join(".")
             );
-            let pending = self
-                .pending_moves
-                .get_mut(&local)
-                .and_then(|moves| moves.pop());
-            if pending.as_deref() != Some(source.as_str()) {
+            let pending = self.pending_moves.get_mut(&local).and_then(|moves| {
+                moves
+                    .iter()
+                    .position(|registered| registered == &source)
+                    .map(|index| moves.remove(index))
+            });
+            if pending.is_none() {
                 return Err(err(
                     &self.source.name,
                     format!(
@@ -2867,12 +3602,14 @@ impl<'a> FunctionEmitter<'a> {
             }
             if let FrontendExpressionKind::Local(local) = expression.kind {
                 if !self.emitted.insert(id) {
-                    self.output.push_str(&format!(
-                        "    if (!{}.active) lg_panic(\"Resource SSA {}: ValueId {} ya consumido\");\n",
-                        ssa_name(id),
-                        self.source.name,
-                        id.0
-                    ));
+                    if c_has_active_state(&expression.ty) {
+                        self.output.push_str(&format!(
+                            "    if (!{}.active) lg_panic(\"Resource SSA {}: ValueId {} ya consumido\");\n",
+                            ssa_name(id),
+                            self.source.name,
+                            id.0
+                        ));
+                    }
                     return Ok(format!("{move_symbol}(&{})", ssa_name(id)));
                 }
                 let source = if let Some(pending) = self
@@ -2887,10 +3624,12 @@ impl<'a> FunctionEmitter<'a> {
                     }
                     local_name(local)
                 };
-                self.output.push_str(&format!(
-                    "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner en {}: slot {} inactivo\");\n",
-                    source, self.source.name, source
-                ));
+                if c_has_active_state(&expression.ty) {
+                    self.output.push_str(&format!(
+                        "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner en {}: slot {} inactivo\");\n",
+                        source, self.source.name, source
+                    ));
+                }
                 self.output.push_str(&format!(
                     "    {} = {}(&{});\n",
                     ssa_name(id),
@@ -2971,10 +3710,12 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 local_name(slot)
             };
-            self.output.push_str(&format!(
-                "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner: slot {} inactivo\");\n",
-                source, source
-            ));
+            if c_has_active_state(&expression.ty) {
+                self.output.push_str(&format!(
+                    "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner: slot {} inactivo\");\n",
+                    source, source
+                ));
+            }
             return Ok(format!("lg_owned_str_move(&{})", source));
         }
         self.output.push_str(&format!(
@@ -2988,6 +3729,7 @@ impl<'a> FunctionEmitter<'a> {
 
     fn emit_expression(&mut self, id: ValueId) -> Result<()> {
         if self.emitted.contains(&id) || self.executed_list_mutations.contains(&id) {
+            self.emit_deferred_expression_drops(id)?;
             return Ok(());
         }
         let expression = self.expression(id)?.clone();
@@ -3021,6 +3763,57 @@ impl<'a> FunctionEmitter<'a> {
                 self.output
                     .push_str(&format!("    {} = INT64_C({});\n", ssa_name(id), value));
             }
+            FrontendExpressionKind::Symbol(name)
+                if name == "unit" && expression.ty == Type::Unit =>
+            {
+                self.output
+                    .push_str(&format!("    {} = (lg_unit)0;\n", ssa_name(id)));
+            }
+            FrontendExpressionKind::Symbol(name)
+                if name == "None" && is_supported_option(&expression.ty) =>
+            {
+                self.output.push_str(&format!(
+                    "    {} = ({} ){{0}};\n",
+                    ssa_name(id),
+                    c_owned_type(&expression.ty, None)
+                        .ok_or_else(|| err(&self.source.name, "None sin tipo C"))?
+                ));
+            }
+            FrontendExpressionKind::Symbol(name) => {
+                let enum_name = type_mangle(&expression.ty)
+                    .ok_or_else(|| err(&self.source.name, "símbolo enum sin tipo concreto"))?;
+                let layout = self
+                    .layouts
+                    .iter()
+                    .find(|layout| layout.name == enum_name)
+                    .ok_or_else(|| err(&self.source.name, "símbolo enum sin layout concreto"))?;
+                let crate::verified_ir::FrontendTypeLayoutKind::Enum { variants } = &layout.kind
+                else {
+                    return Err(err(&self.source.name, "símbolo no pertenece a enum"));
+                };
+                if !variants
+                    .iter()
+                    .any(|variant| variant.name == *name && variant.fields.is_empty())
+                {
+                    return Err(err(
+                        &self.source.name,
+                        format!("variante sin payload {} no verificada", name),
+                    ));
+                }
+                let destination = self
+                    .value_slots
+                    .get(&id)
+                    .copied()
+                    .map(local_name)
+                    .unwrap_or_else(|| ssa_name(id));
+                self.output.push_str(&format!(
+                    "    {} = (lg_{}){{ .tag = lg_{}_T_{} }};\n",
+                    destination,
+                    enum_name,
+                    enum_name,
+                    ident(&name)
+                ));
+            }
             FrontendExpressionKind::Field { .. } => {
                 let (local, fields) = self.local_field_path(id).ok_or_else(|| {
                     err(
@@ -3030,7 +3823,7 @@ impl<'a> FunctionEmitter<'a> {
                 })?;
                 let source = format!(
                     "{}.{}",
-                    local_name(local),
+                    self.local_access(local),
                     fields
                         .iter()
                         .map(|field| format!("f_{}", ident(field)))
@@ -3043,6 +3836,15 @@ impl<'a> FunctionEmitter<'a> {
                             .push_str(&format!("    {} = {};\n", ssa_name(id), source))
                     }
                     Type::String if expression.access == FrontendAccess::Read => {}
+                    Type::Vega {
+                        ownership: crate::verified_ir::ValueOwnership::Owned,
+                        ..
+                    } if expression.access == FrontendAccess::Read
+                        && is_nominal_owned_type(&expression.ty) =>
+                    {
+                        // Intermediate struct projections are addressed directly through
+                        // local_field_path by their eventual field read or move.
+                    }
                     _ => {
                         return Err(err(
                             &self.source.name,
@@ -3073,10 +3875,12 @@ impl<'a> FunctionEmitter<'a> {
                             }
                             local_name(local)
                         };
-                        self.output.push_str(&format!(
-                            "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner en {}: slot {} inactivo\");\n",
-                            source, self.source.name, source
-                        ));
+                        if c_has_active_state(ty) {
+                            self.output.push_str(&format!(
+                                "    if (!{}.active) lg_panic(\"Resource SSA MoveOwner en {}: slot {} inactivo\");\n",
+                                source, self.source.name, source
+                            ));
+                        }
                         self.output.push_str(&format!(
                             "    {} = lg_owned_str_move(&{});\n",
                             ssa_name(id),
@@ -3128,12 +3932,12 @@ impl<'a> FunctionEmitter<'a> {
                     Type::Bool => self.output.push_str(&format!(
                         "    {} = {};\n",
                         ssa_name(id),
-                        local_name(local)
+                        self.local_access(local)
                     )),
                     Type::I64 => self.output.push_str(&format!(
                         "    {} = {};\n",
                         ssa_name(id),
-                        local_name(local)
+                        self.local_access(local)
                     )),
                     ty if is_option_i64(ty) => self.output.push_str(&format!(
                         "    {} = {};\n",
@@ -3194,6 +3998,27 @@ impl<'a> FunctionEmitter<'a> {
                         } else {
                             format!("!{}", comparator)
                         }
+                    ));
+                } else if left_expr.ty == Type::Bool && right_expr.ty == Type::Bool {
+                    if !matches!(op, FrontendBinaryOp::And | FrontendBinaryOp::Or) {
+                        return Err(err(
+                            &self.source.name,
+                            "operador Bool no soportado en Resource SSA C",
+                        ));
+                    }
+                    self.emit_expression(left)?;
+                    self.emit_expression(right)?;
+                    let operator = if op == FrontendBinaryOp::And {
+                        "&&"
+                    } else {
+                        "||"
+                    };
+                    self.output.push_str(&format!(
+                        "    {} = ssa_{} {} ssa_{};\n",
+                        ssa_name(id),
+                        left.0,
+                        operator,
+                        right.0
                     ));
                 } else if left_expr.ty == Type::I64 && right_expr.ty == Type::I64 {
                     self.emit_expression(left)?;
@@ -3260,7 +4085,41 @@ impl<'a> FunctionEmitter<'a> {
                 }
             }
             FrontendExpressionKind::Index { base, index } => {
-                if !is_list_i64(&self.expression(base)?.ty)
+                let base_type = self.expression(base)?.ty.clone();
+                if let Some((key_type, value_type)) = map_types(&base_type) {
+                    if !is_supported_map(&base_type)
+                        || self.expression(index)?.ty != *key_type
+                        || expression.ty != *value_type
+                        || !matches!(value_type, Type::I64 | Type::Bool | Type::String)
+                    {
+                        return Err(err(
+                            &self.source.name,
+                            "indexación Map requiere clave verificada y payload Copy Int/Bool",
+                        ));
+                    }
+                    if *value_type == Type::String {
+                        return Err(err(
+                            &self.source.name,
+                            "Map[String payload].index solo se materializa como vista read",
+                        ));
+                    }
+                    let map = self.map_view_expression(base)?;
+                    let key = if *key_type == Type::String {
+                        self.view_expression(index)?
+                    } else {
+                        self.emit_expression(index)?;
+                        ssa_name(index)
+                    };
+                    let map_name = map_mangle(&base_type)
+                        .ok_or_else(|| err(&self.source.name, "Map sin especialización C"))?;
+                    self.output.push_str(&format!(
+                        "    {} = *lg_{}_at({}, {});\n",
+                        ssa_name(id),
+                        map_name,
+                        map,
+                        key
+                    ));
+                } else if !is_list_i64(&base_type)
                     || self.expression(index)?.ty != Type::I64
                     || expression.ty != Type::I64
                 {
@@ -3268,21 +4127,247 @@ impl<'a> FunctionEmitter<'a> {
                         &self.source.name,
                         "indexación C requiere List[Int] e índice Int",
                     ));
+                } else {
+                    self.emit_expression(index)?;
+                    let view = self.list_view_expression(base)?;
+                    self.output.push_str(&format!(
+                        "    {} = lg_list_i64_at({}, ssa_{});\n",
+                        ssa_name(id),
+                        view,
+                        index.0
+                    ));
                 }
-                self.emit_expression(index)?;
-                let view = self.list_view_expression(base)?;
-                self.output.push_str(&format!(
-                    "    {} = lg_list_i64_at({}, ssa_{});\n",
-                    ssa_name(id),
-                    view,
-                    index.0
-                ));
             }
             FrontendExpressionKind::Call {
-                callee, arguments, ..
+                callee,
+                arguments,
+                receiver_mode,
+                argument_modes,
+                expected_argument_types,
             } => {
                 if let FrontendCallable::Method { receiver, name } = callee {
-                    if result_types(&self.expression(receiver)?.ty).is_some() {
+                    let receiver_type = self.expression(receiver)?.ty.clone();
+                    let external_method =
+                        external_method_name(self.external_calls, &receiver_type, &name);
+                    let user_method = match &receiver_type {
+                        Type::Vega { head, .. } => {
+                            let method_name = format!("{}.{}", head, name);
+                            self.functions
+                                .contains_key(&method_name)
+                                .then_some(method_name)
+                        }
+                        _ => None,
+                    };
+                    let is_net_method = match (&receiver_type, name.as_str()) {
+                        (Type::Vega { head, .. }, "accept") => head == "Listener",
+                        (Type::Vega { head, .. }, "read_request" | "respond") => head == "Conn",
+                        _ => false,
+                    };
+                    if is_net_method {
+                        if receiver_mode != Some(ParamMode::Mut) {
+                            return Err(err(
+                                &self.source.name,
+                                "métodos net de estado requieren self mut verificado",
+                            ));
+                        }
+                        self.emit_net_method(id, receiver, &name, &arguments)?;
+                    } else if let Some(external_name) = external_method {
+                        let receiver_mode = receiver_mode.ok_or_else(|| {
+                            err(
+                                &self.source.name,
+                                "método externo sin modo de receptor verificado",
+                            )
+                        })?;
+                        if !is_nominal_owned_type(&receiver_type)
+                            || arguments.len() != argument_modes.len()
+                            || arguments.len() != expected_argument_types.len()
+                        {
+                            return Err(err(
+                                &self.source.name,
+                                "firma de método externo no coincide con el handle opaco",
+                            ));
+                        }
+                        let receiver_argument = match receiver_mode {
+                            ParamMode::Own => self.owned_expression(receiver)?,
+                            ParamMode::Mut => {
+                                let FrontendExpressionKind::Local(local) =
+                                    self.expression(receiver)?.kind
+                                else {
+                                    return Err(err(
+                                        &self.source.name,
+                                        "receptor mut externo requiere handle local",
+                                    ));
+                                };
+                                format!("&{}", local_name(local))
+                            }
+                            ParamMode::Read => match self.expression(receiver)?.kind {
+                                FrontendExpressionKind::Local(local) => local_name(local),
+                                _ => {
+                                    self.emit_expression(receiver)?;
+                                    ssa_name(receiver)
+                                }
+                            },
+                        };
+                        let mut call_args = vec![receiver_argument];
+                        for ((argument, expected), mode) in arguments
+                            .iter()
+                            .zip(expected_argument_types.iter())
+                            .zip(argument_modes.iter())
+                        {
+                            let actual = &self.expression(*argument)?.ty;
+                            if actual != expected {
+                                return Err(err(
+                                    &self.source.name,
+                                    "argumento de método externo incompatible con firma verificada",
+                                ));
+                            }
+                            let c_argument = match mode {
+                                ParamMode::Own
+                                    if actual.is_resource()
+                                        || matches!(
+                                            actual,
+                                            Type::String
+                                                | Type::Vega {
+                                                    ownership:
+                                                        crate::verified_ir::ValueOwnership::Owned,
+                                                    ..
+                                                }
+                                        ) =>
+                                {
+                                    self.owned_expression(*argument)?
+                                }
+                                ParamMode::Read if *actual == Type::String => {
+                                    let view = format!("ffi_view_{}", argument.0);
+                                    let source = self.view_expression(*argument)?;
+                                    self.output
+                                        .push_str(&format!("    lg_str {} = {};\n", view, source));
+                                    format!(
+                                        "(lg_str_view){{ .ptr = {}.ptr, .len = {}.len }}",
+                                        view, view
+                                    )
+                                }
+                                ParamMode::Mut => {
+                                    let (local, fields) =
+                                        self.local_field_path(*argument).ok_or_else(|| {
+                                            err(
+                                                &self.source.name,
+                                                "argumento mut externo requiere lugar local",
+                                            )
+                                        })?;
+                                    format!(
+                                        "&({}{})",
+                                        self.local_access(local),
+                                        fields
+                                            .iter()
+                                            .map(|field| format!(".f_{}", ident(field)))
+                                            .collect::<String>()
+                                    )
+                                }
+                                _ => {
+                                    self.emit_expression(*argument)?;
+                                    ssa_name(*argument)
+                                }
+                            };
+                            call_args.push(c_argument);
+                        }
+                        let invocation = format!(
+                            "{}({})",
+                            external_symbol(&external_name),
+                            call_args.join(", ")
+                        );
+                        if expression.ty == Type::Unit {
+                            self.output.push_str(&format!("    {} ;\n", invocation));
+                        } else {
+                            let destination = self
+                                .value_slots
+                                .get(&id)
+                                .copied()
+                                .map(local_name)
+                                .unwrap_or_else(|| ssa_name(id));
+                            self.output
+                                .push_str(&format!("    {} = {};\n", destination, invocation));
+                        }
+                    } else if let Some(method_name) = user_method {
+                        let function = self
+                            .functions
+                            .get(&method_name)
+                            .ok_or_else(|| err(&self.source.name, "método concreto ausente"))?;
+                        let symbol = self.symbols.get(&method_name).ok_or_else(|| {
+                            err(&self.source.name, "símbolo de método concreto ausente")
+                        })?;
+                        if function.params.len() != arguments.len() + 1 {
+                            return Err(err(
+                                &self.source.name,
+                                format!("aridad no coincide para {}", method_name),
+                            ));
+                        }
+                        let mut call_args = Vec::with_capacity(arguments.len() + 1);
+                        call_args.push(
+                            match function.params.first().map(|parameter| parameter.mode) {
+                                Some(ParamMode::Own) if is_nominal_owned_type(&receiver_type) => {
+                                    self.owned_expression(receiver)?
+                                }
+                                Some(ParamMode::Read) if is_nominal_owned_type(&receiver_type) => {
+                                    self.nominal_read_argument(receiver)?
+                                }
+                                _ => {
+                                    self.emit_expression(receiver)?;
+                                    ssa_name(receiver)
+                                }
+                            },
+                        );
+                        for argument in arguments {
+                            self.emit_expression(argument)?;
+                            call_args.push(ssa_name(argument));
+                        }
+                        let invocation = format!("{}({})", symbol, call_args.join(", "));
+                        if expression.ty == Type::Unit {
+                            self.output.push_str(&format!("    {};\n", invocation));
+                        } else {
+                            let destination = self
+                                .value_slots
+                                .get(&id)
+                                .copied()
+                                .map(local_name)
+                                .unwrap_or_else(|| ssa_name(id));
+                            self.output
+                                .push_str(&format!("    {} = {};\n", destination, invocation));
+                        }
+                    } else if receiver_type == Type::String && name == "len" && arguments.is_empty()
+                    {
+                        if expression.ty != Type::I64 {
+                            return Err(err(&self.source.name, "String.len() debe retornar Int"));
+                        }
+                        let view = self.view_expression(receiver)?;
+                        self.output
+                            .push_str(&format!("    {} = {}.len;\n", ssa_name(id), view));
+                    } else if name == "to_int"
+                        && (receiver_type == Type::String
+                            || matches!(&receiver_type, Type::Vega { head, .. } if head == "str"))
+                    {
+                        if !arguments.is_empty()
+                            || !matches!(result_types(&expression.ty), Some((Type::I64, error)) if is_error_type(error))
+                        {
+                            return Err(err(
+                                &self.source.name,
+                                "to_int requiere cero argumentos y retorna Result[Int, Error]",
+                            ));
+                        }
+                        let result_name = type_mangle(&expression.ty)
+                            .ok_or_else(|| err(&self.source.name, "Result de to_int sin tipo C"))?;
+                        let destination = self
+                            .value_slots
+                            .get(&id)
+                            .copied()
+                            .map(local_name)
+                            .unwrap_or_else(|| ssa_name(id));
+                        let text = self.view_expression(receiver)?;
+                        self.output.push_str(&format!(
+                            "    {{ int64_t parsed_{} = 0; lg_Error parse_error_{} = {{0}}; if (lg_str_to_int({}, &parsed_{}, &parse_error_{})) {{ {} = (lg_{}){{ .ok = true, .as = {{ .ok_v = parsed_{} }} }}; }} else {{ {} = (lg_{}){{ .ok = false, .as = {{ .err_v = parse_error_{} }} }}; }} }}\n",
+                            id.0, id.0, text, id.0, id.0, destination, result_name, id.0,
+                            destination, result_name, id.0
+                        ));
+                    } else if result_types(&receiver_type).is_some() {
                         self.emit_result_method(id, receiver, &name, &arguments, &expression.ty)?;
                     } else if is_option_i64(&self.expression(receiver)?.ty) {
                         self.emit_option_i64_method(
@@ -3329,7 +4414,100 @@ impl<'a> FunctionEmitter<'a> {
                             "solo se admiten llamadas directas verificadas en Resource SSA C",
                         ));
                     };
-                    if name == "print" {
+                    let enum_variant = match &expression.ty {
+                        Type::Vega { .. } => self.layouts.iter().find_map(|layout| {
+                            (layout.name == type_mangle(&expression.ty)?)
+                                .then(|| match &layout.kind {
+                                    crate::verified_ir::FrontendTypeLayoutKind::Enum {
+                                        variants,
+                                    } => variants
+                                        .iter()
+                                        .find(|variant| variant.name == name)
+                                        .cloned(),
+                                    _ => None,
+                                })
+                                .flatten()
+                        }),
+                        _ => None,
+                    };
+                    if let Some(variant) = enum_variant {
+                        if variant.fields.len() != arguments.len() {
+                            return Err(err(
+                                &self.source.name,
+                                format!(
+                                    "variante {} recibe {} campos, recibió {}",
+                                    name,
+                                    variant.fields.len(),
+                                    arguments.len()
+                                ),
+                            ));
+                        }
+                        let enum_name = type_mangle(&expression.ty)
+                            .ok_or_else(|| err(&self.source.name, "enum sin nombre C"))?;
+                        let mut fields = Vec::new();
+                        for (index, (field, argument)) in
+                            variant.fields.iter().zip(arguments).enumerate()
+                        {
+                            let expected =
+                                layout_type_resource_type(&field.ty).ok_or_else(|| {
+                                    err(&self.source.name, "payload enum sin tipo concreto")
+                                })?;
+                            if self.expression(argument)?.ty != expected {
+                                return Err(err(&self.source.name, "payload de enum incompatible"));
+                            }
+                            let value = if expected.is_resource() {
+                                self.owned_expression(argument)?
+                            } else {
+                                self.emit_expression(argument)?;
+                                ssa_name(argument)
+                            };
+                            fields.push(format!(".f{} = {}", index, value));
+                        }
+                        let destination = self
+                            .value_slots
+                            .get(&id)
+                            .copied()
+                            .map(local_name)
+                            .unwrap_or_else(|| ssa_name(id));
+                        self.output.push_str(&format!(
+                            "    {} = (lg_{}){{ .tag = lg_{}_T_{}, .as.{} = {{ {} }} }};\n",
+                            destination,
+                            enum_name,
+                            enum_name,
+                            ident(&name),
+                            ident(&name),
+                            fields.join(", ")
+                        ));
+                    } else if name == "Some" && is_supported_option(&expression.ty) {
+                        let Some(payload) = option_payload_type(&expression.ty) else {
+                            return Err(err(&self.source.name, "Some sin payload concreto"));
+                        };
+                        if arguments.len() != 1 || self.expression(arguments[0])?.ty != *payload {
+                            return Err(err(
+                                &self.source.name,
+                                "Some requiere exactamente el payload tipado",
+                            ));
+                        }
+                        let argument = arguments[0];
+                        let value = if payload.is_resource() {
+                            self.owned_expression(argument)?
+                        } else {
+                            self.emit_expression(argument)?;
+                            ssa_name(argument)
+                        };
+                        let cty = c_owned_type(&expression.ty, None)
+                            .ok_or_else(|| err(&self.source.name, "Option sin representación C"))?;
+                        let destination = self
+                            .value_slots
+                            .get(&id)
+                            .copied()
+                            .map(local_name)
+                            .unwrap_or_else(|| ssa_name(id));
+                        self.output.push_str(&format!(
+                            "    {} = ({}){{ .is_some = true, .value = {} }};\n",
+                            destination, cty, value
+                        ));
+                    } else if name == "print" {
                         if arguments.len() != 1 {
                             return Err(err(
                                 &self.source.name,
@@ -3520,6 +4698,43 @@ impl<'a> FunctionEmitter<'a> {
                             }
                             _ => unreachable!(),
                         }
+                    } else if matches!(name.as_str(), "net.listen" | "net::listen") {
+                        let FrontendExpressionKind::Call {
+                            argument_modes,
+                            expected_argument_types,
+                            ..
+                        } = &self.expression(id)?.kind
+                        else {
+                            unreachable!()
+                        };
+                        if arguments.len() != 2
+                            || argument_modes.as_slice() != [ParamMode::Read, ParamMode::Read]
+                            || expected_argument_types.as_slice() != [Type::String, Type::I64]
+                            || !matches!(result_types(&expression.ty), Some((Type::Vega { head, .. }, error)) if head == "Listener" && is_error_type(error))
+                        {
+                            return Err(err(
+                                &self.source.name,
+                                "net.listen no coincide con contracts/externals.vgc",
+                            ));
+                        }
+                        let host = self.view_expression(arguments[0])?;
+                        self.emit_expression(arguments[1])?;
+                        let error_value = format!("net_error_{}", id.0);
+                        let listener = format!("net_listener_{}", id.0);
+                        let result_name = type_mangle(&expression.ty).ok_or_else(|| {
+                            err(&self.source.name, "net.listen Result sin tipo C")
+                        })?;
+                        let destination = self
+                            .value_slots
+                            .get(&id)
+                            .copied()
+                            .map(local_name)
+                            .unwrap_or_else(|| ssa_name(id));
+                        self.output.push_str(&format!(
+                            "    lg_Listener {} = {{ .fd = -1 }}; lg_Error {} = {{0}}; if (lg_net_listen({}, ssa_{}, &{}, &{})) {} = (lg_{}){{ .ok = true, .as = {{ .ok_v = {} }} }}; else {} = (lg_{}){{ .ok = false, .as = {{ .err_v = {} }} }};\n",
+                            listener, error_value, host, arguments[1].0, listener, error_value,
+                            destination, result_name, listener, destination, result_name, error_value
+                        ));
                     } else if self.external_calls.contains(&name) {
                         let FrontendExpressionKind::Call {
                             argument_modes,
@@ -3547,7 +4762,18 @@ impl<'a> FunctionEmitter<'a> {
                             if *actual == Type::String {
                                 args.push(match mode {
                                     ParamMode::Own => self.owned_expression(*argument)?,
-                                    ParamMode::Read => self.view_expression(*argument)?,
+                                    ParamMode::Read => {
+                                        let view = format!("ffi_view_{}", argument.0);
+                                        let source = self.view_expression(*argument)?;
+                                        self.output.push_str(&format!(
+                                            "    lg_str {} = {};\n",
+                                            view, source
+                                        ));
+                                        format!(
+                                            "(lg_str_view){{ .ptr = {}.ptr, .len = {}.len }}",
+                                            view, view
+                                        )
+                                    }
                                     ParamMode::Mut => {
                                         return Err(err(
                                             &self.source.name,
@@ -3571,7 +4797,27 @@ impl<'a> FunctionEmitter<'a> {
                                 args.push(ssa_name(*argument));
                             }
                         }
-                        let symbol = external_symbol(&name);
+                        let specialized = external_generic_symbol(
+                            self.external_generics,
+                            &name,
+                            expected_argument_types,
+                            &expression.ty,
+                        );
+                        if self
+                            .external_generics
+                            .iter()
+                            .any(|declaration| declaration.name == name)
+                            && specialized.is_none()
+                        {
+                            return Err(err(
+                                &self.source.name,
+                                format!(
+                                    "no se pudo especializar extern C {} con tipos verificados",
+                                    name
+                                ),
+                            ));
+                        }
+                        let symbol = specialized.unwrap_or_else(|| external_symbol(&name));
                         let invocation = format!("{}({})", symbol, args.join(", "));
                         if expression.ty == Type::Unit {
                             self.output.push_str(&format!("    {};\n", invocation));
@@ -3638,6 +4884,56 @@ impl<'a> FunctionEmitter<'a> {
                                         ))
                                     }
                                 });
+                            } else if is_list_string(arg_ty) {
+                                match mode {
+                                    ParamMode::Own => args.push(self.owned_expression(*argument)?),
+                                    ParamMode::Read => {
+                                        args.push(self.list_string_view_expression(*argument)?)
+                                    }
+                                    ParamMode::Mut => {
+                                        return Err(err(
+                                            &self.source.name,
+                                            "parámetro List[String] mut no soportado",
+                                        ))
+                                    }
+                                }
+                            } else if is_nominal_owned_type(arg_ty) && mode == ParamMode::Mut {
+                                let (local, fields) = self.local_field_path(*argument).ok_or_else(|| err(&self.source.name, "argumento mut nominal requiere un lugar local verificado"))?;
+                                let place = format!(
+                                    "{}{}",
+                                    self.local_access(local),
+                                    fields
+                                        .iter()
+                                        .map(|field| format!(".f_{}", ident(field)))
+                                        .collect::<String>()
+                                );
+                                args.push(format!("&({})", place));
+                            } else if is_nominal_owned_type(arg_ty) {
+                                match mode {
+                                    ParamMode::Own => args.push(self.owned_expression(*argument)?),
+                                    ParamMode::Read => {
+                                        args.push(self.nominal_read_argument(*argument)?)
+                                    }
+                                    ParamMode::Mut => {
+                                        return Err(err(
+                                            &self.source.name,
+                                            "llamada mut nominal sin lowering C verificado",
+                                        ))
+                                    }
+                                }
+                            } else if mode == ParamMode::Mut
+                                && matches!(arg_ty, Type::Bool | Type::I64)
+                            {
+                                let (local, fields) = self.local_field_path(*argument).ok_or_else(|| err(&self.source.name, "argumento mut escalar requiere un lugar local verificable"))?;
+                                let place = format!(
+                                    "{}{}",
+                                    self.local_access(local),
+                                    fields
+                                        .iter()
+                                        .map(|field| format!(".f_{}", ident(field)))
+                                        .collect::<String>()
+                                );
+                                args.push(format!("&({})", place));
                             } else {
                                 self.emit_expression(*argument)?;
                                 args.push(ssa_name(*argument));
@@ -3666,6 +4962,36 @@ impl<'a> FunctionEmitter<'a> {
                                     .push_str(&format!("    {} = {};\n", destination, invocation));
                             }
                             ty if is_supported_map(ty) => {
+                                let destination = self
+                                    .value_slots
+                                    .get(&id)
+                                    .copied()
+                                    .map(local_name)
+                                    .unwrap_or_else(|| ssa_name(id));
+                                self.output
+                                    .push_str(&format!("    {} = {};\n", destination, invocation));
+                            }
+                            ty if is_supported_result(ty) => {
+                                let destination = self
+                                    .value_slots
+                                    .get(&id)
+                                    .copied()
+                                    .map(local_name)
+                                    .unwrap_or_else(|| ssa_name(id));
+                                self.output
+                                    .push_str(&format!("    {} = {};\n", destination, invocation));
+                            }
+                            ty if is_supported_option(ty) => {
+                                let destination = self
+                                    .value_slots
+                                    .get(&id)
+                                    .copied()
+                                    .map(local_name)
+                                    .unwrap_or_else(|| ssa_name(id));
+                                self.output
+                                    .push_str(&format!("    {} = {};\n", destination, invocation));
+                            }
+                            ty if is_nominal_owned_type(ty) => {
                                 let destination = self
                                     .value_slots
                                     .get(&id)
@@ -3723,6 +5049,7 @@ impl<'a> FunctionEmitter<'a> {
             }
         }
         self.emitted.insert(id);
+        self.emit_deferred_expression_drops(id)?;
         Ok(())
     }
 
@@ -3767,6 +5094,54 @@ impl<'a> FunctionEmitter<'a> {
                 self.output.push_str(&format!(
                     "    {} = lg_owned_list_i64_init(lg_list_i64_clone({}), {}u, {}u, {}u);\n",
                     destination,
+                    source_view,
+                    owner.function,
+                    owner.index,
+                    owner_kind(owner.kind)
+                ));
+                self.emitted.insert(*call);
+                Ok(())
+            }
+            ResourceInstruction::MapClone {
+                call,
+                source,
+                owner_slot,
+            } => {
+                let ty = self.expression(*call)?.ty.clone();
+                let source_ty = self.expression(*source)?.ty.clone();
+                let valid_call = matches!(
+                    &self.expression(*call)?.kind,
+                    FrontendExpressionKind::Call {
+                        callee: FrontendCallable::Method { receiver, name },
+                        arguments,
+                        receiver_mode: Some(ParamMode::Read),
+                        ..
+                    } if *receiver == *source && name == "clone" && arguments.is_empty()
+                );
+                if !is_supported_map(&ty) || source_ty != ty || !valid_call {
+                    return Err(err(
+                        &self.source.name,
+                        "MapClone requiere Map propietario con llamada clone read verificada",
+                    ));
+                }
+                let owner = self.owner_for(*call, &ty)?;
+                if let Some(slot) = owner_slot {
+                    self.value_slots.insert(*call, *slot);
+                }
+                let destination = self
+                    .value_slots
+                    .get(call)
+                    .copied()
+                    .map(local_name)
+                    .unwrap_or_else(|| ssa_name(*call));
+                let source_view = self.map_view_expression(*source)?;
+                let map_name =
+                    map_mangle(&ty).ok_or_else(|| err(&self.source.name, "MapClone sin mangle"))?;
+                self.output.push_str(&format!(
+                    "    {} = lg_owned_{}_init(lg_clone_{}({}), {}u, {}u, {}u);\n",
+                    destination,
+                    map_name,
+                    map_name,
                     source_view,
                     owner.function,
                     owner.index,
@@ -3842,10 +5217,13 @@ impl<'a> FunctionEmitter<'a> {
                 arguments,
                 owner_slot,
             } => {
+                let concrete_name = type_mangle(&self.expression(*value)?.ty).ok_or_else(|| {
+                    err(&self.source.name, "constructor Struct sin tipo C concreto")
+                })?;
                 let layout = self
                     .layouts
                     .iter()
-                    .find(|layout| layout.name == *name)
+                    .find(|layout| layout.name == concrete_name)
                     .ok_or_else(|| {
                         err(
                             &self.source.name,
@@ -3908,7 +5286,7 @@ impl<'a> FunctionEmitter<'a> {
                 self.output.push_str(&format!(
                     "    {} = (lg_{}){{ {} }};\n",
                     destination,
-                    ident(name),
+                    concrete_name,
                     initializers.join(", ")
                 ));
                 self.emitted.insert(*value);
@@ -3919,21 +5297,34 @@ impl<'a> FunctionEmitter<'a> {
                 element,
                 id,
             } => {
+                let list_type = self.expression(*container)?.ty.clone();
+                let element_type = list_element_type(&list_type).cloned();
                 if id.container != *container
                     || id.role != crate::resource_ir::ElementRole::ListValue
-                    || !is_list_i64(&self.expression(*container)?.ty)
-                    || self.expression(*element)?.ty != Type::I64
+                    || !is_supported_list(&list_type)
+                    || element_type.as_ref() != Some(&self.expression(*element)?.ty)
                 {
                     return Err(err(
                         &self.source.name,
                         "ListInsert no conserva el tipo o la identidad del elemento",
                     ));
                 }
-                self.emit_expression(*element)?;
+                let element_value = if self.expression(*element)?.ty.is_resource() {
+                    self.owned_expression(*element)?
+                } else {
+                    self.emit_expression(*element)?;
+                    ssa_name(*element)
+                };
                 let target = self.list_mut_expression(*container)?;
                 self.output.push_str(&format!(
-                    "    lg_list_i64_push({}, ssa_{});\n",
-                    target, element.0
+                    "    lg_{}_push({}, {});\n",
+                    owned_list_type(&list_type)
+                        .ok_or_else(|| {
+                            err(&self.source.name, "ListInsert sin instancia C propietaria")
+                        })?
+                        .trim_start_matches("lg_owned_"),
+                    target,
+                    element_value
                 ));
                 Ok(())
             }
@@ -3966,10 +5357,6 @@ impl<'a> FunctionEmitter<'a> {
                 *inserted_value_id,
             ),
             ResourceInstruction::BindPattern { source, local } => {
-                let (result_type, _) = self.local_type(source.local)?;
-                let (ok_type, error_type) = result_types(result_type).ok_or_else(|| {
-                    err(&self.source.name, "BindPattern C requiere un origen Result")
-                })?;
                 let [crate::ownership_cfg::Projection::VariantField { variant, index: 0 }] =
                     source.projections.as_slice()
                 else {
@@ -3978,17 +5365,72 @@ impl<'a> FunctionEmitter<'a> {
                         format!("proyección BindPattern Result no soportada: {:?}", source),
                     ));
                 };
-                let payload_type = match variant.as_str() {
-                    "Ok" => ok_type,
-                    "Err" => error_type,
-                    _ => {
+                let owner_type = self.local_type(source.local)?.0;
+                let option_payload = option_payload_type(owner_type).cloned();
+                let (payload_type, source_value) = if let Some(payload_type) = option_payload {
+                    if variant != "Some" {
                         return Err(err(
                             &self.source.name,
-                            format!("variante BindPattern Result desconocida: {}", variant),
-                        ))
+                            "BindPattern de Option requiere Some",
+                        ));
                     }
+                    (
+                        payload_type,
+                        format!("{}.value", self.local_access(source.local)),
+                    )
+                } else if let Some((ok_type, error_type)) = result_types(owner_type) {
+                    let payload_type = match variant.as_str() {
+                        "Ok" => ok_type,
+                        "Err" => error_type,
+                        _ => {
+                            return Err(err(
+                                &self.source.name,
+                                format!("variante Result desconocida: {variant}"),
+                            ))
+                        }
+                    };
+                    (
+                        payload_type.clone(),
+                        format!(
+                            "{}.as.{}_v",
+                            self.local_access(source.local),
+                            if variant == "Ok" { "ok" } else { "err" }
+                        ),
+                    )
+                } else {
+                    let enum_name = type_mangle(owner_type).ok_or_else(|| {
+                        err(&self.source.name, "BindPattern requiere enum tipado")
+                    })?;
+                    let layout = self
+                        .layouts
+                        .iter()
+                        .find(|layout| layout.name == enum_name)
+                        .ok_or_else(|| err(&self.source.name, "BindPattern enum sin layout"))?;
+                    let crate::verified_ir::FrontendTypeLayoutKind::Enum { variants } =
+                        &layout.kind
+                    else {
+                        return Err(err(&self.source.name, "BindPattern requiere layout enum"));
+                    };
+                    let enum_variant = variants
+                        .iter()
+                        .find(|item| item.name == *variant)
+                        .ok_or_else(|| err(&self.source.name, "BindPattern enum sin variante"))?;
+                    let field = enum_variant
+                        .fields
+                        .first()
+                        .ok_or_else(|| err(&self.source.name, "BindPattern enum sin payload"))?;
+                    let payload_type = layout_type_resource_type(&field.ty)
+                        .ok_or_else(|| err(&self.source.name, "BindPattern payload no concreto"))?;
+                    (
+                        payload_type,
+                        format!(
+                            "{}.as.{}.f0",
+                            self.local_access(source.local),
+                            ident(variant)
+                        ),
+                    )
                 };
-                if self.local_type(*local)?.0 != payload_type {
+                if self.local_type(*local)?.0 != &payload_type {
                     return Err(err(
                         &self.source.name,
                         format!(
@@ -3997,10 +5439,26 @@ impl<'a> FunctionEmitter<'a> {
                         ),
                     ));
                 }
-                let field = if variant == "Ok" { "ok_v" } else { "err_v" };
-                let source_value = format!("{}.as.{}", local_name(source.local), field);
+                let source_value = if let Some(registered_move) = self
+                    .pending_moves
+                    .get_mut(&source.local)
+                    .and_then(|moves| moves.pop())
+                {
+                    if registered_move != source_value {
+                        return Err(err(
+                            &self.source.name,
+                            format!(
+                                "BindPattern Result no coincide con MoveOwner: {} != {}",
+                                registered_move, source_value
+                            ),
+                        ));
+                    }
+                    registered_move
+                } else {
+                    source_value
+                };
                 if payload_type.is_resource() {
-                    let move_symbol = c_move_symbol(payload_type)
+                    let move_symbol = c_move_symbol(&payload_type)
                         .ok_or_else(|| err(&self.source.name, "payload Result sin movimiento C"))?;
                     self.output.push_str(&format!(
                         "    {} = {}(&{});\n",
@@ -4008,6 +5466,12 @@ impl<'a> FunctionEmitter<'a> {
                         move_symbol,
                         source_value
                     ));
+                    if option_payload_type(owner_type).is_some() {
+                        self.output.push_str(&format!(
+                            "    {}.is_some = false;\n",
+                            local_name(source.local)
+                        ));
+                    }
                 } else {
                     self.output.push_str(&format!(
                         "    {} = {};\n",
@@ -4098,17 +5562,121 @@ impl<'a> FunctionEmitter<'a> {
                 arguments,
                 inserted_id,
             } => self.emit_list_mutation(*call, *container, *operation, arguments, *inserted_id),
-            ResourceInstruction::InitializeOwner { .. }
-            | ResourceInstruction::ReadOwner { .. }
-            | ResourceInstruction::BorrowOwner { .. }
-            | ResourceInstruction::EndBorrow { .. } => Ok(()),
-            ResourceInstruction::AssumeVariant { place, variant } => {
-                if !is_option_i64(self.local_type(place.local)?.0)
-                    || !matches!(variant.as_str(), "Some" | "None")
+            ResourceInstruction::ReadOwner { place } => {
+                if let [crate::ownership_cfg::Projection::VariantField { variant, index }] =
+                    place.projections.as_slice()
                 {
+                    let root_type = self.local_type(place.local)?.0;
+                    let root = self.local_access(place.local);
+                    let (field_type, source) = if let Some(payload) = option_payload_type(root_type)
+                    {
+                        if variant != "Some" || *index != 0 {
+                            return Err(err(
+                                &self.source.name,
+                                "ReadOwner Option con variante/campo inválido",
+                            ));
+                        }
+                        (payload.clone(), format!("{}.value", root))
+                    } else if let Some((ok, error)) = result_types(root_type) {
+                        if *index != 0 {
+                            return Err(err(
+                                &self.source.name,
+                                "ReadOwner Result con índice inválido",
+                            ));
+                        }
+                        let field = match variant.as_str() {
+                            "Ok" => ok,
+                            "Err" => error,
+                            _ => {
+                                return Err(err(
+                                    &self.source.name,
+                                    "ReadOwner Result con variante inválida",
+                                ))
+                            }
+                        };
+                        (
+                            field.clone(),
+                            format!(
+                                "{}.as.{}_v",
+                                root,
+                                if variant == "Ok" { "ok" } else { "err" }
+                            ),
+                        )
+                    } else {
+                        let layout_name = type_mangle(root_type)
+                            .ok_or_else(|| err(&self.source.name, "ReadOwner enum sin tipo C"))?;
+                        let layout = self
+                            .layouts
+                            .iter()
+                            .find(|layout| layout.name == layout_name)
+                            .ok_or_else(|| err(&self.source.name, "ReadOwner enum sin layout"))?;
+                        let crate::verified_ir::FrontendTypeLayoutKind::Enum { variants } =
+                            &layout.kind
+                        else {
+                            return Err(err(&self.source.name, "ReadOwner requiere enum"));
+                        };
+                        let variant_layout = variants
+                            .iter()
+                            .find(|candidate| candidate.name == *variant)
+                            .ok_or_else(|| err(&self.source.name, "ReadOwner enum sin variante"))?;
+                        let field =
+                            variant_layout.fields.get(*index as usize).ok_or_else(|| {
+                                err(&self.source.name, "ReadOwner enum con índice inválido")
+                            })?;
+                        (
+                            layout_type_resource_type(&field.ty).ok_or_else(|| {
+                                err(&self.source.name, "ReadOwner payload no concreto")
+                            })?,
+                            format!("{}.as.{}.f{}", root, ident(variant), index),
+                        )
+                    };
+                    self.pending_pattern_reads.push((source, field_type));
+                }
+                Ok(())
+            }
+            ResourceInstruction::InitializeOwner { place } => {
+                if let Some((source, source_type)) = self.pending_pattern_reads.pop() {
+                    let (target_type, mode) = self.local_type(place.local)?;
+                    if target_type != &source_type || mode == Some(ParamMode::Read) {
+                        return Err(err(
+                            &self.source.name,
+                            "InitializeOwner del patrón no coincide con payload verificado",
+                        ));
+                    }
+                    if source_type.is_resource() {
+                        let movement = c_move_symbol(&source_type).ok_or_else(|| {
+                            err(&self.source.name, "payload propietario sin movimiento C")
+                        })?;
+                        self.output.push_str(&format!(
+                            "    {} = {}(&{});\n",
+                            local_name(place.local),
+                            movement,
+                            source
+                        ));
+                    } else {
+                        self.output.push_str(&format!(
+                            "    {} = {};\n",
+                            local_name(place.local),
+                            source
+                        ));
+                    }
+                }
+                Ok(())
+            }
+            ResourceInstruction::BorrowOwner { .. } | ResourceInstruction::EndBorrow { .. } => {
+                Ok(())
+            }
+            ResourceInstruction::AssumeVariant { place, variant } => {
+                let ty = self.local_type(place.local)?.0;
+                let supported_option =
+                    is_supported_option(ty) && matches!(variant.as_str(), "Some" | "None");
+                let supported_result =
+                    is_supported_result(ty) && matches!(variant.as_str(), "Ok" | "Err");
+                let supported_enum = type_mangle(ty).and_then(|name| self.layouts.iter().find(|layout| layout.name == name)).is_some_and(|layout| matches!(&layout.kind, crate::verified_ir::FrontendTypeLayoutKind::Enum { variants } if variants.iter().any(|candidate| candidate.name == *variant)));
+                if !supported_option && !supported_result && !supported_enum {
                     return Err(err(
                         &self.source.name,
-                        "AssumeVariant C solo admite Some/None de Option[Int]",
+                        format!("AssumeVariant C no soporta {:?}::{variant}", ty),
                     ));
                 }
                 Ok(())
@@ -4138,6 +5706,46 @@ impl<'a> FunctionEmitter<'a> {
                         ));
                     }
                     local_name(place.local)
+                } else if let [crate::ownership_cfg::Projection::VariantField { variant, index: 0 }] =
+                    place.projections.as_slice()
+                {
+                    let root_type = self.local_type(place.local)?.0;
+                    if let Some(payload_type) = option_payload_type(root_type) {
+                        if variant != "Some" || c_move_symbol(payload_type).is_none() {
+                            return Err(err(
+                                &self.source.name,
+                                "MoveOwner de Option requiere Some con movimiento verificado",
+                            ));
+                        }
+                        let source = format!("{}.value", local_name(place.local));
+                        self.output.push_str(&format!("    if (!{}.active || !{}.is_some) lg_panic(\"MoveOwner de Option inválido\");\n    {}.is_some = false;\n", local_name(place.local), local_name(place.local), local_name(place.local)));
+                        source
+                    } else {
+                        let (ok_type, error_type) = result_types(root_type).ok_or_else(|| {
+                            err(&self.source.name, "MoveOwner de variante requiere Result C")
+                        })?;
+                        let payload_type = match variant.as_str() {
+                            "Ok" => ok_type,
+                            "Err" => error_type,
+                            _ => {
+                                return Err(err(
+                                    &self.source.name,
+                                    format!("variante MoveOwner C no soportada: {variant}"),
+                                ));
+                            }
+                        };
+                        if c_move_symbol(payload_type).is_none() {
+                            return Err(err(
+                                &self.source.name,
+                                format!("payload Result::{variant} no tiene movimiento C"),
+                            ));
+                        }
+                        format!(
+                            "{}.as.{}_v",
+                            local_name(place.local),
+                            if variant == "Ok" { "ok" } else { "err" }
+                        )
+                    }
                 } else {
                     let mut fields = Vec::with_capacity(place.projections.len());
                     for projection in &place.projections {
@@ -4210,8 +5818,17 @@ impl<'a> FunctionEmitter<'a> {
                 Ok(())
             }
             ResourceInstruction::DropOwner { place, ty, .. } => {
+                if self.for_struct_bindings.contains_key(&place.local) {
+                    return Ok(());
+                }
                 if let crate::ownership_cfg::OwnershipTerminator::Return(Some(value)) = terminator {
                     if self.value_returns_from_local(*value, place.local) {
+                        return Ok(());
+                    }
+                    if place.projections.is_empty()
+                        && self.value_uses_local(*value, place.local, &mut BTreeSet::new())
+                    {
+                        self.deferred_return_drops.push((place.local, ty.clone()));
                         return Ok(());
                     }
                 }
@@ -4260,6 +5877,43 @@ impl<'a> FunctionEmitter<'a> {
                         format!("DropOwner proyectado no tiene lowering C: {:?}", place),
                     ));
                 }
+                let is_temporary = self
+                    .value_slots
+                    .values()
+                    .any(|temporary| *temporary == place.local);
+                if is_temporary {
+                    let temporary_value = self.value_slots.iter().find_map(|(value, temporary)| {
+                        (*temporary == place.local).then_some(*value)
+                    });
+                    let consumer = temporary_value.and_then(|temporary| {
+                        self.source
+                            .expressions
+                            .iter()
+                            .filter(|expression| expression.id.0 > temporary.0)
+                            .find(|expression| {
+                                matches!(
+                                    expression.kind,
+                                    FrontendExpressionKind::Binary { .. }
+                                        | FrontendExpressionKind::Index { .. }
+                                ) && self.value_uses_local(
+                                    expression.id,
+                                    place.local,
+                                    &mut BTreeSet::new(),
+                                )
+                            })
+                            .map(|expression| expression.id)
+                    });
+                    if let Some(consumer) = consumer {
+                        if !self.emitted.contains(&consumer) {
+                            self.deferred_expression_drops.push((
+                                consumer,
+                                place.local,
+                                ty.clone(),
+                            ));
+                            return Ok(());
+                        }
+                    }
+                }
                 let (local_ty, mode) = self.local_type(place.local)?;
                 if local_ty != ty || mode == Some(ParamMode::Read) {
                     return Err(err(
@@ -4307,7 +5961,7 @@ impl<'a> FunctionEmitter<'a> {
                     Type::Bool | Type::I64 => self.output.push_str(&format!(
                         "    {} = {};
 ",
-                        local_name(*local),
+                        self.local_access(*local),
                         ssa_name(*value)
                     )),
                     ty if is_option_i64(ty) => self.output.push_str(&format!(
@@ -4422,6 +6076,93 @@ impl<'a> FunctionEmitter<'a> {
         }
     }
 
+    fn value_uses_local(
+        &self,
+        value: ValueId,
+        local: crate::verified_ir::LocalId,
+        seen: &mut BTreeSet<ValueId>,
+    ) -> bool {
+        if self.value_slots.get(&value).copied() == Some(local) {
+            return true;
+        }
+        if !seen.insert(value) {
+            return false;
+        }
+        let Ok(expression) = self.expression(value) else {
+            return false;
+        };
+        use FrontendExpressionKind as Kind;
+        match &expression.kind {
+            Kind::Local(found) => *found == local,
+            Kind::Unary { operand, .. } | Kind::Try(operand) | Kind::Await(operand) => {
+                self.value_uses_local(*operand, local, seen)
+            }
+            Kind::Binary { left, right, .. }
+            | Kind::Index {
+                base: left,
+                index: right,
+            } => {
+                self.value_uses_local(*left, local, seen)
+                    || self.value_uses_local(*right, local, seen)
+            }
+            Kind::Call {
+                callee, arguments, ..
+            } => {
+                let receiver_uses = matches!(callee, FrontendCallable::Method { receiver, .. } if self.value_uses_local(*receiver, local, seen));
+                receiver_uses
+                    || arguments
+                        .iter()
+                        .any(|argument| self.value_uses_local(*argument, local, seen))
+            }
+            Kind::Field { base, .. } => self.value_uses_local(*base, local, seen),
+            Kind::Lambda { body, .. } => self.value_uses_local(*body, local, seen),
+            Kind::List(items) => items
+                .iter()
+                .any(|item| self.value_uses_local(*item, local, seen)),
+            Kind::Map(entries) => entries.iter().any(|(key, value)| {
+                self.value_uses_local(*key, local, seen)
+                    || self.value_uses_local(*value, local, seen)
+            }),
+            Kind::Bool(_) | Kind::I64(_) | Kind::F64Bits(_) | Kind::String(_) | Kind::Symbol(_) => {
+                false
+            }
+        }
+    }
+
+    fn emit_deferred_return_drops(&mut self) -> Result<()> {
+        for (local, ty) in std::mem::take(&mut self.deferred_return_drops) {
+            let drop = c_owned_drop(&ty).ok_or_else(|| {
+                err(
+                    &self.source.name,
+                    format!("Drop de retorno diferido sin soporte C: {:?}", ty),
+                )
+            })?;
+            self.output
+                .push_str(&format!("    {}(&{});\n", drop, local_name(local)));
+        }
+        Ok(())
+    }
+
+    fn emit_deferred_expression_drops(&mut self, value: ValueId) -> Result<()> {
+        let mut pending = Vec::new();
+        for (consumer, local, ty) in std::mem::take(&mut self.deferred_expression_drops) {
+            if consumer == value {
+                let drop = c_owned_drop(&ty).ok_or_else(|| {
+                    err(
+                        &self.source.name,
+                        format!("Drop de temporal diferido sin soporte C: {:?}", ty),
+                    )
+                })?;
+                self.output
+                    .push_str(&format!("    {}(&{});\n", drop, local_name(local)));
+            } else {
+                pending.push((consumer, local, ty));
+            }
+        }
+        self.deferred_expression_drops = pending;
+        Ok(())
+    }
+
     fn emit_terminator(
         &mut self,
         block_id: u32,
@@ -4465,7 +6206,7 @@ impl<'a> FunctionEmitter<'a> {
                         if expression.access == FrontendAccess::Own {
                             ssa_name(*scrutinee)
                         } else {
-                            local_name(*local)
+                            self.local_access(*local)
                         }
                     } else {
                         self.value_slots
@@ -4604,10 +6345,143 @@ impl<'a> FunctionEmitter<'a> {
                     }
                     self.output
                         .push_str(&format!("    goto vega_block_{};\n", otherwise));
+                } else if let Some(payload_type) = option_payload_type(&scrutinee_type)
+                    .filter(|_| is_supported_option(&scrutinee_type))
+                    .cloned()
+                {
+                    self.emit_expression(*scrutinee)?;
+                    let expression = self.expression(*scrutinee)?;
+                    let source = if let FrontendExpressionKind::Local(local) = &expression.kind {
+                        if expression.access == FrontendAccess::Own {
+                            ssa_name(*scrutinee)
+                        } else {
+                            self.local_access(*local)
+                        }
+                    } else {
+                        self.value_slots
+                            .get(scrutinee)
+                            .copied()
+                            .map(local_name)
+                            .unwrap_or_else(|| ssa_name(*scrutinee))
+                    };
+                    let mut seen_some = false;
+                    let mut seen_none = false;
+                    let mut seen_wildcard = false;
+                    for (pattern, target) in arms {
+                        match pattern {
+                            crate::verified_ir::FrontendPattern::Variant { name, args }
+                                if name == "Some" && args.len() == 1 && !seen_some =>
+                            {
+                                seen_some = true;
+                                match &args[0] {
+                                    crate::verified_ir::FrontendPattern::Bind(local)
+                                        if self.local_type(*local)?.0 == &payload_type => {}
+                                    crate::verified_ir::FrontendPattern::Wildcard => {}
+                                    _ => {
+                                        return Err(err(
+                                            &self.source.name,
+                                            "binding Some incompatible con Option payload",
+                                        ))
+                                    }
+                                }
+                                self.output.push_str(&format!(
+                                    "    if ({}.is_some) goto vega_block_{};\n",
+                                    source, target
+                                ));
+                            }
+                            crate::verified_ir::FrontendPattern::Variant { name, args }
+                                if name == "None" && args.is_empty() && !seen_none =>
+                            {
+                                seen_none = true;
+                                self.output.push_str(&format!(
+                                    "    if (!{}.is_some) goto vega_block_{};\n",
+                                    source, target
+                                ));
+                            }
+                            crate::verified_ir::FrontendPattern::Wildcard if !seen_wildcard => {
+                                seen_wildcard = true;
+                                self.output
+                                    .push_str(&format!("    goto vega_block_{};\n", target));
+                            }
+                            _ => {
+                                return Err(err(
+                                    &self.source.name,
+                                    "patrones Option duplicados o no soportados",
+                                ))
+                            }
+                        }
+                    }
+                    self.output
+                        .push_str(&format!("    goto vega_block_{};\n", otherwise));
+                } else if let Some(enum_layout) = self.layouts.iter().find(|layout| {
+                    Some(layout.name.as_str()) == type_mangle(&scrutinee_type).as_deref()
+                        && matches!(
+                            layout.kind,
+                            crate::verified_ir::FrontendTypeLayoutKind::Enum { .. }
+                        )
+                }) {
+                    self.emit_expression(*scrutinee)?;
+                    let expression = self.expression(*scrutinee)?;
+                    let enum_source = if let FrontendExpressionKind::Local(local) = &expression.kind
+                    {
+                        if expression.access == FrontendAccess::Own {
+                            ssa_name(*scrutinee)
+                        } else {
+                            self.local_access(*local)
+                        }
+                    } else {
+                        self.value_slots
+                            .get(scrutinee)
+                            .copied()
+                            .map(local_name)
+                            .unwrap_or_else(|| ssa_name(*scrutinee))
+                    };
+                    let crate::verified_ir::FrontendTypeLayoutKind::Enum { variants } =
+                        &enum_layout.kind
+                    else {
+                        unreachable!()
+                    };
+                    let mut seen = BTreeSet::new();
+                    let mut wildcard = false;
+                    for (pattern, target) in arms {
+                        match pattern {
+                            crate::verified_ir::FrontendPattern::Variant { name, args } => {
+                                let Some(variant) =
+                                    variants.iter().find(|variant| variant.name == *name)
+                                else {
+                                    return Err(err(
+                                        &self.source.name,
+                                        format!("variante enum desconocida {name}"),
+                                    ));
+                                };
+                                if !seen.insert(name) || args.len() != variant.fields.len() {
+                                    return Err(err(
+                                        &self.source.name,
+                                        "patrón enum duplicado o aridad incompatible",
+                                    ));
+                                }
+                                self.output.push_str(&format!(
+                                    "    if ({}.tag == lg_{}_T_{}) goto vega_block_{};\n",
+                                    enum_source,
+                                    enum_layout.name,
+                                    ident(name),
+                                    target
+                                ));
+                            }
+                            crate::verified_ir::FrontendPattern::Wildcard if !wildcard => {
+                                wildcard = true;
+                                self.output
+                                    .push_str(&format!("    goto vega_block_{};\n", target));
+                            }
+                            _ => return Err(err(&self.source.name, "patrón enum no soportado")),
+                        }
+                    }
+                    self.output
+                        .push_str(&format!("    goto vega_block_{};\n", otherwise));
                 } else {
                     return Err(err(
                         &self.source.name,
-                        "Match C requiere Option[Int] o Result con payload verificado",
+                        "Match C requiere Option[Int], Result o enum con layout verificado",
                     ));
                 }
             }
@@ -4618,15 +6492,25 @@ impl<'a> FunctionEmitter<'a> {
                 exit,
                 ..
             } => {
-                if !is_list_i64(&self.expression(*iterable)?.ty) {
-                    return Err(err(&self.source.name, "ForNext C solo admite List[Int]"));
+                let list_type = self.expression(*iterable)?.ty.clone();
+                let element_type = list_element_type(&list_type).cloned();
+                let struct_elements = element_type.as_ref().is_some_and(is_nominal_owned_type);
+                let string_elements = is_list_string(&list_type);
+                if !is_list_i64(&list_type) && !struct_elements && !string_elements {
+                    return Err(err(
+                        &self.source.name,
+                        format!(
+                            "ForNext C no tiene iterador verificado para {:?}",
+                            list_type
+                        ),
+                    ));
                 }
                 let binding = match pattern {
                     crate::verified_ir::FrontendPattern::Bind(local) => {
-                        if self.local_type(*local)?.0 != &Type::I64 {
+                        if Some(self.local_type(*local)?.0) != element_type.as_ref() {
                             return Err(err(
                                 &self.source.name,
-                                "iteración List[Int] requiere binding Int",
+                                "binding de ForNext no coincide con el tipo del elemento",
                             ));
                         }
                         Some(*local)
@@ -4639,7 +6523,11 @@ impl<'a> FunctionEmitter<'a> {
                         ));
                     }
                 };
-                let view = self.list_view_expression(*iterable)?;
+                let view = if string_elements {
+                    self.list_string_view_expression(*iterable)?
+                } else {
+                    self.list_view_expression(*iterable)?
+                };
                 self.output.push_str(&format!(
                     "    if (!for_started_{}) {{ for_index_{} = 0; for_started_{} = true; }}\n",
                     block_id, block_id, block_id
@@ -4649,12 +6537,26 @@ impl<'a> FunctionEmitter<'a> {
                     block_id, view
                 ));
                 if let Some(local) = binding {
-                    self.output.push_str(&format!(
-                        "        {} = lg_list_i64_at({}, for_index_{});\n",
-                        local_name(local),
-                        view,
-                        block_id
-                    ));
+                    if struct_elements {
+                        self.output.push_str(&format!(
+                            "        for_item_{} = &{}.ptr[for_index_{}];\n",
+                            block_id, view, block_id
+                        ));
+                    } else if string_elements {
+                        self.output.push_str(&format!(
+                            "        {} = lg_owned_str_clone_dynamic(&{}.ptr[for_index_{}]);\n",
+                            local_name(local),
+                            view,
+                            block_id
+                        ));
+                    } else {
+                        self.output.push_str(&format!(
+                            "        {} = lg_list_i64_at({}, for_index_{});\n",
+                            local_name(local),
+                            view,
+                            block_id
+                        ));
+                    }
                 }
                 self.output.push_str(&format!(
                     "        ++for_index_{};\n        goto vega_block_{};\n    }} else {{\n        for_started_{} = false;\n        for_index_{} = 0;\n        goto vega_block_{};\n    }}\n",
@@ -4667,6 +6569,43 @@ impl<'a> FunctionEmitter<'a> {
                 error,
             } => {
                 let operand_type = self.expression(*operand)?.ty.clone();
+                if let Some(payload) =
+                    option_payload_type(&operand_type).filter(|payload| **payload == Type::I64)
+                {
+                    if option_payload_type(&self.resource.owner_model.return_type) != Some(payload)
+                    {
+                        return Err(err(
+                            &self.source.name,
+                            "? de Option[Int] requiere retorno Option[Int]",
+                        ));
+                    }
+                    self.emit_expression(*operand)?;
+                    let source = match &self.expression(*operand)?.kind {
+                        FrontendExpressionKind::Local(local)
+                            if self.expression(*operand)?.access != FrontendAccess::Own =>
+                        {
+                            local_name(*local)
+                        }
+                        _ => ssa_name(*operand),
+                    };
+                    self.output.push_str(&format!(
+                        "    if (!{}.is_some) goto vega_block_{};\n",
+                        source, error
+                    ));
+                    let try_value = self.source.expressions.iter().find(|expression| matches!(&expression.kind, FrontendExpressionKind::Try(value) if *value == *operand)).map(|expression| expression.id).ok_or_else(|| err(&self.source.name, "CFG Try sin expresión frontend asociada"))?;
+                    let destination = self
+                        .value_slots
+                        .get(&try_value)
+                        .copied()
+                        .map(local_name)
+                        .unwrap_or_else(|| ssa_name(try_value));
+                    self.output.push_str(&format!(
+                        "    {} = {}.value;\n    goto vega_block_{};\n",
+                        destination, source, success
+                    ));
+                    self.emitted.insert(try_value);
+                    return Ok(());
+                }
                 let (ok_type, error_type) = result_types(&operand_type).ok_or_else(|| {
                     err(
                         &self.source.name,
@@ -4728,6 +6667,14 @@ impl<'a> FunctionEmitter<'a> {
             }
             Term::Propagate { operand } => {
                 let operand_type = self.expression(*operand)?.ty.clone();
+                if option_payload_type(&operand_type) == Some(&Type::I64)
+                    && option_payload_type(&self.resource.owner_model.return_type)
+                        == Some(&Type::I64)
+                {
+                    self.output
+                        .push_str("    return (lg_option_i64){ .is_some = false, .value = 0 };\n");
+                    return Ok(());
+                }
                 let (_, error_type) = result_types(&operand_type).ok_or_else(|| {
                     err(
                         &self.source.name,
@@ -4787,27 +6734,69 @@ impl<'a> FunctionEmitter<'a> {
                     format!("{}.as.err_v", temporary)
                 };
                 let propagated = format!("propagated_error_{}", block_id);
+                if self.source.name == "main"
+                    && result_types(&self.resource.owner_model.return_type)
+                        .is_some_and(|(ok, error)| *ok == Type::Unit && is_error_type(error))
+                {
+                    self.output.push_str(&format!(
+                        "    {} {} = {};\n    {}(&{});\n    lg_print_str({}.msg);\n    lg_drop_Error(&{});\n    return 1;\n",
+                        error_c_type,
+                        propagated,
+                        error_value,
+                        result_drop,
+                        temporary,
+                        propagated,
+                        propagated
+                    ));
+                } else {
+                    self.output.push_str(&format!(
+                        "    {} {} = {};\n    {}(&{});\n    return (lg_{}){{ .ok = false, .as = {{ .err_v = {} }} }};\n",
+                        error_c_type,
+                        propagated,
+                        error_value,
+                        result_drop,
+                        temporary,
+                        result_name,
+                        propagated
+                    ));
+                }
+            }
+            Term::Return(Some(value))
+                if self.source.name == "main"
+                    && result_types(&self.resource.owner_model.return_type)
+                        .is_some_and(|(ok, error)| *ok == Type::Unit && is_error_type(error)) =>
+            {
+                let result_name = type_mangle(&self.resource.owner_model.return_type)
+                    .ok_or_else(|| err(&self.source.name, "main Result sin tipo C"))?;
+                let returned = self.owned_expression(*value)?;
+                self.emit_deferred_return_drops()?;
+                let result = format!("main_result_{}", block_id);
                 self.output.push_str(&format!(
-                    "    {} {} = {};\n    {}(&{});\n    return (lg_{}){{ .ok = false, .as = {{ .err_v = {} }} }};\n",
-                    error_c_type,
-                    propagated,
-                    error_value,
-                    result_drop,
-                    temporary,
+                    "    lg_{} {} = {};\n    if (!{}.ok) {{ lg_print_str({}.as.err_v.msg); lg_drop_{}(&{}); return 1; }}\n    lg_drop_{}(&{});\n    return 0;\n",
                     result_name,
-                    propagated
+                    result,
+                    returned,
+                    result,
+                    result,
+                    result_name,
+                    result,
+                    result_name,
+                    result
                 ));
             }
             Term::Return(Some(value)) if self.resource.owner_model.return_type.is_resource() => {
                 let returned = self.owned_expression(*value)?;
+                self.emit_deferred_return_drops()?;
                 self.output.push_str(&format!("    return {};\n", returned));
             }
             Term::Return(Some(value)) if self.resource.owner_model.return_type == Type::Unit => {
                 self.emit_expression(*value)?;
+                self.emit_deferred_return_drops()?;
                 self.output.push_str("    return 0;\n");
             }
             Term::Return(Some(value)) => {
                 self.emit_expression(*value)?;
+                self.emit_deferred_return_drops()?;
                 self.output
                     .push_str(&format!("    return ssa_{};\n", value.0));
             }
@@ -4851,13 +6840,18 @@ impl<'a> FunctionEmitter<'a> {
                     "tipo de parámetro fuera del subconjunto Resource SSA C",
                 )
             })?;
-            if parameter.mode == ParamMode::Mut {
+            if parameter.mode == ParamMode::Mut
+                && (matches!(ty, Type::Bool | Type::I64) || is_nominal_owned_type(ty))
+            {
+                parameters.push(format!("{} *{}", cty, local_name(parameter.local)));
+            } else if parameter.mode == ParamMode::Mut {
                 return Err(err(
                     &self.source.name,
                     "parámetro mut String/scalar no soportado por Resource SSA C",
                 ));
+            } else {
+                parameters.push(format!("{} {}", cty, local_name(parameter.local)));
             }
-            parameters.push(format!("{} {}", cty, local_name(parameter.local)));
         }
         if self.source.name == "main" && !parameters.is_empty() {
             return Err(err(&self.source.name, "main no puede recibir parámetros"));
@@ -4878,7 +6872,7 @@ impl<'a> FunctionEmitter<'a> {
             }
         ));
         for (local, ty, mode) in &self.resource.locals {
-            if parameter_locals.contains(local) {
+            if parameter_locals.contains(local) || self.for_struct_bindings.contains_key(local) {
                 continue;
             }
             let cty = c_owned_type(ty, *mode).ok_or_else(|| {
@@ -4900,6 +6894,30 @@ impl<'a> FunctionEmitter<'a> {
                 local_name(*local),
                 initializer
             ));
+        }
+        let mut declared_locals = parameter_locals;
+        declared_locals.extend(self.resource.locals.iter().map(|(local, _, _)| *local));
+        for (value, local) in &self.resource.owner_model.temporary_values {
+            if declared_locals.contains(local) {
+                continue;
+            }
+            let ty = &self.expression(*value)?.ty;
+            let cty = c_owned_type(ty, None).ok_or_else(|| {
+                err(
+                    &self.source.name,
+                    format!("temporal de ValueId {} sin tipo C: {:?}", value.0, ty),
+                )
+            })?;
+            self.output
+                .push_str(&format!("    {} {} = {{0}};\n", cty, local_name(*local)));
+            declared_locals.insert(*local);
+        }
+        for (local, block) in &self.for_struct_bindings {
+            let ty = self.local_type(*local)?.0;
+            let cty = c_owned_type(ty, None)
+                .ok_or_else(|| err(&self.source.name, "elemento struct de ForNext sin tipo C"))?;
+            self.output
+                .push_str(&format!("    const {} *for_item_{} = NULL;\n", cty, block));
         }
         for expression in &self.source.expressions {
             match &expression.ty {
@@ -4940,7 +6958,11 @@ impl<'a> FunctionEmitter<'a> {
                         ssa_name(expression.id)
                     ));
                 }
-                Type::Unit => {}
+                Type::Unit => self.output.push_str(&format!(
+                    "    lg_unit {} = (lg_unit)0; (void){};\n",
+                    ssa_name(expression.id),
+                    ssa_name(expression.id)
+                )),
                 other if other.is_resource() => {
                     let cty = c_owned_type(other, None).ok_or_else(|| {
                         err(
@@ -4982,10 +7004,12 @@ impl<'a> FunctionEmitter<'a> {
                 &block.terminator
             {
                 let ty = &self.expression(*operand)?.ty;
-                let cty = c_owned_type(ty, None)
-                    .ok_or_else(|| err(&self.source.name, "Try sin tipo C"))?;
-                self.output
-                    .push_str(&format!("    {} try_result_{} = {{0}};\n", cty, block.id));
+                if result_types(ty).is_some() {
+                    let cty = c_owned_type(ty, None)
+                        .ok_or_else(|| err(&self.source.name, "Try sin tipo C"))?;
+                    self.output
+                        .push_str(&format!("    {} try_result_{} = {{0}};\n", cty, block.id));
+                }
             }
             if matches!(
                 &block.terminator,
@@ -5002,39 +7026,32 @@ impl<'a> FunctionEmitter<'a> {
         for block in &self.resource.blocks {
             self.output
                 .push_str(&format!("vega_block_{}: ;\n", block.id));
+            self.deferred_return_drops.clear();
             for instruction in &block.instructions {
                 self.emit_instruction(instruction, &block.terminator)?;
+                if let ResourceInstruction::AllocateString { value, .. } = instruction {
+                    self.emit_deferred_expression_drops(*value)?;
+                }
             }
             self.emit_terminator(block.id, &block.terminator)?;
         }
-        let has_list_values = self
-            .source
-            .expressions
-            .iter()
-            .any(|expression| is_list_i64(&expression.ty))
-            || self
-                .resource
-                .locals
-                .iter()
-                .any(|(_, ty, _)| is_list_i64(ty));
-        if has_list_values {
-            for (local, _, _) in &self.resource.locals {
+        for (local, _, _) in &self.resource.locals {
+            if !self.for_struct_bindings.contains_key(local) {
                 self.output
                     .push_str(&format!("    (void){};\n", local_name(*local)));
             }
-            for expression in &self.source.expressions {
-                let has_ssa_storage = match (&expression.ty, &expression.kind) {
-                    (Type::Unit, _) => false,
-                    (Type::String, FrontendExpressionKind::Local(_)) => {
-                        self.owned_values.contains(&expression.id)
-                    }
-                    (Type::String, _) => !self.value_slots.contains_key(&expression.id),
-                    _ => true,
-                };
-                if has_ssa_storage {
-                    self.output
-                        .push_str(&format!("    (void){};\n", ssa_name(expression.id)));
+        }
+        for expression in &self.source.expressions {
+            let has_ssa_storage = match (&expression.ty, &expression.kind) {
+                (Type::String, FrontendExpressionKind::Local(_)) => {
+                    self.owned_values.contains(&expression.id)
                 }
+                (Type::String, _) => !self.value_slots.contains_key(&expression.id),
+                _ => true,
+            };
+            if has_ssa_storage {
+                self.output
+                    .push_str(&format!("    (void){};\n", ssa_name(expression.id)));
             }
         }
         if self.pending_moves.values().any(|moves| !moves.is_empty())
@@ -5051,6 +7068,14 @@ impl<'a> FunctionEmitter<'a> {
     }
 }
 
+fn is_external_record_type(ty: &Type) -> bool {
+    matches!(ty, Type::Vega { head, ownership: crate::verified_ir::ValueOwnership::Owned, .. } if head.contains('.'))
+}
+
+fn is_external_layout_name(name: &str) -> bool {
+    name.contains('.') || name.starts_with("store_")
+}
+
 pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Result<String> {
     // Keep the public emitter fail-closed as well: callers must not be able to
     // bypass the capability check and obtain partially emitted C. This is an
@@ -5060,6 +7085,26 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
         return Err(err(
             "<Resource SSA C>",
             format!("sin lowering C completo: {}", reason),
+        ));
+    }
+    // `verify(resources)` checks the IR's internal consistency, but it does not
+    // prove that this exact instance came from the frontend supplied here.
+    // Keep the public emitter fail-closed even when called outside
+    // `codegen::generate_verified_with_resources`.
+    let canonical = crate::resource_ir::lower_and_verify(frontend).map_err(|errors| {
+        err(
+            "<Resource SSA>",
+            errors
+                .into_iter()
+                .map(|error| format!("{}: {}", error.function, error.message))
+                .collect::<Vec<_>>()
+                .join("; "),
+        )
+    })?;
+    if &canonical != resources {
+        return Err(err(
+            "<Resource SSA>",
+            "Resource SSA no corresponde exactamente al frontend suministrado",
         ));
     }
     crate::resource_ir::verify(resources).map_err(|errors| {
@@ -5100,9 +7145,11 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
         symbols.insert(function.name.clone(), symbol);
     }
 
-    let mut output = emit_opaque_layouts(frontend)?;
+    let concrete_layouts = specialized_layouts(frontend)?;
+    let mut output = emit_opaque_layouts(&concrete_layouts)?;
+    output.push_str(&emit_net_runtime_helpers(frontend));
     output.push_str(&emit_map_helpers(frontend));
-    output.push_str(&emit_layout_drop_glue(frontend)?);
+    output.push_str(&emit_layout_drop_glue(&concrete_layouts)?);
     output.push_str(&emit_result_helpers(frontend)?);
     output.push_str(&emit_external_prototypes(frontend)?);
     for function in &frontend.functions {
@@ -5135,7 +7182,13 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
                     "tipo de parámetro no soportado por Resource SSA C",
                 )
             })?;
-            params.push(format!("{} {}", ty, local_name(parameter.local)));
+            if parameter.mode == ParamMode::Mut
+                && (matches!(&local.1, Type::Bool | Type::I64) || is_nominal_owned_type(&local.1))
+            {
+                params.push(format!("{} *{}", ty, local_name(parameter.local)));
+            } else {
+                params.push(format!("{} {}", ty, local_name(parameter.local)));
+            }
         }
         output.push_str(&format!(
             "{} {}({});\n",
@@ -5162,7 +7215,8 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
                 &functions,
                 &symbols,
                 &frontend.external_calls,
-                &frontend.layouts,
+                &frontend.external_generics,
+                &concrete_layouts,
             )
             .emit()?,
         );
@@ -5190,30 +7244,42 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
             declaration.name
         ));
     }
+    let concrete_layouts = match specialized_layouts(frontend) {
+        Ok(layouts) => layouts,
+        Err(error) => return Some(error.message),
+    };
     if let Some(declaration) = frontend.declarations.iter().find(|declaration| {
-        let supported_struct = declaration.kind == FrontendDeclarationKind::Struct
-            && frontend.layouts.iter().any(|layout| {
-                layout.name == declaration.name
-                    && matches!(layout.kind, FrontendTypeLayoutKind::Struct { .. })
-            });
+        let supported_nominal = matches!(
+            declaration.kind,
+            FrontendDeclarationKind::Struct | FrontendDeclarationKind::Enum
+        ) && concrete_layouts.iter().any(|layout| {
+            (layout.name == declaration.name
+                || layout.name.starts_with(&format!("{}_", declaration.name)))
+                && matches!(
+                    layout.kind,
+                    FrontendTypeLayoutKind::Struct { .. } | FrontendTypeLayoutKind::Enum { .. }
+                )
+        });
         !matches!(
             declaration.kind,
-            FrontendDeclarationKind::Import | FrontendDeclarationKind::Extern
-        ) && !supported_struct
+            FrontendDeclarationKind::Import
+                | FrontendDeclarationKind::Extern
+                | FrontendDeclarationKind::Trait
+                | FrontendDeclarationKind::Impl
+        ) && !supported_nominal
     }) {
         return Some(format!(
             "declaración {:?} '{}' sin lowering C Resource SSA",
             declaration.kind, declaration.name
         ));
     }
-    if let Some(layout) = frontend.layouts.iter().find(|layout| {
-        !layout.generic_params.is_empty()
-            || matches!(
-                &layout.kind,
-                FrontendTypeLayoutKind::Opaque {
-                    destructor: DestructorContract::RustNative { .. }
-                }
-            )
+    if let Some(layout) = concrete_layouts.iter().find(|layout| {
+        matches!(
+            &layout.kind,
+            FrontendTypeLayoutKind::Opaque {
+                destructor: DestructorContract::RustNative { .. }
+            }
+        )
     }) {
         return Some(format!(
             "layout '{}' requiere especialización o destructor no ejecutable desde C",
@@ -5294,9 +7360,10 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 || (is_supported_recursive_list(ty)
                     && list_elements_have_verified_struct_layout(ty, &struct_names))
                 || (is_supported_list(ty) && auxiliary_lists.contains(ty))
-                || (args.is_empty()
+                || (is_nominal_owned_type(ty)
                     && *ownership == ValueOwnership::Owned
-                    && opaque_names.contains(head.as_str()))
+                    && (opaque_names.contains(head.as_str())
+                        || matches!(head.as_str(), "Listener" | "Conn")))
         }
         _ => false,
     };
@@ -5373,33 +7440,76 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 | FrontendExpressionKind::I64(_)
                 | FrontendExpressionKind::String(_)
                 | FrontendExpressionKind::Local(_) => {}
+                FrontendExpressionKind::Symbol(name)
+                    if name == "unit" && expression.ty == Type::Unit => {}
+                FrontendExpressionKind::Symbol(name)
+                    if name == "None" && is_supported_option(&expression.ty) => {}
+                FrontendExpressionKind::Symbol(name)
+                    if concrete_layouts.iter().any(|layout| {
+                        Some(layout.name.as_str()) == type_mangle(&expression.ty).as_deref()
+                            && matches!(&layout.kind, FrontendTypeLayoutKind::Enum { variants } if variants.iter().any(|variant| variant.name == *name && variant.fields.is_empty()))
+                    }) => {}
                 FrontendExpressionKind::Try(operand) => {
                     let operand_type = source
                         .expressions
                         .get(operand.0 as usize)
                         .map(|value| &value.ty);
-                    let valid_result = operand_type
-                        .and_then(result_types)
-                        .is_some_and(|(ok, _)| ok == &expression.ty);
+                    let valid_result = operand_type.is_some_and(|ty| {
+                        result_types(ty).is_some_and(|(ok, _)| ok == &expression.ty)
+                            || option_payload_type(ty) == Some(&expression.ty)
+                    });
                     let has_cfg_terminator = resource.blocks.iter().any(|block| {
                         matches!(&block.terminator, Term::Try { operand: value, .. } if value == operand)
                     });
                     if !valid_result || !has_cfg_terminator {
                         return Some(format!(
-                            "Try ValueId {} no tiene Result tipado y terminador CFG verificado",
+                            "Try ValueId {} no tiene Option/Result tipado y terminador CFG verificado",
                             expression.id.0
                         ));
                     }
                 }
                 FrontendExpressionKind::Field { .. } => {
                     let supported_move = expression.access == FrontendAccess::Own
-                        && c_move_symbol(&expression.ty).is_some();
+                        && (c_move_symbol(&expression.ty).is_some()
+                            || matches!(expression.ty, Type::Bool | Type::I64));
                     let supported_read = expression.access == FrontendAccess::Read
                         && matches!(expression.ty, Type::String | Type::Bool | Type::I64);
-                    if !supported_move && !supported_read {
+                    let projection_prefix = expression.access == FrontendAccess::Read
+                        && is_nominal_owned_type(&expression.ty)
+                        && source.expressions.iter().any(|candidate| {
+                            matches!(candidate.kind, FrontendExpressionKind::Field { base, .. } if base == expression.id)
+                        });
+                    let verified_mutation = expression.access == FrontendAccess::Mut
+                        && resource.blocks.iter().any(|block| block.instructions.iter().any(|instruction| matches!(instruction, ResourceInstruction::AssignPlace { target, .. } if *target == expression.id)));
+                    let verified_mut_argument = expression.access == FrontendAccess::Mut
+                        && source.expressions.iter().any(|call| {
+                            let FrontendExpressionKind::Call {
+                                callee: FrontendCallable::Named(name),
+                                arguments,
+                                ..
+                            } = &call.kind else { return false; };
+                            let Some(index) = arguments.iter().position(|argument| *argument == expression.id) else { return false; };
+                            frontend.functions.iter().find(|function| function.name == *name)
+                                .and_then(|function| function.params.get(index))
+                                .is_some_and(|parameter| parameter.mode == ParamMode::Mut)
+                        });
+                    let mutation_projection_prefix = expression.access == FrontendAccess::Mut
+                        && resource.blocks.iter().any(|block| {
+                            block.instructions.iter().any(|instruction| {
+                                let ResourceInstruction::AssignPlace { target, .. } = instruction else { return false; };
+                                let mut current = *target;
+                                loop {
+                                    if current == expression.id { return true; }
+                                    let Some(FrontendExpression { kind: FrontendExpressionKind::Field { base, .. }, .. }) = source.expressions.iter().find(|candidate| candidate.id == current) else { break; };
+                                    current = *base;
+                                }
+                                false
+                            })
+                        });
+                    if !supported_move && !supported_read && !projection_prefix && !verified_mutation && !verified_mut_argument && !mutation_projection_prefix {
                         return Some(format!(
-                            "campo ValueId {} sin lowering C de lectura/movimiento verificado",
-                            expression.id.0
+                            "campo ValueId {} sin lowering C de lectura/movimiento verificado (tipo {:?}, acceso {:?})",
+                            expression.id.0, expression.ty, expression.access
                         ));
                     }
                 }
@@ -5458,12 +7568,29 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         base_type
                             .and_then(|ty| map_types(ty))
                             .is_some_and(|(key, value)| {
-                                Some(key) == index_type && value == &expression.ty
+                                let is_mutation_target = expression.access == FrontendAccess::Mut
+                                    && resource.blocks.iter().any(|block| {
+                                        block.instructions.iter().any(|instruction| {
+                                            matches!(
+                                                instruction,
+                                                ResourceInstruction::MapInsert {
+                                                    container, key, ..
+                                                } if container == base && key == index
+                                            )
+                                        })
+                                    });
+                                Some(key) == index_type
+                                    && value == &expression.ty
+                                    && (matches!(value, Type::I64 | Type::Bool)
+                                        || (is_mutation_target && supported_map_value(value))
+                                        || (*value == Type::String
+                                            && (expression.access == FrontendAccess::Read
+                                                || is_mutation_target)))
                             });
                     if !list_index && !map_index {
                         return Some(format!(
-                            "Index ValueId {} no coincide con List[Int] o Map[Key, Value]",
-                            expression.id.0
+                            "Index ValueId {} no coincide con List[Int] o Map[Key, Value] (base={base_type:?}, índice={index_type:?}, resultado={:?}, acceso={:?})",
+                            expression.id.0, expression.ty, expression.access
                         ));
                     }
                 }
@@ -5508,7 +7635,11 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                 | FrontendBinaryOp::Gt
                                 | FrontendBinaryOp::Ge
                         );
-                    if !string_binary && !integer_binary {
+                    let boolean_binary = left.ty == Type::Bool
+                        && right.ty == Type::Bool
+                        && expression.ty == Type::Bool
+                        && matches!(op, FrontendBinaryOp::And | FrontendBinaryOp::Or);
+                    if !string_binary && !integer_binary && !boolean_binary {
                         return Some(format!(
                             "Binary ValueId {} no soportado: {:?} {:?} {:?}",
                             expression.id.0, left.ty, op, right.ty
@@ -5518,14 +7649,29 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 FrontendExpressionKind::Call {
                     callee: FrontendCallable::Named(name),
                     arguments,
+                    argument_modes,
+                    expected_argument_types,
                     ..
                 } => {
-                    let struct_layout = frontend.layouts.iter().find(|layout| {
-                        layout.name == *name
+                    let concrete_name = type_mangle(&expression.ty);
+                    let struct_layout = concrete_layouts.iter().find(|layout| {
+                        Some(layout.name.as_str()) == concrete_name.as_deref()
+                            && matches!(&expression.ty, Type::Vega { head, .. } if head == name)
                             && matches!(layout.kind, FrontendTypeLayoutKind::Struct { .. })
+                    });
+                    let enum_variant = concrete_layouts.iter().find_map(|layout| {
+                        (Some(layout.name.as_str()) == concrete_name.as_deref())
+                            .then(|| match &layout.kind {
+                                FrontendTypeLayoutKind::Enum { variants } => {
+                                    variants.iter().find(|variant| variant.name == *name)
+                                }
+                                _ => None,
+                            })
+                            .flatten()
                     });
                     let result_constructor = matches!(name.as_str(), "Ok" | "Err")
                         && is_supported_result(&expression.ty);
+                    let option_constructor = name == "Some" && is_supported_option(&expression.ty);
                     let standard_to_string = name == "to_string"
                         && expression.ty == Type::String
                         && arguments.len() == 1
@@ -5541,13 +7687,21 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             | "fs::read_to_string"
                             | "fs::write"
                     );
+                    let standard_net_call = matches!(name.as_str(), "net.listen" | "net::listen")
+                        && arguments.len() == 2
+                        && argument_modes.as_slice() == [ParamMode::Read, ParamMode::Read]
+                        && expected_argument_types.as_slice() == [Type::String, Type::I64]
+                        && matches!(result_types(&expression.ty), Some((Type::Vega { head, .. }, error)) if head == "Listener" && is_error_type(error));
                     let error_constructor = name == "error" && is_error_type(&expression.ty);
                     if name != "print"
                         && !standard_fs_call
+                        && !standard_net_call
                         && !standard_to_string
                         && !error_constructor
                         && struct_layout.is_none()
+                        && enum_variant.is_none()
                         && !result_constructor
+                        && !option_constructor
                         && !known_functions.contains(name.as_str())
                         && !frontend.external_calls.contains(name)
                     {
@@ -5555,6 +7709,26 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             "llamada '{}' sin cuerpo Vega, constructor Struct/Result ni contrato externo",
                             name
                         ));
+                    }
+                    if let Some(variant) = enum_variant {
+                        if variant.fields.len() != arguments.len()
+                            || variant
+                                .fields
+                                .iter()
+                                .zip(arguments)
+                                .any(|(field, argument)| {
+                                    layout_type_resource_type(&field.ty).as_ref()
+                                        != source
+                                            .expressions
+                                            .get(argument.0 as usize)
+                                            .map(|value| &value.ty)
+                                })
+                        {
+                            return Some(format!(
+                                "constructor de enum '{}' no coincide con payload tipado",
+                                name
+                            ));
+                        }
                     }
                     if result_constructor {
                         let Some((ok, error)) = result_types(&expression.ty) else {
@@ -5574,6 +7748,22 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                 "constructor Result::{} no coincide con el payload verificado",
                                 name
                             ));
+                        }
+                    }
+                    if option_constructor {
+                        let Some(payload) = option_payload_type(&expression.ty) else {
+                            return Some("constructor Option::Some sin payload concreto".into());
+                        };
+                        if arguments.len() != 1
+                            || source
+                                .expressions
+                                .get(arguments[0].0 as usize)
+                                .is_none_or(|argument| &argument.ty != payload)
+                        {
+                            return Some(
+                                "constructor Option::Some no coincide con el payload verificado"
+                                    .into(),
+                            );
                         }
                     }
                     if let Some(layout) = struct_layout {
@@ -5622,6 +7812,8 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     callee: FrontendCallable::Method { receiver, name },
                     arguments,
                     receiver_mode,
+                    argument_modes,
+                    expected_argument_types,
                     ..
                 } => {
                     let Some(receiver) = source.expressions.get(receiver.0 as usize) else {
@@ -5693,6 +7885,12 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         };
                     let supported_list_string = is_list_string(&receiver.ty)
                         && match name.as_str() {
+                            "get" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && arguments.len() == 1
+                                    && args_are_i64
+                                    && option_payload_type(&expression.ty) == Some(&Type::String)
+                            }
                             "len" => {
                                 *receiver_mode == Some(ParamMode::Read)
                                     && arguments.is_empty()
@@ -5768,6 +7966,11 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         };
                     let supported_map = is_supported_map(&receiver.ty)
                         && match name.as_str() {
+                            "clone" => {
+                                *receiver_mode == Some(ParamMode::Read)
+                                    && arguments.is_empty()
+                                    && expression.ty == receiver.ty
+                            }
                             "get" => {
                                 *receiver_mode == Some(ParamMode::Read)
                                     && args_match_map_key
@@ -5844,6 +8047,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         && arguments.is_empty()
                         && match name.as_str() {
                             "is_some" => expression.ty == Type::Bool,
+                            "is_none" => expression.ty == Type::Bool,
                             "unwrap" => option_payload_type(&receiver.ty) == Some(&expression.ty),
                             _ => false,
                         };
@@ -5861,16 +8065,73 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             }
                             _ => false,
                         };
+                    let supported_string_to_int = receiver.ty == Type::String
+                        && name == "to_int"
+                        && arguments.is_empty()
+                        && matches!(result_types(&expression.ty), Some((Type::I64, error)) if is_error_type(error));
+                    let supported_string_len = receiver.ty == Type::String
+                        && name == "len"
+                        && arguments.is_empty()
+                        && *receiver_mode == Some(ParamMode::Read)
+                        && expression.ty == Type::I64;
+                    let supported_net_method = match (&receiver.ty, name.as_str()) {
+                        (Type::Vega { head, .. }, "accept") if head == "Listener" => {
+                            *receiver_mode == Some(ParamMode::Mut)
+                                && arguments.is_empty()
+                                && matches!(result_types(&expression.ty), Some((Type::Vega { head, .. }, error)) if head == "Conn" && is_error_type(error))
+                        }
+                        (Type::Vega { head, .. }, "read_request") if head == "Conn" => {
+                            *receiver_mode == Some(ParamMode::Mut)
+                                && arguments.is_empty()
+                                && matches!(result_types(&expression.ty), Some((Type::Vega { head, .. }, error)) if head == "Request" && is_error_type(error))
+                        }
+                        (Type::Vega { head, .. }, "respond") if head == "Conn" => {
+                            *receiver_mode == Some(ParamMode::Mut)
+                                && arguments.len() == 2
+                                && argument_modes.as_slice() == [ParamMode::Read, ParamMode::Read]
+                                && expected_argument_types.as_slice() == [Type::I64, Type::String]
+                                && matches!(result_types(&expression.ty), Some((Type::Unit, error)) if is_error_type(error))
+                        }
+                        _ => false,
+                    };
+                    let external_handle_method = external_method_name(
+                        &frontend.external_calls,
+                        &receiver.ty,
+                        name,
+                    )
+                    .is_some()
+                        && is_nominal_owned_type(&receiver.ty)
+                        && matches!(receiver_mode, Some(ParamMode::Read | ParamMode::Mut | ParamMode::Own))
+                        && match &expression.kind {
+                            FrontendExpressionKind::Call {
+                                argument_modes,
+                                expected_argument_types,
+                                ..
+                            } => arguments.len() == argument_modes.len()
+                                && arguments.len() == expected_argument_types.len(),
+                            _ => false,
+                        };
+                    let concrete_method = match &receiver.ty {
+                        Type::Vega { head, .. } => {
+                            known_functions.contains(format!("{}.{}", head, name).as_str())
+                        }
+                        _ => false,
+                    };
                     if !supported
                         && !supported_list_string
                         && !supported_generic_list
                         && !supported_map
                         && !supported_option
                         && !supported_result
+                        && !supported_string_to_int
+                        && !supported_string_len
+                        && !supported_net_method
+                        && !external_handle_method
+                        && !concrete_method
                     {
                         return Some(format!(
-                            "método List/Map/Option del subconjunto C {} no soportado o con firma incompatible",
-                            name
+                            "método C {} no soportado o con firma incompatible (receptor {:?}, símbolos externos {:?})",
+                            name, receiver.ty, frontend.external_calls
                         ));
                     }
                 }
@@ -5885,14 +8146,21 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         .expressions
                         .get(operand.0 as usize)
                         .map(|value| &value.ty);
-                    let valid_operand = operand_type.is_some_and(is_supported_result);
-                    let valid_return = result_types(&resource.owner_model.return_type).is_some_and(
-                        |(_, error)| {
-                            operand_type
-                                .and_then(result_types)
-                                .is_some_and(|(_, operand_error)| operand_error == error)
-                        },
-                    );
+                    let option_propagation = operand_type.is_some_and(|ty| {
+                        option_payload_type(ty) == Some(&Type::I64)
+                            && option_payload_type(&resource.owner_model.return_type)
+                                == Some(&Type::I64)
+                    });
+                    let result_propagation = operand_type.is_some_and(is_supported_result)
+                        && result_types(&resource.owner_model.return_type).is_some_and(
+                            |(_, error)| {
+                                operand_type
+                                    .and_then(result_types)
+                                    .is_some_and(|(_, operand_error)| operand_error == error)
+                            },
+                        );
+                    let valid_operand = option_propagation || result_propagation;
+                    let valid_return = valid_operand;
                     if !valid_operand || !valid_return {
                         return Some(format!(
                             "propagación ? de '{}' requiere Result C con tipo de error compatible",
@@ -5960,6 +8228,38 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                     }
                                     _ => false,
                                 })
+                            } else if let Some(payload) = option_payload_type(&value.ty).filter(|_| is_supported_option(&value.ty)) {
+                                let mut seen_some = false;
+                                let mut seen_none = false;
+                                arms.iter().all(|(pattern, _)| match pattern {
+                                    crate::verified_ir::FrontendPattern::Wildcard => true,
+                                    crate::verified_ir::FrontendPattern::Variant { name, args } if name == "Some" && args.len() == 1 && !seen_some => {
+                                        seen_some = true;
+                                        match &args[0] {
+                                            crate::verified_ir::FrontendPattern::Wildcard => true,
+                                            crate::verified_ir::FrontendPattern::Bind(local) => resource.locals.get(local.0 as usize).is_some_and(|(_, ty, _)| ty == payload),
+                                            _ => false,
+                                        }
+                                    }
+                                    crate::verified_ir::FrontendPattern::Variant { name, args } if name == "None" && args.is_empty() && !seen_none => { seen_none = true; true }
+                                    _ => false,
+                                })
+                            } else if let Some(enum_layout) = concrete_layouts.iter().find(|layout| Some(layout.name.as_str()) == type_mangle(&value.ty).as_deref() && matches!(layout.kind, FrontendTypeLayoutKind::Enum { .. })) {
+                                let FrontendTypeLayoutKind::Enum { variants } = &enum_layout.kind else { unreachable!() };
+                                let mut seen = BTreeSet::new();
+                                arms.iter().all(|(pattern, _)| match pattern {
+                                    crate::verified_ir::FrontendPattern::Wildcard => true,
+                                    crate::verified_ir::FrontendPattern::Variant { name, args } => {
+                                        let Some(variant) = variants.iter().find(|variant| variant.name == *name) else { return false; };
+                                        if !seen.insert(name) || args.len() != variant.fields.len() { return false; }
+                                        args.iter().zip(&variant.fields).all(|(argument, field)| match argument {
+                                            crate::verified_ir::FrontendPattern::Wildcard => true,
+                                            crate::verified_ir::FrontendPattern::Bind(local) => resource.locals.get(local.0 as usize).is_some_and(|(_, ty, _)| layout_type_resource_type(&field.ty).as_ref() == Some(ty)),
+                                            _ => false,
+                                        })
+                                    }
+                                    _ => false,
+                                })
                             } else {
                                 false
                             }
@@ -5974,22 +8274,25 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 Term::ForNext {
                     iterable, pattern, ..
                 } => {
+                    let list_type = source
+                        .expressions
+                        .get(iterable.0 as usize)
+                        .map(|value| &value.ty);
+                    let element_type = list_type.and_then(list_element_type);
+                    let supported_list = list_type.is_some_and(is_list_i64)
+                        || element_type.is_some_and(is_nominal_owned_type);
                     let valid_pattern = match pattern {
                         crate::verified_ir::FrontendPattern::Wildcard => true,
                         crate::verified_ir::FrontendPattern::Bind(local) => resource
                             .locals
                             .get(local.0 as usize)
-                            .is_some_and(|(_, ty, _)| *ty == Type::I64),
+                            .is_some_and(|(_, ty, _)| Some(ty) == element_type),
                         _ => false,
                     };
-                    if source
-                        .expressions
-                        .get(iterable.0 as usize)
-                        .is_none_or(|value| !is_list_i64(&value.ty))
-                        || !valid_pattern
-                    {
+                    let supported_strings = list_type.is_some_and(is_list_string);
+                    if (!supported_list && !supported_strings) || !valid_pattern {
                         return Some(format!(
-                            "ForNext de '{}' fuera del subconjunto List[Int]",
+                            "ForNext de '{}' fuera del subconjunto List[Int]/List[Struct] verificado",
                             source.name
                         ));
                     }
@@ -6034,14 +8337,16 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     } => {
                         id.container == *container
                             && id.role == crate::resource_ir::ElementRole::ListValue
-                            && source
-                                .expressions
-                                .get(container.0 as usize)
-                                .is_some_and(|value| is_list_i64(&value.ty))
-                            && source
-                                .expressions
-                                .get(element.0 as usize)
-                                .is_some_and(|value| value.ty == Type::I64)
+                            && source.expressions.get(container.0 as usize).is_some_and(
+                                |list| {
+                                    is_supported_list(&list.ty)
+                                        && source.expressions.get(element.0 as usize).is_some_and(
+                                            |value| {
+                                                list_element_type(&list.ty) == Some(&value.ty)
+                                            },
+                                        )
+                                },
+                            )
                     }
                     ResourceInstruction::ListClone {
                         call, source: base, ..
@@ -6065,6 +8370,21 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             .expressions
                             .get(base.0 as usize)
                             .is_some_and(|value| is_list_i64(&value.ty))
+                    }
+                    ResourceInstruction::MapClone { call, source: base, .. } => {
+                        source.expressions.get(call.0 as usize).is_some_and(|call| {
+                            is_supported_map(&call.ty)
+                                && matches!(
+                                    &call.kind,
+                                    FrontendExpressionKind::Call {
+                                        callee: FrontendCallable::Method { receiver, name },
+                                        arguments,
+                                        receiver_mode: Some(ParamMode::Read),
+                                        ..
+                                    } if *receiver == *base && name == "clone" && arguments.is_empty()
+                                )
+                        }) && source.expressions.get(base.0 as usize)
+                            .is_some_and(|value| is_supported_map(&value.ty))
                     }
                     ResourceInstruction::ListMutate { operation, .. } => matches!(
                         operation,
@@ -6143,7 +8463,15 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     ResourceInstruction::BindPattern { source: place, local } => {
                         let root_type = resource.locals.get(place.local.0 as usize).map(|entry| &entry.1);
                         let target_type = resource.locals.get(local.0 as usize).map(|entry| &entry.1);
-                        match (root_type.and_then(result_types), target_type, place.projections.as_slice()) {
+                        let option_match = root_type.and_then(option_payload_type).zip(target_type).is_some_and(|(payload, target)| payload == target && matches!(place.projections.as_slice(), [crate::ownership_cfg::Projection::VariantField { variant, index: 0 }] if variant == "Some"));
+                        let enum_match = root_type.zip(target_type).is_some_and(|(root, target)| {
+                            let Some(layout_name) = type_mangle(root) else { return false; };
+                            let Some(layout) = concrete_layouts.iter().find(|layout| layout.name == layout_name) else { return false; };
+                            let FrontendTypeLayoutKind::Enum { variants } = &layout.kind else { return false; };
+                            let [crate::ownership_cfg::Projection::VariantField { variant, index: 0 }] = place.projections.as_slice() else { return false; };
+                            variants.iter().find(|item| item.name == *variant).and_then(|item| item.fields.first()).and_then(|field| layout_type_resource_type(&field.ty)).as_ref() == Some(target)
+                        });
+                        option_match || enum_match || match (root_type.and_then(result_types), target_type, place.projections.as_slice()) {
                             (
                                 Some((ok, error)),
                                 Some(target),
@@ -6240,10 +8568,11 @@ mod generated_drop_tests {
             ],
             borrow_contracts: Vec::new(),
             external_calls: Vec::new(),
+            external_generics: Vec::new(),
             monomorphized_instances: Vec::new(),
         };
 
-        let generated = emit_layout_drop_glue(&frontend).expect("Drop glue generation");
+        let generated = emit_layout_drop_glue(&frontend.layouts).expect("Drop glue generation");
         let parent = generated
             .split("static inline void lg_drop_Parent(lg_Parent *value) {")
             .nth(1)

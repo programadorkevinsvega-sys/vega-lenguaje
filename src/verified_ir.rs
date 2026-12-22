@@ -331,9 +331,20 @@ pub struct FrontendModule {
     /// El verificador de ownership solo acepta transferencias a estos destinos
     /// después de que el type checker haya validado sus firmas.
     pub external_calls: Vec<String>,
+    /// Firmas genéricas externas verificadas, conservadas para resolver la
+    /// monomorfización C desde los tipos concretos de cada llamada.
+    pub external_generics: Vec<FrontendExternalGeneric>,
     /// Identidad concreta y fingerprints de layout/Drop para cada función genérica
     /// especializada que forma parte de este módulo.
     pub monomorphized_instances: Vec<crate::runtime_semantics::MonomorphizedInstance>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontendExternalGeneric {
+    pub name: String,
+    pub generic_params: Vec<String>,
+    pub parameter_types: Vec<Type>,
+    pub return_type: Type,
 }
 
 /// Tipo almacenado en un campo de un layout. Los parámetros genéricos se
@@ -4047,6 +4058,7 @@ mod tests {
                 layouts: Vec::new(),
                 borrow_contracts: Vec::new(),
                 external_calls: Vec::new(),
+                external_generics: Vec::new(),
                 monomorphized_instances: Vec::new(),
             }),
         };

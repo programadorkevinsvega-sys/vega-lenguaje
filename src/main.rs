@@ -23,6 +23,7 @@ mod rust_codegen;
 mod rust_manifest;
 mod rust_toolchain;
 mod typeck;
+mod verified_backend;
 pub mod verified_ir;
 
 use std::{
@@ -405,55 +406,16 @@ fn main() {
             process::exit(1);
         }
     };
-    let verified_resources = match verified_module.frontend.as_ref() {
-        Some(frontend) => match resource_ir::lower_and_verify(frontend) {
-            Ok(resources) => resources,
+    let verified_backend =
+        match verified_backend::VerifiedBackendModule::lower_and_verify(verified_module) {
+            Ok(module) => module,
             Err(errors) => {
                 for error in errors {
-                    eprintln!(
-                        "Resource SSA/OwnerId inválida en '{}': {}",
-                        error.function, error.message
-                    );
+                    eprintln!("IR de backend no verificada: {error}");
                 }
                 process::exit(1);
             }
-        },
-        None => {
-            eprintln!("IR de Vega no contiene el módulo frontend verificado");
-            process::exit(1);
-        }
-    };
-    if let Err(errors) = verified_ir::verify_with_resources(&verified_module, &verified_resources) {
-        for error in errors {
-            eprintln!(
-                "IR/OwnerId de Vega no verificada en '{}': {}",
-                error.function, error.message
-            );
-        }
-        process::exit(1);
-    }
-
-    // Conectar los tipos concretos tras monomorfización con los layouts físicos
-    // y planes Drop recursivos. Rust-native y Future mantienen sus layouts
-    // delegados; no se inventan offsets físicos para esos tipos.
-    let verified_drop_plans = match verified_module.frontend.as_ref() {
-        Some(frontend) => match drop_glue::build_module_drop_plans(
-            frontend,
-            &drop_glue::TargetDataLayout::x86_64_sysv(),
-        ) {
-            Ok(plans) => plans,
-            Err(errors) => {
-                for error in errors {
-                    eprintln!("planes Drop/layout no verificables: {error}");
-                }
-                process::exit(1);
-            }
-        },
-        None => {
-            eprintln!("IR de Vega no contiene el módulo frontend verificado");
-            process::exit(1);
-        }
-    };
+        };
 
     if !emitir_c && !emitir_asm && !emitir_rust && !emitir_ffi_header && !compilar {
         println!("ok: sin errores de tipos ni de ownership");
@@ -535,11 +497,7 @@ fn main() {
     // 3) Backend de ensamblador nativo. La IR escalar rechaza cualquier
     // construcción sin representación probada; nunca cae al backend C.
     if emitir_asm {
-        match asm_codegen::generate_verified_with_resources(
-            &verified_module,
-            &verified_resources,
-            &verified_drop_plans,
-        ) {
+        match asm_codegen::generate_from_verified_backend(&verified_backend) {
             Ok(assembly) => print!("{}", assembly),
             Err(errors) => {
                 for error in errors {
@@ -552,11 +510,7 @@ fn main() {
     }
 
     if compilar && backend.as_deref() == Some("asm") {
-        let assembly = match asm_codegen::generate_verified_with_resources(
-            &verified_module,
-            &verified_resources,
-            &verified_drop_plans,
-        ) {
+        let assembly = match asm_codegen::generate_from_verified_backend(&verified_backend) {
             Ok(assembly) => assembly,
             Err(errors) => {
                 for error in errors {
@@ -625,11 +579,7 @@ fn main() {
     }
 
     // 4) Backend C ejecutable.
-    let c = match codegen::generate_verified_with_resources(
-        &verified_module,
-        &verified_resources,
-        &verified_drop_plans,
-    ) {
+    let c = match codegen::generate_from_verified_backend(&verified_backend) {
         Ok(c) => c,
         Err(errs) => {
             for e in &errs {

@@ -1,0 +1,133 @@
+//! Canonical, verified input shared by production code generators.
+//!
+//! The source frontend, scalar low-level SSA, Resource SSA, layouts and Drop
+//! plans are built and checked together here. Backends receive this value so
+//! they cannot accidentally combine a source module with Resource SSA or Drop
+//! plans derived from a different compilation.
+
+use std::collections::BTreeMap;
+
+use crate::{
+    drop_glue::{DropGluePlan, TargetDataLayout},
+    resource_ir::ResourceSsaModule,
+    verified_ir::{self, LayoutType, Module},
+};
+
+#[derive(Debug)]
+pub struct VerifiedBackendModule {
+    source: Module,
+    scalar_ssa: Option<Module>,
+    resources: ResourceSsaModule,
+    drop_plans: BTreeMap<LayoutType, DropGluePlan>,
+}
+
+impl VerifiedBackendModule {
+    /// Build every backend input from the same already-lowered typed frontend
+    /// and reject the module unless all applicable representations verify.
+    pub fn lower_and_verify(source: Module) -> Result<Self, Vec<String>> {
+        verified_ir::verify(&source).map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|error| format!("{}: {}", error.function, error.message))
+                .collect::<Vec<_>>()
+        })?;
+        let frontend = source
+            .frontend
+            .as_ref()
+            .ok_or_else(|| vec!["módulo sin IR frontend tipada verificada".into()])?;
+
+        let resources = crate::resource_ir::lower_and_verify(frontend).map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|error| format!("Resource SSA en '{}': {}", error.function, error.message))
+                .collect::<Vec<_>>()
+        })?;
+        verified_ir::verify_with_resources(&source, &resources).map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|error| format!("Resource SSA no canónica: {}", error.message))
+                .collect::<Vec<_>>()
+        })?;
+
+        let drop_plans =
+            crate::drop_glue::build_module_drop_plans(frontend, &TargetDataLayout::x86_64_sysv())
+                .map_err(|errors| {
+                errors
+                    .into_iter()
+                    .map(|error| format!("layout/Drop no verificable: {error}"))
+                    .collect::<Vec<_>>()
+            })?;
+
+        // Some resource-bearing programs are not yet representable in scalar
+        // low-level SSA. Keep that route unavailable instead of approximating
+        // the missing operations. When lowering succeeds, validate the result
+        // before exposing it to either backend.
+        let scalar_ssa = verified_ir::lower_scalar_frontend(&source)
+            .ok()
+            .filter(|module| verified_ir::verify(module).is_ok());
+
+        Ok(Self {
+            source,
+            scalar_ssa,
+            resources,
+            drop_plans,
+        })
+    }
+
+    pub fn source(&self) -> &Module {
+        &self.source
+    }
+
+    pub fn scalar_ssa(&self) -> Option<&Module> {
+        self.scalar_ssa.as_ref()
+    }
+
+    pub fn resources(&self) -> &ResourceSsaModule {
+        &self.resources
+    }
+
+    pub fn drop_plans(&self) -> &BTreeMap<LayoutType, DropGluePlan> {
+        &self.drop_plans
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{checker, lexer::Lexer, parser::Parser, typeck};
+
+    fn lower_source(text: &str) -> Module {
+        let tokens = Lexer::new(text).tokenize().expect("tokens");
+        let program = Parser::new(tokens).parse_program().expect("programa");
+        let (type_errors, type_facts) = typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+        crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
+            .expect("frontend verificado")
+    }
+
+    #[test]
+    fn common_backend_input_contains_verified_scalar_and_resource_views() {
+        let backend =
+            VerifiedBackendModule::lower_and_verify(lower_source("fn main():\n    print(1 + 2)\n"))
+                .expect("entrada común verificada");
+
+        assert!(backend.scalar_ssa().is_some());
+        crate::resource_ir::verify(backend.resources()).expect("Resource SSA verificada");
+        assert!(backend.drop_plans().is_empty());
+    }
+
+    #[test]
+    fn common_backend_input_keeps_owner_drop_plans_with_resource_ssa() {
+        let backend = VerifiedBackendModule::lower_and_verify(lower_source(
+            "fn main():\n    value = \"owned\"\n    print(value)\n",
+        ))
+        .expect("entrada común verificada");
+
+        assert!(backend.scalar_ssa().is_none());
+        crate::resource_ir::verify(backend.resources()).expect("Resource SSA verificada");
+        assert!(backend.drop_plans().contains_key(&LayoutType::String));
+    }
+}

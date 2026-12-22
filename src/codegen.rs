@@ -304,6 +304,24 @@ pub fn generate_verified_with_resources(
             .collect());
     }
 
+    // Scalar programs use the same verified low-level SSA consumed by ASM.
+    // Resource-bearing programs stay on Resource SSA until their operations,
+    // identities and Drop semantics have a verified low-level representation.
+    if plans.is_empty()
+        && frontend.declarations.is_empty()
+        && frontend.borrow_contracts.is_empty()
+        && resources
+            .functions
+            .iter()
+            .all(|function| function.owner_model.definitions.is_empty())
+    {
+        if let Ok(low_level) = crate::verified_ir::lower_scalar_frontend(module) {
+            if let Ok(generated) = generate_low_level_verified(&low_level) {
+                return Ok(generated);
+            }
+        }
+    }
+
     let verified_layouts =
         crate::drop_glue::verify_type_layouts(&frontend.layouts).map_err(|errors| {
             errors
@@ -441,38 +459,47 @@ pub fn generate_verified_with_resources(
             msg: error.message,
         }]
     })?;
-    let has_list_i64 = resources.functions.iter().any(|function| {
-        matches!(
-            &function.owner_model.return_type,
-            crate::verified_ir::Type::Vega { head, args, .. }
-                if head == "List" && args.as_slice() == [crate::verified_ir::Type::I64]
-        ) || function.locals.iter().any(|(_, ty, _)| {
+    let has_option_i64 = frontend.functions.iter().any(|function| {
+        let is_option_i64 = |ty: &crate::verified_ir::Type| {
+            matches!(ty, crate::verified_ir::Type::Vega { head, args, .. } if head == "Option" && args.as_slice() == [crate::verified_ir::Type::I64])
+        };
+        function.expressions.iter().any(|expression| is_option_i64(&expression.ty))
+            || function.locals.iter().any(|local| is_option_i64(&local.ty))
+            || is_option_i64(&function.return_type)
+    });
+    let has_list_i64 = has_option_i64
+        || resources.functions.iter().any(|function| {
             matches!(
-                ty,
+                &function.owner_model.return_type,
                 crate::verified_ir::Type::Vega { head, args, .. }
                     if head == "List" && args.as_slice() == [crate::verified_ir::Type::I64]
-            )
-        }) || function.blocks.iter().any(|block| {
-            block.instructions.iter().any(|instruction| {
+            ) || function.locals.iter().any(|(_, ty, _)| {
                 matches!(
-                    instruction,
-                    crate::resource_ir::ResourceInstruction::Allocate {
-                        kind: crate::resource_ir::ContainerKind::List,
-                        ..
-                    } | crate::resource_ir::ResourceInstruction::ListClone { .. }
-                        | crate::resource_ir::ResourceInstruction::ListInsert { .. }
-                        | crate::resource_ir::ResourceInstruction::ListMutate { .. }
-                        | crate::resource_ir::ResourceInstruction::Allocate {
-                            kind: crate::resource_ir::ContainerKind::Map,
-                            ..
-                        }
-                        | crate::resource_ir::ResourceInstruction::MapInsert { .. }
-                        | crate::resource_ir::ResourceInstruction::MapRead { .. }
-                        | crate::resource_ir::ResourceInstruction::MapMutate { .. }
+                    ty,
+                    crate::verified_ir::Type::Vega { head, args, .. }
+                        if head == "List" && args.as_slice() == [crate::verified_ir::Type::I64]
                 )
+            }) || function.blocks.iter().any(|block| {
+                block.instructions.iter().any(|instruction| {
+                    matches!(
+                        instruction,
+                        crate::resource_ir::ResourceInstruction::Allocate {
+                            kind: crate::resource_ir::ContainerKind::List,
+                            ..
+                        } | crate::resource_ir::ResourceInstruction::ListClone { .. }
+                            | crate::resource_ir::ResourceInstruction::ListInsert { .. }
+                            | crate::resource_ir::ResourceInstruction::ListMutate { .. }
+                            | crate::resource_ir::ResourceInstruction::Allocate {
+                                kind: crate::resource_ir::ContainerKind::Map,
+                                ..
+                            }
+                            | crate::resource_ir::ResourceInstruction::MapInsert { .. }
+                            | crate::resource_ir::ResourceInstruction::MapRead { .. }
+                            | crate::resource_ir::ResourceInstruction::MapMutate { .. }
+                    )
+                })
             })
-        })
-    });
+        });
     fn needs_owned_string_list(ty: &crate::verified_ir::Type) -> bool {
         use crate::verified_ir::Type;
         match ty {
@@ -517,9 +544,57 @@ pub fn generate_verified_with_resources(
     }
     generated.push_str("\n/* C generado directamente desde Resource SSA verificada. */\n");
     generated.push_str(&body);
-    let mut generated = apply_verified_drop_plans(generated, plans)?;
+    let external_c_records = frontend
+        .layouts
+        .iter()
+        .filter(|layout| {
+            layout.name.contains('.')
+                && matches!(
+                    layout.kind,
+                    crate::verified_ir::FrontendTypeLayoutKind::Struct { .. }
+                )
+        })
+        .filter_map(|layout| {
+            c_drop_symbol_for_layout(&crate::verified_ir::LayoutType::Named {
+                name: layout.name.clone(),
+                args: Vec::new(),
+            })
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut generated = apply_verified_drop_plans(generated, plans, &external_c_records)?;
     generated.push_str(&owner_identity_manifest(resources));
     Ok(generated)
+}
+
+/// Production entry point for the canonical frontend/SSA/Resource SSA/layout/
+/// Drop bundle. It prevents the CLI from pairing independently derived
+/// resources or Drop plans with a different frontend module.
+pub fn generate_from_verified_backend(
+    backend: &crate::verified_backend::VerifiedBackendModule,
+) -> Result<String, Vec<CodegenError>> {
+    let frontend = backend.source().frontend.as_ref().ok_or_else(|| {
+        vec![CodegenError {
+            func: "<módulo>".into(),
+            msg: "entrada verificada de backend sin frontend tipado".into(),
+        }]
+    })?;
+    let can_emit_scalar_ssa = backend.scalar_ssa().is_some()
+        && backend.drop_plans().is_empty()
+        && frontend.declarations.is_empty()
+        && frontend.borrow_contracts.is_empty()
+        && backend
+            .resources()
+            .functions
+            .iter()
+            .all(|function| function.owner_model.definitions.is_empty());
+    if can_emit_scalar_ssa {
+        return generate_low_level_verified(
+            backend
+                .scalar_ssa()
+                .expect("scalar SSA validada por VerifiedBackendModule"),
+        );
+    }
+    generate_verified_with_resources(backend.source(), backend.resources(), backend.drop_plans())
 }
 
 fn owner_identity_manifest(resources: &crate::resource_ir::ResourceSsaModule) -> String {
@@ -559,7 +634,6 @@ fn owner_identity_manifest(resources: &crate::resource_ir::ResourceSsaModule) ->
 /// C emitter for the common low-level scalar SSA module. This path is
 /// intentionally independent of the source AST and shares its instruction
 /// and terminator semantics with the x86-64 ASM backend.
-#[cfg(test)]
 fn generate_low_level_verified(
     module: &crate::verified_ir::Module,
 ) -> Result<String, Vec<CodegenError>> {
@@ -970,7 +1044,6 @@ fn generate_low_level_verified(
     Ok(output)
 }
 
-#[cfg(test)]
 fn c_scalar_type(ty: &crate::verified_ir::Type) -> Option<&'static str> {
     match ty {
         crate::verified_ir::Type::I64 => Some("int64_t"),
@@ -1060,6 +1133,7 @@ fn c_owned_drop_symbol_for_layout(ty: &crate::verified_ir::LayoutType) -> Option
 fn emit_verified_drop_body(
     ty: &crate::verified_ir::LayoutType,
     body: &crate::drop_glue::DropGlueBody,
+    external_c_record: bool,
 ) -> Result<String, String> {
     use crate::drop_glue::DropGlueBody as Body;
     use crate::verified_ir::{DestructorContract, LayoutType};
@@ -1096,7 +1170,12 @@ fn emit_verified_drop_body(
         }
         Body::Struct { fields } => {
             for field in fields {
-                if field.ty == LayoutType::String {
+                if field.ty == LayoutType::String && external_c_record {
+                    out.push_str(&format!(
+                        "    lg_drop_str(&v->f_{});\n",
+                        c_ident(&field.name)
+                    ));
+                } else if field.ty == LayoutType::String {
                     out.push_str(&format!(
                         "    lg_owned_str_drop(&v->f_{});\n",
                         c_ident(&field.name)
@@ -1197,13 +1276,26 @@ fn emit_verified_drop_body(
 /// Replaces one generated C function body while respecting strings and comments.
 fn replace_c_function_body(source: &mut String, symbol: &str, body: &str) -> Result<bool, String> {
     let prefix = format!("static inline void {symbol}(");
-    let Some(start) = source.find(&prefix) else {
-        return Ok(false);
+    let mut search_from = 0;
+    let (start, open) = loop {
+        let Some(start) = source[search_from..]
+            .find(&prefix)
+            .map(|offset| search_from + offset)
+        else {
+            return Ok(false);
+        };
+        let signature = &source[start..];
+        let opening_brace = signature.find('{');
+        let semicolon = signature.find(';');
+        match (opening_brace, semicolon) {
+            (Some(open), Some(end)) if end < open => search_from = start + end + 1,
+            (Some(open), _) => break (start, start + open),
+            (None, Some(end)) => search_from = start + end + 1,
+            (None, None) => {
+                return Err(format!("firma C sin cuerpo para '{symbol}'"));
+            }
+        }
     };
-    let open = source[start..]
-        .find('{')
-        .map(|offset| start + offset)
-        .ok_or_else(|| format!("firma C sin cuerpo para '{symbol}'"))?;
     let bytes = source.as_bytes();
     let mut depth = 0usize;
     let mut index = open;
@@ -1262,7 +1354,13 @@ fn replace_c_function_body(source: &mut String, symbol: &str, body: &str) -> Res
         index += 1;
     }
     let close = close.ok_or_else(|| format!("cuerpo C sin cerrar para '{symbol}'"))?;
-    source.replace_range(open..=close, &format!("{{\n{body}}}"));
+    let parameter_name = &source[start..open];
+    let normalized_body = if parameter_name.contains("*value") {
+        body.replace("v->", "value->")
+    } else {
+        body.to_string()
+    };
+    source.replace_range(open..=close, &format!("{{\n{normalized_body}}}"));
     Ok(true)
 }
 
@@ -1273,6 +1371,7 @@ fn apply_verified_drop_plans(
         crate::verified_ir::LayoutType,
         crate::drop_glue::DropGluePlan,
     >,
+    external_c_records: &std::collections::BTreeSet<String>,
 ) -> Result<String, Vec<CodegenError>> {
     use crate::verified_ir::LayoutType;
     for (root, plan) in plans {
@@ -1318,12 +1417,13 @@ fn apply_verified_drop_plans(
             if runtime_owned {
                 continue;
             }
-            let body = emit_verified_drop_body(ty, body).map_err(|message| {
-                vec![CodegenError {
-                    func: "<Drop>".into(),
-                    msg: message,
-                }]
-            })?;
+            let body = emit_verified_drop_body(ty, body, external_c_records.contains(&symbol))
+                .map_err(|message| {
+                    vec![CodegenError {
+                        func: "<Drop>".into(),
+                        msg: message,
+                    }]
+                })?;
             match replace_c_function_body(&mut generated, &symbol, &body) {
                 Ok(true) => {}
                 Ok(false) if runtime_owned => {}
@@ -5063,6 +5163,19 @@ mod tests {
     use crate::parser::Parser;
     use std::process::Command;
 
+    #[test]
+    fn reemplazo_de_drop_ignora_el_prototipo_y_reconoce_el_parametro() {
+        let mut generated = String::from(
+            "static inline void lg_drop_Box(lg_Box *value);\nstatic inline void lg_drop_Box(lg_Box *value) { old(); }\n",
+        );
+        assert!(
+            replace_c_function_body(&mut generated, "lg_drop_Box", "value->field = 0;\n")
+                .expect("reemplazo de Drop")
+        );
+        assert!(generated
+            .contains("static inline void lg_drop_Box(lg_Box *value) {\nvalue->field = 0;\n}"));
+    }
+
     fn parse(src: &str) -> Program {
         let tokens = Lexer::new(src).tokenize().expect("lexer");
         Parser::new(tokens).parse_program().expect("parser")
@@ -5325,22 +5438,12 @@ mod tests {
         let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
             .unwrap_or_else(|errors| panic!("lowering verificado: {errors:#?}"));
         crate::verified_ir::verify(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
-        let frontend = module.frontend.as_ref().expect("frontend verificado");
-        let plans = crate::drop_glue::build_module_drop_plans(
-            frontend,
-            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
-        )
-        .unwrap_or_else(|errors| panic!("planes Drop: {errors:#?}"));
-        assert!(
-            plans.is_empty(),
-            "el ejemplo scalar no debe requerir Drop plans"
-        );
-
-        let low_level = crate::verified_ir::lower_scalar_frontend(&module)
-            .unwrap_or_else(|errors| panic!("lowering SSA compartido: {errors:#?}"));
-        let c = generate_verified(&module, &plans)
-            .unwrap_or_else(|errors| panic!("backend C SSA: {errors:#?}"));
-        let assembly = crate::asm_codegen::generate_verified_with_drop_plans(&module, &plans)
+        let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
+            .unwrap_or_else(|errors| panic!("entrada backend común: {errors:#?}"));
+        let low_level = backend.scalar_ssa().expect("SSA escalar común verificada");
+        let c = generate_from_verified_backend(&backend)
+            .unwrap_or_else(|errors| panic!("backend C SSA de producción: {errors:#?}"));
+        let assembly = crate::asm_codegen::generate_from_verified_backend(&backend)
             .unwrap_or_else(|errors| panic!("backend ASM SSA: {errors:#?}"));
 
         assert!(c.contains("vega_block_"));

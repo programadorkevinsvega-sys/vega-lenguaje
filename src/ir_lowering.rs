@@ -167,6 +167,7 @@ pub fn lower(
     let borrow_contracts = collect_borrow_contracts(program);
     let declarations = collect_declarations(program);
     let external_calls = collect_external_calls(program);
+    let external_generics = collect_external_generics(program);
     let layouts = collect_type_layouts(program);
     let mut functions = Vec::new();
     let mut errors = Vec::new();
@@ -211,6 +212,36 @@ pub fn lower(
                     match lowerer.lower() {
                         Ok(function) => functions.push(function),
                         Err(mut diagnostics) => errors.append(&mut diagnostics),
+                    }
+                }
+                if let Some(trait_type) = &implementation.for_type {
+                    if let Some(Item::Trait(trait_decl)) = program.items.iter().find(|item| {
+                        matches!(item, Item::Trait(declaration) if declaration.name == implementation.target.name)
+                    }) {
+                        for method in &trait_decl.fns {
+                            if method.body.is_none()
+                                || implementation
+                                    .fns
+                                    .iter()
+                                    .any(|implemented| implemented.name == method.name)
+                            {
+                                continue;
+                            }
+                            let trait_label = format!("{}.{}", label_head, method.name);
+                            let lowerer = FunctionLowerer::new(
+                                method,
+                                trait_label,
+                                Some(trait_type),
+                                type_facts,
+                                ownership_facts,
+                                &copy_types,
+                                &module_names,
+                            );
+                            match lowerer.lower() {
+                                Ok(function) => functions.push(function),
+                                Err(mut diagnostics) => errors.append(&mut diagnostics),
+                            }
+                        }
                     }
                 }
             }
@@ -279,6 +310,7 @@ pub fn lower(
         layouts,
         borrow_contracts,
         external_calls,
+        external_generics,
         monomorphized_instances: Vec::new(),
     };
     let target = crate::drop_glue::TargetDataLayout::x86_64_sysv();
@@ -375,6 +407,82 @@ fn collect_external_calls(program: &Program) -> Vec<String> {
         }
     }
     names.into_iter().collect()
+}
+
+fn collect_external_generics(program: &Program) -> Vec<verified_ir::FrontendExternalGeneric> {
+    fn pattern_type(ty: &TypeRef, generic_params: &[String]) -> verified_ir::Type {
+        use verified_ir::{Type, ValueOwnership};
+        if generic_params.iter().any(|parameter| parameter == &ty.name) && ty.args.is_empty() {
+            return Type::Unknown(ty.name.clone());
+        }
+        if ty.name == "str" {
+            return Type::Ref {
+                kind: verified_ir::BorrowKind::Shared,
+                pointee: Box::new(Type::String),
+            };
+        }
+        let args = ty
+            .args
+            .iter()
+            .map(|argument| pattern_type(argument, generic_params))
+            .collect::<Vec<_>>();
+        match (ty.name.as_str(), args.as_slice()) {
+            ("Unit", []) => Type::Unit,
+            ("Bool", []) => Type::Bool,
+            ("Int" | "Int64", []) => Type::I64,
+            ("Float" | "Float64", []) => Type::F64,
+            ("String", []) => Type::String,
+            ("Error", []) => Type::Resource("Error".into()),
+            _ => Type::Vega {
+                head: ty.name.clone(),
+                args,
+                ownership: ValueOwnership::Owned,
+            },
+        }
+    }
+    let mut output = Vec::new();
+    for item in &program.items {
+        let Item::Extern(external) = item else {
+            continue;
+        };
+        if external.abi != crate::ast::ExternAbi::C {
+            continue;
+        }
+        for function in &external.functions {
+            if function.generics.is_empty()
+                || function
+                    .params
+                    .iter()
+                    .any(|parameter| parameter.name == "self")
+            {
+                continue;
+            }
+            let generic_params = function
+                .generics
+                .iter()
+                .map(|parameter| parameter.name.clone())
+                .collect::<Vec<_>>();
+            let parameter_types = function
+                .params
+                .iter()
+                .filter_map(|parameter| parameter.ty.as_ref())
+                .map(|ty| pattern_type(ty, &generic_params))
+                .collect();
+            let return_type = function
+                .ret
+                .as_ref()
+                .map(|ty| pattern_type(ty, &generic_params))
+                .unwrap_or(verified_ir::Type::Unit);
+            output.push(verified_ir::FrontendExternalGeneric {
+                name: format!("{}::{}", external.module, function.name),
+                generic_params,
+                parameter_types,
+                return_type,
+            });
+        }
+    }
+    output.sort_by(|left, right| left.name.cmp(&right.name));
+    output
 }
 
 fn collect_type_layouts(program: &Program) -> Vec<verified_ir::FrontendTypeLayout> {
@@ -1837,6 +1945,31 @@ fn main():
     }
 
     #[test]
+    fn resource_ssa_c_backend_runs_generic_enums_traits_and_option_string_under_sanitizers() {
+        let source = include_str!("../ejemplos/genericos.lang");
+        let module = lower_and_verify_source(source)
+            .unwrap_or_else(|errors| panic!("lowering de genéricos: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificada");
+        let plans = crate::drop_glue::build_module_drop_plans(
+            frontend,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        )
+        .unwrap_or_else(|errors| panic!("Drop plans de genéricos: {errors:#?}"));
+        let generated = crate::codegen::generate_verified(&module, &plans)
+            .unwrap_or_else(|errors| panic!("C desde Resource SSA genérico: {errors:#?}"));
+        let (stdout, stderr, success) =
+            compile_and_run_verified_c(&generated, "generic_enum_trait_option_string")
+                .unwrap_or_else(|error| panic!("C/ASan genérico: {error}"));
+        assert!(success, "ejemplo genérico falló:\n{stderr}");
+        assert_eq!(
+            stdout,
+            "2,1\ny2x1\npersona anapersona ana\n5\n9\nprimero ab\n"
+        );
+        assert!(!stderr.contains("AddressSanitizer"), "{stderr}");
+        assert!(!stderr.contains("runtime error:"), "{stderr}");
+    }
+
+    #[test]
     fn resource_ssa_c_backend_owns_string_map_keys_and_keys_results() {
         let source = r#"
 fn main():
@@ -2052,6 +2185,39 @@ fn main():
             .expect_err("Map con clave Bool debe rechazarse");
         assert!(
             error.message.contains("no verified Hash/Eq implementation"),
+            "{}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn resource_ssa_c_emitter_rejects_valid_ir_from_another_frontend() {
+        let module = lower_and_verify_source("fn main():\n    print(\"a\")\n")
+            .unwrap_or_else(|errors| panic!("lowering de String: {errors:#?}"));
+        let frontend = module.frontend.as_ref().expect("frontend verificado");
+        let mut resources = crate::resource_ir::lower_and_verify(frontend)
+            .unwrap_or_else(|errors| panic!("Resource SSA String: {errors:#?}"));
+        let allocation = resources.functions[0]
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.instructions)
+            .find_map(|instruction| match instruction {
+                crate::resource_ir::ResourceInstruction::AllocateString { bytes, .. } => {
+                    Some(bytes)
+                }
+                _ => None,
+            })
+            .expect("AllocateString");
+        allocation[0] = b'b';
+        crate::resource_ir::verify(&resources)
+            .expect("la alteración conserva la validez interna de Resource SSA");
+
+        let error = crate::resource_c_codegen::generate(frontend, &resources)
+            .expect_err("el emisor no debe consumir Resource SSA ajena al frontend");
+        assert!(
+            error
+                .message
+                .contains("no corresponde exactamente al frontend"),
             "{}",
             error.message
         );

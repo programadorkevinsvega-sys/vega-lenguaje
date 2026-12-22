@@ -470,7 +470,7 @@ Esta sección fija el contrato que debe cumplir la implementación futura. No af
 
 **Frontend actual:** typeck registra las variantes Some/None, `is_some()`, `is_none()`, `unwrap()`, propagación `?` y exhaustividad. El checker clasifica unwrap como consumo. El frontend no expresa todavía cotas generales Clone ni todos los helpers de Option.
 
-**Backends:** C Resource SSA soporta Option como resultado de operaciones Map dentro de especializaciones concretas. ASM soporta Option solo para payloads del subconjunto de Map/List/String/Int/Bool que acepta su runtime especializado. Esto no constituye lowering universal de Option[T] ni habilita Result[T,E] general. El runtime contiene el helper `lg_str_to_int`, pero la llamada a `String.to_int` está en el generador AST histórico de C, que está bajo `cfg(test)` y no es el backend de producción. No declarar `String.to_int` integrado en C/ASM de producción hasta conectarlo a Resource SSA.
+**Backends:** C Resource SSA soporta Option en especializaciones concretas, incluidas `Option[Int]` y payloads propietarios cubiertos por el lowering. ASM soporta Option solo para payloads de su runtime especializado. Esto no constituye lowering universal de Option[T]. C Resource SSA conecta `String.to_int() -> Result[Int, Error]` al helper estricto `lg_str_to_int`; no habilita Result[T,E] general ni está implementado en ASM. La gramática exacta de espacios y la clasificación detallada de errores siguen pendientes según el contrato de `to_int`.
 
 ### 4.2 Result[T,E]
 
@@ -486,7 +486,7 @@ Esta sección fija el contrato que debe cumplir la implementación futura. No af
 
 **Frontend actual:** typeck registra Ok/Err, is_ok/is_err, unwrap y `?`; verifica la conversión From requerida por `?` cuando los tipos de error difieren. El checker trata unwrap como consumo. Los atributos/macros `@from` y `@derive(Error)` no deben darse por disponibles solo por aparecer en el diseño.
 
-**Backends:** no hay soporte general de Result[T,E] en los backends de producción para cualquier T/E. C Resource SSA y ASM tienen Option acotado para resultados de Map. El helper runtime de conversión a entero existe, pero `String.to_int()` solo está conectado al generador AST histórico de pruebas, no al backend de producción. La ruta ASM actual no ofrece Result general. La presencia de enums genéricos en el frontend no implica layout, lowering, Drop y codegen integral.
+**Backends:** no hay soporte general de Result[T,E] en los backends de producción para cualquier T/E. C Resource SSA implementa el subconjunto `Result[Int, Error]` requerido por `String.to_int()` y propaga errores compatibles mediante `?`; el resto de combinaciones sigue sujeto a lowering y Drop verificados. La ruta ASM actual no ofrece Result general. La presencia de enums genéricos en el frontend no implica layout, lowering, Drop y codegen integral.
 
 ## 5. Agregados y vistas
 

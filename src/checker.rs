@@ -468,6 +468,28 @@ impl Checker {
                         let label = format!("{}.{}", head, f.name);
                         self.check_fn(f, self_ty, label);
                     }
+                    if let Some(concrete_type) = &i.for_type {
+                        if let Some(Item::Trait(trait_decl)) = program
+                            .items
+                            .iter()
+                            .find(|item| matches!(item, Item::Trait(t) if t.name == i.target.name))
+                        {
+                            for method in &trait_decl.fns {
+                                if method.body.is_some()
+                                    && !i
+                                        .fns
+                                        .iter()
+                                        .any(|implemented| implemented.name == method.name)
+                                {
+                                    self.check_fn(
+                                        method,
+                                        self.ty_of(concrete_type),
+                                        format!("{}.{}", concrete_type.name, method.name),
+                                    );
+                                }
+                            }
+                        }
+                    }
                 }
                 Item::Trait(t) => {
                     for f in &t.fns {

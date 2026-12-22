@@ -17,14 +17,13 @@ use crate::{
 pub struct VerifiedBackendModule {
     source: Module,
     scalar_ssa: Option<Module>,
-    resources: ResourceSsaModule,
     drop_plans: BTreeMap<LayoutType, DropGluePlan>,
 }
 
 impl VerifiedBackendModule {
     /// Build every backend input from the same already-lowered typed frontend
     /// and reject the module unless all applicable representations verify.
-    pub fn lower_and_verify(source: Module) -> Result<Self, Vec<String>> {
+    pub fn lower_and_verify(mut source: Module) -> Result<Self, Vec<String>> {
         verified_ir::verify(&source).map_err(|errors| {
             errors
                 .into_iter()
@@ -42,7 +41,12 @@ impl VerifiedBackendModule {
                 .map(|error| format!("Resource SSA en '{}': {}", error.function, error.message))
                 .collect::<Vec<_>>()
         })?;
-        verified_ir::verify_with_resources(&source, &resources).map_err(|errors| {
+        source.resource_ssa = Some(resources);
+        let resources = source
+            .resource_ssa
+            .as_ref()
+            .expect("Resource SSA enlazada justo arriba");
+        verified_ir::verify_with_resources(&source, resources).map_err(|errors| {
             errors
                 .into_iter()
                 .map(|error| format!("Resource SSA no canónica: {}", error.message))
@@ -69,7 +73,6 @@ impl VerifiedBackendModule {
         Ok(Self {
             source,
             scalar_ssa,
-            resources,
             drop_plans,
         })
     }
@@ -83,7 +86,10 @@ impl VerifiedBackendModule {
     }
 
     pub fn resources(&self) -> &ResourceSsaModule {
-        &self.resources
+        self.source
+            .resource_ssa
+            .as_ref()
+            .expect("VerifiedBackendModule siempre contiene Resource SSA")
     }
 
     pub fn drop_plans(&self) -> &BTreeMap<LayoutType, DropGluePlan> {
@@ -117,6 +123,14 @@ mod tests {
         assert!(backend.scalar_ssa().is_some());
         crate::resource_ir::verify(backend.resources()).expect("Resource SSA verificada");
         assert!(backend.drop_plans().is_empty());
+        assert!(std::ptr::eq(
+            backend
+                .source()
+                .resource_ssa
+                .as_ref()
+                .expect("Resource SSA enlazada"),
+            backend.resources()
+        ));
     }
 
     #[test]
@@ -146,5 +160,21 @@ mod tests {
         assert!(c.contains("C generado directamente desde Resource SSA verificada"));
         assert!(assembly.contains(".text"));
         assert!(assembly.contains(".globl main"), "{assembly}");
+    }
+
+    #[test]
+    fn verifier_rejects_a_resource_module_detached_from_its_verified_bundle() {
+        let backend = VerifiedBackendModule::lower_and_verify(lower_source(
+            "fn main():\n    value = \"owned\"\n    print(value)\n",
+        ))
+        .expect("entrada backend común");
+        let mut detached = backend.source().clone();
+        detached.resource_ssa = Some(ResourceSsaModule::default());
+
+        let errors = verified_ir::verify_with_resources(&detached, backend.resources())
+            .expect_err("debe rechazar Resource SSA sustituida");
+        assert!(errors
+            .iter()
+            .any(|error| error.message.contains("instancia enlazada")));
     }
 }

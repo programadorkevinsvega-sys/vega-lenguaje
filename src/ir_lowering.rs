@@ -347,6 +347,7 @@ pub fn lower(
     let module = verified_ir::Module {
         functions: Vec::new(),
         frontend: Some(frontend),
+        resource_ssa: None,
     };
     Ok(module)
 }

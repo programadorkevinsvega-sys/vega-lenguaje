@@ -284,6 +284,10 @@ pub struct Module {
     /// Structured, typed mirror lowered from a source Program. Backends are
     /// gated on this module's independent verification during the migration.
     pub frontend: Option<FrontendModule>,
+    /// Canonical Resource SSA linked to this exact verified module after the
+    /// resource lowering gate. Scalar SSA and resource operations therefore
+    /// travel as one immutable backend input rather than as unrelated values.
+    pub resource_ssa: Option<crate::resource_ir::ResourceSsaModule>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -753,6 +757,18 @@ pub fn verify_with_resources(
     resources: &crate::resource_ir::ResourceSsaModule,
 ) -> Result<(), Vec<Diagnostic>> {
     verify(module)?;
+    if module
+        .resource_ssa
+        .as_ref()
+        .is_some_and(|linked| !std::ptr::eq(linked, resources))
+    {
+        return Err(vec![Diagnostic {
+            function: "<módulo>".into(),
+            block: None,
+            instruction: None,
+            message: "Resource SSA suministrada no es la instancia enlazada al módulo".into(),
+        }]);
+    }
     let frontend = module.frontend.as_ref().ok_or_else(|| {
         vec![Diagnostic {
             function: "<módulo>".into(),
@@ -795,6 +811,17 @@ pub fn verify_with_target(
 ) -> Result<(), Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
     let mut signatures = BTreeMap::new();
+
+    if let Some(resources) = &module.resource_ssa {
+        if let Err(errors) = crate::resource_ir::verify(resources) {
+            diagnostics.extend(errors.into_iter().map(|error| Diagnostic {
+                function: error.function,
+                block: None,
+                instruction: None,
+                message: format!("Resource SSA enlazada inválida: {}", error.message),
+            }));
+        }
+    }
 
     for function in &module.functions {
         if function.name.trim().is_empty() {
@@ -3322,6 +3349,7 @@ pub fn lower_scalar_frontend(module: &Module) -> Result<Module, Vec<Diagnostic>>
     let lowered = Module {
         functions,
         frontend: module.frontend.clone(),
+        resource_ssa: module.resource_ssa.clone(),
     };
     verify(&lowered)?;
     Ok(lowered)
@@ -4009,6 +4037,7 @@ mod tests {
         verify(&Module {
             functions: vec![function],
             frontend: None,
+            resource_ssa: None,
         })
     }
 
@@ -4061,6 +4090,7 @@ mod tests {
                 external_generics: Vec::new(),
                 monomorphized_instances: Vec::new(),
             }),
+            resource_ssa: None,
         };
         assert!(verify_with_target(
             &module,
@@ -4443,6 +4473,7 @@ mod tests {
         let result = verify(&Module {
             functions: vec![callee, caller],
             frontend: None,
+            resource_ssa: None,
         });
         assert!(has_error(result, "después de EndBorrow"));
     }
@@ -4508,6 +4539,7 @@ mod tests {
         let result = verify(&Module {
             functions: vec![callee, caller],
             frontend: None,
+            resource_ssa: None,
         });
         assert!(has_error(result, "aliasing incompatible"));
     }
@@ -4688,6 +4720,7 @@ mod tests {
         assert!(verify(&Module {
             functions: vec![callee, caller],
             frontend: None,
+            resource_ssa: None,
         })
         .is_ok());
     }

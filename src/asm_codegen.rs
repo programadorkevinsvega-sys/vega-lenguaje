@@ -53,6 +53,7 @@ pub fn generate_verified_with_drop_plans(
 
 /// ASM consumes the same canonical Resource SSA and rejects owner identities
 /// until its native owner/Drop lowering is implemented.
+#[cfg(test)]
 pub fn generate_verified_with_resources(
     module: &crate::verified_ir::Module,
     resources: &crate::resource_ir::ResourceSsaModule,
@@ -60,6 +61,18 @@ pub fn generate_verified_with_resources(
         crate::verified_ir::LayoutType,
         crate::drop_glue::DropGluePlan,
     >,
+) -> Result<String, Vec<String>> {
+    generate_with_resources(module, resources, drop_plans, true)
+}
+
+fn generate_with_resources(
+    module: &crate::verified_ir::Module,
+    resources: &crate::resource_ir::ResourceSsaModule,
+    drop_plans: &std::collections::BTreeMap<
+        crate::verified_ir::LayoutType,
+        crate::drop_glue::DropGluePlan,
+    >,
+    verify_binding: bool,
 ) -> Result<String, Vec<String>> {
     if let Some(frontend) = module.frontend.as_ref() {
         if frontend.declarations.iter().any(|declaration| {
@@ -87,7 +100,24 @@ pub fn generate_verified_with_resources(
             ]);
         }
     }
-    crate::verified_ir::verify_with_resources(module, resources).map_err(|errors| {
+    let binding_errors = if verify_binding {
+        crate::verified_ir::verify_with_resources(module, resources)
+    } else {
+        crate::verified_ir::verify(module).and_then(|()| {
+            crate::resource_ir::verify(resources).map_err(|errors| {
+                errors
+                    .into_iter()
+                    .map(|error| crate::verified_ir::Diagnostic {
+                        function: error.function,
+                        block: None,
+                        instruction: None,
+                        message: format!("Resource SSA inválida: {}", error.message),
+                    })
+                    .collect()
+            })
+        })
+    };
+    binding_errors.map_err(|errors| {
         errors
             .into_iter()
             .map(|error| {
@@ -185,7 +215,12 @@ pub fn generate_from_verified_backend(
                 .expect("scalar SSA validada por VerifiedBackendModule"),
         );
     }
-    generate_verified_with_resources(backend.source(), backend.resources(), backend.drop_plans())
+    generate_with_resources(
+        backend.source(),
+        backend.resources(),
+        backend.drop_plans(),
+        false,
+    )
 }
 
 /// Emits the verified low-level block/SSA module. SSA values are spilled to

@@ -7076,6 +7076,7 @@ fn is_external_layout_name(name: &str) -> bool {
     name.contains('.') || name.starts_with("store_")
 }
 
+#[cfg(test)]
 pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Result<String> {
     // Keep the public emitter fail-closed as well: callers must not be able to
     // bypass the capability check and obtain partially emitted C. This is an
@@ -7105,6 +7106,22 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
         return Err(err(
             "<Resource SSA>",
             "Resource SSA no corresponde exactamente al frontend suministrado",
+        ));
+    }
+    generate_verified(frontend, resources)
+}
+
+/// Emit from the Resource SSA instance already bound to a private
+/// `VerifiedBackendModule`. This entry point checks the IR's own invariants
+/// without lowering the frontend a second time to recreate OwnerIds.
+pub(crate) fn generate_verified(
+    frontend: &FrontendModule,
+    resources: &ResourceSsaModule,
+) -> Result<String> {
+    if let Some(reason) = support_error(frontend, resources) {
+        return Err(err(
+            "<Resource SSA C>",
+            format!("sin lowering C completo: {}", reason),
         ));
     }
     crate::resource_ir::verify(resources).map_err(|errors| {

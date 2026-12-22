@@ -280,6 +280,7 @@ pub fn generate_verified(
 }
 
 /// C consumes the same canonical Resource SSA and OwnerIds verified by the frontend.
+#[cfg(test)]
 pub fn generate_verified_with_resources(
     module: &crate::verified_ir::Module,
     resources: &crate::resource_ir::ResourceSsaModule,
@@ -288,13 +289,42 @@ pub fn generate_verified_with_resources(
         crate::drop_glue::DropGluePlan,
     >,
 ) -> Result<String, Vec<CodegenError>> {
+    generate_with_resources(module, resources, plans, true)
+}
+
+fn generate_with_resources(
+    module: &crate::verified_ir::Module,
+    resources: &crate::resource_ir::ResourceSsaModule,
+    plans: &std::collections::BTreeMap<
+        crate::verified_ir::LayoutType,
+        crate::drop_glue::DropGluePlan,
+    >,
+    verify_binding: bool,
+) -> Result<String, Vec<CodegenError>> {
     let frontend = module.frontend.as_ref().ok_or_else(|| {
         vec![CodegenError {
             func: "<módulo>".into(),
             msg: "backend C requiere la IR frontend verificada".into(),
         }]
     })?;
-    if let Err(errors) = crate::verified_ir::verify_with_resources(module, resources) {
+    let binding_errors = if verify_binding {
+        crate::verified_ir::verify_with_resources(module, resources)
+    } else {
+        crate::verified_ir::verify(module).and_then(|()| {
+            crate::resource_ir::verify(resources).map_err(|errors| {
+                errors
+                    .into_iter()
+                    .map(|error| crate::verified_ir::Diagnostic {
+                        function: error.function,
+                        block: None,
+                        instruction: None,
+                        message: format!("Resource SSA inválida: {}", error.message),
+                    })
+                    .collect()
+            })
+        })
+    };
+    if let Err(errors) = binding_errors {
         return Err(errors
             .into_iter()
             .map(|error| CodegenError {
@@ -453,12 +483,13 @@ pub fn generate_verified_with_resources(
         }]);
     }
 
-    let body = crate::resource_c_codegen::generate(frontend, resources).map_err(|error| {
-        vec![CodegenError {
-            func: error.function,
-            msg: error.message,
-        }]
-    })?;
+    let body =
+        crate::resource_c_codegen::generate_verified(frontend, resources).map_err(|error| {
+            vec![CodegenError {
+                func: error.function,
+                msg: error.message,
+            }]
+        })?;
     let has_option_i64 = frontend.functions.iter().any(|function| {
         let is_option_i64 = |ty: &crate::verified_ir::Type| {
             matches!(ty, crate::verified_ir::Type::Vega { head, args, .. } if head == "Option" && args.as_slice() == [crate::verified_ir::Type::I64])
@@ -594,7 +625,12 @@ pub fn generate_from_verified_backend(
                 .expect("scalar SSA validada por VerifiedBackendModule"),
         );
     }
-    generate_verified_with_resources(backend.source(), backend.resources(), backend.drop_plans())
+    generate_with_resources(
+        backend.source(),
+        backend.resources(),
+        backend.drop_plans(),
+        false,
+    )
 }
 
 fn owner_identity_manifest(resources: &crate::resource_ir::ResourceSsaModule) -> String {

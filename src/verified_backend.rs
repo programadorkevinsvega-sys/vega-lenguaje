@@ -130,4 +130,21 @@ mod tests {
         crate::resource_ir::verify(backend.resources()).expect("Resource SSA verificada");
         assert!(backend.drop_plans().contains_key(&LayoutType::String));
     }
+
+    #[test]
+    fn production_backends_consume_the_bound_resource_ssa_instance() {
+        let backend = VerifiedBackendModule::lower_and_verify(lower_source(
+            "fn main():\n    value = \"owned\"\n    print(value)\n",
+        ))
+        .expect("entrada backend común");
+
+        let c = crate::codegen::generate_from_verified_backend(&backend)
+            .expect("C desde Resource SSA enlazada");
+        let assembly = crate::asm_codegen::generate_from_verified_backend(&backend)
+            .expect("ASM desde Resource SSA enlazada");
+
+        assert!(c.contains("C generado directamente desde Resource SSA verificada"));
+        assert!(assembly.contains(".text"));
+        assert!(assembly.contains(".globl main"), "{assembly}");
+    }
 }

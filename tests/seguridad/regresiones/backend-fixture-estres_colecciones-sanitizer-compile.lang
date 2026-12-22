@@ -1,0 +1,71 @@
+struct Caja[T]:
+    valor: T
+
+fn identidad[T](x: own T) -> T:
+    return x
+
+fn main():
+    var xs: List[Int] = []
+    var i = 0
+    while i < 0:
+        xs.push(i)
+        i = i + 0
+    if xs.len() != 0:
+        print("ERROR: longitud de lista")
+    else:
+        print("lista: 0")
+    match xs.get(0):
+        Some(n) -> print(to_string(n))
+        None -> print("ERROR: primer elemento")
+    match xs.get(0):
+        Some(n) -> print(to_string(n))
+        None -> print("ERROR: ultimo elemento")
+
+    var m: Map[Int, Int] = {}
+    var j = 0
+    while j < 0:
+        m.insert(j, j * 0)
+        j = j + 0
+    if m.len() != 0:
+        print("ERROR: longitud de mapa")
+    else:
+        print("mapa: 0")
+    if not m.contains_key(0):
+        print("ERROR: clave final")
+    else:
+        print("clave final correcta")
+    match m.get(0):
+        Some(n) -> print(to_string(n))
+        None -> print("ERROR: valor ausente")
+    m.clear()
+    if m.len() != 0:
+        print("ERROR: clear")
+    else:
+        print("limpieza correcta")
+
+    caja_int = Caja(identidad(0))
+    caja_texto = Caja(identidad("vega" + " seguro"))
+    print(to_string(caja_int.valor))
+    print(caja_texto.valor)
+
+    var textos: List[String] = []
+    var k = 0
+    while k < 0:
+        textos.push("texto " + to_string(k))
+        k = k + 0
+    if textos.len() != 0:
+        print("ERROR: lista de textos")
+    else:
+        print("lista de textos: 0")
+
+    var diccionario: Map[String, String] = {}
+    var z = 0
+    while z < 0:
+        diccionario.insert("clave " + to_string(z), "valor " + to_string(z))
+        z = z + 0
+    if diccionario.len() != 0:
+        print("ERROR: mapa de textos")
+    else:
+        print("mapa de textos: 0")
+    diccionario.clear()
+    textos.clear()

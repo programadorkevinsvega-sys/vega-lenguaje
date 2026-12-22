@@ -1,0 +1,7 @@
+{
+  "label": "fixture-estres_colecciones-sanitizer-compile",
+  "mode": "sanitizer",
+  "seed": 50266,
+  "reason": "/tmp/vega-backend-audit-wu2awefh/fixture-estres_colecciones.sanitized.c: In function ‘lg_drop_Caja_Int’:\n/tmp/vega-backend-audit-wu2awefh/fixture-estres_colecciones.sanitized.c:2044:17: error: unused variable ‘remaining’ [-Werror=unused-variable]\n 2044 |     lg_Caja_Int remaining = *value;\n      |                 ^~~~~~~~~\ncc1: all warnings being treated as errors\n",
+  "expected_accept": true
+}

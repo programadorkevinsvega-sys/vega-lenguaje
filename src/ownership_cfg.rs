@@ -22,7 +22,10 @@ pub struct PlacePath {
 
 impl PlacePath {
     pub fn root(local: LocalId) -> Self {
-        Self { local, projections: Vec::new() }
+        Self {
+            local,
+            projections: Vec::new(),
+        }
     }
 
     fn project(&self, projection: Projection) -> Self {
@@ -37,26 +40,53 @@ pub enum Projection {
     Field(String),
     /// Los índices dinámicos no se consideran disjuntos entre sí.
     DynamicIndex,
-    VariantField { variant: String, index: u32 },
+    VariantField {
+        variant: String,
+        index: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OwnershipEvent {
-    Init { place: PlacePath },
-    Read { place: PlacePath },
-    Move { place: PlacePath },
-    BorrowShared { loan: LoanId, origin: PlacePath, holder: Option<LocalId> },
-    BorrowMut { loan: LoanId, origin: PlacePath, holder: Option<LocalId> },
-    EndBorrow { loan: LoanId },
+    Init {
+        place: PlacePath,
+    },
+    Read {
+        place: PlacePath,
+    },
+    Move {
+        place: PlacePath,
+    },
+    BorrowShared {
+        loan: LoanId,
+        origin: PlacePath,
+        holder: Option<LocalId>,
+    },
+    BorrowMut {
+        loan: LoanId,
+        origin: PlacePath,
+        holder: Option<LocalId>,
+    },
+    EndBorrow {
+        loan: LoanId,
+    },
     /// Libera un préstamo titular al abandonar su ámbito. Es idempotente porque
     /// pudo haber terminado antes por liveness o no existir en esta rama.
-    EndBorrowIfActive { loan: LoanId },
+    EndBorrowIfActive {
+        loan: LoanId,
+    },
     /// Drop es limpieza condicional: destruye las partes aún inicializadas.
     /// Esto permite liberar agregados después de un movimiento parcial.
     /// Drop condicional y tipado; el descriptor identifica el glue que debe resolver
     /// el layout/runtime del tipo antes de la generación de código.
-    Drop { place: PlacePath, ty: Type },
-    AssumeVariant { place: PlacePath, variant: String },
+    Drop {
+        place: PlacePath,
+        ty: Type,
+    },
+    AssumeVariant {
+        place: PlacePath,
+        variant: String,
+    },
 }
 
 /// Operaciones semánticas que los backends ejecutan. Se intercalan con los
@@ -64,14 +94,28 @@ pub enum OwnershipEvent {
 /// de evaluación; solo los eventos gobiernan el estado de ownership.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OwnershipOperation {
-    Declare { local: LocalId, value: ValueId },
-    AssignLocal { local: LocalId, value: ValueId },
+    Declare {
+        local: LocalId,
+        value: ValueId,
+    },
+    AssignLocal {
+        local: LocalId,
+        value: ValueId,
+    },
     /// Transfiere un payload de patrón (p. ej. Ok(value)) a su binding local.
-    BindPattern { source: PlacePath, local: LocalId },
-    AssignPlace { target: ValueId, value: ValueId },
+    BindPattern {
+        source: PlacePath,
+        local: LocalId,
+    },
+    AssignPlace {
+        target: ValueId,
+        value: ValueId,
+    },
     /// Ejecuta una llamada ya resuelta por el frontend, después de evaluar
     /// receptor y argumentos y de emitir sus movimientos/préstamos.
-    Invoke { call: ValueId },
+    Invoke {
+        call: ValueId,
+    },
     Evaluate(ValueId),
 }
 
@@ -92,24 +136,32 @@ pub struct OwnershipBlock {
 
 impl OwnershipBlock {
     pub fn events(&self) -> impl Iterator<Item = &OwnershipEvent> {
-        self.instructions.iter().filter_map(|instruction| match instruction {
-            OwnershipInstruction::Event(event) => Some(event),
-            OwnershipInstruction::Operation(_) => None,
-        })
+        self.instructions
+            .iter()
+            .filter_map(|instruction| match instruction {
+                OwnershipInstruction::Event(event) => Some(event),
+                OwnershipInstruction::Operation(_) => None,
+            })
     }
 
     pub fn operations(&self) -> impl Iterator<Item = &OwnershipOperation> {
-        self.instructions.iter().filter_map(|instruction| match instruction {
-            OwnershipInstruction::Operation(operation) => Some(operation),
-            OwnershipInstruction::Event(_) => None,
-        })
+        self.instructions
+            .iter()
+            .filter_map(|instruction| match instruction {
+                OwnershipInstruction::Operation(operation) => Some(operation),
+                OwnershipInstruction::Event(_) => None,
+            })
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OwnershipTerminator {
     Jump(u32),
-    Branch { condition: ValueId, then_block: u32, else_block: u32 },
+    Branch {
+        condition: ValueId,
+        then_block: u32,
+        else_block: u32,
+    },
     Match {
         scrutinee: ValueId,
         arms: Vec<(FrontendPattern, u32)>,
@@ -122,10 +174,16 @@ pub enum OwnershipTerminator {
         body: u32,
         exit: u32,
     },
-    Try { operand: ValueId, success: u32, error: u32 },
+    Try {
+        operand: ValueId,
+        success: u32,
+        error: u32,
+    },
     Return(Option<ValueId>),
     /// La ruta de error de ? sale después de completar la limpieza de ownership.
-    Propagate { operand: ValueId },
+    Propagate {
+        operand: ValueId,
+    },
     Unreachable,
 }
 
@@ -184,7 +242,10 @@ struct FlowState {
 
 impl FlowState {
     fn root_state(&self, local: LocalId) -> PlaceState {
-        self.places.get(&PlacePath::root(local)).copied().unwrap_or(PlaceState::Uninitialized)
+        self.places
+            .get(&PlacePath::root(local))
+            .copied()
+            .unwrap_or(PlaceState::Uninitialized)
     }
 
     fn state_of(&self, place: &PlacePath) -> PlaceState {
@@ -202,10 +263,18 @@ impl FlowState {
 
         for key in keys {
             let left = self.places.get(&key).copied().unwrap_or_else(|| {
-                if key.projections.is_empty() { PlaceState::Uninitialized } else { self.root_state(key.local) }
+                if key.projections.is_empty() {
+                    PlaceState::Uninitialized
+                } else {
+                    self.root_state(key.local)
+                }
             });
             let right = other.places.get(&key).copied().unwrap_or_else(|| {
-                if key.projections.is_empty() { PlaceState::Uninitialized } else { other.root_state(key.local) }
+                if key.projections.is_empty() {
+                    PlaceState::Uninitialized
+                } else {
+                    other.root_state(key.local)
+                }
             });
             places.insert(key, join_place_state(left, right));
         }
@@ -252,12 +321,21 @@ impl FlowState {
                 loans.insert(*left_id, left.clone());
                 continue;
             };
-            let left_count = unmatched_left.iter().filter(|(_, candidate)| {
-                candidate.holder == Some(holder) && candidate.kind == left.kind
-            }).count();
-            let candidates: Vec<_> = unmatched_right.iter().enumerate().filter(|(index, (_, right))| {
-                !paired_right.contains(index) && right.holder == Some(holder) && right.kind == left.kind
-            }).collect();
+            let left_count = unmatched_left
+                .iter()
+                .filter(|(_, candidate)| {
+                    candidate.holder == Some(holder) && candidate.kind == left.kind
+                })
+                .count();
+            let candidates: Vec<_> = unmatched_right
+                .iter()
+                .enumerate()
+                .filter(|(index, (_, right))| {
+                    !paired_right.contains(index)
+                        && right.holder == Some(holder)
+                        && right.kind == left.kind
+                })
+                .collect();
 
             if left_count == 1 && candidates.len() == 1 {
                 let (right_index, (right_id, right)) = candidates[0];
@@ -279,7 +357,12 @@ impl FlowState {
             }
         }
 
-        Self { places, loans, variants, incompatible_loans }
+        Self {
+            places,
+            loans,
+            variants,
+            incompatible_loans,
+        }
     }
 
     fn contains_loan(&self, id: LoanId) -> bool {
@@ -287,16 +370,31 @@ impl FlowState {
     }
 
     fn remove_loan(&mut self, id: LoanId) -> Option<ActiveLoan> {
-        let key = self.loans.iter().find_map(|(key, loan)| loan.ids.contains(&id).then_some(*key))?;
+        let key = self
+            .loans
+            .iter()
+            .find_map(|(key, loan)| loan.ids.contains(&id).then_some(*key))?;
         self.loans.remove(&key)
     }
 }
 
 fn join_place_state(left: PlaceState, right: PlaceState) -> PlaceState {
-    if left == right { return left; }
-    let left_clean = matches!(left, PlaceState::Uninitialized | PlaceState::Moved | PlaceState::Dropped);
-    let right_clean = matches!(right, PlaceState::Uninitialized | PlaceState::Moved | PlaceState::Dropped);
-    if left_clean && right_clean { PlaceState::Dropped } else { PlaceState::Maybe }
+    if left == right {
+        return left;
+    }
+    let left_clean = matches!(
+        left,
+        PlaceState::Uninitialized | PlaceState::Moved | PlaceState::Dropped
+    );
+    let right_clean = matches!(
+        right,
+        PlaceState::Uninitialized | PlaceState::Moved | PlaceState::Dropped
+    );
+    if left_clean && right_clean {
+        PlaceState::Dropped
+    } else {
+        PlaceState::Maybe
+    }
 }
 
 struct Builder<'a> {
@@ -382,13 +480,17 @@ impl<'a> Builder<'a> {
 
     fn emit(&mut self, event: OwnershipEvent) {
         if let Some(block) = self.current {
-            self.cfg.blocks[block as usize].instructions.push(OwnershipInstruction::Event(event));
+            self.cfg.blocks[block as usize]
+                .instructions
+                .push(OwnershipInstruction::Event(event));
         }
     }
 
     fn emit_operation(&mut self, operation: OwnershipOperation) {
         if let Some(block) = self.current {
-            self.cfg.blocks[block as usize].instructions.push(OwnershipInstruction::Operation(operation));
+            self.cfg.blocks[block as usize]
+                .instructions
+                .push(OwnershipInstruction::Operation(operation));
         }
     }
 
@@ -443,7 +545,10 @@ impl<'a> Builder<'a> {
     /// hasta el bloque de salida de su bucle.
     fn end_active_loop_loans(&mut self) {
         let mut seen = BTreeSet::new();
-        let loans: Vec<LoanId> = self.loops.iter().rev()
+        let loans: Vec<LoanId> = self
+            .loops
+            .iter()
+            .rev()
             .flat_map(|targets| targets.end_loans.iter().rev().copied())
             .filter(|loan| seen.insert(*loan))
             .collect();
@@ -453,7 +558,11 @@ impl<'a> Builder<'a> {
     }
 
     fn cleanup_from(&mut self, depth: usize) {
-        let cleanup: Vec<LocalId> = self.scopes.iter().skip(depth).rev()
+        let cleanup: Vec<LocalId> = self
+            .scopes
+            .iter()
+            .skip(depth)
+            .rev()
             .flat_map(|scope| scope.iter().rev().copied())
             .collect();
 
@@ -469,7 +578,12 @@ impl<'a> Builder<'a> {
         }
 
         for local in cleanup {
-            if let Some(decl) = self.function.locals.get(local.0 as usize).filter(|decl| decl.ty.is_resource()) {
+            if let Some(decl) = self
+                .function
+                .locals
+                .get(local.0 as usize)
+                .filter(|decl| decl.ty.is_resource())
+            {
                 self.emit(OwnershipEvent::Drop {
                     place: PlacePath::root(local),
                     ty: decl.ty.clone(),
@@ -483,16 +597,26 @@ impl<'a> Builder<'a> {
             FrontendStatementKind::Declare { local, value } => {
                 let temporary = self.eval_expression_preserving(*value);
                 if let Some(temporary) = temporary {
-                    self.emit(OwnershipEvent::Move { place: PlacePath::root(temporary) });
+                    self.emit(OwnershipEvent::Move {
+                        place: PlacePath::root(temporary),
+                    });
                 }
-                self.emit(OwnershipEvent::Init { place: PlacePath::root(*local) });
-                if self.expression(*value).is_some_and(|expr| expr.ty.is_reference()) {
+                self.emit(OwnershipEvent::Init {
+                    place: PlacePath::root(*local),
+                });
+                if self
+                    .expression(*value)
+                    .is_some_and(|expr| expr.ty.is_reference())
+                {
                     self.start_persistent_view(*local, *value);
                 }
                 if let Some(scope) = self.scopes.last_mut() {
                     scope.push(*local);
                 }
-                self.emit_operation(OwnershipOperation::Declare { local: *local, value: *value });
+                self.emit_operation(OwnershipOperation::Declare {
+                    local: *local,
+                    value: *value,
+                });
             }
             FrontendStatementKind::AssignLocal { local, value } => {
                 let temporary = self.eval_expression_preserving(*value);
@@ -500,53 +624,93 @@ impl<'a> Builder<'a> {
                     self.emit(OwnershipEvent::EndBorrowIfActive { loan: previous });
                 }
                 self.view_origins.remove(local);
-                if let Some(decl) = self.function.locals.get(local.0 as usize).filter(|decl| decl.ty.is_resource()) {
+                if let Some(decl) = self
+                    .function
+                    .locals
+                    .get(local.0 as usize)
+                    .filter(|decl| decl.ty.is_resource())
+                {
                     self.emit(OwnershipEvent::Drop {
                         place: PlacePath::root(*local),
                         ty: decl.ty.clone(),
                     });
                 }
                 if let Some(temporary) = temporary {
-                    self.emit(OwnershipEvent::Move { place: PlacePath::root(temporary) });
+                    self.emit(OwnershipEvent::Move {
+                        place: PlacePath::root(temporary),
+                    });
                 }
-                self.emit(OwnershipEvent::Init { place: PlacePath::root(*local) });
-                if self.expression(*value).is_some_and(|expr| expr.ty.is_reference()) {
+                self.emit(OwnershipEvent::Init {
+                    place: PlacePath::root(*local),
+                });
+                if self
+                    .expression(*value)
+                    .is_some_and(|expr| expr.ty.is_reference())
+                {
                     self.start_persistent_view(*local, *value);
                 }
-                self.emit_operation(OwnershipOperation::AssignLocal { local: *local, value: *value });
+                self.emit_operation(OwnershipOperation::AssignLocal {
+                    local: *local,
+                    value: *value,
+                });
             }
             FrontendStatementKind::AssignPlace { target, value } => {
                 let temporary = self.eval_expression_preserving(*value);
                 if let Some(place) = self.place_of(*target) {
                     if let Some(temporary) = temporary {
-                        self.emit(OwnershipEvent::Move { place: PlacePath::root(temporary) });
+                        self.emit(OwnershipEvent::Move {
+                            place: PlacePath::root(temporary),
+                        });
                     }
-                    if let Some(ty) = self.expression(*target).map(|expr| expr.ty.clone()).filter(Type::is_resource) {
-                        self.emit(OwnershipEvent::Drop { place: place.clone(), ty });
+                    if let Some(ty) = self
+                        .expression(*target)
+                        .map(|expr| expr.ty.clone())
+                        .filter(Type::is_resource)
+                    {
+                        self.emit(OwnershipEvent::Drop {
+                            place: place.clone(),
+                            ty,
+                        });
                     }
                     self.emit(OwnershipEvent::Init { place });
-                    self.emit_operation(OwnershipOperation::AssignPlace { target: *target, value: *value });
+                    self.emit_operation(OwnershipOperation::AssignPlace {
+                        target: *target,
+                        value: *value,
+                    });
                 } else {
-                    self.errors.push(format!("asignación a lugar no representable en ownership CFG: ValueId {}", target.0));
+                    self.errors.push(format!(
+                        "asignación a lugar no representable en ownership CFG: ValueId {}",
+                        target.0
+                    ));
                 }
             }
             FrontendStatementKind::Return(value) => {
                 if let Some(value) = value {
                     if let Some(temporary) = self.eval_expression_preserving(*value) {
-                        self.emit(OwnershipEvent::Move { place: PlacePath::root(temporary) });
+                        self.emit(OwnershipEvent::Move {
+                            place: PlacePath::root(temporary),
+                        });
                     }
                 }
                 self.end_active_loop_loans();
                 self.cleanup_from(0);
                 self.terminate(OwnershipTerminator::Return(*value));
             }
-            FrontendStatementKind::If { branches, else_body } => {
+            FrontendStatementKind::If {
+                branches,
+                else_body,
+            } => {
                 self.lower_if(branches, else_body.as_deref());
             }
             FrontendStatementKind::While { condition, body } => {
                 self.lower_while(*condition, body);
             }
-            FrontendStatementKind::For { pattern, mutable, iterable, body } => {
+            FrontendStatementKind::For {
+                pattern,
+                mutable,
+                iterable,
+                body,
+            } => {
                 self.lower_for(pattern, *mutable, *iterable, body);
             }
             FrontendStatementKind::Match { scrutinee, arms } => {
@@ -557,7 +721,8 @@ impl<'a> Builder<'a> {
                     self.cleanup_from(targets.cleanup_depth);
                     self.terminate(OwnershipTerminator::Jump(targets.break_block));
                 } else {
-                    self.errors.push("break fuera de un bucle en ownership CFG".to_string());
+                    self.errors
+                        .push("break fuera de un bucle en ownership CFG".to_string());
                     self.terminate(OwnershipTerminator::Unreachable);
                 }
             }
@@ -566,7 +731,8 @@ impl<'a> Builder<'a> {
                     self.cleanup_from(targets.cleanup_depth);
                     self.terminate(OwnershipTerminator::Jump(targets.continue_block));
                 } else {
-                    self.errors.push("continue fuera de un bucle en ownership CFG".to_string());
+                    self.errors
+                        .push("continue fuera de un bucle en ownership CFG".to_string());
                     self.terminate(OwnershipTerminator::Unreachable);
                 }
             }
@@ -624,7 +790,11 @@ impl<'a> Builder<'a> {
             merge_has_predecessor = true;
         }
 
-        self.current = if merge_has_predecessor { Some(merge) } else { None };
+        self.current = if merge_has_predecessor {
+            Some(merge)
+        } else {
+            None
+        };
     }
 
     fn lower_while(&mut self, condition: ValueId, body: &[FrontendStatement]) {
@@ -667,9 +837,17 @@ impl<'a> Builder<'a> {
         let iterator_loan = self.place_of(iterable).map(|origin| {
             let loan = self.new_loan();
             if mutable {
-                self.emit(OwnershipEvent::BorrowMut { loan, origin, holder: None });
+                self.emit(OwnershipEvent::BorrowMut {
+                    loan,
+                    origin,
+                    holder: None,
+                });
             } else {
-                self.emit(OwnershipEvent::BorrowShared { loan, origin, holder: None });
+                self.emit(OwnershipEvent::BorrowShared {
+                    loan,
+                    origin,
+                    holder: None,
+                });
             }
             loan
         });
@@ -697,7 +875,9 @@ impl<'a> Builder<'a> {
         });
         self.current = Some(body_block);
         for local in &bound {
-            self.emit(OwnershipEvent::Init { place: PlacePath::root(*local) });
+            self.emit(OwnershipEvent::Init {
+                place: PlacePath::root(*local),
+            });
         }
         self.lower_scope(body, &bound);
         if self.current.is_some() {
@@ -709,8 +889,16 @@ impl<'a> Builder<'a> {
             self.emit(OwnershipEvent::EndBorrow { loan });
         }
         if let Some(local) = iterable_temporary {
-            if let Some(ty) = self.function.locals.get(local.0 as usize).map(|decl| decl.ty.clone()) {
-                self.emit(OwnershipEvent::Drop { place: PlacePath::root(local), ty });
+            if let Some(ty) = self
+                .function
+                .locals
+                .get(local.0 as usize)
+                .map(|decl| decl.ty.clone())
+            {
+                self.emit(OwnershipEvent::Drop {
+                    place: PlacePath::root(local),
+                    ty,
+                });
             }
             if let Some(scope) = self.scopes.last_mut() {
                 scope.retain(|candidate| *candidate != local);
@@ -734,7 +922,11 @@ impl<'a> Builder<'a> {
         let fallback = self.new_block();
         self.terminate(OwnershipTerminator::Match {
             scrutinee,
-            arms: arms.iter().zip(&arm_blocks).map(|((pattern, _), block)| (pattern.clone(), *block)).collect(),
+            arms: arms
+                .iter()
+                .zip(&arm_blocks)
+                .map(|((pattern, _), block)| (pattern.clone(), *block))
+                .collect(),
             otherwise: fallback,
         });
 
@@ -757,11 +949,23 @@ impl<'a> Builder<'a> {
         self.cleanup_from(0);
         self.terminate(OwnershipTerminator::Unreachable);
 
-        self.current = if merge_has_predecessor { Some(merge) } else { None };
+        self.current = if merge_has_predecessor {
+            Some(merge)
+        } else {
+            None
+        };
         if self.current.is_some() {
             if let Some(local) = scrutinee_temporary {
-                if let Some(ty) = self.function.locals.get(local.0 as usize).map(|decl| decl.ty.clone()) {
-                    self.emit(OwnershipEvent::Drop { place: PlacePath::root(local), ty });
+                if let Some(ty) = self
+                    .function
+                    .locals
+                    .get(local.0 as usize)
+                    .map(|decl| decl.ty.clone())
+                {
+                    self.emit(OwnershipEvent::Drop {
+                        place: PlacePath::root(local),
+                        ty,
+                    });
                 }
                 if let Some(scope) = self.scopes.last_mut() {
                     scope.retain(|candidate| *candidate != local);
@@ -775,22 +979,36 @@ impl<'a> Builder<'a> {
             FrontendPattern::Bind(local) => {
                 let mut moved_source = None;
                 if let Some(place) = source {
-                    let copy = self.function.locals.get(local.0 as usize).is_some_and(|decl| decl.ty.is_copy());
+                    let copy = self
+                        .function
+                        .locals
+                        .get(local.0 as usize)
+                        .is_some_and(|decl| decl.ty.is_copy());
                     if copy {
                         self.emit(OwnershipEvent::Read { place });
                     } else {
-                        self.emit(OwnershipEvent::Move { place: place.clone() });
+                        self.emit(OwnershipEvent::Move {
+                            place: place.clone(),
+                        });
                         moved_source = Some(place);
                     }
                 }
-                self.emit(OwnershipEvent::Init { place: PlacePath::root(*local) });
+                self.emit(OwnershipEvent::Init {
+                    place: PlacePath::root(*local),
+                });
                 if let Some(source) = moved_source {
-                    self.emit_operation(OwnershipOperation::BindPattern { source, local: *local });
+                    self.emit_operation(OwnershipOperation::BindPattern {
+                        source,
+                        local: *local,
+                    });
                 }
             }
             FrontendPattern::Variant { name, args } => {
                 if let Some(place) = source {
-                    self.emit(OwnershipEvent::AssumeVariant { place: place.clone(), variant: name.clone() });
+                    self.emit(OwnershipEvent::AssumeVariant {
+                        place: place.clone(),
+                        variant: name.clone(),
+                    });
                     for (index, argument) in args.iter().enumerate() {
                         let field = place.project(Projection::VariantField {
                             variant: name.clone(),
@@ -820,7 +1038,10 @@ impl<'a> Builder<'a> {
             self.emit(OwnershipEvent::EndBorrow { loan });
         }
         for (local, ty) in temporary_drops.into_iter().rev() {
-            self.emit(OwnershipEvent::Drop { place: PlacePath::root(local), ty });
+            self.emit(OwnershipEvent::Drop {
+                place: PlacePath::root(local),
+                ty,
+            });
         }
     }
 
@@ -834,7 +1055,10 @@ impl<'a> Builder<'a> {
         let preserved = self.temporary_values.get(&id).copied();
         for (local, ty) in temporary_drops.into_iter().rev() {
             if Some(local) != preserved {
-                self.emit(OwnershipEvent::Drop { place: PlacePath::root(local), ty });
+                self.emit(OwnershipEvent::Drop {
+                    place: PlacePath::root(local),
+                    ty,
+                });
             }
         }
         if let Some(local) = preserved {
@@ -853,7 +1077,8 @@ impl<'a> Builder<'a> {
         preserve_value: Option<ValueId>,
     ) {
         let Some(expression) = self.expression(id).cloned() else {
-            self.errors.push(format!("ValueId {} inexistente en ownership CFG", id.0));
+            self.errors
+                .push(format!("ValueId {} inexistente en ownership CFG", id.0));
             return;
         };
         match &expression.kind {
@@ -861,7 +1086,8 @@ impl<'a> Builder<'a> {
                 if let Some(place) = self.place_of(id) {
                     self.emit_access(&expression, place, temporary_loans);
                 } else {
-                    self.errors.push(format!("lugar no representable para ValueId {}", id.0));
+                    self.errors
+                        .push(format!("lugar no representable para ValueId {}", id.0));
                 }
             }
             FrontendExpressionKind::Index { index, .. } => {
@@ -869,7 +1095,10 @@ impl<'a> Builder<'a> {
                 if let Some(place) = self.place_of(id) {
                     self.emit_access(&expression, place, temporary_loans);
                 } else {
-                    self.errors.push(format!("índice sobre lugar no representable para ValueId {}", id.0));
+                    self.errors.push(format!(
+                        "índice sobre lugar no representable para ValueId {}",
+                        id.0
+                    ));
                 }
             }
             FrontendExpressionKind::Unary { operand, .. }
@@ -908,11 +1137,16 @@ impl<'a> Builder<'a> {
                 self.eval_expression_inner(*left, temporary_loans, temporary_drops, None);
                 self.eval_expression_inner(*right, temporary_loans, temporary_drops, None);
             }
-            FrontendExpressionKind::Call { callee, arguments, .. } => {
+            FrontendExpressionKind::Call {
+                callee, arguments, ..
+            } => {
                 match callee {
                     crate::verified_ir::FrontendCallable::Named(_) => {}
-                    crate::verified_ir::FrontendCallable::Value(value) => self.eval_expression_inner(*value, temporary_loans, temporary_drops, None),
-                    crate::verified_ir::FrontendCallable::Method { receiver, .. } => self.eval_expression_inner(*receiver, temporary_loans, temporary_drops, None),
+                    crate::verified_ir::FrontendCallable::Value(value) => {
+                        self.eval_expression_inner(*value, temporary_loans, temporary_drops, None)
+                    }
+                    crate::verified_ir::FrontendCallable::Method { receiver, .. } => self
+                        .eval_expression_inner(*receiver, temporary_loans, temporary_drops, None),
                 }
                 for argument in arguments {
                     self.eval_expression_inner(*argument, temporary_loans, temporary_drops, None);
@@ -922,9 +1156,13 @@ impl<'a> Builder<'a> {
                 // del temporal de resultado queda después de Invoke.
                 self.emit_operation(OwnershipOperation::Invoke { call: id });
             }
-            FrontendExpressionKind::Lambda { body, .. } => self.eval_expression_inner(*body, temporary_loans, temporary_drops, None),
+            FrontendExpressionKind::Lambda { body, .. } => {
+                self.eval_expression_inner(*body, temporary_loans, temporary_drops, None)
+            }
             FrontendExpressionKind::List(items) => {
-                for item in items { self.eval_expression_inner(*item, temporary_loans, temporary_drops, None); }
+                for item in items {
+                    self.eval_expression_inner(*item, temporary_loans, temporary_drops, None);
+                }
             }
             FrontendExpressionKind::Map(items) => {
                 for (key, value) in items {
@@ -941,11 +1179,16 @@ impl<'a> Builder<'a> {
 
         if let Some(local) = self.temporary_values.get(&id).copied() {
             let Some(decl) = self.function.locals.get(local.0 as usize) else {
-                self.errors.push(format!("temporal propietario inexistente para ValueId {}", id.0));
+                self.errors.push(format!(
+                    "temporal propietario inexistente para ValueId {}",
+                    id.0
+                ));
                 return;
             };
             let ty = decl.ty.clone();
-            self.emit(OwnershipEvent::Init { place: PlacePath::root(local) });
+            self.emit(OwnershipEvent::Init {
+                place: PlacePath::root(local),
+            });
             if preserve_value != Some(id) {
                 self.emit_access(&expression, PlacePath::root(local), temporary_loans);
             }
@@ -966,12 +1209,20 @@ impl<'a> Builder<'a> {
             }
             FrontendAccess::Mut => {
                 let loan = self.new_loan();
-                self.emit(OwnershipEvent::BorrowMut { loan, origin: place, holder: None });
+                self.emit(OwnershipEvent::BorrowMut {
+                    loan,
+                    origin: place,
+                    holder: None,
+                });
                 temporary_loans.push(loan);
             }
             FrontendAccess::Read if expression.ty.is_resource() => {
                 let loan = self.new_loan();
-                self.emit(OwnershipEvent::BorrowShared { loan, origin: place, holder: None });
+                self.emit(OwnershipEvent::BorrowShared {
+                    loan,
+                    origin: place,
+                    holder: None,
+                });
                 temporary_loans.push(loan);
             }
             FrontendAccess::Read | FrontendAccess::Own => {
@@ -990,7 +1241,10 @@ impl<'a> Builder<'a> {
         let Some(origin) = self.borrow_origin(value) else {
             self.errors.push(format!(
                 "no se puede demostrar el origen del préstamo que inicializa '{}'",
-                self.function.locals.get(holder.0 as usize).map_or("?", |local| local.name.as_str())
+                self.function
+                    .locals
+                    .get(holder.0 as usize)
+                    .map_or("?", |local| local.name.as_str())
             ));
             return;
         };
@@ -1002,7 +1256,10 @@ impl<'a> Builder<'a> {
         self.view_origins.remove(&holder);
 
         let Some(expression) = self.expression(value) else {
-            self.errors.push(format!("ValueId {} inexistente al crear una vista persistente", value.0));
+            self.errors.push(format!(
+                "ValueId {} inexistente al crear una vista persistente",
+                value.0
+            ));
             return;
         };
         let kind = persistent_borrow_kind(expression);
@@ -1021,7 +1278,11 @@ impl<'a> Builder<'a> {
             }),
         }
         if let Some(block) = self.current {
-            self.persistent_loans.push(PersistentLoan { id: loan, holder, block });
+            self.persistent_loans.push(PersistentLoan {
+                id: loan,
+                holder,
+                block,
+            });
         }
         self.view_origins.entry(holder).or_default().insert(origin);
     }
@@ -1037,63 +1298,109 @@ impl<'a> Builder<'a> {
             FrontendExpressionKind::Field { .. } => self.place_of(id),
             FrontendExpressionKind::Index { .. } => self.place_of(id),
             FrontendExpressionKind::Try(inner) => self.borrow_origin(*inner),
-            FrontendExpressionKind::Call { callee, arguments, .. } => {
+            FrontendExpressionKind::Call {
+                callee, arguments, ..
+            } => {
                 let target = match callee {
                     crate::verified_ir::FrontendCallable::Named(name) => name.clone(),
                     crate::verified_ir::FrontendCallable::Method { receiver, name } => {
-                        let head = self.expression(*receiver).and_then(|receiver| match &receiver.ty {
-                            Type::Vega { head, .. } => Some(head.clone()),
-                            _ => None,
-                        })?;
+                        let head =
+                            self.expression(*receiver)
+                                .and_then(|receiver| match &receiver.ty {
+                                    Type::Vega { head, .. } => Some(head.clone()),
+                                    _ => None,
+                                })?;
                         format!("{head}.{name}")
                     }
                     crate::verified_ir::FrontendCallable::Value(_) => return None,
                 };
-                if let Some(target_function) = self.functions.iter().find(|function| function.name == target) {
+                if let Some(target_function) = self
+                    .functions
+                    .iter()
+                    .find(|function| function.name == target)
+                {
                     let source = target_function.return_origin.as_deref()?;
                     if source == "self" {
-                        if let crate::verified_ir::FrontendCallable::Method { receiver, .. } = callee {
-                            return self.place_of(*receiver).or_else(|| self.borrow_origin(*receiver));
+                        if let crate::verified_ir::FrontendCallable::Method { receiver, .. } =
+                            callee
+                        {
+                            return self
+                                .place_of(*receiver)
+                                .or_else(|| self.borrow_origin(*receiver));
                         }
                         return None;
                     }
                     let parameter_index = target_function.params.iter().position(|parameter| {
-                        target_function.locals.get(parameter.local.0 as usize).is_some_and(|local| local.name == source)
+                        target_function
+                            .locals
+                            .get(parameter.local.0 as usize)
+                            .is_some_and(|local| local.name == source)
                     })?;
-                    let argument_index = target_function.params.iter().take(parameter_index).filter(|parameter| {
-                        target_function.locals.get(parameter.local.0 as usize).is_some_and(|local| local.name != "self")
-                    }).count();
+                    let argument_index = target_function
+                        .params
+                        .iter()
+                        .take(parameter_index)
+                        .filter(|parameter| {
+                            target_function
+                                .locals
+                                .get(parameter.local.0 as usize)
+                                .is_some_and(|local| local.name != "self")
+                        })
+                        .count();
                     let argument = arguments.get(argument_index)?;
-                    return self.place_of(*argument).or_else(|| self.borrow_origin(*argument));
+                    return self
+                        .place_of(*argument)
+                        .or_else(|| self.borrow_origin(*argument));
                 }
 
-                let contract = self.borrow_contracts.iter().find(|contract| contract.callee == target)?;
+                let contract = self
+                    .borrow_contracts
+                    .iter()
+                    .find(|contract| contract.callee == target)?;
                 let source = contract.return_origin.as_str();
                 if source == "self" {
                     if let crate::verified_ir::FrontendCallable::Method { receiver, .. } = callee {
-                        return self.place_of(*receiver).or_else(|| self.borrow_origin(*receiver));
+                        return self
+                            .place_of(*receiver)
+                            .or_else(|| self.borrow_origin(*receiver));
                     }
                     return None;
                 }
-                let parameter_index = contract.params.iter().position(|parameter| parameter == source)?;
-                let argument_index = contract.params.iter().take(parameter_index).filter(|parameter| parameter.as_str() != "self").count();
+                let parameter_index = contract
+                    .params
+                    .iter()
+                    .position(|parameter| parameter == source)?;
+                let argument_index = contract
+                    .params
+                    .iter()
+                    .take(parameter_index)
+                    .filter(|parameter| parameter.as_str() != "self")
+                    .count();
                 let argument = arguments.get(argument_index)?;
-                self.place_of(*argument).or_else(|| self.borrow_origin(*argument))
+                self.place_of(*argument)
+                    .or_else(|| self.borrow_origin(*argument))
             }
             _ => None,
         }
     }
 
     fn expression(&self, id: ValueId) -> Option<&FrontendExpression> {
-        self.function.expressions.get(id.0 as usize).filter(|expression| expression.id == id)
+        self.function
+            .expressions
+            .get(id.0 as usize)
+            .filter(|expression| expression.id == id)
     }
 
     fn place_of(&self, id: ValueId) -> Option<PlacePath> {
         let expression = self.expression(id)?;
         match &expression.kind {
             FrontendExpressionKind::Local(local) => Some(PlacePath::root(*local)),
-            FrontendExpressionKind::Field { base, name } => self.place_of(*base).map(|place| place.project(Projection::Field(name.clone()))),
-            FrontendExpressionKind::Index { base, .. } => self.place_of(*base).map(|place| place.project(Projection::DynamicIndex)),
+            FrontendExpressionKind::Field { base, name } => self
+                .place_of(*base)
+                .map(|place| place.project(Projection::Field(name.clone()))),
+            FrontendExpressionKind::Index { base, .. } => self
+                .place_of(*base)
+                .map(|place| place.project(Projection::DynamicIndex)),
             _ => self.temporary_values.get(&id).copied().map(PlacePath::root),
         }
     }
@@ -1105,15 +1412,24 @@ impl<'a> Builder<'a> {
             persistent_index += 1;
             // EndBorrow insertados anteriormente pueden desplazar índices.
             // El inicio se vuelve a localizar por identidad estable del préstamo.
-            let Some(start_index) = self.cfg.blocks.get(persistent.block as usize).and_then(|block| {
-                block.instructions.iter().position(|instruction| matches!(
-                    instruction,
-                    OwnershipInstruction::Event(
-                        OwnershipEvent::BorrowShared { loan, holder: Some(holder), .. }
-                        | OwnershipEvent::BorrowMut { loan, holder: Some(holder), .. }
-                    ) if *loan == persistent.id && *holder == persistent.holder
-                ))
-            }) else { continue; };
+            let Some(start_index) =
+                self.cfg
+                    .blocks
+                    .get(persistent.block as usize)
+                    .and_then(|block| {
+                        block.instructions.iter().position(|instruction| {
+                            matches!(
+                                instruction,
+                                OwnershipInstruction::Event(
+                                    OwnershipEvent::BorrowShared { loan, holder: Some(holder), .. }
+                                    | OwnershipEvent::BorrowMut { loan, holder: Some(holder), .. }
+                                ) if *loan == persistent.id && *holder == persistent.holder
+                            )
+                        })
+                    })
+            else {
+                continue;
+            };
             let live = compute_liveness(&self.cfg);
             let successors = cfg_successors(&self.cfg);
             let mut queue = VecDeque::from([(persistent.block, start_index + 1)]);
@@ -1121,13 +1437,24 @@ impl<'a> Builder<'a> {
             while let Some((block_id, first_event)) = queue.pop_front() {
                 // La entrada 0 a un bloque por un backedge no equivale a la
                 // visita inicial que comienza justo después de Borrow*.
-                if !visited.insert((block_id, first_event)) { continue; }
-                let Some(instructions) = self.cfg.blocks.get(block_id as usize).map(|block| block.instructions.clone()) else { continue; };
-                if instructions.iter().skip(first_event).any(|instruction| matches!(
-                    instruction,
-                    OwnershipInstruction::Event(OwnershipEvent::EndBorrow { loan })
-                        if *loan == persistent.id
-                )) {
+                if !visited.insert((block_id, first_event)) {
+                    continue;
+                }
+                let Some(instructions) = self
+                    .cfg
+                    .blocks
+                    .get(block_id as usize)
+                    .map(|block| block.instructions.clone())
+                else {
+                    continue;
+                };
+                if instructions.iter().skip(first_event).any(|instruction| {
+                    matches!(
+                        instruction,
+                        OwnershipInstruction::Event(OwnershipEvent::EndBorrow { loan })
+                            if *loan == persistent.id
+                    )
+                }) {
                     continue;
                 }
                 let has_conditional_end = instructions.iter().skip(first_event).any(|instruction| matches!(
@@ -1138,7 +1465,9 @@ impl<'a> Builder<'a> {
                 let mut live_after = live_out;
                 let mut end_position = None;
                 for index in (first_event..instructions.len()).rev() {
-                    let Some(event) = instruction_event(&instructions[index]) else { continue; };
+                    let Some(event) = instruction_event(&instructions[index]) else {
+                        continue;
+                    };
                     let (uses, defs) = event_use_def(event);
                     let is_new_borrow = matches!(
                         event,
@@ -1153,11 +1482,14 @@ impl<'a> Builder<'a> {
                         end_position = Some(index);
                         break;
                     }
-                    if uses.contains(&persistent.holder) && !live_after.contains(&persistent.holder) {
+                    if uses.contains(&persistent.holder) && !live_after.contains(&persistent.holder)
+                    {
                         end_position = Some(index + 1);
                         break;
                     }
-                    for def in defs { live_after.remove(&def); }
+                    for def in defs {
+                        live_after.remove(&def);
+                    }
                     live_after.extend(uses);
                 }
 
@@ -1191,7 +1523,10 @@ impl<'a> Builder<'a> {
                 }
 
                 for successor in successors.get(block_id as usize).into_iter().flatten() {
-                    let successor_live = live.0.get(*successor as usize).is_some_and(|set| set.contains(&persistent.holder));
+                    let successor_live = live
+                        .0
+                        .get(*successor as usize)
+                        .is_some_and(|set| set.contains(&persistent.holder));
                     if successor_live {
                         queue.push_back((*successor, 0));
                     } else {
@@ -1241,11 +1576,17 @@ impl<'a> Builder<'a> {
                 OwnershipTerminator::Jump(target) => {
                     *target = remap[*target as usize].expect("destino de bloque alcanzable");
                 }
-                OwnershipTerminator::Branch { then_block, else_block, .. } => {
+                OwnershipTerminator::Branch {
+                    then_block,
+                    else_block,
+                    ..
+                } => {
                     *then_block = remap[*then_block as usize].expect("rama alcanzable");
                     *else_block = remap[*else_block as usize].expect("rama alcanzable");
                 }
-                OwnershipTerminator::Match { arms, otherwise, .. } => {
+                OwnershipTerminator::Match {
+                    arms, otherwise, ..
+                } => {
                     for (_, target) in arms {
                         *target = remap[*target as usize].expect("brazo alcanzable");
                     }
@@ -1259,7 +1600,9 @@ impl<'a> Builder<'a> {
                     *success = remap[*success as usize].expect("éxito alcanzable");
                     *error = remap[*error as usize].expect("error alcanzable");
                 }
-                OwnershipTerminator::Return(_) | OwnershipTerminator::Propagate { .. } | OwnershipTerminator::Unreachable => {}
+                OwnershipTerminator::Return(_)
+                | OwnershipTerminator::Propagate { .. }
+                | OwnershipTerminator::Unreachable => {}
             }
         }
         self.cfg.entry = remap[self.cfg.entry as usize].expect("entry permanece alcanzable");
@@ -1268,11 +1611,19 @@ impl<'a> Builder<'a> {
 
     fn split_edge_with_end_borrow(&mut self, from: u32, to: u32, loan: LoanId) {
         if let Some(existing) = self.edge_cleanup_blocks.get(&(from, to)).copied() {
-            self.cfg.blocks[existing as usize].instructions.push(OwnershipInstruction::Event(OwnershipEvent::EndBorrow { loan }));
+            self.cfg.blocks[existing as usize]
+                .instructions
+                .push(OwnershipInstruction::Event(OwnershipEvent::EndBorrow {
+                    loan,
+                }));
             return;
         }
         let id = self.new_block();
-        self.cfg.blocks[id as usize].instructions.push(OwnershipInstruction::Event(OwnershipEvent::EndBorrow { loan }));
+        self.cfg.blocks[id as usize]
+            .instructions
+            .push(OwnershipInstruction::Event(OwnershipEvent::EndBorrow {
+                loan,
+            }));
         self.cfg.blocks[id as usize].terminator = OwnershipTerminator::Jump(to);
         redirect_edge(&mut self.cfg.blocks[from as usize].terminator, to, id);
         self.edge_cleanup_blocks.insert((from, to), id);
@@ -1290,7 +1641,9 @@ fn collect_pattern_bindings(pattern: &FrontendPattern, output: &mut Vec<LocalId>
     match pattern {
         FrontendPattern::Bind(local) => output.push(*local),
         FrontendPattern::Variant { args, .. } => {
-            for argument in args { collect_pattern_bindings(argument, output); }
+            for argument in args {
+                collect_pattern_bindings(argument, output);
+            }
         }
         FrontendPattern::Wildcard
         | FrontendPattern::Bool(_)
@@ -1301,42 +1654,75 @@ fn collect_pattern_bindings(pattern: &FrontendPattern, output: &mut Vec<LocalId>
 }
 
 fn cfg_successors(cfg: &OwnershipCfg) -> Vec<Vec<u32>> {
-    cfg.blocks.iter().map(|block| match &block.terminator {
-        OwnershipTerminator::Jump(target) => vec![*target],
-        OwnershipTerminator::Branch { then_block, else_block, .. } => vec![*then_block, *else_block],
-        OwnershipTerminator::Match { arms, otherwise, .. } => {
-            let mut targets: Vec<u32> = arms.iter().map(|(_, target)| *target).collect();
-            targets.push(*otherwise);
-            targets.sort_unstable();
-            targets.dedup();
-            targets
-        }
-        OwnershipTerminator::ForNext { body, exit, .. } => vec![*body, *exit],
-        OwnershipTerminator::Try { success, error, .. } => vec![*success, *error],
-        OwnershipTerminator::Return(_) | OwnershipTerminator::Propagate { .. } | OwnershipTerminator::Unreachable => Vec::new(),
-    }).collect()
+    cfg.blocks
+        .iter()
+        .map(|block| match &block.terminator {
+            OwnershipTerminator::Jump(target) => vec![*target],
+            OwnershipTerminator::Branch {
+                then_block,
+                else_block,
+                ..
+            } => vec![*then_block, *else_block],
+            OwnershipTerminator::Match {
+                arms, otherwise, ..
+            } => {
+                let mut targets: Vec<u32> = arms.iter().map(|(_, target)| *target).collect();
+                targets.push(*otherwise);
+                targets.sort_unstable();
+                targets.dedup();
+                targets
+            }
+            OwnershipTerminator::ForNext { body, exit, .. } => vec![*body, *exit],
+            OwnershipTerminator::Try { success, error, .. } => vec![*success, *error],
+            OwnershipTerminator::Return(_)
+            | OwnershipTerminator::Propagate { .. }
+            | OwnershipTerminator::Unreachable => Vec::new(),
+        })
+        .collect()
 }
 
 fn redirect_edge(terminator: &mut OwnershipTerminator, old: u32, new: u32) {
     match terminator {
         OwnershipTerminator::Jump(target) if *target == old => *target = new,
-        OwnershipTerminator::Branch { then_block, else_block, .. } => {
-            if *then_block == old { *then_block = new; }
-            if *else_block == old { *else_block = new; }
-        }
-        OwnershipTerminator::Match { arms, otherwise, .. } => {
-            for (_, target) in arms {
-                if *target == old { *target = new; }
+        OwnershipTerminator::Branch {
+            then_block,
+            else_block,
+            ..
+        } => {
+            if *then_block == old {
+                *then_block = new;
             }
-            if *otherwise == old { *otherwise = new; }
+            if *else_block == old {
+                *else_block = new;
+            }
+        }
+        OwnershipTerminator::Match {
+            arms, otherwise, ..
+        } => {
+            for (_, target) in arms {
+                if *target == old {
+                    *target = new;
+                }
+            }
+            if *otherwise == old {
+                *otherwise = new;
+            }
         }
         OwnershipTerminator::ForNext { body, exit, .. } => {
-            if *body == old { *body = new; }
-            if *exit == old { *exit = new; }
+            if *body == old {
+                *body = new;
+            }
+            if *exit == old {
+                *exit = new;
+            }
         }
         OwnershipTerminator::Try { success, error, .. } => {
-            if *success == old { *success = new; }
-            if *error == old { *error = new; }
+            if *success == old {
+                *success = new;
+            }
+            if *error == old {
+                *error = new;
+            }
         }
         _ => {}
     }
@@ -1346,15 +1732,23 @@ fn event_use_def(event: &OwnershipEvent) -> (BTreeSet<LocalId>, BTreeSet<LocalId
     let mut uses = BTreeSet::new();
     let mut defs = BTreeSet::new();
     match event {
-        OwnershipEvent::Init { place } => { defs.insert(place.local); }
+        OwnershipEvent::Init { place } => {
+            defs.insert(place.local);
+        }
         OwnershipEvent::Read { place }
         | OwnershipEvent::Move { place }
-        | OwnershipEvent::AssumeVariant { place, .. } => { uses.insert(place.local); }
-        OwnershipEvent::Drop { place, .. } => { uses.insert(place.local); }
+        | OwnershipEvent::AssumeVariant { place, .. } => {
+            uses.insert(place.local);
+        }
+        OwnershipEvent::Drop { place, .. } => {
+            uses.insert(place.local);
+        }
         OwnershipEvent::BorrowShared { origin, holder, .. }
         | OwnershipEvent::BorrowMut { origin, holder, .. } => {
             uses.insert(origin.local);
-            if let Some(holder) = holder { defs.insert(*holder); }
+            if let Some(holder) = holder {
+                defs.insert(*holder);
+            }
         }
         OwnershipEvent::EndBorrow { .. } | OwnershipEvent::EndBorrowIfActive { .. } => {}
     }
@@ -1378,9 +1772,13 @@ fn compute_liveness(cfg: &OwnershipCfg) -> (Vec<BTreeSet<LocalId>>, Vec<BTreeSet
             }
             let mut input = out.clone();
             for instruction in block.instructions.iter().rev() {
-                let Some(event) = instruction_event(instruction) else { continue; };
+                let Some(event) = instruction_event(instruction) else {
+                    continue;
+                };
                 let (uses, defs) = event_use_def(event);
-                for def in defs { input.remove(&def); }
+                for def in defs {
+                    input.remove(&def);
+                }
                 input.extend(uses);
             }
             if out != live_out[id] || input != live_in[id] {
@@ -1404,7 +1802,9 @@ pub fn lower_function(
 pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
     if cfg.blocks.is_empty() || cfg.entry as usize >= cfg.blocks.len() {
-        return Err(vec!["ownership CFG sin bloque de entrada válido".to_string()]);
+        return Err(vec![
+            "ownership CFG sin bloque de entrada válido".to_string()
+        ]);
     }
 
     for (index, block) in cfg.blocks.iter().enumerate() {
@@ -1413,43 +1813,70 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
         }
         for target in terminator_targets(&block.terminator) {
             if target as usize >= cfg.blocks.len() {
-                errors.push(format!("ownership CFG: el bloque {} salta al destino inexistente {}", block.id, target));
+                errors.push(format!(
+                    "ownership CFG: el bloque {} salta al destino inexistente {}",
+                    block.id, target
+                ));
             }
         }
         for instruction in &block.instructions {
-            let OwnershipInstruction::Operation(operation) = instruction else { continue; };
+            let OwnershipInstruction::Operation(operation) = instruction else {
+                continue;
+            };
             let expression_exists = |value: ValueId| {
-                function.expressions.get(value.0 as usize).is_some_and(|expression| expression.id == value)
+                function
+                    .expressions
+                    .get(value.0 as usize)
+                    .is_some_and(|expression| expression.id == value)
             };
             let local_exists = |local: LocalId| {
-                function.locals.get(local.0 as usize).is_some_and(|declaration| declaration.id == local)
+                function
+                    .locals
+                    .get(local.0 as usize)
+                    .is_some_and(|declaration| declaration.id == local)
             };
             match operation {
                 OwnershipOperation::Declare { local, value }
                 | OwnershipOperation::AssignLocal { local, value }
                     if !local_exists(*local) || !expression_exists(*value) =>
                 {
-                    errors.push(format!("ownership CFG: operación de binding inválida en bloque {}", block.id));
+                    errors.push(format!(
+                        "ownership CFG: operación de binding inválida en bloque {}",
+                        block.id
+                    ));
                 }
                 OwnershipOperation::AssignPlace { target, value }
                     if !expression_exists(*target) || !expression_exists(*value) =>
                 {
-                    errors.push(format!("ownership CFG: operación de asignación de lugar inválida en bloque {}", block.id));
+                    errors.push(format!(
+                        "ownership CFG: operación de asignación de lugar inválida en bloque {}",
+                        block.id
+                    ));
                 }
                 OwnershipOperation::BindPattern { source, local }
                     if !local_exists(*local) || !local_exists(source.local) =>
                 {
-                    errors.push(format!("ownership CFG: binding de patrón inválido en bloque {}", block.id));
+                    errors.push(format!(
+                        "ownership CFG: binding de patrón inválido en bloque {}",
+                        block.id
+                    ));
                 }
                 OwnershipOperation::Invoke { call }
-                    if !function.expressions.get(call.0 as usize)
-                        .is_some_and(|expression| expression.id == *call
-                            && matches!(&expression.kind, FrontendExpressionKind::Call { .. })) =>
+                    if !function
+                        .expressions
+                        .get(call.0 as usize)
+                        .is_some_and(|expression| {
+                            expression.id == *call
+                                && matches!(&expression.kind, FrontendExpressionKind::Call { .. })
+                        }) =>
                 {
                     errors.push(format!("ownership CFG: Invoke referencia una llamada inexistente o inválida en bloque {}", block.id));
                 }
                 OwnershipOperation::Evaluate(value) if !expression_exists(*value) => {
-                    errors.push(format!("ownership CFG: Evaluate referencia ValueId inexistente en bloque {}", block.id));
+                    errors.push(format!(
+                        "ownership CFG: Evaluate referencia ValueId inexistente en bloque {}",
+                        block.id
+                    ));
                 }
                 _ => {}
             }
@@ -1494,7 +1921,9 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
             _ => {}
         }
     }
-    if !errors.is_empty() { return Err(errors); }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
 
     let successors = cfg_successors(cfg);
     let mut reachable = BTreeSet::new();
@@ -1519,7 +1948,9 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
     let mut incoming: Vec<Option<FlowState>> = vec![None; cfg.blocks.len()];
     let mut initial = FlowState::default();
     for parameter in &function.params {
-        initial.places.insert(PlacePath::root(parameter.local), PlaceState::Initialized);
+        initial
+            .places
+            .insert(PlacePath::root(parameter.local), PlaceState::Initialized);
     }
     incoming[cfg.entry as usize] = Some(initial);
     let mut queue = VecDeque::from([cfg.entry]);
@@ -1533,7 +1964,9 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
             errors.push("ownership CFG: el análisis no converge al punto fijo".to_string());
             break;
         }
-        let Some(mut state) = incoming[block_id as usize].clone() else { continue; };
+        let Some(mut state) = incoming[block_id as usize].clone() else {
+            continue;
+        };
         let block = &cfg.blocks[block_id as usize];
         for (index, instruction) in block.instructions.iter().enumerate() {
             if let OwnershipInstruction::Event(event) = instruction {
@@ -1548,10 +1981,21 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
                 | OwnershipTerminator::Unreachable
         ) {
             for (loan, active) in &state.loans {
-                errors.push(format!("ownership CFG: préstamo {} de LocalId {} sigue activo al salir del bloque {}", loan.0, active.origins.iter().next().map_or(0, |origin| origin.local.0), block_id));
+                errors.push(format!(
+                    "ownership CFG: préstamo {} de LocalId {} sigue activo al salir del bloque {}",
+                    loan.0,
+                    active
+                        .origins
+                        .iter()
+                        .next()
+                        .map_or(0, |origin| origin.local.0),
+                    block_id
+                ));
             }
             for local in &function.locals {
-                if !local.ty.is_resource() { continue; }
+                if !local.ty.is_resource() {
+                    continue;
+                }
                 if function.params.iter().any(|parameter| {
                     parameter.local == local.id && parameter.mode != ParamMode::Own
                 }) {
@@ -1560,7 +2004,10 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
                 let place = PlacePath::root(local.id);
                 let place_state = state.state_of(&place);
                 if matches!(place_state, PlaceState::Initialized | PlaceState::Maybe) {
-                    errors.push(format!("ownership CFG: '{}' sale del bloque {} sin Drop ni transferencia", local.name, block_id));
+                    errors.push(format!(
+                        "ownership CFG: '{}' sale del bloque {} sin Drop ni transferencia",
+                        local.name, block_id
+                    ));
                 }
             }
         }
@@ -1572,52 +2019,84 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
                 Some(previous) => {
                     let joined = previous.join(&state);
                     if joined.incompatible_loans && !previous.incompatible_loans {
-                        errors.push(format!("ownership CFG: préstamos incompatibles al unir caminos en bloque {}", successor));
+                        errors.push(format!(
+                            "ownership CFG: préstamos incompatibles al unir caminos en bloque {}",
+                            successor
+                        ));
                     }
                     joined
                 }
             };
             if slot.as_ref() != Some(&next) {
                 *slot = Some(next);
-                if queued.insert(*successor) { queue.push_back(*successor); }
+                if queued.insert(*successor) {
+                    queue.push_back(*successor);
+                }
             }
         }
     }
 
     errors.sort();
     errors.dedup();
-    if errors.is_empty() { Ok(()) } else { Err(errors) }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
 }
 
 fn terminator_targets(terminator: &OwnershipTerminator) -> Vec<u32> {
     match terminator {
         OwnershipTerminator::Jump(target) => vec![*target],
-        OwnershipTerminator::Branch { then_block, else_block, .. } => vec![*then_block, *else_block],
-        OwnershipTerminator::Match { arms, otherwise, .. } => {
+        OwnershipTerminator::Branch {
+            then_block,
+            else_block,
+            ..
+        } => vec![*then_block, *else_block],
+        OwnershipTerminator::Match {
+            arms, otherwise, ..
+        } => {
             let mut targets: Vec<u32> = arms.iter().map(|(_, target)| *target).collect();
             targets.push(*otherwise);
             targets
         }
         OwnershipTerminator::ForNext { body, exit, .. } => vec![*body, *exit],
         OwnershipTerminator::Try { success, error, .. } => vec![*success, *error],
-        OwnershipTerminator::Return(_) | OwnershipTerminator::Propagate { .. } | OwnershipTerminator::Unreachable => Vec::new(),
+        OwnershipTerminator::Return(_)
+        | OwnershipTerminator::Propagate { .. }
+        | OwnershipTerminator::Unreachable => Vec::new(),
     }
 }
 
 fn is_prefix(left: &PlacePath, right: &PlacePath) -> bool {
-    left.local == right.local && left.projections.len() <= right.projections.len()
-        && left.projections.iter().zip(&right.projections).all(|(a, b)| a == b)
+    left.local == right.local
+        && left.projections.len() <= right.projections.len()
+        && left
+            .projections
+            .iter()
+            .zip(&right.projections)
+            .all(|(a, b)| a == b)
 }
 
 fn places_overlap(left: &PlacePath, right: &PlacePath) -> bool {
-    if left.local != right.local { return false; }
+    if left.local != right.local {
+        return false;
+    }
     for (a, b) in left.projections.iter().zip(&right.projections) {
-        if a == b { continue; }
+        if a == b {
+            continue;
+        }
         return match (a, b) {
             (Projection::DynamicIndex, _) | (_, Projection::DynamicIndex) => true,
             (
-                Projection::VariantField { variant: left_variant, index: left_index },
-                Projection::VariantField { variant: right_variant, index: right_index },
+                Projection::VariantField {
+                    variant: left_variant,
+                    index: left_index,
+                },
+                Projection::VariantField {
+                    variant: right_variant,
+                    index: right_index,
+                },
             ) => left_variant == right_variant && left_index == right_index,
             (Projection::Field(_), Projection::Field(_)) => false,
             _ => true,
@@ -1640,21 +2119,47 @@ fn ensure_place_available(
         other.local == place.local
             && !other.projections.is_empty()
             && (is_prefix(place, other) || is_prefix(other, place))
-            && matches!(status, PlaceState::Moved | PlaceState::Dropped | PlaceState::Maybe)
+            && matches!(
+                status,
+                PlaceState::Moved | PlaceState::Dropped | PlaceState::Maybe
+            )
     });
-    let variant_ok = place.projections.iter().enumerate().filter_map(|(index, projection)| match projection {
-        Projection::VariantField { variant, .. } => {
-            let parent = PlacePath {
-                local: place.local,
-                projections: place.projections[..index].to_vec(),
-            };
-            Some((parent, variant))
-        }
-        _ => None,
-    }).all(|(parent, variant)| state.variants.get(&parent).is_some_and(|actual| actual == variant));
-    if !matches!(status, PlaceState::Initialized) || matches!(root, PlaceState::Moved | PlaceState::Dropped | PlaceState::Uninitialized | PlaceState::Maybe) || partial_move && place.projections.is_empty() || !variant_ok {
-        let name = function.locals.get(place.local.0 as usize).map_or("?", |local| local.name.as_str());
-        errors.push(format!("ownership CFG: lectura/movimiento inválido de '{}'{:?} en bloque {} instrucción {}", name, place.projections, block, index));
+    let variant_ok = place
+        .projections
+        .iter()
+        .enumerate()
+        .filter_map(|(index, projection)| match projection {
+            Projection::VariantField { variant, .. } => {
+                let parent = PlacePath {
+                    local: place.local,
+                    projections: place.projections[..index].to_vec(),
+                };
+                Some((parent, variant))
+            }
+            _ => None,
+        })
+        .all(|(parent, variant)| {
+            state
+                .variants
+                .get(&parent)
+                .is_some_and(|actual| actual == variant)
+        });
+    if !matches!(status, PlaceState::Initialized)
+        || matches!(
+            root,
+            PlaceState::Moved | PlaceState::Dropped | PlaceState::Uninitialized | PlaceState::Maybe
+        )
+        || partial_move && place.projections.is_empty()
+        || !variant_ok
+    {
+        let name = function
+            .locals
+            .get(place.local.0 as usize)
+            .map_or("?", |local| local.name.as_str());
+        errors.push(format!(
+            "ownership CFG: lectura/movimiento inválido de '{}'{:?} en bloque {} instrucción {}",
+            name, place.projections, block, index
+        ));
         return false;
     }
     true
@@ -1672,7 +2177,9 @@ fn transfer_event(
     match event {
         OwnershipEvent::Init { place } => {
             if !local_exists(place) {
-                errors.push(format!("ownership CFG: Init referencia LocalId inexistente en bloque {block}"));
+                errors.push(format!(
+                    "ownership CFG: Init referencia LocalId inexistente en bloque {block}"
+                ));
                 return;
             }
             if !place.projections.is_empty() {
@@ -1682,11 +2189,19 @@ fn transfer_event(
                     return;
                 }
                 state.places.retain(|candidate, _| {
-                    candidate.local != place.local || !is_prefix(place, candidate) || candidate == place
+                    candidate.local != place.local
+                        || !is_prefix(place, candidate)
+                        || candidate == place
                 });
             } else {
-                if function.locals.get(place.local.0 as usize).is_some_and(|local| local.ty.is_resource())
-                    && matches!(state.state_of(place), PlaceState::Initialized | PlaceState::Maybe)
+                if function
+                    .locals
+                    .get(place.local.0 as usize)
+                    .is_some_and(|local| local.ty.is_resource())
+                    && matches!(
+                        state.state_of(place),
+                        PlaceState::Initialized | PlaceState::Maybe
+                    )
                 {
                     errors.push(format!(
                         "ownership CFG: Init sobrescribe el recurso '{}' sin Drop o transferencia previa en bloque {block}",
@@ -1695,37 +2210,80 @@ fn transfer_event(
                     return;
                 }
                 state.variants.remove(place);
-                state.places.retain(|candidate, _| candidate.local != place.local || candidate.projections.is_empty());
+                state.places.retain(|candidate, _| {
+                    candidate.local != place.local || candidate.projections.is_empty()
+                });
             }
             state.places.insert(place.clone(), PlaceState::Initialized);
         }
         OwnershipEvent::Read { place } => {
-            if !local_exists(place) { errors.push(format!("ownership CFG: Read referencia LocalId inexistente en bloque {block}")); return; }
-            if !ensure_place_available(state, place, function, block, index, errors) { return; }
-            if state.loans.values().any(|loan| loan.kind == LoanKind::Mutable && loan.origins.iter().any(|origin| places_overlap(origin, place))) {
-                errors.push(format!("ownership CFG: lectura incompatible con préstamo mutable en bloque {block}"));
+            if !local_exists(place) {
+                errors.push(format!(
+                    "ownership CFG: Read referencia LocalId inexistente en bloque {block}"
+                ));
+                return;
+            }
+            if !ensure_place_available(state, place, function, block, index, errors) {
+                return;
+            }
+            if state.loans.values().any(|loan| {
+                loan.kind == LoanKind::Mutable
+                    && loan
+                        .origins
+                        .iter()
+                        .any(|origin| places_overlap(origin, place))
+            }) {
+                errors.push(format!(
+                    "ownership CFG: lectura incompatible con préstamo mutable en bloque {block}"
+                ));
             }
         }
         OwnershipEvent::Move { place } => {
-            if !local_exists(place) { errors.push(format!("ownership CFG: Move referencia LocalId inexistente en bloque {block}")); return; }
-            if function.params.iter().any(|parameter| {
-                parameter.local == place.local && matches!(parameter.mode, ParamMode::Read | ParamMode::Mut)
-            }) {
-                errors.push(format!("ownership CFG: no se puede mover '{}' a través de un parámetro prestado", function.locals[place.local.0 as usize].name));
+            if !local_exists(place) {
+                errors.push(format!(
+                    "ownership CFG: Move referencia LocalId inexistente en bloque {block}"
+                ));
                 return;
             }
-            if function.locals.get(place.local.0 as usize).is_some_and(|local| local.ty.is_reference()) {
-                errors.push(format!("ownership CFG: no se puede mover una vista o referencia en bloque {block}"));
+            if function.params.iter().any(|parameter| {
+                parameter.local == place.local
+                    && matches!(parameter.mode, ParamMode::Read | ParamMode::Mut)
+            }) {
+                errors.push(format!(
+                    "ownership CFG: no se puede mover '{}' a través de un parámetro prestado",
+                    function.locals[place.local.0 as usize].name
+                ));
+                return;
+            }
+            if function
+                .locals
+                .get(place.local.0 as usize)
+                .is_some_and(|local| local.ty.is_reference())
+            {
+                errors.push(format!(
+                    "ownership CFG: no se puede mover una vista o referencia en bloque {block}"
+                ));
                 return;
             }
             if place.projections.is_empty()
-                && function.locals.get(place.local.0 as usize).is_some_and(|local| local.ty.is_copy())
+                && function
+                    .locals
+                    .get(place.local.0 as usize)
+                    .is_some_and(|local| local.ty.is_copy())
             {
-                errors.push(format!("ownership CFG: Move aplicado a un local Copy en bloque {block}"));
+                errors.push(format!(
+                    "ownership CFG: Move aplicado a un local Copy en bloque {block}"
+                ));
                 return;
             }
-            if !ensure_place_available(state, place, function, block, index, errors) { return; }
-            if state.loans.values().any(|loan| loan.origins.iter().any(|origin| places_overlap(origin, place))) {
+            if !ensure_place_available(state, place, function, block, index, errors) {
+                return;
+            }
+            if state.loans.values().any(|loan| {
+                loan.origins
+                    .iter()
+                    .any(|origin| places_overlap(origin, place))
+            }) {
                 errors.push(format!("ownership CFG: movimiento mientras existe un préstamo solapado en bloque {block}"));
             }
             state.places.insert(place.clone(), PlaceState::Moved);
@@ -1736,9 +2294,18 @@ fn transfer_event(
                 state.variants.remove(place);
             }
         }
-        OwnershipEvent::BorrowShared { loan, origin, holder } => {
+        OwnershipEvent::BorrowShared {
+            loan,
+            origin,
+            holder,
+        } => {
             start_loan(
-                LoanRequest { id: *loan, origin, holder: *holder, kind: LoanKind::Shared },
+                LoanRequest {
+                    id: *loan,
+                    origin,
+                    holder: *holder,
+                    kind: LoanKind::Shared,
+                },
                 function,
                 block,
                 index,
@@ -1746,9 +2313,18 @@ fn transfer_event(
                 errors,
             );
         }
-        OwnershipEvent::BorrowMut { loan, origin, holder } => {
+        OwnershipEvent::BorrowMut {
+            loan,
+            origin,
+            holder,
+        } => {
             start_loan(
-                LoanRequest { id: *loan, origin, holder: *holder, kind: LoanKind::Mutable },
+                LoanRequest {
+                    id: *loan,
+                    origin,
+                    holder: *holder,
+                    kind: LoanKind::Mutable,
+                },
                 function,
                 block,
                 index,
@@ -1766,28 +2342,45 @@ fn transfer_event(
         }
         OwnershipEvent::Drop { place, ty } => {
             let Some(local) = function.locals.get(place.local.0 as usize) else {
-                errors.push(format!("ownership CFG: Drop referencia LocalId inexistente en bloque {block}"));
+                errors.push(format!(
+                    "ownership CFG: Drop referencia LocalId inexistente en bloque {block}"
+                ));
                 return;
             };
             if !ty.is_resource() {
-                errors.push(format!("ownership CFG: Drop sin tipo propietario en bloque {block}"));
+                errors.push(format!(
+                    "ownership CFG: Drop sin tipo propietario en bloque {block}"
+                ));
                 return;
             }
             if place.projections.is_empty() && local.ty != *ty {
-                errors.push(format!("ownership CFG: tipo de Drop no coincide con el local '{}' en bloque {block}", local.name));
+                errors.push(format!(
+                    "ownership CFG: tipo de Drop no coincide con el local '{}' en bloque {block}",
+                    local.name
+                ));
                 return;
             }
-            if state.loans.values().any(|loan| loan.origins.iter().any(|origin| places_overlap(origin, place))) {
-                errors.push(format!("ownership CFG: Drop mientras existe un préstamo solapado en bloque {block}"));
+            if state.loans.values().any(|loan| {
+                loan.origins
+                    .iter()
+                    .any(|origin| places_overlap(origin, place))
+            }) {
+                errors.push(format!(
+                    "ownership CFG: Drop mientras existe un préstamo solapado en bloque {block}"
+                ));
             }
             let current = state.state_of(place);
             if current == PlaceState::Dropped {
-                errors.push(format!("ownership CFG: doble Drop del mismo lugar en bloque {block}"));
+                errors.push(format!(
+                    "ownership CFG: doble Drop del mismo lugar en bloque {block}"
+                ));
                 return;
             }
             if matches!(current, PlaceState::Initialized | PlaceState::Maybe) {
                 state.places.retain(|candidate, _| {
-                    candidate.local != place.local || !is_prefix(place, candidate) || candidate == place
+                    candidate.local != place.local
+                        || !is_prefix(place, candidate)
+                        || candidate == place
                 });
                 state.places.insert(place.clone(), PlaceState::Dropped);
                 if place.projections.is_empty() {
@@ -1796,7 +2389,12 @@ fn transfer_event(
             }
         }
         OwnershipEvent::AssumeVariant { place, variant } => {
-            if !local_exists(place) { errors.push(format!("ownership CFG: variante sobre LocalId inexistente en bloque {block}")); return; }
+            if !local_exists(place) {
+                errors.push(format!(
+                    "ownership CFG: variante sobre LocalId inexistente en bloque {block}"
+                ));
+                return;
+            }
             if ensure_place_available(state, place, function, block, index, errors) {
                 state.variants.insert(place.clone(), variant.clone());
             }
@@ -1813,24 +2411,35 @@ fn start_loan(
     errors: &mut Vec<String>,
 ) {
     if state.contains_loan(request.id) {
-        errors.push(format!("ownership CFG: LoanId {} reutilizado en bloque {block}", request.id.0));
+        errors.push(format!(
+            "ownership CFG: LoanId {} reutilizado en bloque {block}",
+            request.id.0
+        ));
         return;
     }
-    if !ensure_place_available(state, request.origin, function, block, index, errors) { return; }
+    if !ensure_place_available(state, request.origin, function, block, index, errors) {
+        return;
+    }
     let conflict = state.loans.values().any(|active| {
-        active.origins.iter().any(|active_origin| places_overlap(active_origin, request.origin))
+        active
+            .origins
+            .iter()
+            .any(|active_origin| places_overlap(active_origin, request.origin))
             && (request.kind == LoanKind::Mutable || active.kind == LoanKind::Mutable)
     });
     if conflict {
         errors.push(format!("ownership CFG: préstamo {:?} incompatible con otro préstamo solapado en bloque {block}", request.kind));
         return;
     }
-    state.loans.insert(request.id, ActiveLoan {
-        origins: BTreeSet::from([request.origin.clone()]),
-        kind: request.kind,
-        holder: request.holder,
-        ids: BTreeSet::from([request.id]),
-    });
+    state.loans.insert(
+        request.id,
+        ActiveLoan {
+            origins: BTreeSet::from([request.origin.clone()]),
+            kind: request.kind,
+            holder: request.holder,
+            ids: BTreeSet::from([request.id]),
+        },
+    );
 }
 
 #[cfg(test)]
@@ -1856,8 +2465,14 @@ mod tests {
 
     #[test]
     fn flow_join_marks_partial_initialization_as_maybe() {
-        assert_eq!(join_place_state(PlaceState::Initialized, PlaceState::Moved), PlaceState::Maybe);
-        assert_eq!(join_place_state(PlaceState::Moved, PlaceState::Moved), PlaceState::Moved);
+        assert_eq!(
+            join_place_state(PlaceState::Initialized, PlaceState::Moved),
+            PlaceState::Maybe
+        );
+        assert_eq!(
+            join_place_state(PlaceState::Moved, PlaceState::Moved),
+            PlaceState::Moved
+        );
     }
 
     #[test]
@@ -1865,18 +2480,24 @@ mod tests {
         let mut left = FlowState::default();
         let mut right = FlowState::default();
         let id = LoanId(7);
-        left.loans.insert(id, ActiveLoan {
-            origins: BTreeSet::from([PlacePath::root(LocalId(0))]),
-            kind: LoanKind::Shared,
-            holder: Some(LocalId(2)),
-            ids: BTreeSet::from([id]),
-        });
-        right.loans.insert(id, ActiveLoan {
-            origins: BTreeSet::from([PlacePath::root(LocalId(1))]),
-            kind: LoanKind::Shared,
-            holder: Some(LocalId(2)),
-            ids: BTreeSet::from([id]),
-        });
+        left.loans.insert(
+            id,
+            ActiveLoan {
+                origins: BTreeSet::from([PlacePath::root(LocalId(0))]),
+                kind: LoanKind::Shared,
+                holder: Some(LocalId(2)),
+                ids: BTreeSet::from([id]),
+            },
+        );
+        right.loans.insert(
+            id,
+            ActiveLoan {
+                origins: BTreeSet::from([PlacePath::root(LocalId(1))]),
+                kind: LoanKind::Shared,
+                holder: Some(LocalId(2)),
+                ids: BTreeSet::from([id]),
+            },
+        );
 
         let joined = left.join(&right);
         let loan = joined.loans.get(&id).expect("loan survives join");
@@ -1891,30 +2512,39 @@ mod tests {
         let mut right = FlowState::default();
         let left_id = LoanId(2);
         let right_id = LoanId(9);
-        left.loans.insert(left_id, ActiveLoan {
-            origins: BTreeSet::from([PlacePath::root(LocalId(0))]),
-            kind: LoanKind::Shared,
-            holder: Some(LocalId(2)),
-            ids: BTreeSet::from([left_id]),
-        });
-        right.loans.insert(right_id, ActiveLoan {
-            origins: BTreeSet::from([PlacePath::root(LocalId(1))]),
-            kind: LoanKind::Shared,
-            holder: Some(LocalId(2)),
-            ids: BTreeSet::from([right_id]),
-        });
+        left.loans.insert(
+            left_id,
+            ActiveLoan {
+                origins: BTreeSet::from([PlacePath::root(LocalId(0))]),
+                kind: LoanKind::Shared,
+                holder: Some(LocalId(2)),
+                ids: BTreeSet::from([left_id]),
+            },
+        );
+        right.loans.insert(
+            right_id,
+            ActiveLoan {
+                origins: BTreeSet::from([PlacePath::root(LocalId(1))]),
+                kind: LoanKind::Shared,
+                holder: Some(LocalId(2)),
+                ids: BTreeSet::from([right_id]),
+            },
+        );
 
         let mut joined = left.join(&right);
         assert!(!joined.incompatible_loans);
         assert_eq!(joined.loans.len(), 1);
         let active = joined.loans.values().next().expect("merged loan");
-        assert_eq!(active.origins, BTreeSet::from([
-            PlacePath::root(LocalId(0)),
-            PlacePath::root(LocalId(1)),
-        ]));
+        assert_eq!(
+            active.origins,
+            BTreeSet::from([PlacePath::root(LocalId(0)), PlacePath::root(LocalId(1)),])
+        );
         assert_eq!(active.ids, BTreeSet::from([left_id, right_id]));
         assert!(joined.remove_loan(right_id).is_some());
-        assert!(joined.loans.is_empty(), "cualquiera de los IDs de rama finaliza la vista fusionada");
+        assert!(
+            joined.loans.is_empty(),
+            "cualquiera de los IDs de rama finaliza la vista fusionada"
+        );
     }
 
     #[test]
@@ -1923,27 +2553,36 @@ mod tests {
         let mut right = FlowState::default();
         let left_id = LoanId(3);
         let right_id = LoanId(4);
-        left.loans.insert(left_id, ActiveLoan {
-            origins: BTreeSet::from([PlacePath::root(LocalId(0))]),
-            kind: LoanKind::Shared,
-            holder: Some(LocalId(2)),
-            ids: BTreeSet::from([left_id]),
-        });
-        right.loans.insert(right_id, ActiveLoan {
-            origins: BTreeSet::from([PlacePath::root(LocalId(1))]),
-            kind: LoanKind::Mutable,
-            holder: Some(LocalId(2)),
-            ids: BTreeSet::from([right_id]),
-        });
+        left.loans.insert(
+            left_id,
+            ActiveLoan {
+                origins: BTreeSet::from([PlacePath::root(LocalId(0))]),
+                kind: LoanKind::Shared,
+                holder: Some(LocalId(2)),
+                ids: BTreeSet::from([left_id]),
+            },
+        );
+        right.loans.insert(
+            right_id,
+            ActiveLoan {
+                origins: BTreeSet::from([PlacePath::root(LocalId(1))]),
+                kind: LoanKind::Mutable,
+                holder: Some(LocalId(2)),
+                ids: BTreeSet::from([right_id]),
+            },
+        );
         assert!(left.join(&right).incompatible_loans);
 
         let mut missing_path = FlowState::default();
-        missing_path.loans.insert(left_id, ActiveLoan {
-            origins: BTreeSet::from([PlacePath::root(LocalId(0))]),
-            kind: LoanKind::Shared,
-            holder: Some(LocalId(2)),
-            ids: BTreeSet::from([left_id]),
-        });
+        missing_path.loans.insert(
+            left_id,
+            ActiveLoan {
+                origins: BTreeSet::from([PlacePath::root(LocalId(0))]),
+                kind: LoanKind::Shared,
+                holder: Some(LocalId(2)),
+                ids: BTreeSet::from([left_id]),
+            },
+        );
         assert!(missing_path.join(&FlowState::default()).incompatible_loans);
     }
 
@@ -1955,11 +2594,14 @@ mod tests {
             else_block: 2,
         };
         redirect_edge(&mut terminator, 2, 3);
-        assert_eq!(terminator, OwnershipTerminator::Branch {
-            condition: ValueId(0),
-            then_block: 1,
-            else_block: 3,
-        });
+        assert_eq!(
+            terminator,
+            OwnershipTerminator::Branch {
+                condition: ValueId(0),
+                then_block: 1,
+                else_block: 3,
+            }
+        );
     }
 
     fn cfg_fixture() -> FrontendFunction {
@@ -1971,8 +2613,14 @@ mod tests {
         FrontendFunction {
             name: "cfg_fixture".to_string(),
             params: vec![
-                crate::verified_ir::FrontendParameter { local: LocalId(0), mode: ParamMode::Read },
-                crate::verified_ir::FrontendParameter { local: LocalId(1), mode: ParamMode::Own },
+                crate::verified_ir::FrontendParameter {
+                    local: LocalId(0),
+                    mode: ParamMode::Read,
+                },
+                crate::verified_ir::FrontendParameter {
+                    local: LocalId(1),
+                    mode: ParamMode::Own,
+                },
             ],
             generic_params: Vec::new(),
             generic_bounds: Vec::new(),
@@ -1982,28 +2630,39 @@ mod tests {
             return_origin: None,
             locals: vec![
                 crate::verified_ir::FrontendLocal {
-                    id: LocalId(0), name: "condition".to_string(), ty: Type::Bool,
-                    mutable: false, parameter: Some(ParamMode::Read),
+                    id: LocalId(0),
+                    name: "condition".to_string(),
+                    ty: Type::Bool,
+                    mutable: false,
+                    parameter: Some(ParamMode::Read),
                 },
                 crate::verified_ir::FrontendLocal {
-                    id: LocalId(1), name: "items".to_string(), ty: list_ty,
-                    mutable: true, parameter: Some(ParamMode::Own),
+                    id: LocalId(1),
+                    name: "items".to_string(),
+                    ty: list_ty,
+                    mutable: true,
+                    parameter: Some(ParamMode::Own),
                 },
                 crate::verified_ir::FrontendLocal {
-                    id: LocalId(2), name: "item".to_string(), ty: Type::I64,
-                    mutable: false, parameter: None,
+                    id: LocalId(2),
+                    name: "item".to_string(),
+                    ty: Type::I64,
+                    mutable: false,
+                    parameter: None,
                 },
             ],
             expressions: vec![
                 FrontendExpression {
-                    id: ValueId(0), ty: Type::Bool,
+                    id: ValueId(0),
+                    ty: Type::Bool,
                     access: crate::verified_ir::FrontendAccess::Read,
                     kind: FrontendExpressionKind::Local(LocalId(0)),
                 },
                 FrontendExpression {
                     id: ValueId(1),
                     ty: Type::Vega {
-                        head: "List".to_string(), args: vec![Type::I64],
+                        head: "List".to_string(),
+                        args: vec![Type::I64],
                         ownership: crate::verified_ir::ValueOwnership::Owned,
                     },
                     access: crate::verified_ir::FrontendAccess::Read,
@@ -2012,30 +2671,47 @@ mod tests {
             ],
             temporary_values: Vec::new(),
             body: vec![
-                FrontendStatement { kind: FrontendStatementKind::If {
-                    branches: vec![(ValueId(0), vec![FrontendStatement {
-                        kind: FrontendStatementKind::Evaluate(ValueId(0)),
-                    }])],
-                    else_body: Some(Vec::new()),
-                }},
-                FrontendStatement { kind: FrontendStatementKind::While {
-                    condition: ValueId(0),
-                    body: vec![FrontendStatement { kind: FrontendStatementKind::Break }],
-                }},
-                FrontendStatement { kind: FrontendStatementKind::For {
-                    pattern: FrontendPattern::Bind(LocalId(2)),
-                    mutable: false,
-                    iterable: ValueId(1),
-                    body: vec![FrontendStatement { kind: FrontendStatementKind::Continue }],
-                }},
-                FrontendStatement { kind: FrontendStatementKind::Match {
-                    scrutinee: ValueId(0),
-                    arms: vec![
-                        (FrontendPattern::Bool(true), Vec::new()),
-                        (FrontendPattern::Bool(false), Vec::new()),
-                    ],
-                }},
-                FrontendStatement { kind: FrontendStatementKind::Return(None) },
+                FrontendStatement {
+                    kind: FrontendStatementKind::If {
+                        branches: vec![(
+                            ValueId(0),
+                            vec![FrontendStatement {
+                                kind: FrontendStatementKind::Evaluate(ValueId(0)),
+                            }],
+                        )],
+                        else_body: Some(Vec::new()),
+                    },
+                },
+                FrontendStatement {
+                    kind: FrontendStatementKind::While {
+                        condition: ValueId(0),
+                        body: vec![FrontendStatement {
+                            kind: FrontendStatementKind::Break,
+                        }],
+                    },
+                },
+                FrontendStatement {
+                    kind: FrontendStatementKind::For {
+                        pattern: FrontendPattern::Bind(LocalId(2)),
+                        mutable: false,
+                        iterable: ValueId(1),
+                        body: vec![FrontendStatement {
+                            kind: FrontendStatementKind::Continue,
+                        }],
+                    },
+                },
+                FrontendStatement {
+                    kind: FrontendStatementKind::Match {
+                        scrutinee: ValueId(0),
+                        arms: vec![
+                            (FrontendPattern::Bool(true), Vec::new()),
+                            (FrontendPattern::Bool(false), Vec::new()),
+                        ],
+                    },
+                },
+                FrontendStatement {
+                    kind: FrontendStatementKind::Return(None),
+                },
             ],
             ownership_cfg: OwnershipCfg::default(),
             ownership_checked: true,
@@ -2046,10 +2722,12 @@ mod tests {
         let place = PlacePath::root(LocalId(1));
         let ty = function.locals[1].ty.clone();
         let join_instructions: Vec<OwnershipInstruction> = (0..join_drop_count)
-            .map(|_| OwnershipInstruction::Event(OwnershipEvent::Drop {
-                place: place.clone(),
-                ty: ty.clone(),
-            }))
+            .map(|_| {
+                OwnershipInstruction::Event(OwnershipEvent::Drop {
+                    place: place.clone(),
+                    ty: ty.clone(),
+                })
+            })
             .collect();
 
         OwnershipCfg {
@@ -2093,7 +2771,9 @@ mod tests {
         let entry = builder.new_block();
         builder.current = Some(entry);
 
-        let read = OwnershipEvent::Read { place: PlacePath::root(LocalId(0)) };
+        let read = OwnershipEvent::Read {
+            place: PlacePath::root(LocalId(0)),
+        };
         let evaluate = OwnershipOperation::Evaluate(ValueId(0));
         let end = OwnershipEvent::EndBorrow { loan: LoanId(77) };
         builder.emit(read.clone());
@@ -2118,7 +2798,9 @@ mod tests {
         let cfg = branch_drop_cfg(&function, 0);
         let errors = verify(&function, &cfg).expect_err("la rama sin Drop debe ser rechazada");
         assert!(
-            errors.iter().any(|error| error.contains("sale del bloque 3 sin Drop")),
+            errors
+                .iter()
+                .any(|error| error.contains("sale del bloque 3 sin Drop")),
             "{errors:#?}"
         );
     }
@@ -2145,11 +2827,29 @@ mod tests {
     fn lowers_if_match_while_for_break_continue_and_return_to_real_cfg() {
         let function = cfg_fixture();
         let cfg = lower_function(&function, &[], &[]).expect("CFG lowering");
-        assert!(cfg.blocks.iter().any(|block| matches!(&block.terminator, OwnershipTerminator::Branch { .. })));
-        assert!(cfg.blocks.iter().any(|block| matches!(&block.terminator, OwnershipTerminator::Match { .. })));
-        assert!(cfg.blocks.iter().any(|block| matches!(&block.terminator, OwnershipTerminator::ForNext { .. })));
-        assert!(cfg.blocks.iter().any(|block| matches!(&block.terminator, OwnershipTerminator::Return(_))));
-        assert!(cfg.blocks.iter().filter(|block| matches!(&block.terminator, OwnershipTerminator::Jump(_))).count() >= 2);
+        assert!(cfg
+            .blocks
+            .iter()
+            .any(|block| matches!(&block.terminator, OwnershipTerminator::Branch { .. })));
+        assert!(cfg
+            .blocks
+            .iter()
+            .any(|block| matches!(&block.terminator, OwnershipTerminator::Match { .. })));
+        assert!(cfg
+            .blocks
+            .iter()
+            .any(|block| matches!(&block.terminator, OwnershipTerminator::ForNext { .. })));
+        assert!(cfg
+            .blocks
+            .iter()
+            .any(|block| matches!(&block.terminator, OwnershipTerminator::Return(_))));
+        assert!(
+            cfg.blocks
+                .iter()
+                .filter(|block| matches!(&block.terminator, OwnershipTerminator::Jump(_)))
+                .count()
+                >= 2
+        );
         verify(&function, &cfg).unwrap_or_else(|errors| panic!("{errors:#?}"));
     }
 
@@ -2157,17 +2857,26 @@ mod tests {
     fn verifier_rejects_move_from_read_or_mut_parameter() {
         let function = cfg_fixture();
         let mut state = FlowState::default();
-        state.places.insert(PlacePath::root(LocalId(0)), PlaceState::Initialized);
+        state
+            .places
+            .insert(PlacePath::root(LocalId(0)), PlaceState::Initialized);
         let mut errors = Vec::new();
         transfer_event(
             &function,
             0,
             0,
-            &OwnershipEvent::Move { place: PlacePath::root(LocalId(0)) },
+            &OwnershipEvent::Move {
+                place: PlacePath::root(LocalId(0)),
+            },
             &mut state,
             &mut errors,
         );
-        assert!(errors.iter().any(|error| error.contains("parámetro prestado")), "{errors:#?}");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("parámetro prestado")),
+            "{errors:#?}"
+        );
     }
 
     #[test]
@@ -2184,7 +2893,10 @@ mod tests {
         };
         let caller = FrontendFunction {
             name: "caller".to_string(),
-            params: vec![crate::verified_ir::FrontendParameter { local: LocalId(0), mode: ParamMode::Own }],
+            params: vec![crate::verified_ir::FrontendParameter {
+                local: LocalId(0),
+                mode: ParamMode::Own,
+            }],
             generic_params: Vec::new(),
             generic_bounds: Vec::new(),
             attributes: Vec::new(),
@@ -2193,25 +2905,35 @@ mod tests {
             return_origin: None,
             locals: vec![
                 crate::verified_ir::FrontendLocal {
-                    id: LocalId(0), name: "owned".to_string(), ty: string_ty.clone(),
-                    mutable: true, parameter: Some(ParamMode::Own),
+                    id: LocalId(0),
+                    name: "owned".to_string(),
+                    ty: string_ty.clone(),
+                    mutable: true,
+                    parameter: Some(ParamMode::Own),
                 },
                 crate::verified_ir::FrontendLocal {
-                    id: LocalId(1), name: "view".to_string(), ty: view_ty.clone(),
-                    mutable: false, parameter: None,
+                    id: LocalId(1),
+                    name: "view".to_string(),
+                    ty: view_ty.clone(),
+                    mutable: false,
+                    parameter: None,
                 },
             ],
             expressions: vec![
                 FrontendExpression {
-                    id: ValueId(0), ty: string_ty.clone(),
+                    id: ValueId(0),
+                    ty: string_ty.clone(),
                     access: crate::verified_ir::FrontendAccess::Read,
                     kind: FrontendExpressionKind::Local(LocalId(0)),
                 },
                 FrontendExpression {
-                    id: ValueId(1), ty: view_ty.clone(),
+                    id: ValueId(1),
+                    ty: view_ty.clone(),
                     access: crate::verified_ir::FrontendAccess::Read,
                     kind: FrontendExpressionKind::Call {
-                        callee: crate::verified_ir::FrontendCallable::Named("rust_math::borrow_text".to_string()),
+                        callee: crate::verified_ir::FrontendCallable::Named(
+                            "rust_math::borrow_text".to_string(),
+                        ),
                         arguments: vec![ValueId(0)],
                         argument_modes: vec![ParamMode::Read],
                         expected_argument_types: vec![string_ty],
@@ -2219,34 +2941,54 @@ mod tests {
                     },
                 },
                 FrontendExpression {
-                    id: ValueId(2), ty: view_ty.clone(),
+                    id: ValueId(2),
+                    ty: view_ty.clone(),
                     access: crate::verified_ir::FrontendAccess::Read,
                     kind: FrontendExpressionKind::Local(LocalId(1)),
                 },
                 FrontendExpression {
-                    id: ValueId(3), ty: view_ty,
+                    id: ValueId(3),
+                    ty: view_ty,
                     access: crate::verified_ir::FrontendAccess::Read,
                     kind: FrontendExpressionKind::Local(LocalId(1)),
                 },
             ],
             temporary_values: Vec::new(),
             body: vec![
-                FrontendStatement { kind: FrontendStatementKind::Declare { local: LocalId(1), value: ValueId(1) } },
-                FrontendStatement { kind: FrontendStatementKind::Evaluate(ValueId(2)) },
-                FrontendStatement { kind: FrontendStatementKind::Evaluate(ValueId(3)) },
-                FrontendStatement { kind: FrontendStatementKind::Return(None) },
+                FrontendStatement {
+                    kind: FrontendStatementKind::Declare {
+                        local: LocalId(1),
+                        value: ValueId(1),
+                    },
+                },
+                FrontendStatement {
+                    kind: FrontendStatementKind::Evaluate(ValueId(2)),
+                },
+                FrontendStatement {
+                    kind: FrontendStatementKind::Evaluate(ValueId(3)),
+                },
+                FrontendStatement {
+                    kind: FrontendStatementKind::Return(None),
+                },
             ],
             ownership_cfg: OwnershipCfg::default(),
             ownership_checked: true,
         };
 
-        let cfg = lower_function(&caller, &[], std::slice::from_ref(&borrow_contract)).expect("CFG lowering for persistent borrow");
-        let events: Vec<&OwnershipEvent> = cfg.blocks.iter().flat_map(|block| block.events()).collect();
-        let borrow_index = events.iter().position(|event| matches!(
-            event,
-            OwnershipEvent::BorrowShared { origin, holder: Some(LocalId(1)), .. }
-                if origin == &PlacePath::root(LocalId(0))
-        )).expect("persistent borrow event");
+        let cfg = lower_function(&caller, &[], std::slice::from_ref(&borrow_contract))
+            .expect("CFG lowering for persistent borrow");
+        let events: Vec<&OwnershipEvent> =
+            cfg.blocks.iter().flat_map(|block| block.events()).collect();
+        let borrow_index = events
+            .iter()
+            .position(|event| {
+                matches!(
+                    event,
+                    OwnershipEvent::BorrowShared { origin, holder: Some(LocalId(1)), .. }
+                        if origin == &PlacePath::root(LocalId(0))
+                )
+            })
+            .expect("persistent borrow event");
         let read_indices: Vec<usize> = events.iter().enumerate().filter_map(|(index, event)| {
             matches!(event, OwnershipEvent::Read { place } if *place == PlacePath::root(LocalId(1)))
                 .then_some(index)
@@ -2255,13 +2997,21 @@ mod tests {
             OwnershipEvent::BorrowShared { loan, .. } => *loan,
             _ => unreachable!("borrow_index always points at BorrowShared"),
         };
-        let end_index = events.iter().position(|event| matches!(
-            event,
-            OwnershipEvent::EndBorrowIfActive { loan } if *loan == persistent_id
-        )).expect("finalización idempotente del préstamo persistente");
+        let end_index = events
+            .iter()
+            .position(|event| {
+                matches!(
+                    event,
+                    OwnershipEvent::EndBorrowIfActive { loan } if *loan == persistent_id
+                )
+            })
+            .expect("finalización idempotente del préstamo persistente");
         assert_eq!(read_indices.len(), 2);
         assert!(borrow_index < read_indices[0]);
-        assert!(read_indices[1] < end_index, "el préstamo debe terminar después del último uso");
+        assert!(
+            read_indices[1] < end_index,
+            "el préstamo debe terminar después del último uso"
+        );
         verify(&caller, &cfg).unwrap_or_else(|errors| panic!("{errors:#?}"));
 
         // Un contrato from también debe conservar la exclusividad de una vista
@@ -2275,15 +3025,26 @@ mod tests {
         mutable_caller.expressions[1].ty = mutable_view_ty.clone();
         mutable_caller.expressions[2].ty = mutable_view_ty.clone();
         mutable_caller.expressions[3].ty = mutable_view_ty;
-        let mutable_cfg = lower_function(&mutable_caller, &[], std::slice::from_ref(&borrow_contract))
-            .expect("CFG lowering for persistent mutable borrow");
-        assert!(mutable_cfg.blocks.iter().any(|block| block.events().any(|event| {
-            matches!(event, OwnershipEvent::BorrowMut { holder: Some(LocalId(1)), .. })
-        })), "la vista mutable debe crear BorrowMut");
-        verify(&mutable_caller, &mutable_cfg)
-            .unwrap_or_else(|errors| panic!("{errors:#?}"));
+        let mutable_cfg =
+            lower_function(&mutable_caller, &[], std::slice::from_ref(&borrow_contract))
+                .expect("CFG lowering for persistent mutable borrow");
+        assert!(
+            mutable_cfg
+                .blocks
+                .iter()
+                .any(|block| block.events().any(|event| {
+                    matches!(
+                        event,
+                        OwnershipEvent::BorrowMut {
+                            holder: Some(LocalId(1)),
+                            ..
+                        }
+                    )
+                })),
+            "la vista mutable debe crear BorrowMut"
+        );
+        verify(&mutable_caller, &mutable_cfg).unwrap_or_else(|errors| panic!("{errors:#?}"));
     }
-
 
     #[test]
     fn propagation_inside_nested_for_loops_ends_iterators_before_dropping_sources() {
@@ -2294,29 +3055,39 @@ mod tests {
             ownership: crate::verified_ir::ValueOwnership::Copy,
         };
         function.locals.push(crate::verified_ir::FrontendLocal {
-            id: LocalId(3), name: "maybe".to_string(), ty: option_ty.clone(),
-            mutable: false, parameter: Some(ParamMode::Read),
+            id: LocalId(3),
+            name: "maybe".to_string(),
+            ty: option_ty.clone(),
+            mutable: false,
+            parameter: Some(ParamMode::Read),
         });
         function.params.push(crate::verified_ir::FrontendParameter {
-            local: LocalId(3), mode: ParamMode::Read,
+            local: LocalId(3),
+            mode: ParamMode::Read,
         });
         function.expressions.push(FrontendExpression {
-            id: ValueId(2), ty: option_ty,
+            id: ValueId(2),
+            ty: option_ty,
             access: crate::verified_ir::FrontendAccess::Read,
             kind: FrontendExpressionKind::Local(LocalId(3)),
         });
         function.expressions.push(FrontendExpression {
-            id: ValueId(3), ty: Type::I64,
+            id: ValueId(3),
+            ty: Type::I64,
             access: crate::verified_ir::FrontendAccess::Read,
             kind: FrontendExpressionKind::Try(ValueId(2)),
         });
         function.body = vec![
             FrontendStatement {
                 kind: FrontendStatementKind::For {
-                    pattern: FrontendPattern::Wildcard, mutable: false, iterable: ValueId(1),
+                    pattern: FrontendPattern::Wildcard,
+                    mutable: false,
+                    iterable: ValueId(1),
                     body: vec![FrontendStatement {
                         kind: FrontendStatementKind::For {
-                            pattern: FrontendPattern::Wildcard, mutable: false, iterable: ValueId(1),
+                            pattern: FrontendPattern::Wildcard,
+                            mutable: false,
+                            iterable: ValueId(1),
                             body: vec![FrontendStatement {
                                 kind: FrontendStatementKind::Evaluate(ValueId(3)),
                             }],
@@ -2324,7 +3095,9 @@ mod tests {
                     }],
                 },
             },
-            FrontendStatement { kind: FrontendStatementKind::Return(None) },
+            FrontendStatement {
+                kind: FrontendStatementKind::Return(None),
+            },
         ];
 
         let cfg = lower_function(&function, &[], &[]).expect("lowering nested for with ?");
@@ -2339,24 +3112,42 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(iterator_loans.len(), 2, "deben existir ambos préstamos de iterador");
+        assert_eq!(
+            iterator_loans.len(),
+            2,
+            "deben existir ambos préstamos de iterador"
+        );
         let outer_loan = iterator_loans[0];
         let inner_loan = iterator_loans[1];
 
-        let propagation = cfg.blocks.iter()
+        let propagation = cfg
+            .blocks
+            .iter()
             .find(|block| matches!(block.terminator, OwnershipTerminator::Propagate { .. }))
             .expect("camino de propagación");
-        let inner_end = propagation.events().position(|event| {
-            matches!(event, OwnershipEvent::EndBorrow { loan } if *loan == inner_loan)
-        }).expect("fin del préstamo del bucle interior");
-        let outer_end = propagation.events().position(|event| {
-            matches!(event, OwnershipEvent::EndBorrow { loan } if *loan == outer_loan)
-        }).expect("fin del préstamo del bucle exterior");
+        let inner_end = propagation
+            .events()
+            .position(
+                |event| matches!(event, OwnershipEvent::EndBorrow { loan } if *loan == inner_loan),
+            )
+            .expect("fin del préstamo del bucle interior");
+        let outer_end = propagation
+            .events()
+            .position(
+                |event| matches!(event, OwnershipEvent::EndBorrow { loan } if *loan == outer_loan),
+            )
+            .expect("fin del préstamo del bucle exterior");
         let drop = propagation.events().position(|event| {
             matches!(event, OwnershipEvent::Drop { place, .. } if *place == PlacePath::root(LocalId(1)))
         }).expect("destrucción del iterable");
-        assert!(inner_end < outer_end, "los préstamos se cierran de dentro hacia fuera");
-        assert!(outer_end < drop, "todos los préstamos deben finalizar antes de Drop");
+        assert!(
+            inner_end < outer_end,
+            "los préstamos se cierran de dentro hacia fuera"
+        );
+        assert!(
+            outer_end < drop,
+            "todos los préstamos deben finalizar antes de Drop"
+        );
         verify(&function, &cfg).unwrap_or_else(|errors| panic!("{errors:#?}"));
     }
 
@@ -2372,13 +3163,17 @@ mod tests {
             &function,
             0,
             0,
-            &OwnershipEvent::Init { place: place.clone() },
+            &OwnershipEvent::Init {
+                place: place.clone(),
+            },
             &mut state,
             &mut errors,
         );
 
         assert!(
-            errors.iter().any(|error| error.contains("sobrescribe el recurso")),
+            errors
+                .iter()
+                .any(|error| error.contains("sobrescribe el recurso")),
             "una inicialización nueva no debe perder un recurso vivo: {errors:#?}"
         );
         assert_eq!(state.state_of(&place), PlaceState::Initialized);
@@ -2397,7 +3192,10 @@ mod tests {
             &function,
             0,
             0,
-            &OwnershipEvent::Drop { place: place.clone(), ty },
+            &OwnershipEvent::Drop {
+                place: place.clone(),
+                ty,
+            },
             &mut state,
             &mut errors,
         );
@@ -2405,7 +3203,9 @@ mod tests {
             &function,
             0,
             1,
-            &OwnershipEvent::Init { place: place.clone() },
+            &OwnershipEvent::Init {
+                place: place.clone(),
+            },
             &mut state,
             &mut errors,
         );
@@ -2447,7 +3247,9 @@ mod tests {
                 },
                 OwnershipBlock {
                     id: 3,
-                    instructions: vec![OwnershipInstruction::Event(OwnershipEvent::Move { place: place.clone() })],
+                    instructions: vec![OwnershipInstruction::Event(OwnershipEvent::Move {
+                        place: place.clone(),
+                    })],
                     terminator: OwnershipTerminator::Jump(5),
                 },
                 OwnershipBlock {
@@ -2457,7 +3259,10 @@ mod tests {
                 },
                 OwnershipBlock {
                     id: 5,
-                    instructions: vec![OwnershipInstruction::Event(OwnershipEvent::Drop { place, ty })],
+                    instructions: vec![OwnershipInstruction::Event(OwnershipEvent::Drop {
+                        place,
+                        ty,
+                    })],
                     terminator: OwnershipTerminator::Return(None),
                 },
             ],
@@ -2533,7 +3338,9 @@ mod tests {
         }];
 
         let cfg = lower_function(&function, &[], &[]).expect("nested enum pattern CFG");
-        let events = cfg.blocks.iter()
+        let events = cfg
+            .blocks
+            .iter()
             .flat_map(|block| block.events())
             .collect::<Vec<_>>();
         let root = PlacePath::root(LocalId(0));
@@ -2546,20 +3353,35 @@ mod tests {
             index: 0,
         });
 
-        let outer_assume = events.iter().position(|event| matches!(
-            event,
-            OwnershipEvent::AssumeVariant { place, variant }
-                if *place == root && variant == "Some"
-        )).expect("Some discriminant proof");
-        let inner_assume = events.iter().position(|event| matches!(
-            event,
-            OwnershipEvent::AssumeVariant { place, variant }
-                if *place == some_payload && variant == "Err"
-        )).expect("Err discriminant proof");
-        let payload_move = events.iter().position(|event| matches!(
-            event,
-            OwnershipEvent::Move { place } if *place == err_payload
-        )).expect("nested Err payload move");
+        let outer_assume = events
+            .iter()
+            .position(|event| {
+                matches!(
+                    event,
+                    OwnershipEvent::AssumeVariant { place, variant }
+                        if *place == root && variant == "Some"
+                )
+            })
+            .expect("Some discriminant proof");
+        let inner_assume = events
+            .iter()
+            .position(|event| {
+                matches!(
+                    event,
+                    OwnershipEvent::AssumeVariant { place, variant }
+                        if *place == some_payload && variant == "Err"
+                )
+            })
+            .expect("Err discriminant proof");
+        let payload_move = events
+            .iter()
+            .position(|event| {
+                matches!(
+                    event,
+                    OwnershipEvent::Move { place } if *place == err_payload
+                )
+            })
+            .expect("nested Err payload move");
         assert!(outer_assume < inner_assume && inner_assume < payload_move);
         verify(&function, &cfg).unwrap_or_else(|errors| panic!("{errors:#?}"));
     }
@@ -2574,19 +3396,48 @@ mod tests {
         state.places.insert(root.clone(), PlaceState::Initialized);
         let mut errors = Vec::new();
         transfer_event(
-            &function, 0, 0,
-            &OwnershipEvent::Move { place: field_a.clone() },
-            &mut state, &mut errors,
+            &function,
+            0,
+            0,
+            &OwnershipEvent::Move {
+                place: field_a.clone(),
+            },
+            &mut state,
+            &mut errors,
         );
         assert!(errors.is_empty(), "{errors:#?}");
-        assert!(!ensure_place_available(&state, &root, &function, 0, 1, &mut errors));
-        assert!(ensure_place_available(&state, &field_b, &function, 0, 2, &mut errors));
+        assert!(!ensure_place_available(
+            &state,
+            &root,
+            &function,
+            0,
+            1,
+            &mut errors
+        ));
+        assert!(ensure_place_available(
+            &state,
+            &field_b,
+            &function,
+            0,
+            2,
+            &mut errors
+        ));
         transfer_event(
-            &function, 0, 3,
+            &function,
+            0,
+            3,
             &OwnershipEvent::Init { place: field_a },
-            &mut state, &mut errors,
+            &mut state,
+            &mut errors,
         );
-        assert!(ensure_place_available(&state, &root, &function, 0, 4, &mut errors));
+        assert!(ensure_place_available(
+            &state,
+            &root,
+            &function,
+            0,
+            4,
+            &mut errors
+        ));
     }
 
     #[test]
@@ -2602,7 +3453,10 @@ mod tests {
             &function,
             0,
             0,
-            &OwnershipEvent::Drop { place: root.clone(), ty: ty.clone() },
+            &OwnershipEvent::Drop {
+                place: root.clone(),
+                ty: ty.clone(),
+            },
             &mut moved,
             &mut moved_errors,
         );
@@ -2610,13 +3464,21 @@ mod tests {
         assert_eq!(moved.state_of(&root), PlaceState::Moved);
 
         let mut initialized = FlowState::default();
-        initialized.places.insert(root.clone(), PlaceState::Initialized);
+        initialized
+            .places
+            .insert(root.clone(), PlaceState::Initialized);
         let mut errors = Vec::new();
-        let drop = OwnershipEvent::Drop { place: root.clone(), ty };
+        let drop = OwnershipEvent::Drop {
+            place: root.clone(),
+            ty,
+        };
         transfer_event(&function, 0, 0, &drop, &mut initialized, &mut errors);
         assert!(errors.is_empty(), "{errors:#?}");
         transfer_event(&function, 0, 1, &drop, &mut initialized, &mut errors);
-        assert!(errors.iter().any(|error| error.contains("doble Drop")), "{errors:#?}");
+        assert!(
+            errors.iter().any(|error| error.contains("doble Drop")),
+            "{errors:#?}"
+        );
     }
 
     #[test]
@@ -2628,31 +3490,55 @@ mod tests {
             ownership: crate::verified_ir::ValueOwnership::Owned,
         };
         function.locals.push(crate::verified_ir::FrontendLocal {
-            id: LocalId(3), name: "result".to_string(), ty: result_ty.clone(),
-            mutable: false, parameter: Some(ParamMode::Own),
+            id: LocalId(3),
+            name: "result".to_string(),
+            ty: result_ty.clone(),
+            mutable: false,
+            parameter: Some(ParamMode::Own),
         });
         function.params.push(crate::verified_ir::FrontendParameter {
-            local: LocalId(3), mode: ParamMode::Own,
+            local: LocalId(3),
+            mode: ParamMode::Own,
         });
         function.expressions.push(FrontendExpression {
-            id: ValueId(2), ty: result_ty, access: crate::verified_ir::FrontendAccess::Read,
+            id: ValueId(2),
+            ty: result_ty,
+            access: crate::verified_ir::FrontendAccess::Read,
             kind: FrontendExpressionKind::Local(LocalId(3)),
         });
         function.expressions.push(FrontendExpression {
-            id: ValueId(3), ty: Type::I64, access: crate::verified_ir::FrontendAccess::Read,
+            id: ValueId(3),
+            ty: Type::I64,
+            access: crate::verified_ir::FrontendAccess::Read,
             kind: FrontendExpressionKind::Try(ValueId(2)),
         });
         function.body = vec![
-            FrontendStatement { kind: FrontendStatementKind::Evaluate(ValueId(3)) },
-            FrontendStatement { kind: FrontendStatementKind::Return(None) },
+            FrontendStatement {
+                kind: FrontendStatementKind::Evaluate(ValueId(3)),
+            },
+            FrontendStatement {
+                kind: FrontendStatementKind::Return(None),
+            },
         ];
         function.temporary_values = Vec::new();
 
         let cfg = lower_function(&function, &[], &[]).expect("lowering ?");
-        assert!(cfg.blocks.iter().any(|block| matches!(&block.terminator, OwnershipTerminator::Try { .. })));
-        assert!(cfg.blocks.iter().any(|block| matches!(&block.terminator, OwnershipTerminator::Propagate { .. })));
-        let error_block = cfg.blocks.iter().find(|block| matches!(&block.terminator, OwnershipTerminator::Propagate { .. })).unwrap();
-        assert!(error_block.events().any(|event| matches!(event, OwnershipEvent::EndBorrow { .. })));
+        assert!(cfg
+            .blocks
+            .iter()
+            .any(|block| matches!(&block.terminator, OwnershipTerminator::Try { .. })));
+        assert!(cfg
+            .blocks
+            .iter()
+            .any(|block| matches!(&block.terminator, OwnershipTerminator::Propagate { .. })));
+        let error_block = cfg
+            .blocks
+            .iter()
+            .find(|block| matches!(&block.terminator, OwnershipTerminator::Propagate { .. }))
+            .unwrap();
+        assert!(error_block
+            .events()
+            .any(|event| matches!(event, OwnershipEvent::EndBorrow { .. })));
         verify(&function, &cfg).unwrap_or_else(|errors| panic!("{errors:#?}"));
     }
 
@@ -2673,12 +3559,15 @@ mod tests {
 
         let id = LoanId(3);
         let mut active = FlowState::default();
-        active.loans.insert(id, ActiveLoan {
-            origins: BTreeSet::from([PlacePath::root(LocalId(1))]),
-            kind: LoanKind::Shared,
-            holder: Some(LocalId(2)),
-            ids: BTreeSet::from([id]),
-        });
+        active.loans.insert(
+            id,
+            ActiveLoan {
+                origins: BTreeSet::from([PlacePath::root(LocalId(1))]),
+                kind: LoanKind::Shared,
+                holder: Some(LocalId(2)),
+                ids: BTreeSet::from([id]),
+            },
+        );
         transfer_event(
             &function,
             0,

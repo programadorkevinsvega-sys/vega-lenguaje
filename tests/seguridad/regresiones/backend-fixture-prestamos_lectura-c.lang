@@ -1,0 +1,8 @@
+fn longitud(s: String) -> Int:
+    return s.len()
+
+fn main():
+    texto = "prestamo de lectura"
+    n = longitud(texto)
+    print(to_string(n))
+    print(texto)

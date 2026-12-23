@@ -1,0 +1,7 @@
+{
+  "label": "fixture-movimiento_parcial_campos-c",
+  "mode": "backend-audit",
+  "seed": 50266,
+  "reason": "Falló /home/servidor-dev/ARCHIVOS-KEVINS/PROYECTOS-DEV/vega-lenguaje/target/debug/lenguaje --build --backend=c -o /tmp/vega-backend-audit-toxq8fas/fixture-movimiento_parcial_campos-c /home/servidor-dev/ARCHIVOS-KEVINS/PROYECTOS-DEV/vega-lenguaje/tests/seguridad/positivos/movimiento_parcial_campos.lang\n\nerror del backend C en `<Resource SSA C>`: campo ValueId 10 sin lowering C de lectura/movimiento verificado (tipo Vega { head: \"Buffer\", args: [], ownership: Owned }, acceso Mut); sin fallback al AST (no existe fallback al AST)\n",
+  "expected_accept": true
+}

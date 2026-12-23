@@ -1,0 +1,259 @@
+//! Canonical, verified input shared by production code generators.
+//!
+//! The source frontend, scalar low-level SSA, Resource SSA, layouts and Drop
+//! plans are built and checked together here. Backends receive this value so
+//! they cannot accidentally combine a source module with Resource SSA or Drop
+//! plans derived from a different compilation.
+
+use std::collections::BTreeMap;
+
+use crate::{
+    drop_glue::{DropGluePlan, TargetDataLayout},
+    resource_ir::ResourceSsaModule,
+    verified_ir::{self, LayoutType, Module},
+};
+
+#[derive(Debug)]
+pub struct VerifiedBackendModule {
+    source: Module,
+    scalar_ssa: Option<Module>,
+    drop_plans: BTreeMap<LayoutType, DropGluePlan>,
+}
+
+impl VerifiedBackendModule {
+    /// Build every backend input from the same already-lowered typed frontend
+    /// and reject the module unless all applicable representations verify.
+    pub fn lower_and_verify(mut source: Module) -> Result<Self, Vec<String>> {
+        verified_ir::verify(&source).map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|error| format!("{}: {}", error.function, error.message))
+                .collect::<Vec<_>>()
+        })?;
+        let frontend = source
+            .frontend
+            .as_ref()
+            .ok_or_else(|| vec!["módulo sin IR frontend tipada verificada".into()])?;
+
+        let resources = crate::resource_ir::lower_and_verify(frontend).map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|error| format!("Resource SSA en '{}': {}", error.function, error.message))
+                .collect::<Vec<_>>()
+        })?;
+        source.resource_ssa = Some(resources);
+        source.resource_low_level = Some(crate::resource_ir::lower_to_low_level(
+            source
+                .resource_ssa
+                .as_ref()
+                .expect("Resource SSA enlazada justo arriba"),
+        ));
+        let resources = source
+            .resource_ssa
+            .as_ref()
+            .expect("Resource SSA enlazada justo arriba");
+        verified_ir::verify_with_resources(&source, resources).map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|error| format!("Resource SSA no canónica: {}", error.message))
+                .collect::<Vec<_>>()
+        })?;
+
+        let drop_plans =
+            crate::drop_glue::build_module_drop_plans(frontend, &TargetDataLayout::x86_64_sysv())
+                .map_err(|errors| {
+                errors
+                    .into_iter()
+                    .map(|error| format!("layout/Drop no verificable: {error}"))
+                    .collect::<Vec<_>>()
+            })?;
+
+        // Some resource-bearing programs are not yet representable in scalar
+        // low-level SSA. Keep that route unavailable instead of approximating
+        // the missing operations. When lowering succeeds, validate the result
+        // before exposing it to either backend.
+        // Keep the production scalar backend input independent from the
+        // source frontend. Eligibility is decided here, while the verified
+        // source facts are still available; emitters receive only CFG/SSA.
+        let scalar_ssa = if drop_plans.is_empty()
+            && frontend.declarations.is_empty()
+            && frontend.borrow_contracts.is_empty()
+            && resources
+                .functions
+                .iter()
+                .all(|function| function.owner_model.definitions.is_empty())
+        {
+            verified_ir::lower_scalar_frontend(&source)
+                .ok()
+                .filter(|module| verified_ir::verify(module).is_ok())
+                .map(|mut module| {
+                    module.frontend = None;
+                    module.resource_ssa = None;
+                    module.resource_low_level = None;
+                    module
+                })
+        } else {
+            None
+        };
+
+        Ok(Self {
+            source,
+            scalar_ssa,
+            drop_plans,
+        })
+    }
+
+    pub fn source(&self) -> &Module {
+        &self.source
+    }
+
+    pub fn scalar_ssa(&self) -> Option<&Module> {
+        self.scalar_ssa.as_ref()
+    }
+
+    pub fn resources(&self) -> &ResourceSsaModule {
+        self.source
+            .resource_ssa
+            .as_ref()
+            .expect("VerifiedBackendModule siempre contiene Resource SSA")
+    }
+
+    pub fn drop_plans(&self) -> &BTreeMap<LayoutType, DropGluePlan> {
+        &self.drop_plans
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{checker, lexer::Lexer, parser::Parser, typeck};
+
+    fn lower_source(text: &str) -> Module {
+        let tokens = Lexer::new(text).tokenize().expect("tokens");
+        let program = Parser::new(tokens).parse_program().expect("programa");
+        let (type_errors, type_facts) = typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+        crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
+            .expect("frontend verificado")
+    }
+
+    #[test]
+    fn common_backend_input_contains_verified_scalar_and_resource_views() {
+        let backend =
+            VerifiedBackendModule::lower_and_verify(lower_source("fn main():\n    print(1 + 2)\n"))
+                .expect("entrada común verificada");
+
+        assert!(backend.scalar_ssa().is_some());
+        assert!(backend
+            .scalar_ssa()
+            .is_some_and(|module| module.frontend.is_none()));
+        crate::resource_ir::verify(backend.resources()).expect("Resource SSA verificada");
+        assert!(backend.drop_plans().is_empty());
+        assert!(std::ptr::eq(
+            backend
+                .source()
+                .resource_ssa
+                .as_ref()
+                .expect("Resource SSA enlazada"),
+            backend.resources()
+        ));
+    }
+
+    #[test]
+    fn common_backend_input_keeps_owner_drop_plans_with_resource_ssa() {
+        let backend = VerifiedBackendModule::lower_and_verify(lower_source(
+            "fn main():\n    value = \"owned\"\n    print(value)\n",
+        ))
+        .expect("entrada común verificada");
+
+        assert!(backend.scalar_ssa().is_none());
+        crate::resource_ir::verify(backend.resources()).expect("Resource SSA verificada");
+        assert!(backend.drop_plans().contains_key(&LayoutType::String));
+    }
+
+    #[test]
+    fn production_backends_consume_the_bound_resource_ssa_instance() {
+        let backend = VerifiedBackendModule::lower_and_verify(lower_source(
+            "fn main():\n    value = \"owned\"\n    print(value)\n",
+        ))
+        .expect("entrada backend común");
+
+        let c = crate::codegen::generate_from_verified_backend(&backend)
+            .expect("C desde Resource SSA enlazada");
+        let assembly = crate::asm_codegen::generate_from_verified_backend(&backend)
+            .expect("ASM desde Resource SSA enlazada");
+
+        assert!(c.contains("C generado directamente desde Resource SSA verificada"));
+        assert!(assembly.contains(".text"));
+        assert!(assembly.contains(".globl main"), "{assembly}");
+        assert!(backend
+            .source()
+            .resource_low_level
+            .as_ref()
+            .is_some_and(|low_level| low_level.functions.iter().any(|function| {
+                function.blocks.iter().any(|block| {
+                    block
+                        .instructions
+                        .iter()
+                        .any(|instruction| instruction.kind.is_resource_operation())
+                })
+            })));
+        let low_level = backend
+            .source()
+            .resource_low_level
+            .as_ref()
+            .expect("Resource low-level verificado");
+        assert_eq!(
+            crate::resource_ir::from_low_level(low_level).expect("round-trip Resource low-level"),
+            *backend.resources()
+        );
+    }
+
+    #[test]
+    fn verifier_rejects_a_resource_module_detached_from_its_verified_bundle() {
+        let backend = VerifiedBackendModule::lower_and_verify(lower_source(
+            "fn main():\n    value = \"owned\"\n    print(value)\n",
+        ))
+        .expect("entrada backend común");
+        let mut detached = backend.source().clone();
+        detached.resource_ssa = Some(ResourceSsaModule::default());
+        detached.resource_low_level = Some(crate::resource_ir::lower_to_low_level(
+            detached
+                .resource_ssa
+                .as_ref()
+                .expect("Resource SSA alterada"),
+        ));
+
+        let errors = verified_ir::verify_with_resources(&detached, backend.resources())
+            .expect_err("debe rechazar Resource SSA sustituida");
+        assert!(errors
+            .iter()
+            .any(|error| error.message.contains("instancia enlazada")));
+    }
+
+    #[test]
+    fn verifier_rejects_resource_low_level_operation_forgery() {
+        let backend = VerifiedBackendModule::lower_and_verify(lower_source(
+            "fn main():\n    value = \"owned\"\n    print(value)\n",
+        ))
+        .expect("entrada backend común");
+        let mut forged = backend.source().clone();
+        let instruction = forged
+            .resource_low_level
+            .as_mut()
+            .and_then(|module| module.functions.first_mut())
+            .and_then(|function| function.blocks.first_mut())
+            .and_then(|block| block.instructions.first_mut())
+            .expect("operación Resource low-level");
+        instruction.kind =
+            crate::verified_ir::InstructionKind::Evaluate(crate::verified_ir::ValueId(u32::MAX));
+
+        let errors = verified_ir::verify(&forged).expect_err("debe detectar operación adulterada");
+        assert!(errors.iter().any(|error| error
+            .message
+            .contains("no corresponden a la Resource SSA enlazada")));
+    }
+}

@@ -1,6 +1,6 @@
 # IR intermedia verificada de Vega — especificación v0
 
-> > Estado: el modelo y verificador low-level CFG/SSA están implementados en `src/verified_ir.rs`; el lowering fuente produce además `Module.frontend` con un CFG de ownership que incluye operaciones ejecutables y eventos verificables. ASM consume este CFG para su subconjunto escalar. C continúa desde AST y Rust usa su ruta Cargo/rustc. La IR low-level SSA todavía no recibe el lowering de programas fuente.
+> > Estado: el modelo y verificador low-level CFG/SSA están implementados en `src/verified_ir.rs`; la entrada backend conserva una SSA escalar independiente para el subset Copy y Resource SSA con sus hechos tipados ligados para los subsets propietarios. Cada operación de recursos se baja a una variante propia de `InstructionKind`; el verificador comprueba igualdad completa con Resource SSA, incluidos bloques, identidades, tipos y payloads. C y ASM consumen ese bundle verificado: la ruta escalar usa SSA común y String/Map usan instrucciones Resource low-level junto a firmas, tipos, contratos y layouts ligados desde `ResourceSsaModule.source`. Los backends mantienen rechazos por subset; esta representación no declara que toda operación tenga lowering nativo en cada backend. Rust usa su ruta Cargo/rustc.
 
 ## 1. Objetivo y reglas
 
@@ -214,7 +214,7 @@ backend seleccionado (C / ASM / Rust / cabecera FFI)
 
 Si el lowering no puede conservar un tipo o modo, devuelve un diagnóstico. Si la IR no pasa el verificador, no se permite ejecutar ningún generador.
 
-**Límite importante de esta etapa:** el frontend materializa un CFG de ownership con una única secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`, préstamos identificados, proyecciones por campo y terminadores. El verificador reconstruye el CFG y procesa los eventos respetando el orden de las operaciones. La unión puede fusionar IDs distintos de una vista persistente solo cuando coinciden titular y modo en ambos caminos; conserva todos los orígenes e IDs alias y rechaza uniones ambiguas o incompletas. El lowering fuente aún no genera la IR low-level SSA de `Module.functions`. ASM consume el CFG frontend solo para escalares Copy; C sigue generando desde AST.
+**Límite importante de esta etapa:** el frontend materializa un CFG de ownership con una única secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`, préstamos identificados, proyecciones por campo y terminadores. El verificador reconstruye el CFG y procesa los eventos respetando el orden de las operaciones. La unión puede fusionar IDs distintos de una vista persistente solo cuando coinciden titular y modo en ambos caminos; conserva todos los orígenes e IDs alias y rechaza uniones ambiguas o incompletas. El lowering fuente aún no llena la IR low-level `Module.functions` para todo el programa. La ruta escalar de producción usa SSA low-level desacoplada del AST; los recursos usan Resource SSA enlazada y su representación low-level explícita. C y ASM consumen el bundle verificado, con lowerings propios por subset y rechazos por operación.
 
 ## 10. Pruebas v0
 
@@ -222,18 +222,18 @@ Las pruebas unitarias del verificador low-level cubren aceptación de retornos e
 
 Las pruebas de \`ir_lowering\` ejecutan el lexer, parser, typeck, ownership checker, lowering y verificador reales sobre programas Vega que contienen llamadas, retorno escalar implícito, \`own String\`, intrínsecos \`read\` polimórficos y retornos implícitos a través de ramas \`if/else\`.
 
-Estas pruebas comprueban el gate frontend y el verificador estructurado; no demuestran todavía que los backends generen código desde esta IR ni sustituyen las pruebas semánticas del frontend.
+Estas pruebas comprueban el gate frontend y el verificador estructurado; no sustituyen las pruebas semánticas del frontend ni la certificación de cada backend. Los fixtures de seguridad prueban además la generación y ejecución directa de String desde Resource SSA en C y ASM para el subconjunto documentado.
 
 ## 11. Límites explícitos y siguientes extensiones
 
-La IR v0 todavía no materializa en su CFG:
+La IR low-level SSA de `Module.functions` todavía no recibe el lowering completo de programas fuente. El frontend CFG y el OwnerModel sí representan proyecciones de campos/payloads, movimientos parciales y préstamos identificados; esas capacidades no deben confundirse con su materialización en la IR low-level común. Permanecen pendientes en esa IR y en su integración:
 
-- Proyecciones de campos ni movimiento parcial de structs/enums.
+- Lowering de proyecciones de campos/payloads y movimiento parcial de structs/enums desde el frontend al CFG/SSA low-level.
 - Perfiles físicos completos para targets distintos de x86-64 Linux/System V y AArch64 Linux LP64; los perfiles de layout no implican soporte de codegen ni del runtime para ese target.
-- Glue de producción integrado en los generadores C y ASM y ejecución real del runtime para todos los contenedores/FFI.
+- Glue de producción y ejecución de runtime para todos los contenedores/FFI. String tiene soporte acotado y probado en C/ASM; Map tiene soporte recursivo por especializaciones concretas en C/ASM; List tiene soporte C para `List[Int]` y soporte auxiliar limitado en ASM. Ninguno de estos subconjuntos equivale a soporte genérico universal.
 - Integración completa de la monomorfización de funciones con la especialización y verificación de layouts/planes de Drop genéricos.
 - Operaciones de reemplazo a través de parámetros \`mut\` propietarios.
-- Lifetimes de préstamos como regiones/IDs de loan en el CFG, incluido el final en último uso.
+- Lowering completo de las regiones/liveness de préstamos del CFG frontend a la IR low-level SSA, incluido el fin en último uso y la conservación interprocedimental.
 - Pruebas exhaustivas de destrucción exactamente una vez en todos los caminos del CFG.
 - Efectos, async/futures como máquina de estados, concurrencia y contratos FFI como instrucciones ABI completas.
 - División y módulo con semántica definida por Vega.
@@ -255,8 +255,8 @@ Estado de integración:
 - `src/verified_ir.rs` contiene el modelo de instrucciones CFG/SSA, el modelo frontend tipado y el verificador independiente.
 - `src/ir_lowering.rs` traduce el AST y los hechos ya calculados de typeck/ownership a `Module.frontend`, y construye el CFG de ownership por función.
 - `src/main.rs` exige lowering y verificación antes de cualquier generación C, ASM, Rust o cabecera FFI.
-- ASM consume `Module.frontend` y `FrontendFunction.ownership_cfg` a través de `asm_codegen::generate_verified` para el subconjunto escalar documentado; `src/ir.rs` se conserva solo para tests históricos.
-- C sigue consumiendo el AST verificado y aún no usa las operaciones/eventos del CFG como fuente de codegen.
+- ASM consume SSA escalar low-level desacoplada para el subset Copy; la ruta String/Map usa variantes Resource explícitas de `InstructionKind` y metadata de emisión ligada dentro de `ResourceSsaModule`. C consume las mismas variantes para sus subconjuntos. El bundle verifica que esa metadata corresponde exactamente al frontend validado y que ResourceLowLevel conserva operaciones, identidades y CFG. Cada backend sigue rechazando operaciones que no implemente.
+- C no recibe el AST ni consulta semánticamente `Module.frontend` durante la emisión de producción: su emisor de recursos lee firmas, tipos, contratos y layouts del `ResourceSsaModule` enlazado. El subconjunto actual incluye `String`, `Result` en especializaciones concretas, `List` con elementos admitidos y especializaciones recursivas de Map con claves `Int`/`String` y valores `Int`, `Bool`, `String` o `List`/`Map` admitidos recursivamente, con operaciones y límites documentados en `docs/BACKENDS_C_ASM.md`. Rechaza FFI, claves sin Hash/Eq verificados, otras especializaciones y operaciones sin lowering C completo.
 - La IR low-level SSA existe y tiene verificador independiente, pero el lowering de programas fuente todavía no la llena.
 
 Orden de trabajo posterior:
@@ -265,9 +265,9 @@ Orden de trabajo posterior:
 2. Extender las regresiones de orden de eventos/operaciones y las uniones de préstamos persistentes en ramas anidadas, bucles y terminaciones.
 3. Conectar el CFG frontend con la IR low-level SSA o consolidar ambos modelos sin perder proyecciones ni estados por campo.
 4. Integrar los layouts verificados y el Drop glue recursivo en la IR común, completar la especialización genérica y las pruebas de destrucción por camino.
-5. Ampliar el backend ASM sobre el CFG verificado para `for`, `match` y tipos con representación y limpieza demostradas.
+5. Ampliar ASM más allá del subconjunto escalar y String verificado para `for`, `match` y otros tipos con representación y limpieza demostradas.
 6. Migrar C a la misma IR, conservando su cobertura actual de tipos, colecciones, FFI y destrucción.
-7. Añadir pruebas diferenciales de ambos generadores desde la representación común.
+7. Ampliar las pruebas diferenciales más allá de los subconjuntos escalar y String ya comprobados; esto requiere una representación semántica común.
 
 1. Exportar movimientos, préstamos, fin de préstamos/último uso, inicialización y liberaciones como eventos de ownership en IR.
 2. Bajar el frontend estructurado a CFG/SSA preservando esos eventos y limpiar recursos en todos los caminos.

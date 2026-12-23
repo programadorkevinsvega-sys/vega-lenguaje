@@ -173,9 +173,9 @@ Una respuesta negativa o desconocida bloquea la integración de la capacidad afe
 
 ## 10. Estado por backend
 
-- **C:** ABI v2 implementado; consultar [FFI_C_ABI.md](FFI_C_ABI.md) para sus layouts, símbolos, generación de cabecera, límites y pruebas actuales.
-- **Rust:** existe una base parcial de selector AST/parser y detección de `rustc`/Cargo; el puente, manifiesto Rust, backend y pruebas de integración aún no están implementados. No declarar esta capacidad como soportada.
-- **C++:** reglas y arquitectura especificadas en [FFI_ABI.md](FFI_ABI.md), pero el backend/puente nativo y sus pruebas aún no están implementados. No declarar esta capacidad como soportada.
+- **C:** ABI C v2 implementado. Consultar [FFI_C_ABI.md](FFI_C_ABI.md) para representación, símbolos, generación de cabecera, límites y pruebas actuales.
+- **Rust nativo:** existe un backend inicial conectado a Cargo/rustc, con manifiesto Rust separado y pruebas de integración ejecutables. Su alcance es limitado: punto de entrada `main`, funciones externas síncronas no genéricas, métodos sobre handles opacos, escalares, `String`, `str` bajo reglas `from`, `Result` sin vistas anidadas y handles declarados. Rechaza programas mixtos C/Rust, funciones genéricas o async, layouts externos, structs/enums/traits Vega, colecciones, closures y captura de panic a errores Vega. La especificación de alcance y pruebas vigentes está en [FFI_ABI.md](FFI_ABI.md), secciones 6 y 11. No afirmar soporte fuera de ese subconjunto.
+- **C++:** reglas y arquitectura especificadas en [FFI_ABI.md](FFI_ABI.md), pero el selector, puente, backend nativo y pruebas de integración aún no están implementados. No declarar esta capacidad como soportada.
 
 La suite C no sustituye las pruebas específicas de Rust o C++. Cada backend nuevo debe aportar integración ejecutable en su toolchain y CI antes de anunciarse como soportado.
 

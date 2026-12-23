@@ -1,29 +1,36 @@
-mod ast;
 mod asm_codegen;
+mod asm_string_codegen;
+mod ast;
 mod checker;
 mod codegen;
 mod contracts;
 pub mod drop_glue;
-pub mod multi_function_drop;
 mod ffi_manifest;
 mod ffi_toolchain;
-mod rust_toolchain;
-mod rust_codegen;
-mod rust_manifest;
 #[cfg(test)]
 mod ir;
 mod ir_lowering;
-mod monomorphize;
-pub mod ownership_cfg;
 mod lexer;
-mod parser;
-mod typeck;
-pub mod verified_ir;
-pub mod resource_ir;
+mod monomorphize;
+pub mod multi_function_drop;
 pub mod owner_model;
+pub mod ownership_cfg;
+mod parser;
+mod resource_c_codegen;
+pub mod resource_ir;
 pub mod runtime_semantics;
+mod rust_codegen;
+mod rust_manifest;
+mod rust_toolchain;
+mod typeck;
+mod verified_backend;
+pub mod verified_ir;
 
-use std::{env, fs, path::{Path, PathBuf}, process};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process,
+};
 
 const USO: &str = "uso: lenguaje --rust-toolchain [--rustc COMPILADOR] [--cargo CARGO] | lenguaje [--seal-ffi-manifest borrador.json | --check-ffi-manifest archivo.json] [--cc COMPILADOR] <programa.lang> | lenguaje [--backend=c|asm] [--tokens | --ast | --emit-c | --emit-asm | --emit-rust | --emit-ffi-header | --build] [--cargo-manifest Cargo.toml] [-o salida] [--cc COMPILADOR] [--link-arg ARG ...] <programa.lang>";
 
@@ -106,7 +113,10 @@ fn main() {
             || cargo_manifest_path.is_some()
             || !link_args.is_empty()
         {
-            eprintln!("--rust-toolchain no se combina con un programa ni con otros modos\n{}", USO);
+            eprintln!(
+                "--rust-toolchain no se combina con un programa ni con otros modos\n{}",
+                USO
+            );
             process::exit(2);
         }
         let toolchain = match rust_toolchain::resolve_rust_toolchain(
@@ -120,9 +130,15 @@ fn main() {
             }
         };
         println!("rustc: {} {}", toolchain.rustc_command, toolchain.release);
-        println!("rustc commit: {}", toolchain.commit_hash.as_deref().unwrap_or("no disponible"));
+        println!(
+            "rustc commit: {}",
+            toolchain.commit_hash.as_deref().unwrap_or("no disponible")
+        );
         println!("host/target nativo: {}", toolchain.host);
-        println!("Cargo: {} ({})", toolchain.cargo_version, toolchain.cargo_command);
+        println!(
+            "Cargo: {} ({})",
+            toolchain.cargo_version, toolchain.cargo_command
+        );
         println!("ABI: llamadas Rust nativas compiladas por el toolchain detectado.");
         return;
     }
@@ -171,7 +187,10 @@ fn main() {
             let json = match fs::read_to_string(&draft_path) {
                 Ok(json) => json,
                 Err(err) => {
-                    eprintln!("no pude leer el borrador de manifiesto {}: {}", draft_path, err);
+                    eprintln!(
+                        "no pude leer el borrador de manifiesto {}: {}",
+                        draft_path, err
+                    );
                     process::exit(1);
                 }
             };
@@ -259,7 +278,9 @@ fn main() {
         process::exit(2);
     }
     if compilar && (emitir_c || emitir_asm || emitir_rust || emitir_ffi_header) {
-        eprintln!("--build no se combina con --emit-c, --emit-asm, --emit-rust ni --emit-ffi-header");
+        eprintln!(
+            "--build no se combina con --emit-c, --emit-asm, --emit-rust ni --emit-ffi-header"
+        );
         process::exit(2);
     }
     let emission_modes = [emitir_c, emitir_asm, emitir_rust, emitir_ffi_header]
@@ -267,15 +288,21 @@ fn main() {
         .filter(|enabled| *enabled)
         .count();
     if emission_modes > 1 {
-        eprintln!("elige un solo modo de emisión: --emit-c, --emit-asm, --emit-rust o --emit-ffi-header");
+        eprintln!(
+            "elige un solo modo de emisión: --emit-c, --emit-asm, --emit-rust o --emit-ffi-header"
+        );
         process::exit(2);
     }
     if let Some(selected) = backend.as_deref() {
         if !matches!(selected, "c" | "asm") {
-            eprintln!("backend desconocido '{}'; los backends seleccionables son c y asm", selected);
+            eprintln!(
+                "backend desconocido '{}'; los backends seleccionables son c y asm",
+                selected
+            );
             process::exit(2);
         }
-        if (selected == "c" && emitir_asm) || (selected == "asm" && (emitir_c || emitir_ffi_header)) {
+        if (selected == "c" && emitir_asm) || (selected == "asm" && (emitir_c || emitir_ffi_header))
+        {
             eprintln!("el modo de emisión no coincide con --backend={}", selected);
             process::exit(2);
         }
@@ -344,7 +371,10 @@ fn main() {
     // Los contratos intrínsecos se cargan desde el manifiesto versionado de Vega.
     let contratos = match load_contracts() {
         Ok(contracts) => contracts,
-        Err(error) => { eprintln!("{error}"); process::exit(1); }
+        Err(error) => {
+            eprintln!("{error}");
+            process::exit(1);
+        }
     };
     // 1) Tipos y contratos (produce los hechos que usa ownership).
     let (errores_tipos, hechos) = typeck::analyze_with_contracts(&programa, contratos);
@@ -356,8 +386,7 @@ fn main() {
     }
 
     // 2) Ownership
-    let (errores, ownership_facts) =
-        checker::check_program_with_facts(&programa, hechos.clone());
+    let (errores, ownership_facts) = checker::check_program_with_facts(&programa, hechos.clone());
     if !errores.is_empty() {
         for e in &errores {
             eprintln!("{}", e);
@@ -377,51 +406,33 @@ fn main() {
             process::exit(1);
         }
     };
-    if let Err(errors) = verified_ir::verify(&verified_module) {
-        for error in errors {
-            eprintln!(
-                "IR de Vega no verificada en '{}': {}",
-                error.function, error.message
-            );
-        }
-        process::exit(1);
-    }
-
-    // Conectar los tipos concretos tras monomorfización con los layouts físicos
-    // y planes Drop recursivos. Rust-native y Future mantienen sus layouts
-    // delegados; no se inventan offsets físicos para esos tipos.
-    let verified_drop_plans = match verified_module.frontend.as_ref() {
-        Some(frontend) => match drop_glue::build_module_drop_plans(
-            frontend,
-            &drop_glue::TargetDataLayout::x86_64_sysv(),
-        ) {
-            Ok(plans) => plans,
+    let verified_backend =
+        match verified_backend::VerifiedBackendModule::lower_and_verify(verified_module) {
+            Ok(module) => module,
             Err(errors) => {
                 for error in errors {
-                    eprintln!("planes Drop/layout no verificables: {error}");
+                    eprintln!("IR de backend no verificada: {error}");
                 }
                 process::exit(1);
             }
-        },
-        None => {
-            eprintln!("IR de Vega no contiene el módulo frontend verificado");
-            process::exit(1);
-        }
-    };
+        };
 
     if !emitir_c && !emitir_asm && !emitir_rust && !emitir_ffi_header && !compilar {
         println!("ok: sin errores de tipos ni de ownership");
         return;
     }
 
-    let has_rust_abi = programa.items.iter().any(|item| {
-        matches!(item, ast::Item::Extern(external) if external.abi == ast::ExternAbi::Rust)
-    });
+    let has_rust_abi = programa.items.iter().any(
+        |item| matches!(item, ast::Item::Extern(external) if external.abi == ast::ExternAbi::Rust),
+    );
 
     if emitir_rust {
         match rust_codegen::generate(&programa) {
             Ok(source) => print!("{}", source),
-            Err(error) => { eprintln!("error del backend Rust nativo: {}", error); process::exit(1); }
+            Err(error) => {
+                eprintln!("error del backend Rust nativo: {}", error);
+                process::exit(1);
+            }
         }
         return;
     }
@@ -433,28 +444,47 @@ fn main() {
         }
         let rust_source = match rust_codegen::generate(&programa) {
             Ok(source) => source,
-            Err(error) => { eprintln!("error del backend Rust nativo: {}", error); process::exit(1); }
+            Err(error) => {
+                eprintln!("error del backend Rust nativo: {}", error);
+                process::exit(1);
+            }
         };
         let cargo_manifest = match cargo_manifest_path {
             Some(path) => PathBuf::from(path),
             None => match rust_manifest::discover_manifest(Path::new(&path)) {
                 Ok(manifest) => manifest,
-                Err(error) => { eprintln!("{}", error); process::exit(1); }
+                Err(error) => {
+                    eprintln!("{}", error);
+                    process::exit(1);
+                }
             },
         };
         let toolchain = match rust_toolchain::resolve_rust_toolchain(None, None) {
             Ok(toolchain) => toolchain,
-            Err(error) => { eprintln!("{}", error); process::exit(1); }
+            Err(error) => {
+                eprintln!("{}", error);
+                process::exit(1);
+            }
         };
         let executable = PathBuf::from(salida.unwrap_or_else(|| "a.out".to_string()));
         match rust_manifest::build_native(
-            &programa, Path::new(&path), &cargo_manifest, &rust_source, &executable, &toolchain,
+            &programa,
+            Path::new(&path),
+            &cargo_manifest,
+            &rust_source,
+            &executable,
+            &toolchain,
         ) {
             Ok(result) => println!(
                 "compilado: {} (Rust nativo; manifiesto {}; fingerprint {})",
-                result.executable.display(), result.manifest.display(), result.fingerprint
+                result.executable.display(),
+                result.manifest.display(),
+                result.fingerprint
             ),
-            Err(error) => { eprintln!("{}", error); process::exit(1); }
+            Err(error) => {
+                eprintln!("{}", error);
+                process::exit(1);
+            }
         }
         return;
     }
@@ -467,10 +497,12 @@ fn main() {
     // 3) Backend de ensamblador nativo. La IR escalar rechaza cualquier
     // construcción sin representación probada; nunca cae al backend C.
     if emitir_asm {
-        match asm_codegen::generate_verified_with_drop_plans(&verified_module, &verified_drop_plans) {
+        match asm_codegen::generate_from_verified_backend(&verified_backend) {
             Ok(assembly) => print!("{}", assembly),
             Err(errors) => {
-                for error in errors { eprintln!("{}", error); }
+                for error in errors {
+                    eprintln!("{}", error);
+                }
                 process::exit(1);
             }
         }
@@ -478,10 +510,12 @@ fn main() {
     }
 
     if compilar && backend.as_deref() == Some("asm") {
-        let assembly = match asm_codegen::generate_verified_with_drop_plans(&verified_module, &verified_drop_plans) {
+        let assembly = match asm_codegen::generate_from_verified_backend(&verified_backend) {
             Ok(assembly) => assembly,
             Err(errors) => {
-                for error in errors { eprintln!("{}", error); }
+                for error in errors {
+                    eprintln!("{}", error);
+                }
                 process::exit(1);
             }
         };
@@ -493,7 +527,10 @@ fn main() {
         }
         let toolchain = match ffi_toolchain::resolve_c_toolchain(c_compiler.as_deref()) {
             Ok(toolchain) => toolchain,
-            Err(error) => { eprintln!("{}", error); process::exit(1); }
+            Err(error) => {
+                eprintln!("{}", error);
+                process::exit(1);
+            }
         };
         if !toolchain.target.starts_with("x86_64-") || !toolchain.target.contains("linux") {
             eprintln!(
@@ -503,7 +540,12 @@ fn main() {
             process::exit(1);
         }
         let mut linker = toolchain.command();
-        let status = linker.arg("-o").arg(&executable).arg(&asm_file).args(&link_args).status();
+        let status = linker
+            .arg("-o")
+            .arg(&executable)
+            .arg(&asm_file)
+            .args(&link_args)
+            .status();
         match status {
             Ok(result) if result.success() => println!(
                 "compilado: {} (ensamblador x86-64; fuente {})",
@@ -537,7 +579,7 @@ fn main() {
     }
 
     // 4) Backend C ejecutable.
-    let c = match codegen::generate_verified(&programa, &verified_module, &verified_drop_plans) {
+    let c = match codegen::generate_from_verified_backend(&verified_backend) {
         Ok(c) => c,
         Err(errs) => {
             for e in &errs {
@@ -599,8 +641,8 @@ fn required_arg(args: &mut impl Iterator<Item = String>, flag: &str) -> String {
 }
 
 fn load_checked_program(path: &str) -> Result<ast::Program, String> {
-    let source = fs::read_to_string(path)
-        .map_err(|err| format!("no pude leer {}: {}", path, err))?;
+    let source =
+        fs::read_to_string(path).map_err(|err| format!("no pude leer {}: {}", path, err))?;
     let tokens = lexer::Lexer::new(&source)
         .tokenize()
         .map_err(|err| err.to_string())?;
@@ -640,7 +682,9 @@ fn manifest_module(json: &str) -> Result<String, String> {
         .and_then(serde_json::Value::as_str)
         .filter(|module| !module.trim().is_empty())
         .or_else(|| library.get("name").and_then(serde_json::Value::as_str))
-        .ok_or_else(|| "library debe declarar module o name para relacionarlo con extern".to_string())?;
+        .ok_or_else(|| {
+            "library debe declarar module o name para relacionarlo con extern".to_string()
+        })?;
     Ok(module.to_string())
 }
 
@@ -648,7 +692,9 @@ fn load_contracts() -> Result<contracts::ContractRegistry, String> {
     match fs::read_to_string("contracts/externals.vgc") {
         Ok(source) => contracts::ContractRegistry::parse(&source)
             .map_err(|error| format!("manifiesto de contratos externos inválido: {error}")),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(contracts::ContractRegistry::default()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(contracts::ContractRegistry::default())
+        }
         Err(error) => Err(format!("no pude leer contracts/externals.vgc: {error}")),
     }
 }

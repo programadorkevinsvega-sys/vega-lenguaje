@@ -1,0 +1,7 @@
+{
+  "label": "fixture-option_result-sanitizer-compile",
+  "mode": "sanitizer",
+  "seed": 50266,
+  "reason": "/tmp/vega-backend-audit-mk1m8y23/fixture-option_result.sanitized.c: In function ‘vega_primero_propagado’:\n/tmp/vega-backend-audit-mk1m8y23/fixture-option_result.sanitized.c:1203:19: error: unused variable ‘try_result_0’ [-Werror=unused-variable]\n 1203 |     lg_option_i64 try_result_0 = {0};\n      |                   ^~~~~~~~~~~~\ncc1: all warnings being treated as errors\n",
+  "expected_accept": true
+}

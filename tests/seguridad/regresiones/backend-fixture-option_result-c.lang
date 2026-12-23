@@ -1,0 +1,50 @@
+fn primero(xs: List[Int]) -> Option[Int]:
+    return xs.get(0)
+
+fn primero_propagado(xs: List[Int]) -> Option[Int]:
+    n = xs.get(0)?
+    return Some(n)
+
+fn convertir(s: String) -> Result[Int, Error]:
+    return s.to_int()
+
+fn convertir_mas_uno(s: String) -> Result[Int, Error]:
+    n = s.to_int()?
+    return Ok(n + 1)
+
+fn main():
+    presente: Option[Int] = Some(8)
+    correcto: Result[Int, Error] = Ok(9)
+    correcto_es_ok = correcto.is_ok()
+    print(to_string(presente.unwrap()))
+    print(to_string(correcto.unwrap()))
+    if presente.is_some() and correcto_es_ok:
+        print("predicados positivos")
+    ausente: Option[Int] = None
+    fallo_predicado: Result[Int, Error] = "x".to_int()
+    if ausente.is_none() and fallo_predicado.is_err():
+        print("predicados negativos")
+    var xs: List[Int] = [7]
+    match primero(xs):
+        Some(n) -> print(to_string(n))
+        None -> print("option ausente")
+    xs.clear()
+    match primero(xs):
+        Some(n) -> print(to_string(n))
+        None -> print("option ausente")
+    match primero_propagado(xs):
+        Some(n) -> print(to_string(n))
+        None -> print("option propagado")
+
+    match convertir("42"):
+        Ok(n) -> print(to_string(n))
+        Err(e) -> print("error de conversion")
+    match convertir("no es numero"):
+        Ok(n) -> print(to_string(n))
+        Err(e) -> print("error de conversion")
+    match convertir_mas_uno("41"):
+        Ok(n) -> print(to_string(n))
+        Err(e) -> print("error propagado")
+    match convertir_mas_uno("no es numero"):
+        Ok(n) -> print(to_string(n))
+        Err(e) -> print("error propagado")

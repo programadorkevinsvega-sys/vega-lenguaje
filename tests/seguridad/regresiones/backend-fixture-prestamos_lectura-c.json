@@ -1,0 +1,7 @@
+{
+  "label": "fixture-prestamos_lectura-c",
+  "mode": "backend-audit",
+  "seed": 50266,
+  "reason": "Falló /home/servidor-dev/ARCHIVOS-KEVINS/PROYECTOS-DEV/vega-lenguaje/target/debug/lenguaje --build --backend=c -o /tmp/vega-backend-audit-57r6tqbt/fixture-prestamos_lectura-c /home/servidor-dev/ARCHIVOS-KEVINS/PROYECTOS-DEV/vega-lenguaje/tests/seguridad/positivos/prestamos_lectura.lang\n\nerror del backend C en `<Resource SSA C>`: método List/Map/Option del subconjunto C len no soportado o con firma incompatible; sin fallback al AST (no existe fallback al AST)\n",
+  "expected_accept": true
+}

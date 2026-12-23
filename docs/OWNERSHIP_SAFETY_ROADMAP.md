@@ -1,6 +1,6 @@
 # Hoja de ruta de implementación: ownership y préstamos
 
-Este documento complementa `ESPECIFICACION_V0.md`; no cambia la sintaxis ni las decisiones normativas. La especificación normativa prevalece si hay discrepancias.
+Este documento complementa `ESPECIFICACION_V0.md`; no cambia la sintaxis ni las decisiones normativas. La especificación normativa prevalece si hay discrepancias. La sección **Auditoría inicial del código** y la secuencia de fases registran el diagnóstico/plan de la fecha en que se redactó este roadmap; no deben leerse como una descripción del estado actual. Para el estado vigente de CFG, préstamos y Drop, consultar [OWNERSHIP_CFG_V0.md](OWNERSHIP_CFG_V0.md), [FASE_1_1_MODELO_COMPLETO_PROPIETARIOS.md](FASE_1_1_MODELO_COMPLETO_PROPIETARIOS.md), [contratos_tipos.md](contratos_tipos.md) y [BACKENDS_C_ASM.md](BACKENDS_C_ASM.md).
 
 ## Auditoría inicial del código
 

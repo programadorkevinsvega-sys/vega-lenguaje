@@ -1,0 +1,7 @@
+{
+  "label": "fixture-option_result-c",
+  "mode": "backend-audit",
+  "seed": 50266,
+  "reason": "Falló /home/servidor-dev/ARCHIVOS-KEVINS/PROYECTOS-DEV/vega-lenguaje/target/debug/lenguaje --build --backend=c -o /tmp/vega-backend-audit-30xnr_q1/fixture-option_result-c /home/servidor-dev/ARCHIVOS-KEVINS/PROYECTOS-DEV/vega-lenguaje/tests/seguridad/positivos/option_result.lang\n\nerror del backend C en `<Resource SSA C>`: llamada 'Some' sin cuerpo Vega, constructor Struct/Result ni contrato externo; sin fallback al AST (no existe fallback al AST)\n",
+  "expected_accept": true
+}

@@ -448,6 +448,25 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
+  required-format-rust-examples:
+    name: Formato, Rust y ejemplos Vega
+    if: always()
+    needs:
+      - prepare
+      - rust-tests
+      - examples
+    runs-on: ubuntu-latest
+    steps:
+      - name: Exigir éxito de formato, Rust y ejemplos Vega
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS"
+          if echo "$RESULTS" | grep -Eq '"result": ?"(failure|cancelled|skipped)"'; then
+            echo "::error::Formato, pruebas Rust o ejemplos Vega no terminaron correctamente"
+            exit 1
+          fi
+
   quality:
     name: quality
     if: always()

@@ -301,12 +301,7 @@ fn generate_with_resources(
     >,
     verify_binding: bool,
 ) -> Result<String, Vec<CodegenError>> {
-    let frontend = module.frontend.as_ref().ok_or_else(|| {
-        vec![CodegenError {
-            func: "<módulo>".into(),
-            msg: "backend C requiere la IR frontend verificada".into(),
-        }]
-    })?;
+    let frontend = &resources.source;
     let binding_errors = if verify_binding {
         crate::verified_ir::verify_with_resources(module, resources)
     } else {
@@ -332,24 +327,6 @@ fn generate_with_resources(
                 msg: format!("IR/OwnerId no verificada: {}", error.message),
             })
             .collect());
-    }
-
-    // Scalar programs use the same verified low-level SSA consumed by ASM.
-    // Resource-bearing programs stay on Resource SSA until their operations,
-    // identities and Drop semantics have a verified low-level representation.
-    if plans.is_empty()
-        && frontend.declarations.is_empty()
-        && frontend.borrow_contracts.is_empty()
-        && resources
-            .functions
-            .iter()
-            .all(|function| function.owner_model.definitions.is_empty())
-    {
-        if let Ok(low_level) = crate::verified_ir::lower_scalar_frontend(module) {
-            if let Ok(generated) = generate_low_level_verified(&low_level) {
-                return Ok(generated);
-            }
-        }
     }
 
     let verified_layouts =
@@ -483,13 +460,21 @@ fn generate_with_resources(
         }]);
     }
 
-    let body =
-        crate::resource_c_codegen::generate_verified(frontend, resources).map_err(|error| {
-            vec![CodegenError {
-                func: error.function,
-                msg: error.message,
-            }]
-        })?;
+    let lowered_for_emission;
+    let low_level = if let Some(low_level) = module.resource_low_level.as_ref() {
+        low_level
+    } else {
+        // Test-only compatibility APIs may pass a verified Resource SSA
+        // directly. Production always receives the prebound bundle above.
+        lowered_for_emission = crate::resource_ir::lower_to_low_level(resources);
+        &lowered_for_emission
+    };
+    let body = crate::resource_c_codegen::generate_verified(low_level).map_err(|error| {
+        vec![CodegenError {
+            func: error.function,
+            msg: error.message,
+        }]
+    })?;
     let has_option_i64 = frontend.functions.iter().any(|function| {
         let is_option_i64 = |ty: &crate::verified_ir::Type| {
             matches!(ty, crate::verified_ir::Type::Vega { head, args, .. } if head == "Option" && args.as_slice() == [crate::verified_ir::Type::I64])
@@ -603,27 +588,8 @@ fn generate_with_resources(
 pub fn generate_from_verified_backend(
     backend: &crate::verified_backend::VerifiedBackendModule,
 ) -> Result<String, Vec<CodegenError>> {
-    let frontend = backend.source().frontend.as_ref().ok_or_else(|| {
-        vec![CodegenError {
-            func: "<módulo>".into(),
-            msg: "entrada verificada de backend sin frontend tipado".into(),
-        }]
-    })?;
-    let can_emit_scalar_ssa = backend.scalar_ssa().is_some()
-        && backend.drop_plans().is_empty()
-        && frontend.declarations.is_empty()
-        && frontend.borrow_contracts.is_empty()
-        && backend
-            .resources()
-            .functions
-            .iter()
-            .all(|function| function.owner_model.definitions.is_empty());
-    if can_emit_scalar_ssa {
-        return generate_low_level_verified(
-            backend
-                .scalar_ssa()
-                .expect("scalar SSA validada por VerifiedBackendModule"),
-        );
+    if let Some(scalar_ssa) = backend.scalar_ssa() {
+        return generate_low_level_verified(scalar_ssa);
     }
     generate_with_resources(
         backend.source(),
@@ -1043,6 +1009,15 @@ fn generate_low_level_verified(
                             func: function.name.clone(),
                             msg: format!(
                                 "instrucción de ownership {:?} fuera del subset C SSA",
+                                instruction.kind
+                            ),
+                        }]);
+                    }
+                    _ => {
+                        return Err(vec![CodegenError {
+                            func: function.name.clone(),
+                            msg: format!(
+                                "instrucción {:?} fuera del subset escalar C",
                                 instruction.kind
                             ),
                         }]);

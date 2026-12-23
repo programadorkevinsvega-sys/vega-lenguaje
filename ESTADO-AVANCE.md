@@ -1,29 +1,25 @@
 # Estado de avance de Vega
 
-**Corte:** 2026-12-21. **Checkout auditado:** rama `feature/phase-1-1-owner-model-completion`, commit `1d44d7733190de29ba679b30f90588dfaa69a708`, sincronizada con el remoto. Este documento conserva estado y gates que se quitaron del PRD; es una instantánea, no una certificación nueva.
+**Corte documental:** 2026-12-23. **Checkout:** rama `feature/phase-1-1-owner-model-completion`, HEAD `de2e47ce93fb3238b3a370cbee977f103d4eaa2e`; hay cambios locales sin commit en código y documentación. El estado de PR remoto no se verificó en este corte. Esta tabla resume el código/documentación local y no sustituye la certificación integral ni declara que la rama esté sincronizada con el remoto.
 
 ## Estado por fase y trabajo relacionado
 
 | Área/fase | Estado documentado en el corte | Qué está cerrado y qué queda |
 |---|---|---|
-| Fase 1 — String/str | String propietario, subconjunto documentado: completado según tarea. Parte de str: pendiente. | C/ASM tienen pruebas diferenciales para el subconjunto de String raíz. Faltan procedencia/liveness completa de `str`, `len()` con `UIntPtr` normativo, escapes y certificación completa de fallo/limpieza entre backends. Fuente: `docs/tipos.md`; `odd/tasks/phase1-string-completion.md`; `docs/contratos_tipos.md` §3. |
+| Fase 1 — String/str | String propietario: subconjunto acotado implementado y con fixtures diferenciales documentados. Parte de str: pendiente. | C/ASM tienen lowering nativo de String raíz. Faltan procedencia/liveness integral de `str`, `len()` con `UIntPtr` normativo, escapes y certificación completa de fallo/limpieza. Esto no habilita todos los métodos del frontend. Fuente: `docs/tipos.md`; `odd/tasks/phase1-string-completion.md`; `docs/contratos_tipos.md` §3; `docs/BACKENDS_C_ASM.md`. |
 | Fase 1.1 — modelo de propietarios | En implementación / cierre de auditoría pendiente. | Identidad base e integración de gate/Resource SSA están marcadas implementadas; Projection, prueba negativa integrada de identidad alterada, contratos de llamadas y transferencia/reemplazo/agregados/caminos completos siguen con casillas abiertas. CI `quality` verde sobre el commit final requerido. Fuente: `docs/FASE_1_1_MODELO_COMPLETO_PROPIETARIOS.md`. |
-| Fase 2 — escalares | Pendiente/parcial. | `Int`, `Bool`, `Unit` tienen subconjuntos; Float y anchuras explícitas carecen de soporte/paridad integral. `UIntPtr`, aliases, conversiones y operaciones normativas tienen brechas. Fuente: `docs/tipos.md`; `docs/INVENTARIO_TIPOS.md`; `docs/contratos_tipos.md` §2. |
+| Fase 2 — escalares | Pendiente/parcial. | La ruta escalar de producción C/ASM admite `Unit`, `Int` y `Bool` dentro de sus subsets. Float/F64 está modelado en IR pero ambos backends lo rechazan. Float32/Float64 y anchuras adicionales reconocidas no tienen lowering integral. `UIntPtr`, normalización de aliases, conversiones y operaciones normativas tienen brechas. Fuente: `docs/tipos.md`; `docs/INVENTARIO_TIPOS.md`; `docs/BACKENDS_C_ASM.md`; `docs/contratos_tipos.md` §2. |
 | Fase 3 — agregados | Pendiente/parcial. | Frontend reconoce Struct/Enum; layouts/Drop parciales. Codegen general de agregados en Resource SSA C y ASM sigue pendiente. Tuple/Array no tienen integración fuente completa. Fuente: `docs/tipos.md`; `docs/AUDITORIA_CONSISTENCIA_TIPOS.md`; `docs/contratos_tipos.md` §5. |
 | Fase 4 — genéricos/traits | Pendiente. | No hay especialización integral de funciones/métodos/layout/Drop en todos los backends. Fuente: `docs/tipos.md`; `docs/contratos_tipos.md` §§9–10. |
 | Fase 5 — Option/Result | Parcial. | Frontend reconoce variantes, match, unwrap y `?`; backend limitado a rutas concretas de Option/Map, no soporte universal. Fuente: `docs/tipos.md`; `docs/INVENTARIO_TIPOS.md`; `docs/contratos_tipos.md` §4. |
-| Fase 6 — colecciones | Map T2–T6 completadas para el subconjunto documentado; T7 parcial. La fase completa sigue abierta. | Map tiene implementaciones C/ASM acotadas y pruebas; límites de combinaciones y de indexación de listas proyectadas. List genérico y Set/SortedMap/SortedSet/Deque quedan pendientes. La suite completa conserva fallo de `Struct Record`. Fuente: `docs/tipos.md`; `odd/tasks/phase-6-map.md`; `docs/BACKENDS_C_ASM.md`. |
+| Fase 6 — colecciones | Map T2–T6 completadas para el subconjunto documentado; T7 parcial. La fase completa sigue abierta. | Map tiene implementaciones C/ASM acotadas; C también baja `MapClone` para especializaciones admitidas, mientras ASM lo rechaza. C admite `List[Int]`, `List[String]` y algunos elementos struct con layout verificado; ASM usa List como auxiliar de Map y solo indexa `List[Int]`. List genérico y Set/SortedMap/SortedSet/Deque quedan pendientes. El fallo de `Struct Record` mencionado en el corte anterior no se afirma como vigente aquí. Fuente: `docs/tipos.md`; `odd/tasks/phase-6-map.md`; `docs/BACKENDS_C_ASM.md`; `docs/coleciones_estructuras.md`. |
 | Fase 7 — vistas/préstamos | Pendiente. | Falta soporte completo de str/Slice, procedencia, liveness, alias y escapes. Fuente: `docs/tipos.md`; `docs/OWNERSHIP_CFG_V0.md`; `docs/contratos_tipos.md` §§3, 5. |
 | Fase 8 — Box/Shared/Weak/Mutex | Pendiente/parcial en frontend. | Faltan layout/runtime/Drop y concurrencia verificados completos. Fuente: `docs/tipos.md`; `docs/INVENTARIO_TIPOS.md`; `docs/contratos_tipos.md` §7. |
 | Fase 9 — certificación integral | Pendiente. | Quedan oráculos/corpus integral, auditoría de aceptados, paridad y concurrencia Vega end-to-end. Fuente: `docs/CERTIFICACION_INTEGRAL_SEGURIDAD.md`; `docs/tipos.md`. |
 
-## Snapshot remoto del PR #10
+## Evidencia de comprobaciones local
 
-Al consultar GitHub el 2026-12-21, el PR [#10](https://github.com/programadorkevinsvega-sys/vega-lenguaje/pull/10) estaba **OPEN**, con head `1d44d7733190de29ba679b30f90588dfaa69a708` y merge status `BLOCKED`.
-
-- Checks exitosos reportados: formato/comprobación/build, pruebas Rust, Clippy, ABI C, ABI Rust nativo y backends C/ASM.
-- Checks fallidos reportados: Ejemplos Vega, Seguridad y regresiones y `quality`.
-- Este snapshot es temporal. Consultar el estado remoto de nuevo antes de afirmar que el PR está bloqueado o que CI pasó.
+En esta pasada local se ejecutaron correctamente `cargo fmt --all`, `cargo fmt --all -- --check`, `cargo check --all-targets`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo build --verbose` y `git diff --check`. No se ejecutó `cargo test` ni se consultó GitHub. Estos resultados verifican los comandos locales indicados; no certifican por sí solos la matriz integral ni el estado de CI/PR remoto.
 
 ## Reglas de CI y evidencia
 
@@ -42,4 +38,4 @@ Al consultar GitHub el 2026-12-21, el PR [#10](https://github.com/programadorkev
 
 ## Trazabilidad
 
-Este archivo conserva la instantánea de estado y los gates que se retiraron de `PRD.md`. Los requisitos de producto y los umbrales no funcionales propuestos permanecen en `PRD.md`; los umbrales RNF allí listados aún requieren aprobación del usuario.
+Este archivo mantiene el estado observado separado de los requisitos objetivo de `PRD.md`. Los umbrales no funcionales marcados como propuestas en el PRD siguen pendientes de aprobación.

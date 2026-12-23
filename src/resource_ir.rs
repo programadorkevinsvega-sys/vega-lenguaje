@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::ownership_cfg::{OwnershipEvent, OwnershipInstruction, OwnershipOperation, PlacePath};
+use crate::ownership_cfg::{OwnershipEvent, OwnershipInstruction, OwnershipOperation};
 use crate::verified_ir::{
     FrontendCallable, FrontendExpressionKind, FrontendFunction, FrontendModule, FrontendTypeLayout,
     LocalId, ParamMode, Type, ValueId,
@@ -62,131 +62,9 @@ pub enum MapReadOperation {
     IsEmpty,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ResourceInstruction {
-    Allocate {
-        allocation: AllocationId,
-        value: ValueId,
-        owner_slot: Option<LocalId>,
-        kind: ContainerKind,
-        capacity: u32,
-    },
-    AllocateString {
-        allocation: AllocationId,
-        value: ValueId,
-        owner_slot: Option<LocalId>,
-        owner: crate::owner_model::OwnerId,
-        /// Exact UTF-8 payload; length is measured in bytes, never chars.
-        bytes: Vec<u8>,
-        byte_len: u32,
-        capacity: u32,
-    },
-    /// Constructs a nominal struct from its checked, declaration-ordered fields.
-    ConstructStruct {
-        value: ValueId,
-        name: String,
-        arguments: Vec<ValueId>,
-        owner_slot: Option<LocalId>,
-    },
-    /// Constructs an active Result discriminant and transfers exactly its payload.
-    ConstructResult {
-        value: ValueId,
-        variant: String,
-        payload: ValueId,
-        owner_slot: Option<LocalId>,
-    },
-    ListInsert {
-        container: ValueId,
-        element: ValueId,
-        id: DynamicElementId,
-    },
-    ListClone {
-        call: ValueId,
-        source: ValueId,
-        owner_slot: Option<LocalId>,
-    },
-    MapClone {
-        call: ValueId,
-        source: ValueId,
-        owner_slot: Option<LocalId>,
-    },
-    MapInsert {
-        container: ValueId,
-        key: ValueId,
-        value: ValueId,
-        key_id: DynamicElementId,
-        value_id: DynamicElementId,
-    },
-    MapRead {
-        call: ValueId,
-        container: ValueId,
-        operation: MapReadOperation,
-        arguments: Vec<ValueId>,
-    },
-    ListMutate {
-        call: ValueId,
-        container: ValueId,
-        operation: ListOperation,
-        arguments: Vec<ValueId>,
-        inserted_id: Option<DynamicElementId>,
-    },
-    MapMutate {
-        call: ValueId,
-        container: ValueId,
-        operation: MapOperation,
-        arguments: Vec<ValueId>,
-        inserted_key_id: Option<DynamicElementId>,
-        inserted_value_id: Option<DynamicElementId>,
-    },
-    InitializeOwner {
-        place: PlacePath,
-    },
-    ReadOwner {
-        place: PlacePath,
-    },
-    MoveOwner {
-        place: PlacePath,
-    },
-    BorrowOwner {
-        place: PlacePath,
-        mutable: bool,
-    },
-    EndBorrow {
-        loan: crate::ownership_cfg::LoanId,
-    },
-    DropOwner {
-        place: PlacePath,
-        ty: Type,
-        conditional: bool,
-    },
-    AssignOwner {
-        local: LocalId,
-        value: ValueId,
-        replaces_owner: bool,
-    },
-    /// Store a verified Copy/scalar value into a local slot. Kept explicit in Resource SSA
-    /// so control-flow backedges cannot silently lose assignments.
-    AssignLocal {
-        local: LocalId,
-        value: ValueId,
-    },
-    BindPattern {
-        source: PlacePath,
-        local: LocalId,
-    },
-    AssignPlace {
-        target: ValueId,
-        value: ValueId,
-    },
-    Invoke {
-        call: ValueId,
-    },
-    Evaluate(ValueId),
-    AssumeVariant {
-        place: PlacePath,
-        variant: String,
-    },
-}
+/// Resource blocks use the explicit resource variants of the common low-level
+/// instruction enum. Non-resource variants are rejected by `verify`.
+pub type ResourceInstruction = crate::verified_ir::InstructionKind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceBlock {
@@ -207,6 +85,11 @@ pub struct ResourceSsaFunction {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResourceSsaModule {
     pub functions: Vec<ResourceSsaFunction>,
+    /// Verified typed source facts required by the current resource emitters:
+    /// signatures, expression types/access, contracts, declarations and layouts.
+    /// This is bound into the common backend input so emitters do not reach
+    /// through `Module.frontend` and cannot pair it with another compilation.
+    pub source: FrontendModule,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -796,7 +679,7 @@ fn lower_function(
                     }
                     OwnershipEvent::EndBorrow { loan }
                     | OwnershipEvent::EndBorrowIfActive { loan } => {
-                        instructions.push(ResourceInstruction::EndBorrow { loan: *loan })
+                        instructions.push(ResourceInstruction::EndResourceBorrow { loan: *loan })
                     }
                     OwnershipEvent::Drop { place, ty } => {
                         if ty == &Type::String {
@@ -1099,7 +982,10 @@ pub fn lower(module: &FrontendModule) -> Result<ResourceSsaModule, Vec<ResourceI
         }
     }
     if errors.is_empty() {
-        Ok(ResourceSsaModule { functions })
+        Ok(ResourceSsaModule {
+            functions,
+            source: module.clone(),
+        })
     } else {
         Err(errors)
     }
@@ -1108,6 +994,19 @@ pub fn lower(module: &FrontendModule) -> Result<ResourceSsaModule, Vec<ResourceI
 pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
     let mut errors = Vec::new();
     let mut names = BTreeSet::new();
+    if module.source.functions.len() != module.functions.len()
+        || module
+            .source
+            .functions
+            .iter()
+            .zip(&module.functions)
+            .any(|(source, lowered)| source.name != lowered.name)
+    {
+        errors.push(ResourceIrError {
+            function: "<módulo>".into(),
+            message: "metadata tipada y firmas no corresponden al CFG Resource SSA".into(),
+        });
+    }
     for function in &module.functions {
         if !names.insert(function.name.clone()) {
             errors.push(ResourceIrError {
@@ -1127,6 +1026,13 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                 });
             }
             for instruction in &block.instructions {
+                if !instruction.is_resource_operation() {
+                    errors.push(ResourceIrError {
+                        function: function.name.clone(),
+                        message: "instrucción no Resource dentro del CFG Resource SSA".into(),
+                    });
+                    continue;
+                }
                 match instruction {
                     ResourceInstruction::Allocate {
                         allocation,
@@ -1508,6 +1414,101 @@ pub fn lower_and_verify(
     let lowered = lower(module)?;
     verify(&lowered)?;
     Ok(lowered)
+}
+
+/// Lower every verified Resource SSA operation into explicit low-level IR
+/// instructions while preserving the Resource SSA block/value/owner/allocation
+/// identities and terminators. This transformation is deterministic; the
+/// module verifier rebuilds it and compares the complete result.
+pub fn lower_to_low_level(
+    module: &ResourceSsaModule,
+) -> crate::verified_ir::ResourceLowLevelModule {
+    use crate::verified_ir::{
+        Instruction, ResourceLowLevelBlock, ResourceLowLevelFunction, ResourceLowLevelModule,
+    };
+
+    ResourceLowLevelModule {
+        source: module.source.clone(),
+        functions: module
+            .functions
+            .iter()
+            .map(|function| ResourceLowLevelFunction {
+                name: function.name.clone(),
+                owner_model: function.owner_model.clone(),
+                locals: function.locals.clone(),
+                entry: crate::verified_ir::BlockId(function.entry),
+                blocks: function
+                    .blocks
+                    .iter()
+                    .map(|block| ResourceLowLevelBlock {
+                        id: crate::verified_ir::BlockId(block.id),
+                        instructions: block
+                            .instructions
+                            .iter()
+                            .cloned()
+                            .map(|operation| Instruction {
+                                result: None,
+                                kind: operation,
+                            })
+                            .collect(),
+                        terminator: block.terminator.clone(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+/// Reconstructs the resource operation stream from the verified low-level
+/// resource CFG. Used by emitters so the checked low-level form is their
+/// operation source; any non-resource instruction is rejected.
+pub fn from_low_level(
+    module: &crate::verified_ir::ResourceLowLevelModule,
+) -> Result<ResourceSsaModule, String> {
+    module
+        .functions
+        .iter()
+        .map(|function| {
+            let blocks = function
+                .blocks
+                .iter()
+                .map(|block| {
+                    let instructions = block
+                        .instructions
+                        .iter()
+                        .map(|instruction| match &instruction.kind {
+                            operation
+                                if operation.is_resource_operation()
+                                    && instruction.result.is_none() =>
+                            {
+                                Ok(operation.clone())
+                            }
+                            _ => Err(format!(
+                                "{}: instrucción no Resource en CFG de recursos",
+                                function.name
+                            )),
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok(ResourceBlock {
+                        id: block.id.0,
+                        instructions,
+                        terminator: block.terminator.clone(),
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            Ok(ResourceSsaFunction {
+                name: function.name.clone(),
+                owner_model: function.owner_model.clone(),
+                locals: function.locals.clone(),
+                blocks,
+                entry: function.entry.0,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()
+        .map(|functions| ResourceSsaModule {
+            functions,
+            source: module.source.clone(),
+        })
 }
 
 #[cfg(test)]

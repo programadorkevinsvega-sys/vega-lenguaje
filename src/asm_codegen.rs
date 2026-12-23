@@ -74,16 +74,17 @@ fn generate_with_resources(
     >,
     verify_binding: bool,
 ) -> Result<String, Vec<String>> {
-    if let Some(frontend) = module.frontend.as_ref() {
-        if frontend.declarations.iter().any(|declaration| {
+    let source = &resources.source;
+    {
+        if source.declarations.iter().any(|declaration| {
             declaration.kind == crate::verified_ir::FrontendDeclarationKind::Extern
         }) {
             return Err(vec![
                 "backend ASM: no se admite FFI ni bloques extern en esta etapa".into(),
             ]);
         }
-        if !frontend.declarations.is_empty() {
-            return Err(frontend
+        if !source.declarations.is_empty() {
+            return Err(source
                 .declarations
                 .iter()
                 .map(|declaration| {
@@ -94,7 +95,7 @@ fn generate_with_resources(
                 })
                 .collect());
         }
-        if !frontend.borrow_contracts.is_empty() {
+        if !source.borrow_contracts.is_empty() {
             return Err(vec![
                 "backend ASM: los contratos de retorno prestado requieren metadatos de préstamo low-level".into(),
             ]);
@@ -128,21 +129,18 @@ fn generate_with_resources(
             })
             .collect::<Vec<_>>()
     })?;
-    let has_string = module.frontend.as_ref().is_some_and(|frontend| {
-        frontend.functions.iter().any(|function| {
-            function.return_type == crate::verified_ir::Type::String
-                || function
-                    .locals
-                    .iter()
-                    .any(|local| local.ty == crate::verified_ir::Type::String)
-                || function
-                    .expressions
-                    .iter()
-                    .any(|expression| expression.ty == crate::verified_ir::Type::String)
-        })
+    let has_string = source.functions.iter().any(|function| {
+        function.return_type == crate::verified_ir::Type::String
+            || function
+                .locals
+                .iter()
+                .any(|local| local.ty == crate::verified_ir::Type::String)
+            || function
+                .expressions
+                .iter()
+                .any(|expression| expression.ty == crate::verified_ir::Type::String)
     });
-    let has_map = module.frontend.as_ref().is_some_and(|frontend| {
-        frontend.functions.iter().any(|function| {
+    let has_map = source.functions.iter().any(|function| {
             function
                 .locals
                 .iter()
@@ -150,10 +148,18 @@ fn generate_with_resources(
                 || function.expressions.iter().any(|expression| {
                     matches!(&expression.ty, crate::verified_ir::Type::Vega { head, .. } if head == "Map")
                 })
-        })
     });
     if has_string || has_map {
-        return crate::asm_string_codegen::generate(module, resources, drop_plans);
+        let lowered_for_emission;
+        let low_level = if let Some(low_level) = module.resource_low_level.as_ref() {
+            low_level
+        } else {
+            // Test-only compatibility APIs may pass verified Resource SSA
+            // directly. The production bundle binds this transformation.
+            lowered_for_emission = crate::resource_ir::lower_to_low_level(resources);
+            &lowered_for_emission
+        };
+        return crate::asm_string_codegen::generate(low_level, drop_plans);
     }
     if resources
         .functions
@@ -174,18 +180,23 @@ fn generate_with_resources(
             "backend ASM: no puede bajar Drop glue propietario; planes requeridos: {roots}"
         )]);
     }
-    let lowered = crate::verified_ir::lower_scalar_frontend(module).map_err(|errors| {
-        errors
-            .into_iter()
-            .map(|error| {
-                format!(
-                    "backend ASM: lowering SSA de '{}' falló: {}",
-                    error.function, error.message
-                )
-            })
-            .collect::<Vec<_>>()
-    })?;
-    generate_low_level_verified(&lowered)
+    if verify_binding {
+        let lowered = crate::verified_ir::lower_scalar_frontend(module).map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|error| {
+                    format!(
+                        "backend ASM: lowering SSA de '{}' falló: {}",
+                        error.function, error.message
+                    )
+                })
+                .collect::<Vec<_>>()
+        })?;
+        return generate_low_level_verified(&lowered);
+    }
+    Err(vec![
+        "backend ASM: falta una SSA escalar previamente verificada; no se vuelve a bajar Module.frontend durante codegen".into(),
+    ])
 }
 
 /// Production ASM entry point for the same canonical verified backend input
@@ -194,26 +205,8 @@ fn generate_with_resources(
 pub fn generate_from_verified_backend(
     backend: &crate::verified_backend::VerifiedBackendModule,
 ) -> Result<String, Vec<String>> {
-    let frontend = backend
-        .source()
-        .frontend
-        .as_ref()
-        .ok_or_else(|| vec!["backend ASM: entrada verificada sin frontend tipado".into()])?;
-    let can_emit_scalar_ssa = backend.scalar_ssa().is_some()
-        && backend.drop_plans().is_empty()
-        && frontend.declarations.is_empty()
-        && frontend.borrow_contracts.is_empty()
-        && backend
-            .resources()
-            .functions
-            .iter()
-            .all(|function| function.owner_model.definitions.is_empty());
-    if can_emit_scalar_ssa {
-        return generate_low_level_verified(
-            backend
-                .scalar_ssa()
-                .expect("scalar SSA validada por VerifiedBackendModule"),
-        );
+    if let Some(scalar_ssa) = backend.scalar_ssa() {
+        return generate_low_level_verified(scalar_ssa);
     }
     generate_with_resources(
         backend.source(),
@@ -568,6 +561,12 @@ fn generate_low_level_verified(module: &crate::verified_ir::Module) -> Result<St
                     | Inst::Borrow { .. }
                     | Inst::EndBorrow { .. }
                     | Inst::Drop { .. } => {
+                        return Err(vec![format!(
+                            "backend ASM: instrucción de ownership {:?} fuera del subset scalar",
+                            instruction.kind
+                        )]);
+                    }
+                    _ => {
                         return Err(vec![format!(
                             "backend ASM: instrucción de ownership {:?} fuera del subset scalar",
                             instruction.kind

@@ -51,7 +51,7 @@ La semántica normativa completa de los escalares numéricos está en [contratos
 - Lexer: enteros decimales convertidos a `i64`; flotantes decimales convertidos a `f64`; no hay sufijos, prefijos hex/bin/oct ni notación científica.
 - AST/parser: no existe nodo de cast `as`, operadores bitwise ni shifts; los literales solo son Int, Float, String y Bool.
 - Typeck: `require_numeric` acepta solo `Int` y `Float`. UInt, enteros explícitos y Float32/Float64 están registrados, pero no reciben la aritmética correspondiente. Int128/UInt128/IntPtr/UIntPtr no están registrados.
-- Backend: Verified scalar IR modela overflow checked para Int add/sub/mul/negate; ASM de producción lo verifica. El emisor C de bajo nivel está bajo `cfg(test)`, no es producción. Verified scalar IR aún no define división/resto. ASM de producción rechaza Float; no hay paridad numérica C/ASM certificada.
+- Backend: Verified scalar IR modela overflow checked para Int add/sub/mul/negate; ASM de producción lo verifica. El emisor C low-level de producción, igual que el ASM, admite solo el subset escalar `Unit`/`Int`/`Bool`; no implementa la matriz completa de escalares. Verified scalar IR aún no define división/resto. ASM de producción rechaza Float; no hay paridad numérica C/ASM certificada.
 
 Estas limitaciones son discrepancias de implementación respecto del contrato, no alternativas semánticas permitidas. No ampliar operadores ni tipos aceptados antes de completar lowering común, runtime, C, ASM y pruebas de la matriz normativa.
 
@@ -93,12 +93,12 @@ Esta tabla separa reconocimiento del frontend de soporte de extremo a extremo. L
 
 | Familia | Frontend/typeck | Resource SSA y runtime | Backend C | Backend ASM | Estado que debe comunicarse |
 |---|---|---|---|---|---|
-| `Int`, `Bool`, `Unit` | Reconocidos | CFG frontend verificado | Subconjunto documentado | Subconjunto escalar nativo | Implementación acotada; no representa todos los escalares |
-| `Float`, `Float32`, `Float64` | Nombres reconocidos | Sin cobertura completa común | No declarar paridad integral | Ruta escalar ASM los rechaza | Parcial |
+| `Int`, `Bool`, `Unit` | Reconocidos | SSA escalar low-level verificada | Subconjunto escalar de producción | Subconjunto escalar nativo | Implementación acotada; no representa todos los escalares |
+| `Float`, `Float32`, `Float64` | Nombres reconocidos | F64 está modelado en IR; sin lowering de producción | C lo rechaza | ASM lo rechaza | Reconocidos/modelados parcialmente; no implementados en backend |
 | Enteros de anchura fija | Typeck enumera hasta 64 bits; 128 bits y punteros no están en su catálogo builtin actual | Sin lowering integral completo | No certificado integralmente | Rechazados fuera del subconjunto escalar | Parcial/roadmap |
 | `String` / `str` | Tipados; ownership distingue propietario/vista | Resource SSA con identidad y transferencias para String raíz | String directo desde Resource SSA | String nativo desde Resource SSA | Subconjunto String completado según tarea; no equivale a soporte de agregados |
-| `List[T]` | Firma builtin parcial (`push`, `pop`, `get`, `contains`, `len`, `clear`) | Operaciones iniciales; identidad dinámica | `List[Int]` y usos auxiliares documentados | Listas auxiliares de Map; indexación solo `List[Int]` | No es una colección genérica completa |
-| `Map[K,V]` | Firmas builtin enumeradas | Operaciones explícitas y verificador de identidades de clave/valor | Especializaciones recursivas documentadas | Especializaciones recursivas documentadas | Implementación sustancial; T7 de Fase 6 parcial |
+| `List[T]` | Firma builtin parcial (`push`, `pop`, `get`, `contains`, `len`, `clear`, `clone`) | Operaciones Resource explícitas; identidad dinámica | `List[Int]`, `List[String]` y algunas listas de struct con layout; operaciones varían por especialización | Listas auxiliares de Map; indexación solo `List[Int]` | No es una colección genérica completa; ver operaciones exactas en BACKENDS |
+| `Map[K,V]` | Firmas builtin enumeradas | Operaciones explícitas, incluido `MapClone`, y verificador de identidades clave/valor | Especializaciones recursivas documentadas; incluye clone | Especializaciones recursivas documentadas; no incluye clone | Implementación acotada y distinta por backend; T7 de Fase 6 parcial |
 | `Option[T]`, `Result[T,E]` | Variantes, match, unwrap y propagación presentes | Integración parcial; Option para resultados de Map | Option acotado para Map; no general | Rechazados por ruta escalar | Parcial |
 | `Struct`, `Enum` | AST/parser/typeck reconocen declaraciones y genéricos | Layout y Drop parciales; no hay integración general de propietarios compuestos | Resource SSA C rechaza declaraciones Struct/Enum | ASM los rechaza en la ruta actual | Frontend parcial; backends pendientes |
 | `Tuple`, `Array[T,N]` | No están en el AST como literales ni en `BUILTIN_TYPES` como tipos builtin | Sin lowering/layout integral desde fuente | Sin soporte integral | Sin soporte integral | Roadmap; no disponibles en v0 actual |

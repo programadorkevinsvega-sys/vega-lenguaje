@@ -1,12 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::ownership_cfg::OwnershipTerminator;
-use crate::resource_ir::{
-    AllocationId, ResourceInstruction, ResourceSsaFunction, ResourceSsaModule,
-};
+use crate::resource_ir::{AllocationId, ResourceInstruction, ResourceSsaFunction};
 use crate::verified_ir::{
     FrontendAccess, FrontendBinaryOp, FrontendCallable, FrontendExpression, FrontendExpressionKind,
-    FrontendFunction, LayoutType, LocalId, Module, ParamMode, Type, ValueId,
+    FrontendFunction, LayoutType, LocalId, ParamMode, Type, ValueId,
 };
 
 const STRING_WORDS: usize = 7;
@@ -2362,14 +2360,12 @@ fn owner_kind(kind: crate::owner_model::OwnerIdentityKind) -> u32 {
 }
 
 pub(crate) fn generate(
-    module: &Module,
-    resources: &ResourceSsaModule,
+    low_level: &crate::verified_ir::ResourceLowLevelModule,
     drop_plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
 ) -> Result<String, Vec<String>> {
-    let frontend = module
-        .frontend
-        .as_ref()
-        .ok_or_else(|| vec!["backend ASM requiere la IR frontend verificada".into()])?;
+    let resources = crate::resource_ir::from_low_level(low_level)
+        .map_err(|message| vec![format!("backend ASM String: {message}")])?;
+    let frontend = &resources.source;
     if !frontend.declarations.is_empty() || !frontend.borrow_contracts.is_empty() {
         return Err(vec![
             "backend ASM String no admite declaraciones, FFI ni retornos prestados".into(),
@@ -3678,7 +3674,7 @@ impl<'a> FunctionEmitter<'a> {
             ResourceInstruction::InitializeOwner { .. }
             | ResourceInstruction::ReadOwner { .. }
             | ResourceInstruction::BorrowOwner { .. }
-            | ResourceInstruction::EndBorrow { .. } => {}
+            | ResourceInstruction::EndResourceBorrow { .. } => {}
             other => {
                 return Err(fail(
                     self.function,

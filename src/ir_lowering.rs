@@ -348,6 +348,7 @@ pub fn lower(
         functions: Vec::new(),
         frontend: Some(frontend),
         resource_ssa: None,
+        resource_low_level: None,
     };
     Ok(module)
 }

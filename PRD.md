@@ -4,6 +4,8 @@
 **Alcance base:** roadmap maestro de `docs/tipos.md` (fases 1–9).  
 **Regla de lectura:** este PRD fija el resultado objetivo. No convierte una capacidad diseñada o presente en código en una capacidad implementada, conectada o certificada.
 
+El estado observado de cada familia, incluido el subset concreto de C/ASM y las brechas actuales de IR/backend, se mantiene en [ESTADO-AVANCE.md](ESTADO-AVANCE.md) y en las fichas enlazadas desde allí. Este PRD conserva los requisitos finales aunque algunas capacidades ya tengan una implementación parcial; no es una tabla de soporte actual.
+
 ## 1. Objetivo
 
 Completar el soporte de los tipos aprobados de Vega en Resource SSA y en los backends C y ASM, preservando una sola semántica de tipos, ownership, préstamos, vidas útiles, límites y destrucción. La aceptación de una construcción exige que su semántica pueda verificarse antes de generar código; un backend que no la implemente debe rechazarla explícitamente.
@@ -123,4 +125,4 @@ Se preguntarán de una en una y en orden de bloqueo. Estas son las preguntas det
 
 El criterio de cierre de Fase 1.1 quedó resuelto por la instrucción del usuario y las fuentes citadas. La relación entre Fase 1.6 de Resource SSA y Fase 6 del roadmap de tipos quedó resuelta al comprobar que pertenecen a secuencias distintas, aunque se relacionen en su alcance. La siguiente pregunta pendiente es Q-02 (Fase 2). Después se continuará una pregunta por turno. Los RNF conservan estado “pendiente de aprobación” hasta recibir una respuesta afirmativa o ajuste.
 
-**Estado:** este PRD está en revisión; no se creó backlog ni se modificó código.
+**Estado:** este PRD continúa en revisión. Su aprobación, los umbrales RNF y las preguntas pendientes de §9 siguen sin resolverse; este documento no crea por sí solo un backlog de implementación.

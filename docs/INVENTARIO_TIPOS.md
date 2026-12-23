@@ -27,6 +27,8 @@ Estados usados en las tablas:
 - **Implementado acotado:** existe lowering/runtime/backend para un subconjunto concreto; se indica el target.
 - **Interno:** solo existe como representación del compilador/IR, no como tipo fuente habilitado.
 
+Para no confundir niveles, el estado por tipo se debe leer en cinco etapas separadas: contrato especificado, reconocimiento frontend, representación y verificación IR/Resource SSA, lowering ejecutable en backend/runtime y certificación por pruebas observadas. Las tablas siguientes indican el nivel alcanzado y su límite concreto; ninguna etapa implica automáticamente la siguiente.
+
 ## 2. Escalares nativos y tipos explícitos
 
 ### 2.1 Contrato aprobado para Vega
@@ -48,7 +50,7 @@ Todos son escalares primitivos de aridad cero, sin propiedad dinámica ni Drop; 
 
 **Semántica normativa:** enteros de precisión fija con overflow checked; división truncada hacia cero; resto con signo del dividendo; bitwise sobre N bits; shifts con conteo validado; flotantes IEEE-754 round-to-nearest, ties-to-even; sin fast-math; sin promociones ni conversiones implícitas. Las conversiones exactas fallan cuando el valor no es representable. La ficha normativa consolidada, las reglas de overflow y conversión, los vectores de prueba y los criterios de certificación están en [contratos_tipos.md](contratos_tipos.md), secciones 2.1–2.9.
 
-**Estado real:** `require_numeric` admite únicamente `Int` y `Float`. Los demás nombres registrados no obtienen automáticamente aritmética. La IR/backend solo cubre subconjuntos concretos; la tabla de nombres no implica lowering, runtime ni certificación.
+**Estado real:** `require_numeric` admite únicamente `Int` y `Float`. Los demás nombres registrados no obtienen automáticamente aritmética. La ruta escalar low-level de producción genera `Unit`, `Int` y `Bool`; no genera `Float` en C ni ASM. Float y F64 existen en el modelo IR, pero carecen de lowering de producción certificado. La tabla de nombres no implica ejecución.
 
 ### 2.2 Candidatos numéricos ampliados
 
@@ -118,7 +120,7 @@ La aridad indicada es la del contrato del constructor, no el número de tipos co
 
 | Constructor | Aridad | Rol | Registro actual |
 |---|---:|---|---|
-| `List[T]` | 1 | Secuencia dinámica propietaria | Registrado; C admite `List[Int]`; ASM lo usa en rutas auxiliares de Map |
+| `List[T]` | 1 | Secuencia dinámica propietaria | Registrado; Resource SSA representa operaciones explícitas; C admite `List[Int]` y especializaciones propietarias indicadas en BACKENDS; ASM la usa en rutas auxiliares de Map y solo indexa `List[Int]` |
 | `Map[K,V]` | 2 | Mapa hash propietario | Registrado; C/ASM admiten especializaciones concretas |
 | `Option[T]` | 1 | Ausencia explícita | Registrado como enum |
 | `Result[T,E]` | 2 | Éxito/error explícitos | Registrado como enum |
@@ -274,7 +276,7 @@ Las declaraciones fuente admiten `struct`, `enum`, `trait`, `impl`, parámetros 
 11. **Tipos funcionales:** fijar si las funciones/closures son valores de primera clase, cómo se tipan sus capturas y qué representa `Future[T]` en runtime.
 12. **Constantes genéricas:** definir sintaxis y representación de longitudes/shape/dimensiones constantes antes de habilitar `Array[T,N]` y tipos multidimensionales.
 11. **FFI:** inventariar tipos por ABI y target; un nombre opaco no implica layout ni seguridad.
-12. **API/implementación:** mantener matrices separadas para reconocimiento, IR/Resource SSA, runtime, C, ASM y certificación.
+12. **API/implementación:** mantener matrices separadas para reconocimiento, IR/Resource SSA, runtime, C, ASM y certificación. Para el detalle vigente por operación, consultar `BACKENDS_C_ASM.md`; los logs de tareas y auditorías antiguas son evidencia histórica, no estado actual.
 
 ## 16. Fuentes de verdad auditadas
 

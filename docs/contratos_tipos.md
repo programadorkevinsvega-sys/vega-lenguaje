@@ -144,7 +144,7 @@ El catálogo builtin registra `Int/UInt`, enteros explícitos de 8 a 64 bits y `
 
 Los literales enteros se tokenizan como `i64` y se infieren como `Int`; los decimales se convierten a `f64` y se infieren como `Float`. No hay sufijos, bases no decimales ni cast `as`. La representación actual no expresa directamente la magnitud positiva necesaria para el mínimo signed como literal unario.
 
-Verified scalar IR modela overflow `Checked`; ASM de producción exige esa política para `Int` en suma, resta, multiplicación y negación. El emisor C escalar verificado está bajo `cfg(test)`, no en producción. Verified scalar IR aún no define división/resto. ASM de producción rechaza F64; el emisor C escalar F64 bajo `cfg(test)` no constituye soporte de producción. No existe paridad numérica C/ASM certificada.
+Verified scalar IR modela overflow `Checked`; los emisores escalares de producción C y ASM aceptan `Unit`, `Int` y `Bool` dentro del subset documentado en `BACKENDS_C_ASM.md`. El modelo IR también contiene F64, pero C y ASM de producción rechazan Float. Verified scalar IR aún no define división/resto. No existe paridad numérica general C/ASM certificada.
 
 Estas brechas son gates de implementación, no excepciones a la semántica. Hasta cerrarlas, typeck/codegen deben rechazar operaciones y tipos fuera del subconjunto verificado.
 
@@ -555,7 +555,7 @@ Las operaciones concretas, algoritmos y contratos detallados se desarrollan en `
 | `keys()` | `List[K]`; receptor `read` | Crea una lista propietaria con copias/clones de las claves vivas. |
 | `values()` | `List[V]`; receptor `read` | Crea una lista propietaria con copias/clones de los valores vivos. |
 | `clear()` | `Unit`; receptor `mut` | Destruye claves y valores vivos y libera el almacenamiento interno del mapa. |
-| `clone()` | El frontend infiere `Map[K,V]` | El checker registra el método genérico, pero Resource SSA no tiene actualmente una instrucción `MapClone`; no declararlo disponible en los backends hasta conectar y probar su lowering. |
+| `clone()` | El frontend infiere `Map[K,V]` | Resource SSA representa `MapClone`; C lo baja para especializaciones admitidas. ASM carece de lowering de `MapClone` y debe rechazarlo. Esto no habilita clone universal ni disponibilidad común. |
 
 **Restricciones reales y brechas del compilador:**
 
@@ -567,7 +567,7 @@ Las operaciones concretas, algoritmos y contratos detallados se desarrollan en `
 - Los fallos de reserva del runtime actual siguen la ruta de panic/terminación; no existe todavía una API pública `try_reserve`/`try_insert` con `Result` ni garantía transaccional recuperable.
 - C y ASM deben rechazar antes de emitir código toda especialización, operación o contrato Hash/Eq que no puedan verificar y bajar. No existe fallback al AST ni entre backends.
 
-**Operaciones todavía no habilitadas como API estable:** `clone` en los backends de producción (no tiene instrucción Resource SSA propia), `get_mut`, `remove_entry`, `get_cloned`, `keys_cloned`, `values_cloned`, `iter`, `iter_mut`, `into_iter`, `capacity`, `reserve`, `try_reserve`, `try_insert` y `shrink_to_fit`. Algunas podrían derivarse de las operaciones actuales, pero no deben documentarse como disponibles hasta definir sus firmas, préstamos, errores y pruebas.
+**Operaciones todavía no habilitadas como API común estable:** ASM no implementa `clone`; C lo implementa solo para especializaciones admitidas. `get_mut`, `remove_entry`, `get_cloned`, `keys_cloned`, `values_cloned`, `iter`, `iter_mut`, `into_iter`, `capacity`, `reserve`, `try_reserve`, `try_insert` y `shrink_to_fit` no están disponibles como API general. Algunas podrían derivarse de las operaciones actuales, pero requieren firmas, préstamos, errores y pruebas propios.
 
 **Reglas de reemplazo y destrucción verificadas en la implementación actual:**
 
@@ -725,12 +725,12 @@ Esta sección registra las brechas que siguen abiertas después de comparar el c
 
 1. **Map — API tipada y semántica de runtime:** `insert` retorna `Unit`; al reemplazar conserva la clave almacenada y destruye la clave entrante equivalente y el valor anterior. No devuelve el valor anterior. `remove` devuelve `Option[V]` moviendo el valor y destruyendo la clave almacenada.
 2. **Map — lecturas propietarias:** `get` devuelve `Option[V]` clonando el valor encontrado; `keys` y `values` devuelven listas propietarias clonadas. No son vistas prestadas. Typeck no expresa todavía las cotas `Clone` requeridas por estas operaciones; hacer cumplir esas obligaciones es una brecha real antes de ampliar tipos admitidos.
-3. **Map — operaciones explícitas en Resource SSA:** existen `MapRead` para `get`, `contains_key`, `keys`, `values`, `len` e `is_empty`; `MapMutate` para `insert`, `remove` y `clear`; y `MapInsert` para literales con IDs distintos de clave y valor. No existe aún `MapClone`; el método genérico reconocido por el frontend no debe declararse soportado por los backends.
+3. **Map — operaciones explícitas en Resource SSA:** existen `MapRead` para `get`, `contains_key`, `keys`, `values`, `len` e `is_empty`; `MapMutate` para `insert`, `remove` y `clear`; `MapInsert` para literales con IDs distintos de clave y valor; y `MapClone`. Resource SSA conserva estas operaciones, pero la disponibilidad depende del lowering concreto: C implementa clone en sus especializaciones admitidas y ASM lo rechaza.
 4. **Map — restricciones y backends:** C y ASM aceptan claves `Int`/`String` y especializaciones de valor `Int`, `Bool`, `String`, `List` y `Map` admitidas recursivamente. Las combinaciones ejecutadas se enumeran en `docs/BACKENDS_C_ASM.md`; no todas las combinaciones del producto cartesiano están certificadas. ASM limita la indexación de listas auxiliares proyectadas a `List[Int]`.
 5. **Map — fallos:** el runtime actual no expone `try_reserve` ni `try_insert` como `Result`; los fallos de reserva siguen su ruta de panic/terminación. Una API recuperable requiere definir consumo/devolución de argumentos y atomicidad.
 6. **Longitudes:** typeck todavía devuelve `Int` para `String.len`, `List.len` y `Map.len`, mientras la especificación v0 fija `UIntPtr` para longitudes/capacidades/índices. Es una deuda de implementación; corregir typeck, checker, Resource SSA, backends, biblioteca y pruebas de forma coordinada.
 7. **List — lectura de elementos:** typeck registra `get(Int) -> Option[T]`, pero no existe vista genérica prestada ni cota Clone para T propietario. La firma no resuelve por sí sola su semántica; mantener el soporte backend en los subconjuntos documentados.
-8. **List — soporte real:** C admite `List[Int]`; ASM usa listas auxiliares en Map y solo indexa `List[Int]`. No afirmar List genérico completo.
+8. **List — soporte real:** C admite `List[Int]`, `List[String]` y algunos elementos struct no genéricos con layout verificado, con operaciones limitadas a lo descrito en `BACKENDS_C_ASM.md`. ASM usa listas auxiliares en Map y solo indexa `List[Int]`; otras listas proyectadas admitidas pueden construirse y destruirse. No afirmar List genérico completo.
 9. **Vistas e iteradores:** no existe aún una familia general de referencias/iteradores genéricos para `get_mut`, `iter`, `iter_mut` y operaciones equivalentes. No exponerlas como API estable.
 10. **Traits de claves:** aunque `Hash`, `Eq` y `Ord` son nombres de traits reconocidos, el frontend no aplica todavía cotas intrínsecas generales de Map/Set/SortedMap. Los backends aplican restricciones concretas y rechazan claves fuera de su implementación verificada.
 11. **Métodos no declarados:** no permitir que la resolución a `Dyn` de métodos desconocidos se interprete como una API válida. Debe producirse diagnóstico o resolverse mediante firma estándar/contrato explícito.
@@ -738,7 +738,7 @@ Esta sección registra las brechas que siguen abiertas después de comparar el c
 ### 10.2 Tipos, escalares y backend
 
 12. **Anchuras numéricas:** el catálogo aprobado documenta `Int128`, `UInt128`, `IntPtr` y `UIntPtr`, pero no están todos en `BUILTIN_TYPES` de typeck. Los nombres de 128 bits y punteros no deben presentarse como aceptados por el compilador actual.
-13. **Float y Char:** typeck reconoce nombres `Float32`, `Float64` y `Char`, pero `require_numeric` solo admite `Int` y `Float`; no hay literal Char. La IR escalar modela F64, pero el generador C de bajo nivel que emite F64 está bajo `cfg(test)` y ASM de producción rechaza F64. No afirmar codegen C/ASM de producción para Float.
+13. **Float y Char:** typeck reconoce nombres `Float32`, `Float64` y `Char`, pero `require_numeric` solo admite `Int` y `Float`; no hay literal Char. La IR escalar modela F64, pero C y ASM de producción rechazan Float. No afirmar codegen de producción para Float.
 14. **Box y colecciones adicionales:** `Box`, `Set`, `SortedMap`, `SortedSet` y `Deque` no forman parte del catálogo builtin actual de typeck ni tienen backends completos. Son roadmap, no APIs disponibles.
 15. **Struct/Enum y agregados:** el frontend puede declarar y comprobar Struct/Enum y genéricos, pero Resource SSA C rechaza declaraciones Struct/Enum y ASM también las rechaza en su ruta actual. Layout/Drop parciales no equivalen a codegen integral.
 16. **Option/Result:** typeck reconoce variantes, `match`, `unwrap` y propagación `?`; C usa Option en resultados de Map dentro de un subconjunto concreto. No existe soporte general de Option/Result en ambos backends.

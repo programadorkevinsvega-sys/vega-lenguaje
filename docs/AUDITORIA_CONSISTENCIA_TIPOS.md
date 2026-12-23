@@ -1,5 +1,7 @@
 # Auditoría de consistencia del sistema de tipos
 
+> **Informe histórico, no estado vigente.** Esta auditoría describe exclusivamente el commit indicado abajo (`491a06c`). Sus observaciones sobre List[String], MapClone, los emisores escalares y los límites de backend pueden haber quedado obsoletas. Para el estado actual, usar [INVENTARIO_TIPOS.md](INVENTARIO_TIPOS.md), [BACKENDS_C_ASM.md](BACKENDS_C_ASM.md), [IR_VEGA_V0.md](IR_VEGA_V0.md) y [contratos_tipos.md](contratos_tipos.md). Las secciones siguientes se conservan como registro de hallazgos históricos y no deben citarse como afirmaciones sobre el código actual.
+
 - **Rama auditada:** \`feature/phase-1-1-owner-model-completion\`
 - **PR:** #10, abierto como Draft
 - **Commit base de la auditoría:** \`491a06ceb7cda2f15dcb175a6f6bff7fa1248a20\`

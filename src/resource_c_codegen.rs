@@ -5663,9 +5663,8 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 Ok(())
             }
-            ResourceInstruction::BorrowOwner { .. } | ResourceInstruction::EndBorrow { .. } => {
-                Ok(())
-            }
+            ResourceInstruction::BorrowOwner { .. }
+            | ResourceInstruction::EndResourceBorrow { .. } => Ok(()),
             ResourceInstruction::AssumeVariant { place, variant } => {
                 let ty = self.local_type(place.local)?.0;
                 let supported_option =
@@ -7108,23 +7107,26 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
             "Resource SSA no corresponde exactamente al frontend suministrado",
         ));
     }
-    generate_verified(frontend, resources)
+    let low_level = crate::resource_ir::lower_to_low_level(resources);
+    generate_verified(&low_level)
 }
 
 /// Emit from the Resource SSA instance already bound to a private
 /// `VerifiedBackendModule`. This entry point checks the IR's own invariants
 /// without lowering the frontend a second time to recreate OwnerIds.
 pub(crate) fn generate_verified(
-    frontend: &FrontendModule,
-    resources: &ResourceSsaModule,
+    low_level: &crate::verified_ir::ResourceLowLevelModule,
 ) -> Result<String> {
-    if let Some(reason) = support_error(frontend, resources) {
+    let resources = crate::resource_ir::from_low_level(low_level)
+        .map_err(|message| err("<Resource low-level C>", message))?;
+    let frontend = &resources.source;
+    if let Some(reason) = support_error(frontend, &resources) {
         return Err(err(
             "<Resource SSA C>",
             format!("sin lowering C completo: {}", reason),
         ));
     }
-    crate::resource_ir::verify(resources).map_err(|errors| {
+    crate::resource_ir::verify(&resources).map_err(|errors| {
         err(
             "<Resource SSA>",
             errors
@@ -8340,7 +8342,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     | ResourceInstruction::ReadOwner { .. }
                     | ResourceInstruction::MoveOwner { .. }
                     | ResourceInstruction::BorrowOwner { .. }
-                    | ResourceInstruction::EndBorrow { .. }
+                    | ResourceInstruction::EndResourceBorrow { .. }
                     | ResourceInstruction::DropOwner { .. }
                     | ResourceInstruction::AssumeVariant { .. }
                     | ResourceInstruction::AssignOwner { .. }
@@ -8533,6 +8535,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                 }
                             })
                     }
+                    _ => false,
                 };
                 if !supported {
                     return Some(format!(

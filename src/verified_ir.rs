@@ -240,6 +240,158 @@ pub enum InstructionKind {
     Drop {
         local: LocalId,
     },
+    // Resource operations have explicit low-level variants. They retain the
+    // original SSA/owner/allocation identities and are verified against the
+    // bound Resource SSA module before emission.
+    Allocate {
+        allocation: crate::resource_ir::AllocationId,
+        value: ValueId,
+        owner_slot: Option<LocalId>,
+        kind: crate::resource_ir::ContainerKind,
+        capacity: u32,
+    },
+    AllocateString {
+        allocation: crate::resource_ir::AllocationId,
+        value: ValueId,
+        owner_slot: Option<LocalId>,
+        owner: crate::owner_model::OwnerId,
+        bytes: Vec<u8>,
+        byte_len: u32,
+        capacity: u32,
+    },
+    ConstructStruct {
+        value: ValueId,
+        name: String,
+        arguments: Vec<ValueId>,
+        owner_slot: Option<LocalId>,
+    },
+    ConstructResult {
+        value: ValueId,
+        variant: String,
+        payload: ValueId,
+        owner_slot: Option<LocalId>,
+    },
+    ListInsert {
+        container: ValueId,
+        element: ValueId,
+        id: crate::resource_ir::DynamicElementId,
+    },
+    ListClone {
+        call: ValueId,
+        source: ValueId,
+        owner_slot: Option<LocalId>,
+    },
+    MapClone {
+        call: ValueId,
+        source: ValueId,
+        owner_slot: Option<LocalId>,
+    },
+    MapInsert {
+        container: ValueId,
+        key: ValueId,
+        value: ValueId,
+        key_id: crate::resource_ir::DynamicElementId,
+        value_id: crate::resource_ir::DynamicElementId,
+    },
+    MapRead {
+        call: ValueId,
+        container: ValueId,
+        operation: crate::resource_ir::MapReadOperation,
+        arguments: Vec<ValueId>,
+    },
+    ListMutate {
+        call: ValueId,
+        container: ValueId,
+        operation: crate::resource_ir::ListOperation,
+        arguments: Vec<ValueId>,
+        inserted_id: Option<crate::resource_ir::DynamicElementId>,
+    },
+    MapMutate {
+        call: ValueId,
+        container: ValueId,
+        operation: crate::resource_ir::MapOperation,
+        arguments: Vec<ValueId>,
+        inserted_key_id: Option<crate::resource_ir::DynamicElementId>,
+        inserted_value_id: Option<crate::resource_ir::DynamicElementId>,
+    },
+    InitializeOwner {
+        place: crate::ownership_cfg::PlacePath,
+    },
+    ReadOwner {
+        place: crate::ownership_cfg::PlacePath,
+    },
+    MoveOwner {
+        place: crate::ownership_cfg::PlacePath,
+    },
+    BorrowOwner {
+        place: crate::ownership_cfg::PlacePath,
+        mutable: bool,
+    },
+    EndResourceBorrow {
+        loan: crate::ownership_cfg::LoanId,
+    },
+    DropOwner {
+        place: crate::ownership_cfg::PlacePath,
+        ty: Type,
+        conditional: bool,
+    },
+    AssignOwner {
+        local: LocalId,
+        value: ValueId,
+        replaces_owner: bool,
+    },
+    AssignLocal {
+        local: LocalId,
+        value: ValueId,
+    },
+    BindPattern {
+        source: crate::ownership_cfg::PlacePath,
+        local: LocalId,
+    },
+    AssignPlace {
+        target: ValueId,
+        value: ValueId,
+    },
+    Invoke {
+        call: ValueId,
+    },
+    Evaluate(ValueId),
+    AssumeVariant {
+        place: crate::ownership_cfg::PlacePath,
+        variant: String,
+    },
+}
+
+impl InstructionKind {
+    pub fn is_resource_operation(&self) -> bool {
+        matches!(
+            self,
+            Self::Allocate { .. }
+                | Self::AllocateString { .. }
+                | Self::ConstructStruct { .. }
+                | Self::ConstructResult { .. }
+                | Self::ListInsert { .. }
+                | Self::ListClone { .. }
+                | Self::MapClone { .. }
+                | Self::MapInsert { .. }
+                | Self::MapRead { .. }
+                | Self::ListMutate { .. }
+                | Self::MapMutate { .. }
+                | Self::InitializeOwner { .. }
+                | Self::ReadOwner { .. }
+                | Self::MoveOwner { .. }
+                | Self::BorrowOwner { .. }
+                | Self::EndResourceBorrow { .. }
+                | Self::DropOwner { .. }
+                | Self::AssignOwner { .. }
+                | Self::AssignLocal { .. }
+                | Self::BindPattern { .. }
+                | Self::AssignPlace { .. }
+                | Self::Invoke { .. }
+                | Self::Evaluate(_)
+                | Self::AssumeVariant { .. }
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -288,6 +440,31 @@ pub struct Module {
     /// resource lowering gate. Scalar SSA and resource operations therefore
     /// travel as one immutable backend input rather than as unrelated values.
     pub resource_ssa: Option<crate::resource_ir::ResourceSsaModule>,
+    /// Explicit resource instructions in the low-level module CFG, produced
+    /// by the verified Resource SSA transformation.
+    pub resource_low_level: Option<ResourceLowLevelModule>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResourceLowLevelModule {
+    pub functions: Vec<ResourceLowLevelFunction>,
+    pub source: FrontendModule,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceLowLevelFunction {
+    pub name: String,
+    pub owner_model: crate::owner_model::OwnerFunction,
+    pub locals: Vec<(LocalId, Type, Option<ParamMode>)>,
+    pub blocks: Vec<ResourceLowLevelBlock>,
+    pub entry: BlockId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceLowLevelBlock {
+    pub id: BlockId,
+    pub instructions: Vec<Instruction>,
+    pub terminator: crate::ownership_cfg::OwnershipTerminator,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,7 +497,7 @@ pub struct FrontendDeclaration {
     pub abi: Option<FrontendAbi>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FrontendModule {
     pub functions: Vec<FrontendFunction>,
     /// Declaraciones de módulo que deben conservarse aunque un backend todavía
@@ -821,6 +998,33 @@ pub fn verify_with_target(
                 message: format!("Resource SSA enlazada inválida: {}", error.message),
             }));
         }
+        let Some(lowered) = &module.resource_low_level else {
+            diagnostics.push(Diagnostic {
+                function: "<módulo>".into(),
+                block: None,
+                instruction: None,
+                message: "Resource SSA enlazada sin lowering low-level de operaciones".into(),
+            });
+            return Err(diagnostics);
+        };
+        let expected = crate::resource_ir::lower_to_low_level(resources);
+        if lowered != &expected {
+            diagnostics.push(Diagnostic {
+                function: "<módulo>".into(),
+                block: None,
+                instruction: None,
+                message:
+                    "instrucciones Resource low-level no corresponden a la Resource SSA enlazada"
+                        .into(),
+            });
+        }
+    } else if module.resource_low_level.is_some() {
+        diagnostics.push(Diagnostic {
+            function: "<módulo>".into(),
+            block: None,
+            instruction: None,
+            message: "operaciones Resource low-level sin Resource SSA de origen".into(),
+        });
     }
 
     for function in &module.functions {
@@ -1244,6 +1448,7 @@ fn instruction_uses(kind: &InstructionKind) -> Vec<ValueId> {
         InstructionKind::Binary { left, right, .. } => vec![*left, *right],
         InstructionKind::Call { args, .. } => args.clone(),
         InstructionKind::Print { value } => vec![*value],
+        _ => Vec::new(),
     }
 }
 
@@ -1333,6 +1538,15 @@ fn verify_instruction_types(context: &FunctionContext<'_>, diagnostics: &mut Vec
                     Constant::I64(_) => Type::I64,
                     Constant::F64Bits(_) => Type::F64,
                 }),
+                kind if kind.is_resource_operation() => {
+                    diagnostics.push(Diagnostic::at(
+                        context.function,
+                        block.id,
+                        Some(index),
+                        "operación Resource fuera de ResourceLowLevelModule",
+                    ));
+                    None
+                }
                 InstructionKind::LoadCopy { local } => match local_decl(context.function, *local) {
                     Some(decl) if decl.ty.is_copy() && !decl.ty.is_reference() => {
                         Some(decl.ty.clone())
@@ -1608,6 +1822,15 @@ fn verify_instruction_types(context: &FunctionContext<'_>, diagnostics: &mut Vec
                         None
                     }
                 },
+                _ => {
+                    diagnostics.push(Diagnostic::at(
+                        context.function,
+                        block.id,
+                        Some(index),
+                        "operación Resource fuera de ResourceLowLevelModule",
+                    ));
+                    None
+                }
             };
             check_result(context, block.id, index, instruction, expected, diagnostics);
         }
@@ -2789,6 +3012,7 @@ fn verify_owned_temporaries(context: &FunctionContext<'_>, diagnostics: &mut Vec
                 | InstructionKind::Binary { .. }
                 | InstructionKind::Print { .. }
                 | InstructionKind::Drop { .. } => {}
+                _ => {}
             }
         }
 
@@ -3085,6 +3309,9 @@ fn transfer_instruction(
     };
     match &instruction.kind {
         InstructionKind::Const { .. } => {}
+        kind if kind.is_resource_operation() => {
+            report("operación Resource fuera de ResourceLowLevelModule".to_owned())
+        }
         InstructionKind::LoadCopy { local } => {
             if let Some(decl) = local_decl(context.function, *local) {
                 let local_state = state.locals[local.0 as usize];
@@ -3300,6 +3527,7 @@ fn transfer_instruction(
         InstructionKind::Unary { .. }
         | InstructionKind::Binary { .. }
         | InstructionKind::Print { .. } => {}
+        _ => report("operación Resource fuera de ResourceLowLevelModule".to_owned()),
     }
 }
 
@@ -3350,6 +3578,7 @@ pub fn lower_scalar_frontend(module: &Module) -> Result<Module, Vec<Diagnostic>>
         functions,
         frontend: module.frontend.clone(),
         resource_ssa: module.resource_ssa.clone(),
+        resource_low_level: module.resource_low_level.clone(),
     };
     verify(&lowered)?;
     Ok(lowered)
@@ -4038,6 +4267,7 @@ mod tests {
             functions: vec![function],
             frontend: None,
             resource_ssa: None,
+            resource_low_level: None,
         })
     }
 
@@ -4091,6 +4321,7 @@ mod tests {
                 monomorphized_instances: Vec::new(),
             }),
             resource_ssa: None,
+            resource_low_level: None,
         };
         assert!(verify_with_target(
             &module,
@@ -4474,6 +4705,7 @@ mod tests {
             functions: vec![callee, caller],
             frontend: None,
             resource_ssa: None,
+            resource_low_level: None,
         });
         assert!(has_error(result, "después de EndBorrow"));
     }
@@ -4540,6 +4772,7 @@ mod tests {
             functions: vec![callee, caller],
             frontend: None,
             resource_ssa: None,
+            resource_low_level: None,
         });
         assert!(has_error(result, "aliasing incompatible"));
     }
@@ -4721,6 +4954,7 @@ mod tests {
             functions: vec![callee, caller],
             frontend: None,
             resource_ssa: None,
+            resource_low_level: None,
         })
         .is_ok());
     }

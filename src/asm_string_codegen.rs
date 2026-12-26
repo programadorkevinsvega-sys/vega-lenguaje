@@ -1281,6 +1281,52 @@ lg_string_clone:
     leave
     ret
 .size lg_string_clone, .-lg_string_clone
+
+.type lg_string_from_i64, @function
+lg_string_from_i64:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $80, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    movq %rdx, -24(%rbp)
+    movq %rcx, -32(%rbp)
+    movq %r8, -40(%rbp)
+    leaq -72(%rbp), %rdi
+    movq $64, %rsi
+    leaq .Lvega_fmt_i64_raw(%rip), %rdx
+    movq -16(%rbp), %rcx
+    xorl %eax, %eax
+    call snprintf@PLT
+    testl %eax, %eax
+    js .Lvega_string_runtime_failure
+    movq %rax, -48(%rbp)
+    leaq 1(%rax), %rdi
+    call malloc@PLT
+    testq %rax, %rax
+    je .Lvega_string_runtime_failure
+    movq %rax, -56(%rbp)
+    movq %rax, %rdi
+    leaq -72(%rbp), %rsi
+    movq -48(%rbp), %rdx
+    incq %rdx
+    call memcpy@PLT
+    movq -8(%rbp), %r10
+    movq -56(%rbp), %rax
+    movq %rax, 0(%r10)
+    movq -48(%rbp), %rax
+    movq %rax, 8(%r10)
+    movq $1, 16(%r10)
+    movq -24(%rbp), %rax
+    movq %rax, 24(%r10)
+    movq -32(%rbp), %rax
+    movq %rax, 32(%r10)
+    movq -40(%rbp), %rax
+    movq %rax, 40(%r10)
+    movq $1, 48(%r10)
+    leave
+    ret
+.size lg_string_from_i64, .-lg_string_from_i64
 "#
 }
 
@@ -2568,6 +2614,35 @@ pub(crate) fn generate(
     let resources = crate::resource_ir::from_low_level(low_level)
         .map_err(|message| vec![format!("backend ASM String: {message}")])?;
     let frontend = &resources.source;
+    for function in &resources.functions {
+        for value in &function.values {
+            let crate::resource_ir::ResourceValueOperation::Call {
+                callee: crate::resource_ir::ResourceCallable::Named(name),
+                arguments,
+                ..
+            } = &value.kind
+            else {
+                continue;
+            };
+            if name == "to_string" {
+                let argument_type = (arguments.len() == 1)
+                    .then(|| {
+                        function
+                            .values
+                            .iter()
+                            .find(|candidate| candidate.id == arguments[0])
+                            .map(|argument| &argument.ty)
+                    })
+                    .flatten();
+                if value.ty != Type::String || argument_type != Some(&Type::I64) {
+                    return Err(vec![format!(
+                        "backend ASM: to_string solo tiene lowering verificado para Int; en '{}' ValueId {} contiene {:?} -> {:?}",
+                        function.name, value.id.0, argument_type, value.ty
+                    )]);
+                }
+            }
+        }
+    }
     if frontend.declarations.iter().any(|declaration| {
         !matches!(
             declaration.kind,
@@ -2590,6 +2665,7 @@ pub(crate) fn generate(
     let mut literals = HashMap::<AllocationId, Literal>::new();
     let mut contains_string = false;
     let mut contains_map = false;
+    let mut contains_list = false;
     let mut contains_struct = false;
     let mut contains_result = false;
     let mut runtime_maps = BTreeSet::new();
@@ -2693,6 +2769,7 @@ pub(crate) fn generate(
             }
             contains_string |= local.ty == Type::String;
             contains_map |= is_supported_map_type(&local.ty);
+            contains_list |= is_supported_list_type(&local.ty);
             contains_struct |= is_supported_struct_type(&local.ty, drop_plans);
             contains_result |= is_supported_result_type(&local.ty, drop_plans);
             contains_string |= is_supported_result_type(&local.ty, drop_plans)
@@ -2714,6 +2791,7 @@ pub(crate) fn generate(
         }
         contains_string |= function.return_type == Type::String;
         contains_map |= is_supported_map_type(&function.return_type);
+        contains_list |= is_supported_list_type(&function.return_type);
         contains_struct |= is_supported_struct_type(&function.return_type, drop_plans);
         contains_result |= is_supported_result_type(&function.return_type, drop_plans);
         contains_string |= is_supported_result_type(&function.return_type, drop_plans)
@@ -2728,6 +2806,10 @@ pub(crate) fn generate(
             .values
             .iter()
             .any(|expression| is_supported_map_type(&expression.ty));
+        contains_list |= resource_function
+            .values
+            .iter()
+            .any(|expression| is_supported_list_type(&expression.ty));
         contains_struct |= resource_function
             .values
             .iter()
@@ -2829,7 +2911,7 @@ pub(crate) fn generate(
             "backend ASM Resource no tiene Drop glue para el tipo propietario solicitado".into(),
         ]);
     }
-    if !contains_string && !contains_map && !contains_struct && !contains_result {
+    if !contains_string && !contains_map && !contains_list && !contains_struct && !contains_result {
         return Err(vec![
             "backend ASM Resource se invocó sin recursos String o Map compatibles".into(),
         ]);
@@ -2849,7 +2931,7 @@ pub(crate) fn generate(
     }
 
     let mut output = String::from(
-        "        .section .rodata\n.Lvega_fmt_int:\n    .string \"%ld\\n\"\n.Lvega_true:\n    .string \"true\"\n.Lvega_false:\n    .string \"false\"\n.Lvega_alloc_error:\n    .ascii \"panic: fallo al concatenar String\\n\"\n.Lvega_overflow_error:\n    .ascii \"panic: String demasiado grande para concatenar\\n\"\n.Lvega_owner_error:\n    .ascii \"panic: estado de String propietario invalido\\n\"\n.Lvega_map_error:\n            .ascii \"panic: estado o asignacion de Map invalido\\n\"\n.Lvega_map_ids_error:\n    .ascii \"panic: Map element identity leak\\n\"\n.Lvega_option_error:\n    .ascii \"panic: unwrap de Option[Int] sin valor\\n\"\n",
+        "        .section .rodata\n.Lvega_fmt_int:\n    .string \"%ld\\n\"\n.Lvega_fmt_i64_raw:\n    .string \"%ld\"\n.Lvega_true:\n    .string \"true\"\n.Lvega_false:\n    .string \"false\"\n.Lvega_alloc_error:\n    .ascii \"panic: fallo al concatenar String\\n\"\n.Lvega_overflow_error:\n    .ascii \"panic: String demasiado grande para concatenar\\n\"\n.Lvega_owner_error:\n    .ascii \"panic: estado de String propietario invalido\\n\"\n.Lvega_map_error:\n            .ascii \"panic: estado o asignacion de Map invalido\\n\"\n.Lvega_map_ids_error:\n    .ascii \"panic: Map element identity leak\\n\"\n.Lvega_option_error:\n    .ascii \"panic: unwrap de Option[Int] sin valor\\n\"\n",
     );
     for literal in literals.values() {
         output.push_str(&format!("{}:\n", literal.label));
@@ -5812,6 +5894,26 @@ impl<'a> FunctionEmitter<'a> {
         pending_moves: &mut BTreeSet<LocalId>,
     ) -> Result<(), String> {
         let expression = self.expression(call)?.clone();
+        if matches!(&callee, crate::resource_ir::ResourceCallable::Named(name) if name == "to_string")
+            && arguments.len() == 1
+            && expression.ty == Type::String
+            && self.expression(arguments[0])?.ty == Type::I64
+        {
+            let argument = arguments[0];
+            self.emit_expression(argument, pending_moves)?;
+            let owner = self.owner_for(call)?;
+            self.line(format!("leaq {}(%rbp), %rdi", self.value_storage(call)?));
+            self.line(format!(
+                "movq {}, %rsi",
+                field(self.value_storage(argument)?, 0)
+            ));
+            self.line(format!("movq ${}, %rdx", owner.function));
+            self.line(format!("movq ${}, %rcx", owner.index));
+            self.line(format!("movq ${}, %r8", owner_kind(owner.kind)));
+            self.line("call lg_string_from_i64");
+            self.emitted.insert(call);
+            return Ok(());
+        }
         if matches!(&callee, crate::resource_ir::ResourceCallable::Named(name) if name == "error") {
             return self.emit_error_value(call, arguments, pending_moves);
         }

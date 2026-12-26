@@ -142,39 +142,22 @@ fn generate_with_resources(
             })
             .collect::<Vec<_>>()
     })?;
-    let has_string = resource_module_has_type(resources, |ty| {
-        matches!(ty, crate::verified_ir::Type::String)
-            || matches!(ty, crate::verified_ir::Type::Vega { head, .. } if head == "String")
-    }) || drop_plans.values().any(|plan| {
-        plan.functions
-            .values()
-            .any(|body| matches!(body, crate::drop_glue::DropGlueBody::String))
+    let lowered_for_emission;
+    let low_level = if let Some(low_level) = module.resource_low_level.as_ref() {
+        low_level
+    } else {
+        lowered_for_emission = crate::resource_ir::lower_to_low_level(resources);
+        &lowered_for_emission
+    };
+    let has_resource_operations = low_level.functions.iter().any(|function| {
+        function.blocks.iter().any(|block| {
+            block
+                .instructions
+                .iter()
+                .any(|instruction| instruction.kind.is_resource_operation())
+        })
     });
-    let has_map = resource_module_has_type(
-        resources,
-        |ty| matches!(ty, crate::verified_ir::Type::Vega { head, .. } if head == "Map"),
-    );
-    let has_struct = drop_plans.values().any(|plan| {
-        matches!(
-            plan.functions.get(&plan.root),
-            Some(crate::drop_glue::DropGlueBody::Struct { .. })
-        )
-    });
-    let has_result = resource_module_has_type(resources, |ty| {
-        matches!(ty, crate::verified_ir::Type::Vega { head, .. } if head == "Result")
-    }) || drop_plans.keys().any(|layout| {
-        matches!(layout, crate::verified_ir::LayoutType::Named { name, .. } if name == "Result")
-    });
-    if has_string || has_map || has_struct || has_result {
-        let lowered_for_emission;
-        let low_level = if let Some(low_level) = module.resource_low_level.as_ref() {
-            low_level
-        } else {
-            // Test-only compatibility APIs may pass verified Resource SSA
-            // directly. The production bundle binds this transformation.
-            lowered_for_emission = crate::resource_ir::lower_to_low_level(resources);
-            &lowered_for_emission
-        };
+    if has_resource_operations || !drop_plans.is_empty() {
         return crate::asm_string_codegen::generate(low_level, drop_plans);
     }
     if resources
@@ -213,28 +196,6 @@ fn generate_with_resources(
     Err(vec![
         "backend ASM: falta una SSA escalar previamente verificada; no se vuelve a bajar Module.frontend durante codegen".into(),
     ])
-}
-
-/// Resource backend routing must use types already carried by Resource SSA,
-/// rather than walking frontend expression trees a second time.
-fn resource_module_has_type(
-    resources: &crate::resource_ir::ResourceSsaModule,
-    predicate: impl Fn(&crate::verified_ir::Type) -> bool,
-) -> bool {
-    resources.functions.iter().any(|function| {
-        predicate(&function.owner_model.return_type)
-            || function.locals.iter().any(|(_, ty, _)| predicate(ty))
-            || function
-                .owner_model
-                .parameters
-                .iter()
-                .any(|(_, _, ty)| predicate(ty))
-            || function
-                .owner_model
-                .value_bindings
-                .iter()
-                .any(|binding| predicate(&binding.ty))
-    })
 }
 
 /// Production ASM entry point for the same canonical verified backend input
@@ -677,13 +638,15 @@ mod tests {
         for function in &mut resources.source.functions {
             function.expressions.clear();
         }
-
-        assert!(resource_module_has_type(&resources, |ty| {
-            matches!(ty, crate::verified_ir::Type::String)
-        }));
-        assert!(resource_module_has_type(&resources, |ty| {
-            matches!(ty, crate::verified_ir::Type::Vega { head, .. } if head == "Map")
-        }));
+        let drop_plans = crate::drop_glue::build_module_drop_plans(
+            &resources.source,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        )
+        .expect("layouts verificados");
+        let assembly = generate_with_resources(&module, &resources, &drop_plans, false)
+            .expect("dispatch desde instrucciones Resource low-level");
+        assert!(assembly.contains(".type lg_map_i64_init"), "{assembly}");
+        assert!(assembly.contains(".type lg_string_drop"), "{assembly}");
     }
 
     #[test]
@@ -709,6 +672,109 @@ mod tests {
         let actual = crate::asm_string_codegen::generate(&detached_source, backend.drop_plans())
             .expect("ASM no consulta expresiones frontend");
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn owned_string_from_i64_executes_equivalently_in_c_and_asm() {
+        let source = r#"
+fn longitud(s: String) -> Int:
+    return s.len()
+
+fn main():
+    texto = "prestamo de lectura"
+    n = longitud(texto)
+    print(to_string(n))
+    print(texto)
+"#;
+        let module = lower_verified_source(source).expect("frontend verificado");
+        let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
+            .expect("bundle verificado");
+        let assembly = generate_from_verified_backend(&backend).expect("lowering ASM nativo");
+        let c_source = crate::codegen::generate_from_verified_backend(&backend)
+            .expect("generación C desde bundle verificado");
+
+        static NEXT_TEMP_ID: std::sync::atomic::AtomicUsize =
+            std::sync::atomic::AtomicUsize::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "vega_asm_to_string_{}_{}",
+            std::process::id(),
+            NEXT_TEMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&directory).expect("crear directorio temporal");
+        let result = (|| -> Result<(), String> {
+            let assembly_path = directory.join("generated.s");
+            let c_path = directory.join("generated.c");
+            let asm_executable = directory.join("generated_asm");
+            let c_executable = directory.join("generated_c");
+            std::fs::write(&assembly_path, assembly).map_err(|error| error.to_string())?;
+            std::fs::write(&c_path, c_source).map_err(|error| error.to_string())?;
+            for (source_path, executable, language) in [
+                (&assembly_path, &asm_executable, "ASM"),
+                (&c_path, &c_executable, "C"),
+            ] {
+                let mut command = Command::new("cc");
+                if language == "C" {
+                    command.args(["-std=gnu11"]);
+                }
+                let compiled = command
+                    .arg("-o")
+                    .arg(executable)
+                    .arg(source_path)
+                    .output()
+                    .map_err(|error| error.to_string())?;
+                if !compiled.status.success() {
+                    return Err(format!(
+                        "{language} no compiló:\n{}",
+                        String::from_utf8_lossy(&compiled.stderr)
+                    ));
+                }
+            }
+            let run_asm = Command::new(&asm_executable)
+                .output()
+                .map_err(|error| error.to_string())?;
+            let run_c = Command::new(&c_executable)
+                .output()
+                .map_err(|error| error.to_string())?;
+            if !run_asm.status.success() || !run_c.status.success() {
+                return Err(format!(
+                    "ejecución fallida: ASM={} C={}",
+                    run_asm.status, run_c.status
+                ));
+            }
+            if run_asm.stdout != run_c.stdout || run_asm.stdout != b"19\nprestamo de lectura\n" {
+                return Err(format!(
+                    "salida inesperada: C={:?}, ASM={:?}",
+                    run_c.stdout, run_asm.stdout
+                ));
+            }
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_dir_all(&directory).map_err(|error| error.to_string());
+        match (result, cleanup) {
+            (Ok(()), Ok(())) => {}
+            (Err(error), Ok(())) => panic!("{error}"),
+            (Ok(()), Err(error)) => panic!("no se pudo limpiar {}: {error}", directory.display()),
+            (Err(error), Err(cleanup_error)) => panic!(
+                "{error}; además, no se pudo limpiar {}: {cleanup_error}",
+                directory.display()
+            ),
+        }
+    }
+
+    #[test]
+    fn asm_rejects_unimplemented_to_string_before_emitting_code() {
+        let module = lower_verified_source("fn main():\n    print(to_string(true))\n")
+            .expect("frontend verificado");
+        let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
+            .expect("bundle verificado");
+        let error = generate_from_verified_backend(&backend)
+            .expect_err("to_string Bool carece de lowering ASM");
+        assert!(
+            error.iter().any(
+                |message| message.contains("to_string solo tiene lowering verificado para Int")
+            ),
+            "{error:#?}"
+        );
     }
 
     fn lower_verified_source(source: &str) -> Result<crate::verified_ir::Module, Vec<String>> {

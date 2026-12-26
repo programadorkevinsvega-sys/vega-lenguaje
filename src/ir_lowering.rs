@@ -2838,6 +2838,35 @@ fn main():
     }
 
     #[test]
+    fn resource_ir_rejects_struct_constructor_fields_with_mismatched_types() {
+        let module = lower_and_verify_source(
+            "struct Pair:\n    text: String\n    count: Int\nfn main():\n    pair = Pair(\"owned\", 7)\n    print(pair.count)\n",
+        )
+        .expect("programa Vega válido");
+        let frontend = module.frontend.as_ref().expect("frontend tipado");
+        let mut resources = crate::resource_ir::lower_and_verify(frontend)
+            .expect("Resource SSA de constructor válido");
+        let arguments = resources.functions[0]
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.instructions)
+            .find_map(|instruction| match instruction {
+                crate::resource_ir::ResourceInstruction::ConstructStruct { arguments, .. } => {
+                    Some(arguments)
+                }
+                _ => None,
+            })
+            .expect("ConstructStruct");
+        arguments.swap(0, 1);
+
+        let errors = crate::resource_ir::verify(&resources)
+            .expect_err("el IR debe rechazar campos con tipos permutados");
+        assert!(errors
+            .iter()
+            .any(|error| { error.message.contains("no coincide con el layout concreto") }));
+    }
+
+    #[test]
     fn collects_external_from_contracts_for_free_functions_and_methods() {
         let source = r#"
 extern "Rust" rust_math:

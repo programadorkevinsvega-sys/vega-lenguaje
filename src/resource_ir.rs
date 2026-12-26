@@ -114,6 +114,54 @@ fn resource_owner(ty: &Type) -> bool {
         )
 }
 
+fn substitute_layout_parameters(
+    ty: &crate::verified_ir::LayoutType,
+    substitutions: &std::collections::BTreeMap<String, crate::verified_ir::LayoutType>,
+) -> Option<crate::verified_ir::LayoutType> {
+    use crate::verified_ir::LayoutType;
+    match ty {
+        LayoutType::Parameter(name) => substitutions.get(name).cloned(),
+        LayoutType::Named { name, args } => Some(LayoutType::Named {
+            name: name.clone(),
+            args: args
+                .iter()
+                .map(|argument| substitute_layout_parameters(argument, substitutions))
+                .collect::<Option<Vec<_>>>()?,
+        }),
+        other => Some(other.clone()),
+    }
+}
+
+fn concrete_struct_field_types(
+    layout: &FrontendTypeLayout,
+    ty: &Type,
+) -> Option<Vec<crate::verified_ir::LayoutType>> {
+    let crate::verified_ir::FrontendTypeLayoutKind::Struct { fields } = &layout.kind else {
+        return None;
+    };
+    let Type::Vega { head, args, .. } = ty else {
+        return None;
+    };
+    if head != &layout.name || args.len() != layout.generic_params.len() {
+        return None;
+    }
+    let substitutions = layout
+        .generic_params
+        .iter()
+        .zip(args)
+        .map(|(parameter, argument)| {
+            Some((
+                parameter.name.clone(),
+                crate::drop_glue::layout_type_from_ir_type(argument).ok()?,
+            ))
+        })
+        .collect::<Option<std::collections::BTreeMap<_, _>>>()?;
+    fields
+        .iter()
+        .map(|field| substitute_layout_parameters(&field.ty, &substitutions))
+        .collect()
+}
+
 fn allocation_id(function_index: usize, value: ValueId) -> AllocationId {
     AllocationId(((function_index as u64) << 32) | u64::from(value.0))
 }
@@ -1015,7 +1063,7 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
             });
         }
         let local_count = function.locals.len();
-        let expression_ids = module
+        let expression_types = module
             .source
             .functions
             .iter()
@@ -1024,8 +1072,8 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                 source
                     .expressions
                     .iter()
-                    .map(|expression| expression.id)
-                    .collect::<BTreeSet<_>>()
+                    .map(|expression| (expression.id, &expression.ty))
+                    .collect::<std::collections::BTreeMap<_, _>>()
             })
             .unwrap_or_default();
         let mut allocation_ids = BTreeSet::new();
@@ -1123,7 +1171,9 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                     } => {
                         if !value_ids.insert(*value)
                             || owner_slot.is_some_and(|slot| slot.0 as usize >= local_count)
-                            || arguments.iter().any(|argument| argument == value)
+                            || arguments.iter().any(|argument| {
+                                argument == value || !expression_types.contains_key(argument)
+                            })
                         {
                             errors.push(ResourceIrError {
                                 function: function.name.clone(),
@@ -1150,6 +1200,37 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                                 message: format!(
                                     "ConstructStruct '{}' no conserva el OwnerId tipado de ValueId {}",
                                     name, value.0
+                                ),
+                            });
+                        }
+                        let layout = module
+                            .source
+                            .layouts
+                            .iter()
+                            .find(|layout| layout.name == *name);
+                        let fields_match = layout
+                            .and_then(|layout| {
+                                binding.and_then(|binding| {
+                                    concrete_struct_field_types(layout, &binding.ty)
+                                })
+                            })
+                            .is_some_and(|fields| {
+                                fields.len() == arguments.len()
+                                    && fields.iter().zip(arguments).all(|(field, argument)| {
+                                        expression_types
+                                            .get(argument)
+                                            .and_then(|ty| {
+                                                crate::drop_glue::layout_type_from_ir_type(ty).ok()
+                                            })
+                                            .is_some_and(|actual| actual == *field)
+                                    })
+                            });
+                        if !fields_match {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message: format!(
+                                    "ConstructStruct '{}' no coincide con el layout concreto y los tipos de sus campos",
+                                    name
                                 ),
                             });
                         }
@@ -1315,32 +1396,21 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                         arguments,
                         ..
                     } => {
-                        let container_is_map = module
-                            .source
-                            .functions
-                            .iter()
-                            .find(|source| source.name == function.name)
-                            .and_then(|source| {
-                                source
-                                    .expressions
-                                    .iter()
-                                    .find(|expression| expression.id == *container)
-                            })
-                            .is_some_and(|expression| {
-                                matches!(
-                                    &expression.ty,
-                                    Type::Vega {
-                                        head,
-                                        ownership: crate::verified_ir::ValueOwnership::Owned,
-                                        ..
-                                    } if head == "Map"
-                                )
-                            });
-                        if !expression_ids.contains(call)
-                            || !expression_ids.contains(container)
+                        let container_is_map = expression_types.get(container).is_some_and(|ty| {
+                            matches!(
+                                ty,
+                                Type::Vega {
+                                    head,
+                                    ownership: crate::verified_ir::ValueOwnership::Owned,
+                                    ..
+                                } if head == "Map"
+                            )
+                        });
+                        if !expression_types.contains_key(call)
+                            || !expression_types.contains_key(container)
                             || arguments
                                 .iter()
-                                .any(|argument| !expression_ids.contains(argument))
+                                .any(|argument| !expression_types.contains_key(argument))
                             || !container_is_map
                         {
                             errors.push(ResourceIrError {

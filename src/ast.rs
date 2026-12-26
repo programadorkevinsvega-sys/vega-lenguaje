@@ -55,6 +55,25 @@ pub struct TypeRef {
     pub args: Vec<TypeRef>,
 }
 
+impl TypeRef {
+    /// Stable source-level identity used to distinguish concrete trait impls.
+    pub fn identity_key(&self) -> String {
+        if self.args.is_empty() {
+            self.name.clone()
+        } else {
+            format!(
+                "{}[{}]",
+                self.name,
+                self.args
+                    .iter()
+                    .map(Self::identity_key)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct GenericParam {
     pub name: String,
@@ -141,6 +160,23 @@ pub struct ImplDecl {
     pub target: TypeRef,
     pub for_type: Option<TypeRef>,
     pub fns: Vec<FnDecl>,
+}
+
+impl ImplDecl {
+    pub fn method_identity(&self, method: &FnDecl) -> String {
+        let owner = self.for_type.as_ref().unwrap_or(&self.target);
+        if self.for_type.is_some() && self.target.name == "From" && method.name == "from" {
+            let source = self
+                .target
+                .args
+                .first()
+                .map(TypeRef::identity_key)
+                .unwrap_or_else(|| "<missing-source>".into());
+            format!("{}.from.{}", owner.name, source)
+        } else {
+            format!("{}.{}", owner.name, method.name)
+        }
+    }
 }
 
 /// Sentencia con la línea (1-based) donde empieza.

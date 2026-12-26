@@ -1031,7 +1031,10 @@ impl Tc {
                                                 ));
                                             } else if self
                                                 .from_impls
-                                                .insert((source_type.clone(), self_ty.clone()), format!("{}.from", head))
+                                                .insert(
+                                                    (source_type.clone(), self_ty.clone()),
+                                                    i.method_identity(function),
+                                                )
                                                 .is_some()
                                             {
                                                 self.err(format!(
@@ -1050,6 +1053,9 @@ impl Tc {
                         }
                     }
                     for f in &i.fns {
+                        if i.for_type.is_some() && i.target.name == "From" && f.name == "from" {
+                            continue;
+                        }
                         let info = self.fn_info(f);
                         self.methods
                             .entry(head.clone())
@@ -1157,7 +1163,7 @@ impl Tc {
                     let self_ref = i.for_type.as_ref().unwrap_or(&i.target);
                     let st = self.lower(self_ref, &[]);
                     for f in &i.fns {
-                        let label = format!("{}.{}", self_ref.name, f.name);
+                        let label = i.method_identity(f);
                         self.check_fn(f, Some(st.clone()), label);
                     }
                     if let Some(trait_type) = &i.for_type {

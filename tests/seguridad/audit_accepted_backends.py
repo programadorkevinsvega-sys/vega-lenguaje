@@ -25,6 +25,7 @@ P0_REQUIRED_FIXTURES = {
     "resource_ssa_string_transfer.lang",
     "result_from_c_asm.lang",
     "result_try_c_asm.lang",
+    "string_read_len_c_asm.lang",
 }
 
 

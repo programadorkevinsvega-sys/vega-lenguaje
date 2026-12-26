@@ -5720,6 +5720,20 @@ impl<'a> FunctionEmitter<'a> {
             return self.emit_error_value(call, arguments, pending_moves);
         }
         if let FrontendCallable::Method { receiver, name } = &callee {
+            if name == "len"
+                && arguments.is_empty()
+                && self.expression(*receiver)?.ty == Type::String
+                && expression.ty == Type::I64
+            {
+                self.emit_expression(*receiver, pending_moves)?;
+                let source = self.value_storage(*receiver)?;
+                let destination = self.value_storage(call)?;
+                self.line(format!("movq {}, %rax", field(source, STRING_LEN)));
+                self.line("testq %rax, %rax");
+                self.line("js .Lvega_string_invalid_owner");
+                self.line(format!("movq %rax, {}", field(destination, 0)));
+                return Ok(());
+            }
             if matches!(name.as_str(), "is_ok" | "is_err")
                 && arguments.is_empty()
                 && expression.ty == Type::Bool

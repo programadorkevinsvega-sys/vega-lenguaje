@@ -199,7 +199,7 @@ pub fn lower(
                     if function.body.is_none() {
                         continue;
                     }
-                    let label = format!("{label_head}.{}", function.name);
+                    let label = implementation.method_identity(function);
                     let lowerer = FunctionLowerer::new(
                         function,
                         label,
@@ -374,12 +374,15 @@ fn collect_declarations(program: &Program) -> Vec<verified_ir::FrontendDeclarati
                 Item::Trait(declaration) => (Kind::Trait, declaration.name.clone(), None),
                 Item::Impl(declaration) => (
                     Kind::Impl,
-                    declaration
-                        .for_type
-                        .as_ref()
-                        .unwrap_or(&declaration.target)
-                        .name
-                        .clone(),
+                    if let Some(for_type) = &declaration.for_type {
+                        format!(
+                            "{} for {}",
+                            declaration.target.identity_key(),
+                            for_type.identity_key()
+                        )
+                    } else {
+                        declaration.target.identity_key()
+                    },
                     None,
                 ),
                 Item::Extern(declaration) => (

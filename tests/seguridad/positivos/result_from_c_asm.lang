@@ -5,17 +5,14 @@ struct SourceError:
 struct ApiError:
     message: String
 
-struct BorrowedApiError:
-    message: String
-
 impl From[SourceError] for ApiError:
     fn from(error: own SourceError) -> ApiError:
         return ApiError(error.message)
 
-impl From[String] for BorrowedApiError:
-    fn from(error: read String) -> BorrowedApiError:
+impl From[String] for ApiError:
+    fn from(error: read String) -> ApiError:
         print(error)
-        return BorrowedApiError("converted from a borrowed source error")
+        return ApiError("converted from a borrowed source error")
 
 fn maybe(ok: Bool, message: own String) -> Result[Unit, SourceError]:
     if ok:
@@ -34,7 +31,7 @@ fn propagate(first: Bool, second: Bool) -> Result[Unit, ApiError]:
     print(local)
     return Ok(unit)
 
-fn propagate_borrowed(ok: Bool) -> Result[Unit, BorrowedApiError]:
+fn propagate_borrowed(ok: Bool) -> Result[Unit, ApiError]:
     maybe_borrowed(ok)?
     return Ok(unit)
 
@@ -43,7 +40,7 @@ fn show(result: own Result[Unit, ApiError]):
         Ok(_) -> print("ok")
         Err(error) -> print(error.message)
 
-fn show_borrowed(result: own Result[Unit, BorrowedApiError]):
+fn show_borrowed(result: own Result[Unit, ApiError]):
     match result:
         Ok(_) -> print("borrowed ok")
         Err(error) -> print(error.message)

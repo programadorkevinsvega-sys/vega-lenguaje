@@ -1325,6 +1325,50 @@ lg_string_from_i64:
     leave
     ret
 .size lg_string_from_i64, .-lg_string_from_i64
+
+.type lg_string_from_bool, @function
+lg_string_from_bool:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $48, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    movq %rdx, -24(%rbp)
+    movq %rcx, -32(%rbp)
+    movq %r8, -40(%rbp)
+    testq %rsi, %rsi
+    je .Lvega_string_from_bool_false
+    movq $5, %rdi
+    call malloc@PLT
+    testq %rax, %rax
+    je .Lvega_string_runtime_failure
+    movl $0x65757274, (%rax)
+    movb $0, 4(%rax)
+    movq $4, %rcx
+    jmp .Lvega_string_from_bool_finish
+.Lvega_string_from_bool_false:
+    movq $6, %rdi
+    call malloc@PLT
+    testq %rax, %rax
+    je .Lvega_string_runtime_failure
+    movl $0x736c6166, (%rax)
+    movw $0x0065, 4(%rax)
+    movq $5, %rcx
+.Lvega_string_from_bool_finish:
+    movq -8(%rbp), %r10
+    movq %rax, 0(%r10)
+    movq %rcx, 8(%r10)
+    movq $1, 16(%r10)
+    movq -24(%rbp), %rax
+    movq %rax, 24(%r10)
+    movq -32(%rbp), %rax
+    movq %rax, 32(%r10)
+    movq -40(%rbp), %rax
+    movq %rax, 40(%r10)
+    movq $1, 48(%r10)
+    leave
+    ret
+.size lg_string_from_bool, .-lg_string_from_bool
 "#
 }
 
@@ -2631,9 +2675,11 @@ pub(crate) fn generate(
                             .map(|argument| &argument.ty)
                     })
                     .flatten();
-                if value.ty != Type::String || argument_type != Some(&Type::I64) {
+                if value.ty != Type::String
+                    || (argument_type != Some(&Type::I64) && argument_type != Some(&Type::Bool))
+                {
                     return Err(vec![format!(
-                        "backend ASM: to_string solo tiene lowering verificado para Int; en '{}' ValueId {} contiene {:?} -> {:?}",
+                        "backend ASM: to_string solo tiene lowering verificado para Int y Bool; en '{}' ValueId {} contiene {:?} -> {:?}",
                         function.name, value.id.0, argument_type, value.ty
                     )]);
                 }
@@ -5878,7 +5924,7 @@ impl<'a> FunctionEmitter<'a> {
         if matches!(&callee, crate::resource_ir::ResourceCallable::Named(name) if name == "to_string")
             && arguments.len() == 1
             && expression.ty == Type::String
-            && self.expression(arguments[0])?.ty == Type::I64
+            && matches!(&self.expression(arguments[0])?.ty, Type::I64 | Type::Bool)
         {
             let argument = arguments[0];
             self.emit_expression(argument, pending_moves)?;
@@ -5891,7 +5937,11 @@ impl<'a> FunctionEmitter<'a> {
             self.line(format!("movq ${}, %rdx", owner.function));
             self.line(format!("movq ${}, %rcx", owner.index));
             self.line(format!("movq ${}, %r8", owner_kind(owner.kind)));
-            self.line("call lg_string_from_i64");
+            self.line(if self.expression(argument)?.ty == Type::I64 {
+                "call lg_string_from_i64"
+            } else {
+                "call lg_string_from_bool"
+            });
             self.emitted.insert(call);
             return Ok(());
         }

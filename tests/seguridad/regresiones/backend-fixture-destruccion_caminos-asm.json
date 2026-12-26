@@ -2,6 +2,6 @@
   "label": "fixture-destruccion_caminos-asm",
   "mode": "backend-audit",
   "seed": 50266,
-  "reason": "backend ASM: Struct 'Item' todavía no tiene representación en la IR scalar SSA\n",
+  "reason": "backend ASM String: main: List ASM no implementado para la representación verificada Vega { head: \"List\", args: [Vega { head: \"Envelope\", args: [], ownership: Owned }], ownership: Owned }\n",
   "expected_accept": true
 }

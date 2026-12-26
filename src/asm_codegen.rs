@@ -682,6 +682,7 @@ fn main():
     texto = "prestamo de lectura"
     n = longitud(texto)
     print(to_string(n))
+    print(to_string(n > 0))
     print(texto)
 "#;
         let module = lower_verified_source(source).expect("frontend verificado");
@@ -702,10 +703,35 @@ fn main():
         let result = (|| -> Result<(), String> {
             let assembly_path = directory.join("generated.s");
             let c_path = directory.join("generated.c");
+            let accounting_path = directory.join("accounting.c");
             let asm_executable = directory.join("generated_asm");
             let c_executable = directory.join("generated_c");
             std::fs::write(&assembly_path, assembly).map_err(|error| error.to_string())?;
             std::fs::write(&c_path, c_source).map_err(|error| error.to_string())?;
+            std::fs::write(
+                &accounting_path,
+                r#"
+#include <stddef.h>
+#include <stdlib.h>
+extern void *__real_malloc(size_t);
+extern void __real_free(void *);
+static size_t allocations;
+static size_t frees;
+void *__wrap_malloc(size_t size) {
+    void *value = __real_malloc(size);
+    if (value) allocations++;
+    return value;
+}
+void __wrap_free(void *value) {
+    if (value) frees++;
+    __real_free(value);
+}
+__attribute__((destructor)) static void verify_memory_balance(void) {
+    if (allocations != frees) _Exit(93);
+}
+"#,
+            )
+            .map_err(|error| error.to_string())?;
             for (source_path, executable, language) in [
                 (&assembly_path, &asm_executable, "ASM"),
                 (&c_path, &c_executable, "C"),
@@ -715,9 +741,11 @@ fn main():
                     command.args(["-std=gnu11"]);
                 }
                 let compiled = command
+                    .args(["-Wl,--wrap=malloc", "-Wl,--wrap=free"])
                     .arg("-o")
                     .arg(executable)
                     .arg(source_path)
+                    .arg(&accounting_path)
                     .output()
                     .map_err(|error| error.to_string())?;
                 if !compiled.status.success() {
@@ -739,7 +767,9 @@ fn main():
                     run_asm.status, run_c.status
                 ));
             }
-            if run_asm.stdout != run_c.stdout || run_asm.stdout != b"19\nprestamo de lectura\n" {
+            if run_asm.stdout != run_c.stdout
+                || run_asm.stdout != b"19\ntrue\nprestamo de lectura\n"
+            {
                 return Err(format!(
                     "salida inesperada: C={:?}, ASM={:?}",
                     run_c.stdout, run_asm.stdout
@@ -761,16 +791,16 @@ fn main():
 
     #[test]
     fn asm_rejects_unimplemented_to_string_before_emitting_code() {
-        let module = lower_verified_source("fn main():\n    print(to_string(true))\n")
+        let module = lower_verified_source("fn main():\n    print(to_string(1.5))\n")
             .expect("frontend verificado");
         let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
             .expect("bundle verificado");
         let error = generate_from_verified_backend(&backend)
             .expect_err("to_string Bool carece de lowering ASM");
         assert!(
-            error.iter().any(
-                |message| message.contains("to_string solo tiene lowering verificado para Int")
-            ),
+            error.iter().any(|message| {
+                message.contains("to_string solo tiene lowering verificado para Int y Bool")
+            }),
             "{error:#?}"
         );
     }

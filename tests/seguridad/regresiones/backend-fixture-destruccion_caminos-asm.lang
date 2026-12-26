@@ -2,6 +2,10 @@ struct Item:
     name: String
     detail: String
 
+struct Envelope:
+    item: Item
+    tags: List[String]
+
 fn make(ok: Bool) -> Result[Item, Error]:
     if ok:
         return Ok(Item("ready", "nested"))
@@ -35,3 +39,17 @@ fn main():
     entries.insert("c", "three")
     removed = entries.remove("a")
     entries.clear()
+
+    # Dos elementos ejercitan destrucción de recursos anidados en iteraciones.
+    var envelopes: List[Envelope] = []
+    envelopes.push(Envelope(Item("first", "nested-a"), ["a", "b"]))
+    envelopes.push(Envelope(Item("second", "nested-b"), ["c", "d"]))
+    for envelope in envelopes:
+        print(envelope.item.name)
+    envelopes.clear()
+
+    # Ambos resultados de cada rama se ejecutan en la misma prueba contable.
+    nested_ok = make(true)
+    nested_error = make(false)
+    print(to_string(nested_ok.is_ok()))
+    print(to_string(nested_error.is_err()))

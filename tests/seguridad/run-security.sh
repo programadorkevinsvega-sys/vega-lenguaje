@@ -307,6 +307,88 @@ fi
 echo "Struct propietario: C/ASM ejecutados; 6 buffers liberados, 0 vivos tras move/reinit/drop."
 echo "::endgroup::"
 
+echo "::group::Result y ? con Drop propietario en C/ASM"
+result_source="tests/seguridad/positivos/result_try_c_asm.lang"
+result_expected="tests/seguridad/positivos/result_try_c_asm.expected"
+result_c="$work/result-try.c"
+result_asm="$work/result-try.s"
+"$compiler" --emit-c "$result_source" > "$result_c"
+"$compiler" --emit-asm "$result_source" > "$result_asm"
+cat > "$work/result-try-c-wrapper.c" <<EOF
+#define LG_TEST_MEMORY_ACCOUNTING
+#define main vega_result_try_main
+#include "$result_c"
+#undef main
+int main(void) {
+    int status = vega_result_try_main();
+    printf("MEMORY_ALLOCATIONS=%zu\\n", lg_test_allocations);
+    printf("MEMORY_FREES=%zu\\n", lg_test_frees);
+    printf("MEMORY_LIVE=%lld\\n", (long long)lg_test_allocations - (long long)lg_test_frees);
+    return status;
+}
+EOF
+cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -fno-omit-frame-pointer -g "$work/result-try-c-wrapper.c" -o "$work/result-try-c-accounted"
+ASAN_OPTIONS="detect_leaks=1:halt_on_error=1" timeout 30s "$work/result-try-c-accounted" > "$work/result-try-c.out"
+cc -c "$result_asm" -o "$work/result-try.o"
+objcopy --redefine-sym main=vega_result_try_main "$work/result-try.o" \
+  "$work/result-try-accounted.o"
+cat > "$work/result-try-asm-wrapper.c" <<'EOF'
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+static size_t allocations;
+static size_t frees;
+static int tracking;
+void *__real_malloc(size_t size);
+void __real_free(void *pointer);
+extern int vega_result_try_main(void);
+void *__wrap_malloc(size_t size) {
+    void *pointer = __real_malloc(size);
+    if (tracking && pointer) allocations++;
+    return pointer;
+}
+void __wrap_free(void *pointer) {
+    if (tracking && pointer) frees++;
+    __real_free(pointer);
+}
+int main(void) {
+    tracking = 1;
+    int status = vega_result_try_main();
+    tracking = 0;
+    printf("MEMORY_ALLOCATIONS=%zu\n", allocations);
+    printf("MEMORY_FREES=%zu\n", frees);
+    printf("MEMORY_LIVE=%lld\n", (long long)allocations - (long long)frees);
+    return status;
+}
+EOF
+cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -fno-omit-frame-pointer -g "$work/result-try-accounted.o" \
+  "$work/result-try-asm-wrapper.c" -Wl,--wrap=malloc -Wl,--wrap=free \
+  -o "$work/result-try-asm-accounted"
+ASAN_OPTIONS="detect_leaks=1:halt_on_error=1" timeout 30s "$work/result-try-asm-accounted" > "$work/result-try-asm.out"
+for backend in c asm; do
+  output="$work/result-try-$backend.out"
+  if ! grep -Eq '^MEMORY_ALLOCATIONS=[1-9][0-9]*$' "$output" \
+    || ! grep -Eq '^MEMORY_FREES=[1-9][0-9]*$' "$output" \
+    || ! grep -Fxq "MEMORY_LIVE=0" "$output"; then
+    echo "::error::Result/? $backend dejó recursos vivos o no midió destrucciones"
+    cat "$output"
+    exit 1
+  fi
+  grep -v '^MEMORY_' "$output" > "$work/result-try-$backend.program.out"
+  if ! diff -u "$result_expected" "$work/result-try-$backend.program.out"; then
+    echo "::error::Salida incorrecta de Result/? en $backend"
+    exit 1
+  fi
+done
+if ! diff -u "$work/result-try-c.program.out" "$work/result-try-asm.program.out"; then
+  echo "::error::C y ASM divergen en Result/?"
+  exit 1
+fi
+echo "Result[Int, Error], Result[Unit, Error], dos ? y Drop recursivo ejecutados; ambos backends balancearon recursos."
+echo "::endgroup::"
+
 echo "::group::List[Int] Resource SSA con IDs dinámicos y Drop"
 list_source="tests/seguridad/positivos/resource_ssa_list_int.lang"
 list_c="$work/resource-ssa-list-int.c"

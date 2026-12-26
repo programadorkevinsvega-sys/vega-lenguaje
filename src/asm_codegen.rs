@@ -152,7 +152,12 @@ fn generate_with_resources(
             Some(crate::drop_glue::DropGlueBody::Struct { .. })
         )
     });
-    if has_string || has_map || has_struct {
+    let has_result = resource_module_has_type(resources, |ty| {
+        matches!(ty, crate::verified_ir::Type::Vega { head, .. } if head == "Result")
+    }) || drop_plans.keys().any(|layout| {
+        matches!(layout, crate::verified_ir::LayoutType::Named { name, .. } if name == "Result")
+    });
+    if has_string || has_map || has_struct || has_result {
         let lowered_for_emission;
         let low_level = if let Some(low_level) = module.resource_low_level.as_ref() {
             low_level

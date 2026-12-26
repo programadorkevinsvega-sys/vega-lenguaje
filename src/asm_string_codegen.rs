@@ -157,6 +157,9 @@ fn layout_words(
         LayoutType::Named { name, args } if name == "Option" && args.len() == 1 => {
             Some(1 + layout_words(&args[0], plans)?)
         }
+        LayoutType::Named { name, args } if name == "Result" && args.len() == 2 => {
+            Some(1 + layout_words(&args[0], plans)?.max(layout_words(&args[1], plans)?))
+        }
         LayoutType::Named { name, .. } => match drop_body_for_layout(layout, plans)? {
             DropGlueBody::Struct { fields } => {
                 fields.iter().try_fold(STRUCT_HEADER_WORDS, |words, field| {
@@ -166,7 +169,8 @@ fn layout_words(
             _ if name == "Error" => Some(STRING_WORDS),
             _ => None,
         },
-        LayoutType::Unit | LayoutType::Parameter(_) | LayoutType::View => None,
+        LayoutType::Unit => Some(0),
+        LayoutType::Parameter(_) | LayoutType::View => None,
     }
 }
 
@@ -215,9 +219,13 @@ fn struct_field_offset(
 
 fn type_from_layout(layout: &LayoutType) -> Option<Type> {
     match layout {
+        LayoutType::Unit => Some(Type::Unit),
         LayoutType::Bool => Some(Type::Bool),
         LayoutType::I64 => Some(Type::I64),
         LayoutType::String => Some(Type::String),
+        LayoutType::Named { name, args } if name == "Error" && args.is_empty() => {
+            Some(Type::Resource("Error".into()))
+        }
         LayoutType::Named { name, args } => Some(Type::Vega {
             head: name.clone(),
             args: args
@@ -307,6 +315,54 @@ fn option_payload_type(ty: &Type) -> Option<&Type> {
     }
 }
 
+fn result_types(ty: &Type) -> Option<(&Type, &Type)> {
+    match ty {
+        Type::Vega { head, args, .. } if head == "Result" && args.len() == 2 => {
+            Some((&args[0], &args[1]))
+        }
+        _ => None,
+    }
+}
+
+fn is_error_type(ty: &Type) -> bool {
+    matches!(ty, Type::Resource(name) if name == "Error")
+        || matches!(ty, Type::Vega { head, args, .. } if head == "Error" && args.is_empty())
+}
+
+fn result_payload_supported(
+    ty: &Type,
+    plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+) -> bool {
+    ty == &Type::Unit
+        || matches!(ty, Type::I64 | Type::Bool | Type::String)
+        || is_error_type(ty)
+        || is_supported_map_type(ty)
+        || is_supported_list_type(ty)
+        || is_supported_option_type(ty)
+        || is_supported_struct_type(ty, plans)
+        || result_types(ty).is_some_and(|(ok, error)| {
+            result_payload_supported(ok, plans) && result_payload_supported(error, plans)
+        })
+}
+
+fn is_supported_result_type(
+    ty: &Type,
+    plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+) -> bool {
+    result_types(ty).is_some_and(|(ok, error)| {
+        let Some(layout) = layout_type(ty) else {
+            return false;
+        };
+        result_payload_supported(ok, plans)
+            && result_payload_supported(error, plans)
+            && matches!(
+                drop_body_for_layout(&layout, plans),
+                Some(crate::drop_glue::DropGlueBody::Result { .. })
+            )
+            && layout_words(&layout, plans).is_some()
+    })
+}
+
 fn is_supported_option_type(ty: &Type) -> bool {
     option_payload_type(ty).is_some_and(|payload| {
         matches!(payload, Type::I64 | Type::Bool)
@@ -333,6 +389,10 @@ fn frame_width(
         LIST_I64_WORDS
     } else if let Some(payload) = option_payload_type(ty).filter(|_| is_supported_option_type(ty)) {
         1 + record_words(payload).unwrap_or(1)
+    } else if result_types(ty).is_some() {
+        layout_type(ty)
+            .and_then(|layout| layout_words(&layout, plans))
+            .unwrap_or(1)
     } else if let Some(layout) = layout_type(ty) {
         layout_words(&layout, plans).unwrap_or(1)
     } else {
@@ -340,11 +400,26 @@ fn frame_width(
     }
 }
 
+fn result_payload_words(
+    ty: &Type,
+    plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+) -> Option<usize> {
+    if ty == &Type::Unit {
+        return Some(0);
+    }
+    layout_words(&layout_type(ty)?, plans)
+}
+
 fn layout_type(ty: &Type) -> Option<LayoutType> {
     match ty {
         Type::Bool => Some(LayoutType::Bool),
         Type::I64 => Some(LayoutType::I64),
         Type::String => Some(LayoutType::String),
+        Type::Unit => Some(LayoutType::Unit),
+        Type::Resource(name) => Some(LayoutType::Named {
+            name: name.clone(),
+            args: Vec::new(),
+        }),
         Type::Vega { head, args, .. } => Some(LayoutType::Named {
             name: head.clone(),
             args: args.iter().map(layout_type).collect::<Option<Vec<_>>>()?,
@@ -2386,6 +2461,7 @@ struct Frame {
     map_return_pointer: Option<isize>,
     list_return_pointer: Option<isize>,
     struct_return_pointer: Option<isize>,
+    result_return_pointer: Option<isize>,
     frame_bytes: usize,
 }
 
@@ -2436,6 +2512,11 @@ impl Frame {
         } else {
             None
         };
+        let result_return_pointer = if is_supported_result_type(&function.return_type, drop_plans) {
+            Some(allocate(1)?)
+        } else {
+            None
+        };
         let bytes = next_slot
             .checked_mul(8)
             .ok_or_else(|| "tamaño de frame fuera de rango".to_string())?;
@@ -2447,6 +2528,7 @@ impl Frame {
             map_return_pointer,
             list_return_pointer,
             struct_return_pointer,
+            result_return_pointer,
             frame_bytes,
         })
     }
@@ -2512,6 +2594,7 @@ pub(crate) fn generate(
     let mut contains_string = false;
     let mut contains_map = false;
     let mut contains_struct = false;
+    let mut contains_result = false;
     let mut runtime_maps = BTreeSet::new();
     let mut runtime_lists = BTreeSet::new();
     for (index, function) in frontend.functions.iter().enumerate() {
@@ -2546,6 +2629,8 @@ pub(crate) fn generate(
         ) && !is_supported_map_type(&function.return_type)
             && !is_supported_list_type(&function.return_type)
             && !is_supported_struct_type(&function.return_type, drop_plans)
+            && !is_supported_result_type(&function.return_type, drop_plans)
+            && !is_error_type(&function.return_type)
         {
             let message = match &function.return_type {
                 Type::Vega { head, .. } if head == "Map" => format!(
@@ -2566,6 +2651,8 @@ pub(crate) fn generate(
                 && !is_supported_list_type(&local.ty)
                 && !is_supported_option_type(&local.ty)
                 && !is_supported_struct_type(&local.ty, drop_plans)
+                && !is_supported_result_type(&local.ty, drop_plans)
+                && !is_error_type(&local.ty)
             {
                 let message = if matches!(
                     &local.ty,
@@ -2589,7 +2676,7 @@ pub(crate) fn generate(
                     Type::Vega { head, .. } if head == "List"
                 ) {
                     format!(
-                        "List ASM no tiene representación verificada para {:?}",
+                        "List ASM no implementado para la representación verificada {:?}",
                         local.ty
                     )
                 } else {
@@ -2609,6 +2696,11 @@ pub(crate) fn generate(
             contains_string |= local.ty == Type::String;
             contains_map |= is_supported_map_type(&local.ty);
             contains_struct |= is_supported_struct_type(&local.ty, drop_plans);
+            contains_result |= is_supported_result_type(&local.ty, drop_plans);
+            contains_string |= is_supported_result_type(&local.ty, drop_plans)
+                && result_types(&local.ty).is_some_and(|(ok, error)| {
+                    *ok == Type::String || *error == Type::String || is_error_type(error)
+                });
             if is_supported_struct_type(&local.ty, drop_plans) {
                 contains_string |=
                     struct_fields_for_type(&local.ty, drop_plans).is_some_and(|fields| {
@@ -2625,6 +2717,11 @@ pub(crate) fn generate(
         contains_string |= function.return_type == Type::String;
         contains_map |= is_supported_map_type(&function.return_type);
         contains_struct |= is_supported_struct_type(&function.return_type, drop_plans);
+        contains_result |= is_supported_result_type(&function.return_type, drop_plans);
+        contains_string |= is_supported_result_type(&function.return_type, drop_plans)
+            && result_types(&function.return_type).is_some_and(|(ok, error)| {
+                *ok == Type::String || *error == Type::String || is_error_type(error)
+            });
         contains_string |= function
             .expressions
             .iter()
@@ -2637,6 +2734,16 @@ pub(crate) fn generate(
             .expressions
             .iter()
             .any(|expression| is_supported_struct_type(&expression.ty, drop_plans));
+        contains_result |= function
+            .expressions
+            .iter()
+            .any(|expression| is_supported_result_type(&expression.ty, drop_plans));
+        contains_string |= function.expressions.iter().any(|expression| {
+            is_supported_result_type(&expression.ty, drop_plans)
+                && result_types(&expression.ty).is_some_and(|(ok, error)| {
+                    *ok == Type::String || *error == Type::String || is_error_type(error)
+                })
+        });
         collect_runtime_types(
             &function.return_type,
             &mut runtime_maps,
@@ -2661,6 +2768,8 @@ pub(crate) fn generate(
                     && !is_supported_list_type(&definition.ty)
                     && !is_supported_option_type(&definition.ty)
                     && !is_supported_struct_type(&definition.ty, drop_plans)
+                    && !is_supported_result_type(&definition.ty, drop_plans)
+                    && !is_error_type(&definition.ty)
             })
         {
             return Err(vec![fail(
@@ -2704,10 +2813,12 @@ pub(crate) fn generate(
         })
         .filter_map(|ty| {
             (ty == &Type::String
+                || is_error_type(ty)
                 || is_supported_map_type(ty)
                 || is_supported_list_type(ty)
                 || is_supported_option_type(ty)
-                || is_supported_struct_type(ty, drop_plans))
+                || is_supported_struct_type(ty, drop_plans)
+                || is_supported_result_type(ty, drop_plans))
             .then(|| layout_type(ty))
             .flatten()
         })
@@ -2720,7 +2831,7 @@ pub(crate) fn generate(
             "backend ASM Resource no tiene Drop glue para el tipo propietario solicitado".into(),
         ]);
     }
-    if !contains_string && !contains_map && !contains_struct {
+    if !contains_string && !contains_map && !contains_struct && !contains_result {
         return Err(vec![
             "backend ASM Resource se invocó sin recursos String o Map compatibles".into(),
         ]);
@@ -3001,22 +3112,42 @@ impl<'a> FunctionEmitter<'a> {
         let mut ty = self.local_type(local)?.ty.clone();
         let mut offset = 0usize;
         for projection in projections {
-            let crate::ownership_cfg::Projection::Field(name) = projection else {
-                return Err(fail(
-                    self.function,
-                    "ASM Struct solo admite proyecciones nominales",
-                ));
-            };
-            let (field_offset, field_layout) = struct_field_offset(&ty, name, self.drop_plans)
-                .ok_or_else(|| {
-                    fail(self.function, format!("campo Struct no verificado: {name}"))
-                })?;
-            offset = offset
-                .checked_add(field_offset)
-                .ok_or_else(|| fail(self.function, "overflow en offset de campo Struct"))?;
-            ty = type_from_layout(&field_layout).ok_or_else(|| {
-                fail(self.function, "tipo de campo Struct sin representación ASM")
-            })?;
+            match projection {
+                crate::ownership_cfg::Projection::Field(name) => {
+                    let (field_offset, field_layout) =
+                        struct_field_offset(&ty, name, self.drop_plans).ok_or_else(|| {
+                            fail(self.function, format!("campo Struct no verificado: {name}"))
+                        })?;
+                    offset = offset
+                        .checked_add(field_offset)
+                        .ok_or_else(|| fail(self.function, "overflow en offset de campo Struct"))?;
+                    ty = type_from_layout(&field_layout).ok_or_else(|| {
+                        fail(self.function, "tipo de campo Struct sin representación ASM")
+                    })?;
+                }
+                crate::ownership_cfg::Projection::VariantField { variant, index } => {
+                    let (ok_ty, err_ty) = result_types(&ty)
+                        .filter(|_| is_supported_result_type(&ty, self.drop_plans))
+                        .ok_or_else(|| fail(self.function, "payload variante sin Result ASM"))?;
+                    if *index != 0 {
+                        return Err(fail(self.function, "payload Result solo admite índice 0"));
+                    }
+                    ty = match variant.as_str() {
+                        "Ok" => ok_ty.clone(),
+                        "Err" => err_ty.clone(),
+                        _ => return Err(fail(self.function, "variante Result desconocida")),
+                    };
+                    offset = offset.checked_add(1).ok_or_else(|| {
+                        fail(self.function, "overflow en offset de payload Result")
+                    })?;
+                }
+                crate::ownership_cfg::Projection::DynamicIndex => {
+                    return Err(fail(
+                        self.function,
+                        "proyección de índice dinámico no tiene layout ASM propietario",
+                    ));
+                }
+            }
         }
         let byte_offset = isize::try_from(offset)
             .ok()
@@ -3136,6 +3267,7 @@ impl<'a> FunctionEmitter<'a> {
                 || is_supported_list_type(&local.ty)
                 || is_supported_option_type(&local.ty)
                 || is_supported_struct_type(&local.ty, self.drop_plans)
+                || is_supported_result_type(&local.ty, self.drop_plans)
             {
                 let base = self.frame.locals[index];
                 for field_index in 0..frame_width(&local.ty, local.parameter, self.drop_plans) {
@@ -3153,6 +3285,7 @@ impl<'a> FunctionEmitter<'a> {
                 || is_supported_list_type(&expression.ty)
                 || is_supported_option_type(&expression.ty)
                 || is_supported_struct_type(&expression.ty, self.drop_plans)
+                || is_supported_result_type(&expression.ty, self.drop_plans)
             {
                 let base = self.frame.value(expression.id)?;
                 for field_index in 0..frame_width(&expression.ty, None, self.drop_plans) {
@@ -3187,6 +3320,13 @@ impl<'a> FunctionEmitter<'a> {
                 .frame
                 .struct_return_pointer
                 .ok_or_else(|| fail(self.function, "falta slot sret Struct"))?;
+            self.line(format!("movq %rdi, {}", field(return_slot, 0)));
+            register = 1;
+        } else if is_supported_result_type(&self.function.return_type, self.drop_plans) {
+            let return_slot = self
+                .frame
+                .result_return_pointer
+                .ok_or_else(|| fail(self.function, "falta slot sret Result"))?;
             self.line(format!("movq %rdi, {}", field(return_slot, 0)));
             register = 1;
         }
@@ -3279,6 +3419,25 @@ impl<'a> FunctionEmitter<'a> {
                 } else {
                     return Err(fail(self.function, "parámetro Struct mut no soportado"));
                 }
+                register += 1;
+            } else if is_supported_result_type(&local.ty, self.drop_plans) {
+                if parameter.mode != ParamMode::Own || register >= 6 {
+                    return Err(fail(
+                        self.function,
+                        "Result ASM requiere parámetro own y un registro ABI",
+                    ));
+                }
+                let source_register = crate::asm_codegen::ARG_REGS[register];
+                let width = frame_width(&local.ty, None, self.drop_plans);
+                self.line(format!("movq {}, %r10", source_register));
+                self.line("testq %r10, %r10");
+                self.line("je .Lvega_string_invalid_owner");
+                for index in 0..width {
+                    self.line(format!("movq {}(%r10), %rax", index * 8));
+                    self.line(format!("movq %rax, {}", field(base, index)));
+                    self.line(format!("movq $0, {}(%r10)", index * 8));
+                }
+                self.line("movq $2, (%r10)");
                 register += 1;
             } else {
                 if register >= 6 {
@@ -3440,6 +3599,37 @@ impl<'a> FunctionEmitter<'a> {
         Ok(())
     }
 
+    fn move_result_to_pointer(
+        &mut self,
+        source: isize,
+        pointer_slot: isize,
+        ty: &Type,
+    ) -> Result<(), String> {
+        if !is_supported_result_type(ty, self.drop_plans) {
+            return Err(fail(
+                self.function,
+                "retorno Result carece de layout/Drop verificado",
+            ));
+        }
+        let width = frame_width(ty, None, self.drop_plans);
+        let valid = self.fresh_label("result_return_valid");
+        self.line(format!("cmpq $0, {}", field(source, 0)));
+        self.line(format!("je {valid}"));
+        self.line(format!("cmpq $1, {}", field(source, 0)));
+        self.line("jne .Lvega_string_invalid_owner");
+        self.label(valid);
+        self.line(format!("movq {}, %r10", field(pointer_slot, 0)));
+        self.line("testq %r10, %r10");
+        self.line("je .Lvega_string_invalid_owner");
+        for index in 0..width {
+            self.line(format!("movq {}, %rax", field(source, index)));
+            self.line(format!("movq %rax, {}(%r10)", index * 8));
+            self.line(format!("movq $0, {}", field(source, index)));
+        }
+        self.line(format!("movq $2, {}", field(source, 0)));
+        Ok(())
+    }
+
     fn emit_struct_drop_layout(
         &mut self,
         base: isize,
@@ -3597,6 +3787,72 @@ impl<'a> FunctionEmitter<'a> {
                 .ok_or_else(|| fail(self.function, "tamaño de campo Struct no verificado"))?;
         }
         let _ = layout;
+        self.emitted.insert(value);
+        Ok(())
+    }
+
+    fn emit_construct_result(
+        &mut self,
+        value: ValueId,
+        variant: &str,
+        payload: ValueId,
+        owner_slot: Option<LocalId>,
+        pending_moves: &mut BTreeSet<LocalId>,
+    ) -> Result<(), String> {
+        let result_ty = self.expression(value)?.ty.clone();
+        let (ok_ty, err_ty) = result_types(&result_ty)
+            .filter(|_| is_supported_result_type(&result_ty, self.drop_plans))
+            .ok_or_else(|| {
+                fail(
+                    self.function,
+                    format!("ConstructResult no soportado: {result_ty:?}"),
+                )
+            })?;
+        let payload_ty = match variant {
+            "Ok" => ok_ty,
+            "Err" => err_ty,
+            _ => {
+                return Err(fail(
+                    self.function,
+                    format!("variante Result desconocida: {variant}"),
+                ))
+            }
+        };
+        if self.expression(payload)?.ty != *payload_ty {
+            return Err(fail(
+                self.function,
+                "payload ConstructResult no coincide con tipo verificado",
+            ));
+        }
+        if payload_ty.is_resource() {
+            self.emit_owned_expression(payload, pending_moves)?;
+        } else if *payload_ty != Type::Unit {
+            self.emit_expression(payload, pending_moves)?;
+        }
+        if let Some(slot) = owner_slot {
+            self.value_slots.insert(value, slot);
+        }
+        let destination = self.value_storage(value)?;
+        for index in 0..frame_width(&result_ty, None, self.drop_plans) {
+            self.line(format!("movq $0, {}", field(destination, index)));
+        }
+        self.line(format!(
+            "movq ${}, {}",
+            i32::from(variant == "Ok"),
+            field(destination, 0)
+        ));
+        if *payload_ty != Type::Unit {
+            let source = self.value_storage(payload)?;
+            let width = result_payload_words(payload_ty, self.drop_plans)
+                .ok_or_else(|| fail(self.function, "payload Result sin layout"))?;
+            for index in 0..width {
+                self.line(format!("movq {}, %rax", field(source, index)));
+                self.line(format!("movq %rax, {}", field(destination + 8, index)));
+                if payload_ty.is_resource() {
+                    self.line(format!("movq $0, {}", field(source, index)));
+                }
+            }
+        }
         self.emitted.insert(value);
         Ok(())
     }
@@ -3812,6 +4068,77 @@ impl<'a> FunctionEmitter<'a> {
         Ok(())
     }
 
+    fn emit_result_drop(
+        &mut self,
+        base: isize,
+        ty: &Type,
+        block: u32,
+        instruction: usize,
+        conditional: bool,
+    ) -> Result<(), String> {
+        let (ok_type, error_type) = result_types(ty)
+            .filter(|_| is_supported_result_type(ty, self.drop_plans))
+            .ok_or_else(|| fail(self.function, format!("Result sin Drop ASM: {ty:?}")))?;
+        let inactive = self.fresh_label("result_drop_inactive");
+        let ok = self.fresh_label("result_drop_ok");
+        let done = self.fresh_label("result_drop_done");
+        self.line(format!("cmpq $2, {}", field(base, 0)));
+        self.line(format!("je {inactive}"));
+        self.line(format!("cmpq $1, {}", field(base, 0)));
+        self.line(format!("je {ok}"));
+        self.line(format!("cmpq $0, {}", field(base, 0)));
+        self.line(format!("jne {}", ".Lvega_string_invalid_owner"));
+        self.emit_result_payload_drop(base + 8, error_type, block, instruction)?;
+        self.line(format!("jmp {done}"));
+        self.label(ok);
+        self.emit_result_payload_drop(base + 8, ok_type, block, instruction)?;
+        self.line(format!("jmp {done}"));
+        self.label(inactive);
+        if !conditional {
+            self.line("jmp .Lvega_string_invalid_owner");
+        } else {
+            self.line(format!("jmp {done}"));
+        }
+        self.label(done);
+        for index in 0..frame_width(ty, None, self.drop_plans) {
+            self.line(format!("movq $0, {}", field(base, index)));
+        }
+        Ok(())
+    }
+
+    fn emit_result_payload_drop(
+        &mut self,
+        base: isize,
+        payload: &Type,
+        block: u32,
+        instruction: usize,
+    ) -> Result<(), String> {
+        if payload == &Type::Unit || matches!(payload, Type::I64 | Type::Bool) {
+            return Ok(());
+        }
+        if payload == &Type::String || is_error_type(payload) {
+            self.emit_drop(base, block, instruction, true);
+        } else if is_supported_map_type(payload) {
+            self.emit_map_drop(base, payload, block, instruction, true);
+        } else if is_supported_list_type(payload) {
+            self.emit_list_drop(base, payload, block, instruction, true);
+        } else if is_supported_option_type(payload) {
+            self.emit_option_drop(base, payload, block, instruction, true)?;
+        } else if is_supported_result_type(payload, self.drop_plans) {
+            self.emit_result_drop(base, payload, block, instruction, true)?;
+        } else if is_supported_struct_type(payload, self.drop_plans) {
+            let layout = layout_type(payload)
+                .ok_or_else(|| fail(self.function, "payload Struct de Result sin layout"))?;
+            self.emit_struct_drop_layout(base, &layout, block, instruction, true)?;
+        } else {
+            return Err(fail(
+                self.function,
+                format!("payload Result sin Drop ASM: {payload:?}"),
+            ));
+        }
+        Ok(())
+    }
+
     fn returns_from_local(&self, value: ValueId, local: LocalId) -> bool {
         if self.value_slots.get(&value) == Some(&local) {
             return true;
@@ -3944,6 +4271,14 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 self.emit_struct_constructor(*value, &ty, arguments, *owner_slot, pending_moves)?;
             }
+            ResourceInstruction::ConstructResult {
+                value,
+                variant,
+                payload,
+                owner_slot,
+            } => {
+                self.emit_construct_result(*value, variant, *payload, *owner_slot, pending_moves)?
+            }
             ResourceInstruction::MapInsert {
                 container,
                 key,
@@ -3996,16 +4331,19 @@ impl<'a> FunctionEmitter<'a> {
             ResourceInstruction::MoveOwner { place } => {
                 let ty = &self.local_type(place.local)?.ty;
                 let projected_struct_field = !place.projections.is_empty()
-                    && is_supported_struct_type(ty, self.drop_plans)
+                    && (is_supported_struct_type(ty, self.drop_plans)
+                        || is_supported_result_type(ty, self.drop_plans))
                     && self
                         .local_place_location(place.local, &place.projections)
                         .is_ok();
                 if (!place.projections.is_empty() && !projected_struct_field)
                     || (place.projections.is_empty()
                         && ty != &Type::String
+                        && !is_error_type(ty)
                         && !is_supported_map_type(ty)
                         && !is_supported_list_type(ty)
                         && !is_supported_option_type(ty)
+                        && !is_supported_result_type(ty, self.drop_plans)
                         && !is_supported_struct_type(ty, self.drop_plans))
                 {
                     return Err(fail(
@@ -4034,9 +4372,11 @@ impl<'a> FunctionEmitter<'a> {
                 if (projected_struct_field && field_ty != *ty)
                     || (place.projections.is_empty()
                         && *ty != Type::String
+                        && !is_error_type(ty)
                         && !is_supported_map_type(ty)
                         && !is_supported_list_type(ty)
                         && !is_supported_option_type(ty)
+                        && !is_supported_result_type(ty, self.drop_plans)
                         && !is_supported_struct_type(ty, self.drop_plans))
                 {
                     return Err(fail(
@@ -4045,11 +4385,12 @@ impl<'a> FunctionEmitter<'a> {
                     ));
                 }
                 if matches!(terminator, OwnershipTerminator::Return(Some(value)) if self.returns_from_local(*value, place.local))
+                    || matches!(terminator, OwnershipTerminator::Propagate { operand } if self.returns_from_local(*operand, place.local))
                 {
                     return Ok(());
                 }
                 let base = self.frame.local(place.local)? + field_offset;
-                if *ty == Type::String {
+                if *ty == Type::String || is_error_type(ty) {
                     self.emit_drop(base, block, instruction_index, *conditional);
                 } else if is_supported_map_type(ty) {
                     self.emit_map_drop(base, ty, block, instruction_index, *conditional);
@@ -4065,6 +4406,8 @@ impl<'a> FunctionEmitter<'a> {
                         instruction_index,
                         *conditional,
                     )?;
+                } else if is_supported_result_type(ty, self.drop_plans) {
+                    self.emit_result_drop(base, ty, block, instruction_index, *conditional)?;
                 } else {
                     self.emit_option_drop(base, ty, block, instruction_index, *conditional)?;
                 }
@@ -4083,9 +4426,11 @@ impl<'a> FunctionEmitter<'a> {
                         && !is_supported_option_type(&local_ty))
                     || (local_ty.is_resource()
                         && local_ty != Type::String
+                        && !is_error_type(&local_ty)
                         && !is_supported_map_type(&local_ty)
                         && !is_supported_list_type(&local_ty)
                         && !is_supported_option_type(&local_ty)
+                        && !is_supported_result_type(&local_ty, self.drop_plans)
                         && !is_supported_struct_type(&local_ty, self.drop_plans))
                 {
                     return Err(fail(
@@ -4162,6 +4507,28 @@ impl<'a> FunctionEmitter<'a> {
                         self.line(format!("movq %rax, {}", field(destination, index)));
                         self.line(format!("movq $0, {}", field(source, index)));
                     }
+                    return Ok(());
+                }
+                if is_supported_result_type(&local_ty, self.drop_plans) {
+                    let destination = self.frame.local(*local)?;
+                    let source = self.value_storage(*value)?;
+                    self.emit_owned_expression(*value, pending_moves)?;
+                    if *replaces_owner {
+                        self.emit_result_drop(
+                            destination,
+                            &local_ty,
+                            block,
+                            instruction_index,
+                            true,
+                        )?;
+                    }
+                    let width = frame_width(&local_ty, None, self.drop_plans);
+                    for index in 0..width {
+                        self.line(format!("movq {}, %rax", field(source, index)));
+                        self.line(format!("movq %rax, {}", field(destination, index)));
+                        self.line(format!("movq $0, {}", field(source, index)));
+                    }
+                    self.line(format!("movq $2, {}", field(source, 0)));
                     return Ok(());
                 }
                 if is_supported_struct_type(&local_ty, self.drop_plans) {
@@ -4253,6 +4620,68 @@ impl<'a> FunctionEmitter<'a> {
                         format!("AssignPlace Struct ASM no soportado: {value_ty:?}"),
                     ));
                 }
+            }
+            ResourceInstruction::AssumeVariant { place, variant } => {
+                let owner_ty = &self.local_type(place.local)?.ty;
+                let (ok_ty, error_ty) = result_types(owner_ty)
+                    .filter(|_| is_supported_result_type(owner_ty, self.drop_plans))
+                    .ok_or_else(|| fail(self.function, "AssumeVariant ASM requiere Result"))?;
+                if !place.projections.is_empty() {
+                    return Err(fail(self.function, "AssumeVariant solo admite Result raíz"));
+                }
+                let expected = match variant.as_str() {
+                    "Ok" => {
+                        let _ = ok_ty;
+                        1
+                    }
+                    "Err" => {
+                        let _ = error_ty;
+                        0
+                    }
+                    _ => return Err(fail(self.function, "variante Result desconocida")),
+                };
+                let source = self.frame.local(place.local)?;
+                self.line(format!("cmpq ${expected}, {}", field(source, 0)));
+                self.line("jne .Lvega_string_invalid_owner");
+            }
+            ResourceInstruction::BindPattern { source, local } => {
+                let [crate::ownership_cfg::Projection::VariantField { variant, index: 0 }] =
+                    source.projections.as_slice()
+                else {
+                    return Err(fail(
+                        self.function,
+                        "BindPattern ASM requiere payload VariantField[0]",
+                    ));
+                };
+                let result_ty = &self.local_type(source.local)?.ty;
+                let (ok_ty, err_ty) = result_types(result_ty)
+                    .filter(|_| is_supported_result_type(result_ty, self.drop_plans))
+                    .ok_or_else(|| fail(self.function, "BindPattern ASM requiere Result"))?;
+                let payload_ty = match variant.as_str() {
+                    "Ok" => ok_ty,
+                    "Err" => err_ty,
+                    _ => return Err(fail(self.function, "BindPattern Result variante inválida")),
+                };
+                let binding_ty = self.local_type(*local)?.ty.clone();
+                if binding_ty != *payload_ty || binding_ty == Type::Unit {
+                    return Err(fail(
+                        self.function,
+                        "binding Result ASM incompatible con payload",
+                    ));
+                }
+                let source_base = self.frame.local(source.local)? + 8;
+                let destination = self.frame.local(*local)?;
+                let width = result_payload_words(payload_ty, self.drop_plans)
+                    .ok_or_else(|| fail(self.function, "payload BindPattern sin layout"))?;
+                for index in 0..width {
+                    self.line(format!("movq {}, %rax", field(source_base, index)));
+                    self.line(format!("movq %rax, {}", field(destination, index)));
+                    self.line(format!("movq $0, {}", field(source_base, index)));
+                }
+                self.line(format!(
+                    "movq $2, {}",
+                    field(self.frame.local(source.local)?, 0)
+                ));
             }
             ResourceInstruction::Invoke { call } | ResourceInstruction::Evaluate(call) => {
                 self.emit_expression(*call, pending_moves)?;
@@ -4751,6 +5180,12 @@ impl<'a> FunctionEmitter<'a> {
                             self.line(format!("movq %rax, {}", field(destination, index)));
                         }
                     }
+                    ty if is_supported_result_type(&ty, self.drop_plans) => {
+                        for index in 0..frame_width(&ty, None, self.drop_plans) {
+                            self.line(format!("movq {}, %rax", field(source, index)));
+                            self.line(format!("movq %rax, {}", field(destination, index)));
+                        }
+                    }
                     _ => return Err(fail(self.function, "lectura local no soportada")),
                 }
             }
@@ -4958,6 +5393,43 @@ impl<'a> FunctionEmitter<'a> {
             }
             return self.emit_expression(id, pending_moves);
         }
+        if is_supported_result_type(&expression.ty, self.drop_plans) {
+            if let FrontendExpressionKind::Local(local) = expression.kind {
+                if self.local_type(local)?.parameter == Some(ParamMode::Read) {
+                    return Err(fail(self.function, "no se puede mover un parámetro read"));
+                }
+                let source = self.frame.local(local)?;
+                let destination = self.value_storage(id)?;
+                if source == destination {
+                    pending_moves.remove(&local);
+                    self.emitted.insert(id);
+                    return Ok(());
+                }
+                let width = frame_width(&expression.ty, None, self.drop_plans);
+                for index in 0..width {
+                    self.line(format!("movq {}, %rax", field(source, index)));
+                    self.line(format!("movq %rax, {}", field(destination, index)));
+                    self.line(format!("movq $0, {}", field(source, index)));
+                }
+                self.line(format!("movq $2, {}", field(source, 0)));
+                pending_moves.remove(&local);
+                self.emitted.insert(id);
+                return Ok(());
+            }
+            return self.emit_expression(id, pending_moves);
+        }
+        if is_error_type(&expression.ty) {
+            if let FrontendExpressionKind::Local(local) = expression.kind {
+                if self.local_type(local)?.parameter == Some(ParamMode::Read) {
+                    return Err(fail(self.function, "no se puede mover un Error read"));
+                }
+                self.move_record(self.frame.local(local)?, self.value_storage(id)?);
+                pending_moves.remove(&local);
+                self.emitted.insert(id);
+                return Ok(());
+            }
+            return self.emit_expression(id, pending_moves);
+        }
         if expression.ty != Type::String {
             return self.emit_expression(id, pending_moves);
         }
@@ -5041,6 +5513,65 @@ impl<'a> FunctionEmitter<'a> {
         self.line(format!("movq {}, %rcx", field(destination, STRING_LEN)));
         self.line("movb $0, (%rax,%rcx)");
         self.line(format!("movq $1, {}", field(destination, STRING_ACTIVE)));
+        Ok(())
+    }
+
+    fn emit_error_value(
+        &mut self,
+        call: ValueId,
+        arguments: &[ValueId],
+        pending_moves: &mut BTreeSet<LocalId>,
+    ) -> Result<(), String> {
+        if arguments.len() != 1
+            || !is_error_type(&self.expression(call)?.ty)
+            || self.expression(arguments[0])?.ty != Type::String
+        {
+            return Err(fail(self.function, "error requiere String y produce Error"));
+        }
+        let owner = self.owner_for(call)?;
+        self.emit_expression(arguments[0], pending_moves)?;
+        let source = self.value_storage(arguments[0])?;
+        let destination = self.value_storage(call)?;
+        self.line(format!("movq {}, %rcx", field(source, STRING_LEN)));
+        self.line(format!("movq %rcx, {}", field(destination, STRING_LEN)));
+        self.line("testq %rcx, %rcx");
+        let copy_done = self.fresh_label("error_empty_copy");
+        self.line(format!("je {copy_done}"));
+        self.line("movq %rcx, %rdi");
+        self.line("addq $1, %rdi");
+        self.line("jo .Lvega_string_overflow");
+        self.line("call malloc@PLT");
+        self.line("testq %rax, %rax");
+        self.line("je .Lvega_string_alloc_failure");
+        self.line(format!("movq %rax, {}", field(destination, STRING_PTR)));
+        self.line(format!("movq $1, {}", field(destination, STRING_HEAP)));
+        self.line(format!("movq {}, %rdx", field(source, STRING_LEN)));
+        self.line(format!("movq {}, %rsi", field(source, STRING_PTR)));
+        self.line("movq %rax, %rdi");
+        self.line("call memcpy@PLT");
+        self.line(format!("movq {}, %rax", field(destination, STRING_PTR)));
+        self.line(format!("movq {}, %rcx", field(destination, STRING_LEN)));
+        self.line("movb $0, (%rax,%rcx)");
+        self.label(copy_done);
+        self.line(format!("movq {}, %rax", field(source, STRING_LEN)));
+        self.line(format!("movq %rax, {}", field(destination, STRING_LEN)));
+        self.line(format!(
+            "movq ${}, {}",
+            owner.function,
+            field(destination, STRING_OWNER_FUNCTION)
+        ));
+        self.line(format!(
+            "movq ${}, {}",
+            owner.index,
+            field(destination, STRING_OWNER_INDEX)
+        ));
+        self.line(format!(
+            "movq ${}, {}",
+            owner_kind(owner.kind),
+            field(destination, STRING_OWNER_KIND)
+        ));
+        self.line(format!("movq $1, {}", field(destination, STRING_ACTIVE)));
+        self.emitted.insert(call);
         Ok(())
     }
 
@@ -5183,7 +5714,66 @@ impl<'a> FunctionEmitter<'a> {
         pending_moves: &mut BTreeSet<LocalId>,
     ) -> Result<(), String> {
         let expression = self.expression(call)?.clone();
+        if matches!(&callee, FrontendCallable::Named(name) if name == "error") {
+            return self.emit_error_value(call, arguments, pending_moves);
+        }
+        if let FrontendCallable::Method { receiver, name } = &callee {
+            if matches!(name.as_str(), "is_ok" | "is_err")
+                && arguments.is_empty()
+                && expression.ty == Type::Bool
+            {
+                let receiver_ty = self.expression(*receiver)?.ty.clone();
+                if is_supported_result_type(&receiver_ty, self.drop_plans) {
+                    self.emit_expression(*receiver, pending_moves)?;
+                    let source = self.value_storage(*receiver)?;
+                    self.line(format!("cmpq $0, {}", field(source, 0)));
+                    self.line("je 1f");
+                    self.line(format!("cmpq $1, {}", field(source, 0)));
+                    self.line("jne .Lvega_string_invalid_owner");
+                    self.line(format!(
+                        "movq ${}, {}",
+                        i32::from(name == "is_ok"),
+                        field(self.value_storage(call)?, 0)
+                    ));
+                    self.line("jmp 2f");
+                    self.line("1:");
+                    self.line(format!(
+                        "movq ${}, {}",
+                        i32::from(name == "is_err"),
+                        field(self.value_storage(call)?, 0)
+                    ));
+                    self.line("2:");
+                    return Ok(());
+                }
+            }
+        }
         let name = match callee {
+            FrontendCallable::Method { receiver, name }
+                if name == "unwrap"
+                    && result_types(&self.expression(receiver)?.ty)
+                        .is_some_and(|(ok, _)| ok == &expression.ty)
+                    && is_supported_result_type(
+                        &self.expression(receiver)?.ty,
+                        self.drop_plans,
+                    )
+                    && arguments.is_empty() =>
+            {
+                self.emit_owned_expression(receiver, pending_moves)?;
+                let source = self.value_storage(receiver)?;
+                let destination = self.value_storage(call)?;
+                self.line(format!("cmpq $1, {}", field(source, 0)));
+                self.line("jne .Lvega_option_unwrap_failure");
+                let width = result_payload_words(&expression.ty, self.drop_plans)
+                    .ok_or_else(|| fail(self.function, "payload Ok sin layout"))?;
+                for index in 0..width {
+                    self.line(format!("movq {}, %rax", field(source + 8, index)));
+                    self.line(format!("movq %rax, {}", field(destination, index)));
+                    self.line(format!("movq $0, {}", field(source + 8, index)));
+                }
+                self.line(format!("movq $2, {}", field(source, 0)));
+                self.emitted.insert(receiver);
+                return Ok(());
+            }
             FrontendCallable::Method { receiver, name }
                 if name == "unwrap"
                     && arguments.is_empty()
@@ -5361,6 +5951,12 @@ impl<'a> FunctionEmitter<'a> {
             }
             self.line(format!("leaq {}(%rbp), %rdi", self.value_storage(call)?));
             register = 1;
+        } else if is_supported_result_type(&callee_function.return_type, self.drop_plans) {
+            if !is_supported_result_type(&expression.ty, self.drop_plans) {
+                return Err(fail(self.function, "tipo de retorno Result incoherente"));
+            }
+            self.line(format!("leaq {}(%rbp), %rdi", self.value_storage(call)?));
+            register = 1;
         }
         for (index, (argument, parameter)) in
             arguments.iter().zip(&callee_function.params).enumerate()
@@ -5528,6 +6124,22 @@ impl<'a> FunctionEmitter<'a> {
                     return Err(fail(self.function, "parámetro Struct mut no soportado"));
                 }
                 register += 1;
+            } else if is_supported_result_type(&local.ty, self.drop_plans) {
+                if parameter.mode != ParamMode::Own
+                    || register >= 6
+                    || self.expression(*argument)?.access != FrontendAccess::Own
+                {
+                    return Err(fail(
+                        self.function,
+                        "argumento Result requiere transferencia own verificada",
+                    ));
+                }
+                self.line(format!(
+                    "leaq {}(%rbp), {}",
+                    self.value_storage(*argument)?,
+                    crate::asm_codegen::ARG_REGS[register]
+                ));
+                register += 1;
             } else {
                 if register >= 6 {
                     return Err(fail(self.function, "llamada excede registros ABI"));
@@ -5561,6 +6173,10 @@ impl<'a> FunctionEmitter<'a> {
             if !is_supported_struct_type(&callee_function.return_type, self.drop_plans) {
                 return Err(fail(self.function, "retorno Struct incompatible"));
             }
+        } else if is_supported_result_type(&expression.ty, self.drop_plans) {
+            if !is_supported_result_type(&callee_function.return_type, self.drop_plans) {
+                return Err(fail(self.function, "retorno Result incompatible"));
+            }
         } else if expression.ty != Type::Unit {
             self.line(format!(
                 "movq %rax, {}",
@@ -5591,6 +6207,139 @@ impl<'a> FunctionEmitter<'a> {
                 ));
                 self.line(format!("jne {}", self.block_label(*then_block)));
                 self.line(format!("jmp {}", self.block_label(*else_block)));
+            }
+            OwnershipTerminator::Match {
+                scrutinee,
+                arms,
+                otherwise,
+            } => {
+                let ty = self.expression(*scrutinee)?.ty.clone();
+                if !is_supported_result_type(&ty, self.drop_plans) {
+                    return Err(fail(
+                        self.function,
+                        "Match ASM solo admite Result en esta ruta",
+                    ));
+                }
+                self.emit_expression(*scrutinee, pending_moves)?;
+                let source = self.value_storage(*scrutinee)?;
+                for (pattern, target) in arms {
+                    let crate::verified_ir::FrontendPattern::Variant { name, args } = pattern
+                    else {
+                        return Err(fail(
+                            self.function,
+                            "Match Result ASM requiere patrones Ok/Err",
+                        ));
+                    };
+                    if args.len() > 1 || !matches!(name.as_str(), "Ok" | "Err") {
+                        return Err(fail(self.function, "patrón Result ASM inválido"));
+                    }
+                    self.line(format!(
+                        "cmpq ${}, {}",
+                        i32::from(name == "Ok"),
+                        field(source, 0)
+                    ));
+                    self.line(format!("je {}", self.block_label(*target)));
+                }
+                self.line(format!("jmp {}", self.block_label(*otherwise)));
+            }
+            OwnershipTerminator::Try {
+                operand,
+                success,
+                error,
+            } => {
+                let operand_ty = self.expression(*operand)?.ty.clone();
+                let (ok_ty, err_ty) = result_types(&operand_ty)
+                    .filter(|_| is_supported_result_type(&operand_ty, self.drop_plans))
+                    .ok_or_else(|| fail(self.function, "? requiere Result con layout/Drop ASM"))?;
+                let (return_ok, return_err) = result_types(&self.function.return_type)
+                    .filter(|_| {
+                        is_supported_result_type(&self.function.return_type, self.drop_plans)
+                    })
+                    .ok_or_else(|| fail(self.function, "la función con ? debe retornar Result"))?;
+                if err_ty != return_err {
+                    return Err(fail(
+                        self.function,
+                        "? requiere el mismo tipo Error; From no tiene conversión verificada ASM",
+                    ));
+                }
+                let try_value = self
+                    .function
+                    .expressions
+                    .iter()
+                    .find(|expression| {
+                        matches!(expression.kind, FrontendExpressionKind::Try(value) if value == *operand)
+                    })
+                    .map(|expression| expression.id)
+                    .ok_or_else(|| fail(self.function, "CFG Try sin expresión Try asociada"))?;
+                if self.expression(try_value)?.ty != *ok_ty
+                    || *return_ok != self.expression(try_value)?.ty
+                {
+                    return Err(fail(
+                        self.function,
+                        "payload Ok de ? no coincide con el retorno",
+                    ));
+                }
+                self.emit_owned_expression(*operand, pending_moves)?;
+                let source = self.value_storage(*operand)?;
+                let success_label = self.fresh_label("try_ok");
+                self.line(format!("cmpq $1, {}", field(source, 0)));
+                self.line(format!("je {success_label}"));
+                self.line(format!("cmpq $0, {}", field(source, 0)));
+                self.line("jne .Lvega_string_invalid_owner");
+                self.line(format!("jmp {}", self.block_label(*error)));
+                self.label(success_label);
+                let payload_width = result_payload_words(ok_ty, self.drop_plans)
+                    .ok_or_else(|| fail(self.function, "payload Ok sin layout ASM"))?;
+                let destination = self.value_storage(try_value)?;
+                for index in 0..payload_width {
+                    self.line(format!("movq {}, %rax", field(source + 8, index)));
+                    self.line(format!("movq %rax, {}", field(destination, index)));
+                    self.line(format!("movq $0, {}", field(source + 8, index)));
+                }
+                self.line(format!("movq $2, {}", field(source, 0)));
+                self.emitted.insert(try_value);
+                self.line(format!("jmp {}", self.block_label(*success)));
+            }
+            OwnershipTerminator::Propagate { operand } => {
+                let operand_ty = self.expression(*operand)?.ty.clone();
+                let (_, err_ty) = result_types(&operand_ty)
+                    .filter(|_| is_supported_result_type(&operand_ty, self.drop_plans))
+                    .ok_or_else(|| fail(self.function, "propagación requiere Result"))?;
+                let (_, return_err) = result_types(&self.function.return_type)
+                    .filter(|_| {
+                        is_supported_result_type(&self.function.return_type, self.drop_plans)
+                    })
+                    .ok_or_else(|| fail(self.function, "la función debe retornar Result"))?;
+                if err_ty != return_err {
+                    return Err(fail(
+                        self.function,
+                        "propagación Result requiere el mismo Error; From no está verificado",
+                    ));
+                }
+                let source = self.value_storage(*operand)?;
+                let return_slot = self
+                    .frame
+                    .result_return_pointer
+                    .ok_or_else(|| fail(self.function, "falta slot sret para propagación"))?;
+                let error_payload_width = result_payload_words(err_ty, self.drop_plans)
+                    .ok_or_else(|| fail(self.function, "payload Err sin layout ASM"))?;
+                let return_width = frame_width(&self.function.return_type, None, self.drop_plans);
+                let is_error = self.fresh_label("try_propagate_error");
+                self.line(format!("cmpq $0, {}", field(source, 0)));
+                self.line(format!("je {is_error}"));
+                self.line("jmp .Lvega_string_invalid_owner");
+                self.label(is_error);
+                self.line(format!("movq {}, %r10", field(return_slot, 0)));
+                self.line("testq %r10, %r10");
+                self.line("je .Lvega_string_invalid_owner");
+                self.line("movq $0, (%r10)");
+                for index in 0..return_width.saturating_sub(1).min(error_payload_width) {
+                    self.line(format!("movq {}, %rax", field(source + 8, index)));
+                    self.line(format!("movq %rax, {}(%r10)", 8 + index * 8));
+                    self.line(format!("movq $0, {}", field(source + 8, index)));
+                }
+                self.line(format!("movq $2, {}", field(source, 0)));
+                self.line(format!("jmp .Lvega_{}_return", self.function_index));
             }
             OwnershipTerminator::Return(value) => {
                 if let Some(value) = value {
@@ -5629,6 +6378,16 @@ impl<'a> FunctionEmitter<'a> {
                                 self.frame
                                     .struct_return_pointer
                                     .ok_or_else(|| fail(self.function, "falta slot sret Struct"))?,
+                                ty,
+                            )?;
+                        }
+                        ty if is_supported_result_type(ty, self.drop_plans) => {
+                            self.emit_owned_expression(*value, pending_moves)?;
+                            self.move_result_to_pointer(
+                                self.value_storage(*value)?,
+                                self.frame
+                                    .result_return_pointer
+                                    .ok_or_else(|| fail(self.function, "falta slot sret Result"))?,
                                 ty,
                             )?;
                         }

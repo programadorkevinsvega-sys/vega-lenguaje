@@ -129,26 +129,14 @@ fn generate_with_resources(
             })
             .collect::<Vec<_>>()
     })?;
-    let has_string = source.functions.iter().any(|function| {
-        function.return_type == crate::verified_ir::Type::String
-            || function
-                .locals
-                .iter()
-                .any(|local| local.ty == crate::verified_ir::Type::String)
-            || function
-                .expressions
-                .iter()
-                .any(|expression| expression.ty == crate::verified_ir::Type::String)
+    let has_string = resource_module_has_type(resources, |ty| {
+        matches!(ty, crate::verified_ir::Type::String)
+            || matches!(ty, crate::verified_ir::Type::Vega { head, .. } if head == "String")
     });
-    let has_map = source.functions.iter().any(|function| {
-            function
-                .locals
-                .iter()
-                .any(|local| matches!(&local.ty, crate::verified_ir::Type::Vega { head, .. } if head == "Map"))
-                || function.expressions.iter().any(|expression| {
-                    matches!(&expression.ty, crate::verified_ir::Type::Vega { head, .. } if head == "Map")
-                })
-    });
+    let has_map = resource_module_has_type(
+        resources,
+        |ty| matches!(ty, crate::verified_ir::Type::Vega { head, .. } if head == "Map"),
+    );
     if has_string || has_map {
         let lowered_for_emission;
         let low_level = if let Some(low_level) = module.resource_low_level.as_ref() {
@@ -197,6 +185,28 @@ fn generate_with_resources(
     Err(vec![
         "backend ASM: falta una SSA escalar previamente verificada; no se vuelve a bajar Module.frontend durante codegen".into(),
     ])
+}
+
+/// Resource backend routing must use types already carried by Resource SSA,
+/// rather than walking frontend expression trees a second time.
+fn resource_module_has_type(
+    resources: &crate::resource_ir::ResourceSsaModule,
+    predicate: impl Fn(&crate::verified_ir::Type) -> bool,
+) -> bool {
+    resources.functions.iter().any(|function| {
+        predicate(&function.owner_model.return_type)
+            || function.locals.iter().any(|(_, ty, _)| predicate(ty))
+            || function
+                .owner_model
+                .parameters
+                .iter()
+                .any(|(_, _, ty)| predicate(ty))
+            || function
+                .owner_model
+                .value_bindings
+                .iter()
+                .any(|binding| predicate(&binding.ty))
+    })
 }
 
 /// Production ASM entry point for the same canonical verified backend input
@@ -626,6 +636,27 @@ mod tests {
     use super::*;
     use crate::{lexer::Lexer, parser::Parser};
     use std::process::Command;
+
+    #[test]
+    fn resource_dispatch_uses_verified_resource_types_without_frontend_expressions() {
+        let module = lower_verified_source(
+            "fn main():\n    var values: Map[Int, Int] = {1: 2}\n    text = \"owned\"\n    print(text)\n",
+        )
+        .expect("frontend verificado");
+        let frontend = module.frontend.as_ref().expect("frontend tipado");
+        let mut resources =
+            crate::resource_ir::lower_and_verify(frontend).expect("Resource SSA verificada");
+        for function in &mut resources.source.functions {
+            function.expressions.clear();
+        }
+
+        assert!(resource_module_has_type(&resources, |ty| {
+            matches!(ty, crate::verified_ir::Type::String)
+        }));
+        assert!(resource_module_has_type(&resources, |ty| {
+            matches!(ty, crate::verified_ir::Type::Vega { head, .. } if head == "Map")
+        }));
+    }
 
     fn lower_verified_source(source: &str) -> Result<crate::verified_ir::Module, Vec<String>> {
         let tokens = Lexer::new(source)

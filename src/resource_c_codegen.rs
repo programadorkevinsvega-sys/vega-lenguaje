@@ -376,11 +376,20 @@ fn is_error_type(ty: &Type) -> bool {
 
 fn is_supported_result(ty: &Type) -> bool {
     result_types(ty).is_some_and(|(ok, error)| {
-        is_error_type(error)
-            && !matches!(ok, Type::Vega { head, .. } if head == "Result")
-            && c_owned_type(ok, None).is_some()
-            && (ok.is_copy() || c_owned_drop(ok).is_some())
+        result_component_supported(ok) && result_component_supported(error)
     })
+}
+
+fn result_component_supported(ty: &Type) -> bool {
+    matches!(ty, Type::Unit | Type::Bool | Type::I64 | Type::String)
+        || is_error_type(ty)
+        || is_nominal_owned_type(ty)
+        || result_types(ty).is_some_and(|(ok, error)| {
+            result_component_supported(ok) && result_component_supported(error)
+        })
+        || option_payload_type(ty).is_some_and(result_component_supported)
+        || is_supported_list(ty)
+        || is_supported_map(ty)
 }
 
 fn type_mangle(ty: &Type) -> Option<String> {
@@ -4897,6 +4906,14 @@ impl<'a> FunctionEmitter<'a> {
                                         ))
                                     }
                                 }
+                            } else if is_supported_result(arg_ty) {
+                                if mode != ParamMode::Own {
+                                    return Err(err(
+                                        &self.source.name,
+                                        "Result propietario requiere transferencia own entre funciones",
+                                    ));
+                                }
+                                args.push(self.owned_expression(*argument)?);
                             } else if is_nominal_owned_type(arg_ty) && mode == ParamMode::Mut {
                                 let (local, fields) = self.local_field_path(*argument).ok_or_else(|| err(&self.source.name, "argumento mut nominal requiere un lugar local verificado"))?;
                                 let place = format!(
@@ -6567,6 +6584,7 @@ impl<'a> FunctionEmitter<'a> {
                 result: try_value,
                 success,
                 error,
+                error_conversion,
             } => {
                 let operand_type = self.expression(*operand)?.ty.clone();
                 if let Some(payload) =
@@ -6618,10 +6636,13 @@ impl<'a> FunctionEmitter<'a> {
                             "la función debe retornar Result para usar ?",
                         )
                     })?;
-                if error_type != return_error {
+                let conversion = error_conversion.as_ref().filter(|conversion| {
+                    conversion.source == *error_type && conversion.destination == *return_error
+                });
+                if error_type != return_error && conversion.is_none() {
                     return Err(err(
                         &self.source.name,
-                        "la propagación Result requiere el mismo tipo de error; From no está certificado en este lowering",
+                        "la propagación Result requiere un From resuelto y verificado",
                     ));
                 }
                 let result_drop = c_owned_drop(&operand_type)
@@ -6655,7 +6676,11 @@ impl<'a> FunctionEmitter<'a> {
                 ));
                 self.emitted.insert(*try_value);
             }
-            Term::Propagate { operand, result } => {
+            Term::Propagate {
+                operand,
+                result,
+                error_conversion,
+            } => {
                 let operand_type = self.expression(*operand)?.ty.clone();
                 if option_payload_type(&operand_type) == Some(&Type::I64)
                     && option_payload_type(&self.resource.owner_model.return_type)
@@ -6678,15 +6703,18 @@ impl<'a> FunctionEmitter<'a> {
                             "la función que propaga debe retornar Result",
                         )
                     })?;
-                if error_type != return_error {
-                    return Err(err(
-                        &self.source.name,
-                        "la propagación Result requiere el mismo tipo de error; From no está certificado en este lowering",
-                    ));
-                }
                 let result_drop = c_owned_drop(&operand_type)
                     .ok_or_else(|| err(&self.source.name, "Result sin Drop C"))?;
-                let error_c_type = c_owned_type(error_type, None)
+                let conversion = error_conversion.as_ref().filter(|conversion| {
+                    conversion.source == *error_type && conversion.destination == *return_error
+                });
+                if error_type != return_error && conversion.is_none() {
+                    return Err(err(
+                        &self.source.name,
+                        "la propagación Result requiere un From verificado para estos tipos de error",
+                    ));
+                }
+                let error_c_type = c_owned_type(return_error, None)
                     .ok_or_else(|| err(&self.source.name, "payload Err sin representación C"))?;
                 let error_move = c_move_symbol(error_type);
                 let predecessors = self
@@ -6717,12 +6745,44 @@ impl<'a> FunctionEmitter<'a> {
                     "    if ({}.ok) lg_panic(\"propagación desde Result::Ok\");\n",
                     temporary
                 ));
-                let error_value = if error_type.is_resource() {
+                let source_error_value = if error_type.is_resource() {
                     let move_symbol = error_move
                         .ok_or_else(|| err(&self.source.name, "payload Err sin move C"))?;
-                    format!("{}(&{}.as.err_v)", move_symbol, temporary)
+                    if conversion
+                        .as_ref()
+                        .is_some_and(|conversion| conversion.parameter_mode == ParamMode::Read)
+                    {
+                        format!("{}.as.err_v", temporary)
+                    } else {
+                        format!("{}(&{}.as.err_v)", move_symbol, temporary)
+                    }
                 } else {
                     format!("{}.as.err_v", temporary)
+                };
+                let error_value = if let Some(conversion) = conversion {
+                    let symbol = self
+                        .symbols
+                        .get(&conversion.function)
+                        .ok_or_else(|| err(&self.source.name, "From verificado sin símbolo C"))?;
+                    let argument = match conversion.parameter_mode {
+                        ParamMode::Own => source_error_value.clone(),
+                        ParamMode::Read if is_nominal_owned_type(error_type) => {
+                            format!("&{}.as.err_v", temporary)
+                        }
+                        ParamMode::Read if *error_type == Type::String => {
+                            format!("lg_owned_str_borrow(&{}.as.err_v)", temporary)
+                        }
+                        ParamMode::Read => source_error_value.clone(),
+                        ParamMode::Mut => {
+                            return Err(err(
+                                &self.source.name,
+                                "From no puede requerir un error mut prestado",
+                            ))
+                        }
+                    };
+                    format!("{}({})", symbol, argument)
+                } else {
+                    source_error_value
                 };
                 let propagated = format!("propagated_error_{}", block_id);
                 if self.source.name == "main"
@@ -8152,7 +8212,16 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
         for block in &resource.blocks {
             match &block.terminator {
                 Term::Jump(_) | Term::Branch { .. } | Term::Return(_) | Term::Unreachable => {}
-                Term::Try { operand, .. } | Term::Propagate { operand, .. } => {
+                Term::Try {
+                    operand,
+                    error_conversion,
+                    ..
+                }
+                | Term::Propagate {
+                    operand,
+                    error_conversion,
+                    ..
+                } => {
                     let operand_type = source
                         .expressions
                         .get(operand.0 as usize)
@@ -8164,10 +8233,19 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     });
                     let result_propagation = operand_type.is_some_and(is_supported_result)
                         && result_types(&resource.owner_model.return_type).is_some_and(
-                            |(_, error)| {
-                                operand_type
-                                    .and_then(result_types)
-                                    .is_some_and(|(_, operand_error)| operand_error == error)
+                            |(_, destination_error)| {
+                                operand_type.and_then(result_types).is_some_and(
+                                    |(_, source_error)| {
+                                        source_error == destination_error
+                                            || error_conversion.as_ref().is_some_and(|conversion| {
+                                                conversion.source == *source_error
+                                                    && conversion.destination == *destination_error
+                                                    && frontend.functions.iter().any(|function| {
+                                                        function.name == conversion.function
+                                                    })
+                                            })
+                                    },
+                                )
                             },
                         );
                     let valid_operand = option_propagation || result_propagation;
@@ -8581,6 +8659,7 @@ mod generated_drop_tests {
             borrow_contracts: Vec::new(),
             external_calls: Vec::new(),
             external_generics: Vec::new(),
+            from_conversions: Vec::new(),
             monomorphized_instances: Vec::new(),
         };
 

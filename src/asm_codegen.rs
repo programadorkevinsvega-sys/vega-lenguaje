@@ -84,13 +84,21 @@ fn generate_with_resources(
             ]);
         }
         if source.declarations.iter().any(|declaration| {
-            declaration.kind != crate::verified_ir::FrontendDeclarationKind::Struct
+            !matches!(
+                declaration.kind,
+                crate::verified_ir::FrontendDeclarationKind::Struct
+                    | crate::verified_ir::FrontendDeclarationKind::Impl
+            )
         }) {
             return Err(source
                 .declarations
                 .iter()
                 .filter(|declaration| {
-                    declaration.kind != crate::verified_ir::FrontendDeclarationKind::Struct
+                    !matches!(
+                        declaration.kind,
+                        crate::verified_ir::FrontendDeclarationKind::Struct
+                            | crate::verified_ir::FrontendDeclarationKind::Impl
+                    )
                 })
                 .map(|declaration| {
                     format!(

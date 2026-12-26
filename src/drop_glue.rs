@@ -3543,6 +3543,7 @@ mod tests {
                     terminator: OwnershipTerminator::Try {
                         operand: ValueId(1),
                         result: ValueId(2),
+                        error_conversion: None,
                         success: 1,
                         error: 2,
                     },
@@ -3564,6 +3565,7 @@ mod tests {
                     terminator: OwnershipTerminator::Propagate {
                         operand: ValueId(1),
                         result: ValueId(2),
+                        error_conversion: None,
                     },
                 },
             ],

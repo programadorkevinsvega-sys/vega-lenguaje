@@ -2573,14 +2573,16 @@ pub(crate) fn generate(
     let resources = crate::resource_ir::from_low_level(low_level)
         .map_err(|message| vec![format!("backend ASM String: {message}")])?;
     let frontend = &resources.source;
-    if frontend
-        .declarations
-        .iter()
-        .any(|declaration| declaration.kind != crate::verified_ir::FrontendDeclarationKind::Struct)
-        || !frontend.borrow_contracts.is_empty()
+    if frontend.declarations.iter().any(|declaration| {
+        !matches!(
+            declaration.kind,
+            crate::verified_ir::FrontendDeclarationKind::Struct
+                | crate::verified_ir::FrontendDeclarationKind::Impl
+        )
+    }) || !frontend.borrow_contracts.is_empty()
     {
         return Err(vec![
-            "backend ASM String solo admite declaraciones Struct verificadas; FFI y retornos prestados no tienen lowering".into(),
+            "backend ASM Resource solo admite Struct e implementaciones Vega verificadas; FFI y retornos prestados no tienen lowering".into(),
         ]);
     }
     if resources.functions.len() != frontend.functions.len() {
@@ -6247,6 +6249,7 @@ impl<'a> FunctionEmitter<'a> {
                 result: try_value,
                 success,
                 error,
+                error_conversion,
             } => {
                 let operand_ty = self.expression(*operand)?.ty.clone();
                 let (ok_ty, err_ty) = result_types(&operand_ty)
@@ -6257,10 +6260,13 @@ impl<'a> FunctionEmitter<'a> {
                         is_supported_result_type(&self.function.return_type, self.drop_plans)
                     })
                     .ok_or_else(|| fail(self.function, "la función con ? debe retornar Result"))?;
-                if err_ty != return_err {
+                let conversion = error_conversion.as_ref().filter(|conversion| {
+                    conversion.source == *err_ty && conversion.destination == *return_err
+                });
+                if err_ty != return_err && conversion.is_none() {
                     return Err(fail(
                         self.function,
-                        "? requiere el mismo tipo Error; From no tiene conversión verificada ASM",
+                        "? requiere un From resuelto y verificado en el IR",
                     ));
                 }
                 if self.expression(*try_value)?.ty != *ok_ty
@@ -6292,7 +6298,11 @@ impl<'a> FunctionEmitter<'a> {
                 self.emitted.insert(*try_value);
                 self.line(format!("jmp {}", self.block_label(*success)));
             }
-            OwnershipTerminator::Propagate { operand, result: _ } => {
+            OwnershipTerminator::Propagate {
+                operand,
+                result: _,
+                error_conversion,
+            } => {
                 let operand_ty = self.expression(*operand)?.ty.clone();
                 let (_, err_ty) = result_types(&operand_ty)
                     .filter(|_| is_supported_result_type(&operand_ty, self.drop_plans))
@@ -6302,10 +6312,13 @@ impl<'a> FunctionEmitter<'a> {
                         is_supported_result_type(&self.function.return_type, self.drop_plans)
                     })
                     .ok_or_else(|| fail(self.function, "la función debe retornar Result"))?;
-                if err_ty != return_err {
+                let conversion = error_conversion.as_ref().filter(|conversion| {
+                    conversion.source == *err_ty && conversion.destination == *return_err
+                });
+                if err_ty != return_err && conversion.is_none() {
                     return Err(fail(
                         self.function,
-                        "propagación Result requiere el mismo Error; From no está verificado",
+                        "propagación Result requiere un From resuelto y verificado",
                     ));
                 }
                 let source = self.value_storage(*operand)?;
@@ -6324,13 +6337,60 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!("movq {}, %r10", field(return_slot, 0)));
                 self.line("testq %r10, %r10");
                 self.line("je .Lvega_string_invalid_owner");
-                self.line("movq $0, (%r10)");
-                for index in 0..return_width.saturating_sub(1).min(error_payload_width) {
-                    self.line(format!("movq {}, %rax", field(source + 8, index)));
-                    self.line(format!("movq %rax, {}(%r10)", 8 + index * 8));
-                    self.line(format!("movq $0, {}", field(source + 8, index)));
+                if let Some(conversion) = conversion {
+                    let destination_width = frame_width(return_err, None, self.drop_plans);
+                    if destination_width > return_width.saturating_sub(1) {
+                        return Err(fail(
+                            self.function,
+                            "payload convertido excede layout Result",
+                        ));
+                    }
+                    self.line("movq $0, (%r10)");
+                    self.line("leaq 8(%r10), %rdi");
+                    let payload = source + 8;
+                    let target_register = &crate::asm_codegen::ARG_REGS[1];
+                    if *err_ty == Type::String && conversion.parameter_mode == ParamMode::Read {
+                        self.line(format!("movq {}, %rsi", field(payload, STRING_PTR)));
+                        self.line(format!("movq {}, %rdx", field(payload, STRING_LEN)));
+                    } else if is_supported_struct_type(err_ty, self.drop_plans)
+                        || *err_ty == Type::String
+                        || is_error_type(err_ty)
+                        || is_supported_map_type(err_ty)
+                        || is_supported_list_type(err_ty)
+                    {
+                        self.line(format!("leaq {}(%rbp), {}", payload, target_register));
+                    } else if error_payload_width == 1
+                        && conversion.parameter_mode == ParamMode::Read
+                    {
+                        self.line(format!("movq {}, {}", field(payload, 0), target_register));
+                    } else {
+                        return Err(fail(
+                            self.function,
+                            "From ASM requiere payload propietario con ABI verificado",
+                        ));
+                    }
+                    let target = self
+                        .symbols
+                        .get(&conversion.function)
+                        .ok_or_else(|| fail(self.function, "símbolo ASM ausente para From"))?;
+                    self.line(format!("call {target}"));
+                    if conversion.parameter_mode == ParamMode::Own {
+                        for index in 0..error_payload_width {
+                            self.line(format!("movq $0, {}", field(payload, index)));
+                        }
+                        self.line(format!("movq $2, {}", field(source, 0)));
+                    } else {
+                        self.emit_result_drop(source, &operand_ty, 0, 0, true)?;
+                    }
+                } else {
+                    self.line("movq $0, (%r10)");
+                    for index in 0..return_width.saturating_sub(1).min(error_payload_width) {
+                        self.line(format!("movq {}, %rax", field(source + 8, index)));
+                        self.line(format!("movq %rax, {}(%r10)", 8 + index * 8));
+                        self.line(format!("movq $0, {}", field(source + 8, index)));
+                    }
+                    self.line(format!("movq $2, {}", field(source, 0)));
                 }
-                self.line(format!("movq $2, {}", field(source, 0)));
                 self.line(format!("jmp .Lvega_{}_return", self.function_index));
             }
             OwnershipTerminator::Return(value) => {

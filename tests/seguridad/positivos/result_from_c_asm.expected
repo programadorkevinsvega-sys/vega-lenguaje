@@ -1,0 +1,4 @@
+local value kept alive before conversion using an owned buffer
+ok
+first failure with a heap allocated payload with converted heap storage
+second failure with another heap payload with converted heap storage

@@ -282,9 +282,15 @@ pub fn lower(
         })?;
     functions = specialization_output.functions;
 
+    let from_conversions = collect_from_conversions(type_facts, &functions)?;
+
     for index in 0..functions.len() {
-        match crate::ownership_cfg::lower_function(&functions[index], &functions, &borrow_contracts)
-        {
+        match crate::ownership_cfg::lower_function_with_conversions(
+            &functions[index],
+            &functions,
+            &borrow_contracts,
+            &from_conversions,
+        ) {
             Ok(cfg) => functions[index].ownership_cfg = cfg,
             Err(messages) => {
                 errors.extend(messages.into_iter().map(|message| verified_ir::Diagnostic {
@@ -311,6 +317,7 @@ pub fn lower(
         borrow_contracts,
         external_calls,
         external_generics,
+        from_conversions,
         monomorphized_instances: Vec::new(),
     };
     let target = crate::drop_glue::TargetDataLayout::x86_64_sysv();
@@ -485,6 +492,115 @@ fn collect_external_generics(program: &Program) -> Vec<verified_ir::FrontendExte
     }
     output.sort_by(|left, right| left.name.cmp(&right.name));
     output
+}
+
+fn checked_conversion_type(ty: &CheckedType) -> Type {
+    match ty {
+        CheckedType::Con(name, args) => {
+            let args = args.iter().map(checked_conversion_type).collect::<Vec<_>>();
+            match (name.as_str(), args.as_slice()) {
+                ("Unit", []) => Type::Unit,
+                ("Bool", []) => Type::Bool,
+                ("Int" | "Int64", []) => Type::I64,
+                ("Float" | "Float64", []) => Type::F64,
+                ("String", []) => Type::String,
+                ("Error", []) => Type::Resource("Error".into()),
+                _ => Type::Vega {
+                    head: name.clone(),
+                    args,
+                    ownership: ValueOwnership::Owned,
+                },
+            }
+        }
+        CheckedType::Fn(params, result) => Type::Function {
+            params: params.iter().map(checked_conversion_type).collect(),
+            result: Box::new(checked_conversion_type(result)),
+        },
+        CheckedType::Never => Type::Unit,
+        CheckedType::Var(index) => Type::Unknown(format!("tipo sin resolver {index}")),
+        CheckedType::Dyn => Type::Unknown("dyn".into()),
+    }
+}
+
+fn collect_from_conversions(
+    facts: &TypeFacts,
+    functions: &[FrontendFunction],
+) -> Result<Vec<verified_ir::FrontendFromConversion>, Vec<verified_ir::Diagnostic>> {
+    let mut conversions = Vec::new();
+    let mut diagnostics = Vec::new();
+    for ((source_type, destination_type), function_name) in &facts.from_conversions {
+        let Some(function) = functions
+            .iter()
+            .find(|function| &function.name == function_name)
+        else {
+            diagnostics.push(verified_ir::Diagnostic {
+                function: function_name.clone(),
+                block: None,
+                instruction: None,
+                message: "typeck resolvió From a una función que no llegó a la IR".into(),
+            });
+            continue;
+        };
+        let Some(parameter) = function.params.first() else {
+            diagnostics.push(verified_ir::Diagnostic {
+                function: function_name.clone(),
+                block: None,
+                instruction: None,
+                message: "From verificado no tiene parámetro fuente".into(),
+            });
+            continue;
+        };
+        let Some(source) = function
+            .locals
+            .get(parameter.local.0 as usize)
+            .filter(|local| local.id == parameter.local)
+            .map(|local| local.ty.clone())
+        else {
+            diagnostics.push(verified_ir::Diagnostic {
+                function: function_name.clone(),
+                block: None,
+                instruction: None,
+                message: "From verificado referencia un parámetro inexistente".into(),
+            });
+            continue;
+        };
+        let destination = function.return_type.clone();
+        if function.params.len() != 1
+            || source != checked_conversion_type(source_type)
+            || destination != checked_conversion_type(destination_type)
+            || !source.is_resource()
+            || !destination.is_resource()
+        {
+            diagnostics.push(verified_ir::Diagnostic {
+                function: function_name.clone(),
+                block: None,
+                instruction: None,
+                message: format!(
+                    "firma From {:?} -> {:?} no coincide con {:?} -> {:?}",
+                    source, destination, source_type, destination_type
+                ),
+            });
+            continue;
+        }
+        conversions.push(verified_ir::FrontendFromConversion {
+            source,
+            destination,
+            function: function_name.clone(),
+            parameter_mode: parameter.mode,
+        });
+    }
+    if diagnostics.is_empty() {
+        conversions.sort_by(|left, right| {
+            (&left.source, &left.destination, &left.function).cmp(&(
+                &right.source,
+                &right.destination,
+                &right.function,
+            ))
+        });
+        Ok(conversions)
+    } else {
+        Err(diagnostics)
+    }
 }
 
 fn collect_type_layouts(program: &Program) -> Vec<verified_ir::FrontendTypeLayout> {

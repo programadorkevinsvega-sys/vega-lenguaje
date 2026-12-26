@@ -1541,6 +1541,7 @@ fn lower_function(
             result,
             success,
             error,
+            ..
         } = &cfg_block.terminator
         {
             if is_owned_value(function, *operand) {

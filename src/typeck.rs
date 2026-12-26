@@ -2502,6 +2502,14 @@ mod tests {
             "una impl From sin el método from debe rechazarse: {:?}",
             errors
         );
+
+        let generic_method = "struct Source:\n    value: String\n\nstruct Destination:\n    value: String\n\nimpl From[Source] for Destination:\n    fn from[T](value: Source) -> Destination:\n        return Destination(\"generic from unsupported\")\n";
+        let errors = tipos(generic_method);
+        assert!(
+            contiene(&errors, "requiere un único `fn from` no genérico"),
+            "un método From genérico debe rechazarse mientras impls genéricas no estén soportadas: {:?}",
+            errors
+        );
     }
 
     #[test]

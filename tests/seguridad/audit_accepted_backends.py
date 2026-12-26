@@ -14,6 +14,18 @@ from oracle_resources import Oracle
 ROOT = Path(__file__).resolve().parents[2]
 COMPILER = ROOT / "target" / "debug" / "lenguaje"
 SEED = 0xC45A
+P0_REQUIRED_FIXTURES = {
+    "colecciones_limites.lang",
+    "destruccion_caminos.lang",
+    "estres_colecciones.lang",
+    "movimiento_parcial_campos.lang",
+    "option_result.lang",
+    "prestamos_lectura.lang",
+    "resource_ssa_list_int.lang",
+    "resource_ssa_string_transfer.lang",
+    "result_from_c_asm.lang",
+    "result_try_c_asm.lang",
+}
 
 
 def run(command: list[str], cwd: Path) -> str:
@@ -332,6 +344,9 @@ def main() -> None:
             fixtures.append(source)
         c_checked = 0
         asm_checked = 0
+        accepted_both: list[str] = []
+        accepted_c_only: list[str] = []
+        outside_p0: list[str] = []
         for fixture in fixtures:
             expected_file = fixture.with_suffix(".expected")
             if not expected_file.is_file():
@@ -391,6 +406,7 @@ def main() -> None:
                                      metadata_extra={"expected_output": expected})
                     raise SystemExit(f"Backend ASM diverge del oráculo: {fixture.name}")
                 asm_checked += 1
+                accepted_both.append(fixture.name)
             elif not any(word in asm.stderr.lower() for word in
                          ("no admite", "no soporta", "unsupported", "no implementado", "no puede bajar drop glue", "todavía no tiene representación en la ir scalar ssa", "sin lowering asm resource")):
                 preserve_failure(f"fixture-{fixture.stem}-asm", fixture,
@@ -398,8 +414,45 @@ def main() -> None:
                 raise SystemExit(
                     f"ASM falló sin rechazo explícito: {fixture.name}\n{asm.stderr}"
                 )
+            else:
+                accepted_c_only.append(fixture.name)
+            if fixture.name not in P0_REQUIRED_FIXTURES:
+                outside_p0.append(fixture.name)
         print(f"Fixtures aceptados auditados: C={c_checked}; ASM={asm_checked}; "
               f"semilla={SEED}; ASM restante rechazado explícitamente.")
+        rejected_both: list[str] = []
+        accepted_asm_only: list[str] = []
+        for fixture in sorted((ROOT / "tests/seguridad/negativos").glob("*.lang")):
+            outcomes = []
+            for backend in ("c", "asm"):
+                result = subprocess.run(
+                    [str(COMPILER), "--build", f"--backend={backend}", "-o",
+                     str(work / f"negative-{fixture.stem}-{backend}"), str(fixture)],
+                    cwd=ROOT, capture_output=True, text=True, timeout=15, check=False,
+                )
+                outcomes.append(result.returncode == 0)
+            if not outcomes[0] and not outcomes[1]:
+                rejected_both.append(fixture.name)
+            elif outcomes[0] and outcomes[1]:
+                preserve_failure(f"negative-accepted-{fixture.stem}", fixture,
+                                 "negative fixture accepted by C and ASM", SEED)
+                raise SystemExit(f"Fixture negativo aceptado por ambos backends: {fixture.name}")
+            elif outcomes[0]:
+                preserve_failure(f"negative-c-only-{fixture.stem}", fixture,
+                                 "negative fixture accepted by C", SEED)
+                raise SystemExit(f"Fixture negativo aceptado por C: {fixture.name}")
+            else:
+                accepted_asm_only.append(fixture.name)
+                preserve_failure(f"negative-asm-only-{fixture.stem}", fixture,
+                                 "negative fixture accepted by ASM", SEED)
+                raise SystemExit(f"Fixture negativo aceptado por ASM: {fixture.name}")
+        print("Clasificación diferencial:")
+        print(f"  aceptados por ambos ({len(accepted_both)}): {', '.join(accepted_both)}")
+        print(f"  solo C ({len(accepted_c_only)}): {', '.join(accepted_c_only)}")
+        print(f"  solo ASM ({len(accepted_asm_only)}): {', '.join(accepted_asm_only)}")
+        print(f"  rechazados por ambos ({len(rejected_both)}): {', '.join(rejected_both)}")
+        print(f"  fuera del subconjunto obligatorio P0 ({len(outside_p0)}): "
+              f"{', '.join(outside_p0)}")
 
     print(f"Auditoría diferencial de aceptados: {checked} programas; seed={SEED}")
 

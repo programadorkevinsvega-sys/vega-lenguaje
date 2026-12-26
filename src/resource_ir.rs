@@ -242,8 +242,156 @@ impl ResourceValue {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResourceSsaModule {
     pub functions: Vec<ResourceSsaFunction>,
+    /// Typed module facts consumed by resource backends. This is deliberately
+    /// smaller than FrontendModule: it contains no expressions or statements.
+    pub metadata: ResourceModuleMetadata,
     /// Verified typed facts needed by current resource emitters.
     pub source: FrontendModule,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceDeclarationKind {
+    Import,
+    Struct,
+    Enum,
+    Trait,
+    Impl,
+    Extern,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceDeclaration {
+    pub kind: ResourceDeclarationKind,
+    pub name: String,
+    pub abi: Option<crate::verified_ir::FrontendAbi>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResourceTypeLayoutKind {
+    Struct {
+        fields: Vec<crate::verified_ir::LayoutField>,
+    },
+    Enum {
+        variants: Vec<crate::verified_ir::LayoutVariant>,
+    },
+    Opaque {
+        destructor: crate::verified_ir::DestructorContract,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceTypeLayout {
+    pub name: String,
+    pub generic_params: Vec<crate::verified_ir::LayoutGenericParameter>,
+    pub derives_copy: bool,
+    pub kind: ResourceTypeLayoutKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceExternalGeneric {
+    pub name: String,
+    pub generic_params: Vec<String>,
+    pub parameter_types: Vec<Type>,
+    pub return_type: Type,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceFromConversion {
+    pub source: Type,
+    pub destination: Type,
+    pub function: String,
+    pub parameter_mode: ParamMode,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceBorrowContract {
+    pub callee: String,
+    pub params: Vec<String>,
+    pub return_origin: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResourceModuleMetadata {
+    pub declarations: Vec<ResourceDeclaration>,
+    pub layouts: Vec<ResourceTypeLayout>,
+    pub external_calls: Vec<String>,
+    pub external_generics: Vec<ResourceExternalGeneric>,
+    pub from_conversions: Vec<ResourceFromConversion>,
+    pub borrow_contracts: Vec<ResourceBorrowContract>,
+    pub monomorphized_instances: Vec<crate::runtime_semantics::MonomorphizedInstance>,
+}
+
+fn module_metadata(source: &FrontendModule) -> ResourceModuleMetadata {
+    use crate::verified_ir::{FrontendDeclarationKind as Decl, FrontendTypeLayoutKind as Layout};
+    ResourceModuleMetadata {
+        declarations: source
+            .declarations
+            .iter()
+            .map(|item| ResourceDeclaration {
+                kind: match item.kind {
+                    Decl::Import => ResourceDeclarationKind::Import,
+                    Decl::Struct => ResourceDeclarationKind::Struct,
+                    Decl::Enum => ResourceDeclarationKind::Enum,
+                    Decl::Trait => ResourceDeclarationKind::Trait,
+                    Decl::Impl => ResourceDeclarationKind::Impl,
+                    Decl::Extern => ResourceDeclarationKind::Extern,
+                },
+                name: item.name.clone(),
+                abi: item.abi,
+            })
+            .collect(),
+        layouts: source
+            .layouts
+            .iter()
+            .map(|layout| ResourceTypeLayout {
+                name: layout.name.clone(),
+                generic_params: layout.generic_params.clone(),
+                derives_copy: layout.derives_copy,
+                kind: match &layout.kind {
+                    Layout::Struct { fields } => ResourceTypeLayoutKind::Struct {
+                        fields: fields.clone(),
+                    },
+                    Layout::Enum { variants } => ResourceTypeLayoutKind::Enum {
+                        variants: variants.clone(),
+                    },
+                    Layout::Opaque { destructor } => ResourceTypeLayoutKind::Opaque {
+                        destructor: destructor.clone(),
+                    },
+                },
+            })
+            .collect(),
+        external_calls: source.external_calls.clone(),
+        external_generics: source
+            .external_generics
+            .iter()
+            .map(|item| ResourceExternalGeneric {
+                name: item.name.clone(),
+                generic_params: item.generic_params.clone(),
+                parameter_types: item.parameter_types.clone(),
+                return_type: item.return_type.clone(),
+            })
+            .collect(),
+        from_conversions: source
+            .from_conversions
+            .iter()
+            .map(|item| ResourceFromConversion {
+                source: item.source.clone(),
+                destination: item.destination.clone(),
+                function: item.function.clone(),
+                parameter_mode: item.parameter_mode,
+            })
+            .collect(),
+        borrow_contracts: source
+            .borrow_contracts
+            .iter()
+            .map(|item| ResourceBorrowContract {
+                callee: item.callee.clone(),
+                params: item.params.clone(),
+                return_origin: item.return_origin.clone(),
+            })
+            .collect(),
+        monomorphized_instances: source.monomorphized_instances.clone(),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1220,6 +1368,7 @@ pub fn lower(module: &FrontendModule) -> Result<ResourceSsaModule, Vec<ResourceI
     if errors.is_empty() {
         Ok(ResourceSsaModule {
             functions,
+            metadata: module_metadata(module),
             source: module.clone(),
         })
     } else {
@@ -1230,6 +1379,13 @@ pub fn lower(module: &FrontendModule) -> Result<ResourceSsaModule, Vec<ResourceI
 pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
     let mut errors = Vec::new();
     let mut names = BTreeSet::new();
+    if module.metadata != module_metadata(&module.source) {
+        errors.push(ResourceIrError {
+            function: "<módulo>".into(),
+            message: "metadata modular Resource no coincide con los hechos tipados verificados"
+                .into(),
+        });
+    }
     if module.source.functions.len() != module.functions.len()
         || module
             .source
@@ -1853,6 +2009,7 @@ pub fn lower_to_low_level(
     };
 
     ResourceLowLevelModule {
+        metadata: module.metadata.clone(),
         source: module.source.clone(),
         functions: module
             .functions
@@ -1950,6 +2107,7 @@ pub fn from_low_level(
         .collect::<Result<Vec<_>, String>>()
         .map(|functions| ResourceSsaModule {
             functions,
+            metadata: module.metadata.clone(),
             source: module.source.clone(),
         })
 }

@@ -450,7 +450,7 @@ fn generate_with_resources(
     // Resource SSA. Si falta lowering para cualquier operación, se rechaza
     // antes de producir C: nunca se reconstruyen moves, OwnerId ni Drop desde
     // el árbol sintáctico.
-    if let Some(reason) = crate::resource_c_codegen::support_error(frontend, resources) {
+    if let Some(reason) = crate::resource_c_codegen::support_error(resources) {
         return Err(vec![CodegenError {
             func: "<Resource SSA C>".into(),
             msg: format!(
@@ -6158,7 +6158,7 @@ fn main():
             "fixture debe contener AllocateString canónico"
         );
         assert!(
-            crate::resource_c_codegen::support_error(frontend, &resources).is_some(),
+            crate::resource_c_codegen::support_error(&resources).is_some(),
             "las declaraciones genéricas deben permanecer fuera del subconjunto implementado"
         );
         let direct_error = crate::resource_c_codegen::generate(frontend, &resources)

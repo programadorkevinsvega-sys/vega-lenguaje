@@ -250,6 +250,33 @@ mod tests {
     }
 
     #[test]
+    fn c_support_decisions_use_extracted_module_metadata() {
+        let source = lower_source("fn main():\n    print(1)\n");
+        let frontend = source.frontend.as_ref().expect("frontend tipado");
+        let mut resources = crate::resource_ir::lower_and_verify(frontend)
+            .expect("Resource SSA inicial verificada");
+        assert!(crate::resource_c_codegen::support_error(&resources).is_none());
+
+        // The legacy source is intentionally detached after lowering. C support
+        // decisions must continue to use the extracted declarations/layouts.
+        resources.source = crate::verified_ir::FrontendModule::default();
+        assert!(crate::resource_c_codegen::support_error(&resources).is_none());
+    }
+
+    #[test]
+    fn resource_verifier_rejects_forged_extracted_module_metadata() {
+        let source = lower_source("fn main():\n    print(1)\n");
+        let frontend = source.frontend.as_ref().expect("frontend tipado");
+        let mut resources = crate::resource_ir::lower_and_verify(frontend)
+            .expect("Resource SSA inicial verificada");
+        resources
+            .metadata
+            .external_calls
+            .push("forged_external".into());
+        assert!(crate::resource_ir::verify(&resources).is_err());
+    }
+
+    #[test]
     fn verifier_rejects_a_resource_module_detached_from_its_verified_bundle() {
         let backend = VerifiedBackendModule::lower_and_verify(lower_source(
             "fn main():\n    value = \"owned\"\n    print(value)\n",

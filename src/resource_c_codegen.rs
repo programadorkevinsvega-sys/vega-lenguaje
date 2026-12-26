@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::resource_ir::{ResourceInstruction, ResourceSsaFunction, ResourceSsaModule};
 use crate::verified_ir::{
-    FrontendAccess, FrontendBinaryOp, FrontendCallable, FrontendExpression, FrontendExpressionKind,
-    FrontendFunction, FrontendModule, ParamMode, Type, ValueId,
+    FrontendBinaryOp, FrontendCallable, FrontendExpressionKind, FrontendFunction, FrontendModule,
+    ParamMode, Type, ValueId,
 };
 
 const MAP_TEMPLATE: &str = include_str!("map_template.h");
@@ -7172,7 +7172,7 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
     // bypass the capability check and obtain partially emitted C. This is an
     // AST-free backend; unsupported declarations/instructions are never
     // reconstructed from the source tree.
-    if let Some(reason) = support_error(frontend, resources) {
+    if let Some(reason) = support_error(resources) {
         return Err(err(
             "<Resource SSA C>",
             format!("sin lowering C completo: {}", reason),
@@ -7211,7 +7211,7 @@ pub(crate) fn generate_verified(
     let resources = crate::resource_ir::from_low_level(low_level)
         .map_err(|message| err("<Resource low-level C>", message))?;
     let frontend = &resources.source;
-    if let Some(reason) = support_error(frontend, &resources) {
+    if let Some(reason) = support_error(&resources) {
         return Err(err(
             "<Resource SSA C>",
             format!("sin lowering C completo: {}", reason),
@@ -7331,16 +7331,132 @@ pub(crate) fn generate_verified(
 /// Selects the AST-free emitter only when every declaration, expression,
 /// terminator and Resource SSA instruction belongs to the implemented subset.
 /// This is a capability predicate, not permission to fall back to AST codegen.
-pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Option<String> {
-    use crate::ownership_cfg::OwnershipTerminator as Term;
-    use crate::verified_ir::{
-        DestructorContract, FrontendDeclarationKind, FrontendTypeLayoutKind, ValueOwnership,
-    };
-    if frontend.functions.len() != resources.functions.len() {
-        return Some("cantidad de funciones frontend/Resource SSA distinta".into());
+fn resource_value_by_id(
+    function: &ResourceSsaFunction,
+    id: ValueId,
+) -> Option<&crate::resource_ir::ResourceValue> {
+    function.values.iter().find(|value| value.id == id)
+}
+
+fn specialized_resource_layouts(
+    metadata: &crate::resource_ir::ResourceModuleMetadata,
+    functions: &[ResourceSsaFunction],
+) -> Result<Vec<crate::resource_ir::ResourceTypeLayout>> {
+    use crate::resource_ir::{ResourceTypeLayout, ResourceTypeLayoutKind as Kind};
+    use crate::verified_ir::LayoutField;
+    let generic_layouts = metadata
+        .layouts
+        .iter()
+        .filter(|layout| !layout.generic_params.is_empty())
+        .map(|layout| (layout.name.clone(), layout))
+        .collect::<HashMap<_, _>>();
+    let mut concrete_types = BTreeSet::new();
+    for function in functions {
+        collect_concrete_types(&function.return_type, &mut concrete_types);
+        for (_, ty, _) in &function.locals {
+            collect_concrete_types(ty, &mut concrete_types);
+        }
+        for value in &function.values {
+            collect_concrete_types(&value.ty, &mut concrete_types);
+        }
     }
-    if let Some(declaration) = frontend.declarations.iter().find(|declaration| {
-        declaration.kind == FrontendDeclarationKind::Extern
+    let mut output = metadata
+        .layouts
+        .iter()
+        .filter(|layout| layout.generic_params.is_empty())
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut emitted = output
+        .iter()
+        .map(|layout| layout.name.clone())
+        .collect::<BTreeSet<_>>();
+    for ty in concrete_types {
+        let Type::Vega { head, args, .. } = &ty else {
+            continue;
+        };
+        let Some(layout) = generic_layouts.get(head) else {
+            continue;
+        };
+        if layout.generic_params.len() != args.len() {
+            return Err(err(
+                "<layouts>",
+                format!(
+                    "{} espera {} argumentos genéricos, recibió {}",
+                    head,
+                    layout.generic_params.len(),
+                    args.len()
+                ),
+            ));
+        }
+        let name = type_mangle(&ty)
+            .ok_or_else(|| err("<layouts>", format!("sin nombre C para {:?}", ty)))?;
+        if !emitted.insert(name.clone()) {
+            continue;
+        }
+        let substitutions = layout
+            .generic_params
+            .iter()
+            .zip(args)
+            .map(|(parameter, argument)| {
+                type_to_layout(argument).map(|layout| (parameter.name.clone(), layout))
+            })
+            .collect::<Option<HashMap<_, _>>>()
+            .ok_or_else(|| {
+                err(
+                    "<layouts>",
+                    format!("tipo no representable al especializar {}", name),
+                )
+            })?;
+        let specialize_fields = |fields: &[LayoutField]| -> Result<Vec<LayoutField>> {
+            fields
+                .iter()
+                .map(|field| {
+                    Some(LayoutField {
+                        name: field.name.clone(),
+                        ty: substitute_layout_type(&field.ty, &substitutions)?,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| err("<layouts>", format!("campo no concretado en {}", name)))
+        };
+        let kind = match &layout.kind {
+            Kind::Struct { fields } => Kind::Struct {
+                fields: specialize_fields(fields)?,
+            },
+            Kind::Enum { variants } => Kind::Enum {
+                variants: variants
+                    .iter()
+                    .map(|variant| {
+                        Some(crate::verified_ir::LayoutVariant {
+                            name: variant.name.clone(),
+                            fields: specialize_fields(&variant.fields).ok()?,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| {
+                        err("<layouts>", format!("variante no concretada en {}", name))
+                    })?,
+            },
+            Kind::Opaque { destructor } => Kind::Opaque {
+                destructor: destructor.clone(),
+            },
+        };
+        output.push(ResourceTypeLayout {
+            name,
+            generic_params: Vec::new(),
+            derives_copy: layout.derives_copy,
+            kind,
+        });
+    }
+    Ok(output)
+}
+
+pub fn support_error(resources: &ResourceSsaModule) -> Option<String> {
+    use crate::ownership_cfg::OwnershipTerminator as Term;
+    use crate::verified_ir::{DestructorContract, ValueOwnership};
+    let metadata = &resources.metadata;
+    if let Some(declaration) = metadata.declarations.iter().find(|declaration| {
+        declaration.kind == crate::resource_ir::ResourceDeclarationKind::Extern
             && declaration.abi == Some(crate::verified_ir::FrontendAbi::Rust)
     }) {
         return Some(format!(
@@ -7348,28 +7464,30 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
             declaration.name
         ));
     }
-    let concrete_layouts = match specialized_layouts(frontend) {
+    let concrete_layouts = match specialized_resource_layouts(metadata, &resources.functions) {
         Ok(layouts) => layouts,
         Err(error) => return Some(error.message),
     };
-    if let Some(declaration) = frontend.declarations.iter().find(|declaration| {
+    if let Some(declaration) = metadata.declarations.iter().find(|declaration| {
         let supported_nominal = matches!(
             declaration.kind,
-            FrontendDeclarationKind::Struct | FrontendDeclarationKind::Enum
+            crate::resource_ir::ResourceDeclarationKind::Struct
+                | crate::resource_ir::ResourceDeclarationKind::Enum
         ) && concrete_layouts.iter().any(|layout| {
             (layout.name == declaration.name
                 || layout.name.starts_with(&format!("{}_", declaration.name)))
                 && matches!(
                     layout.kind,
-                    FrontendTypeLayoutKind::Struct { .. } | FrontendTypeLayoutKind::Enum { .. }
+                    crate::resource_ir::ResourceTypeLayoutKind::Struct { .. }
+                        | crate::resource_ir::ResourceTypeLayoutKind::Enum { .. }
                 )
         });
         !matches!(
             declaration.kind,
-            FrontendDeclarationKind::Import
-                | FrontendDeclarationKind::Extern
-                | FrontendDeclarationKind::Trait
-                | FrontendDeclarationKind::Impl
+            crate::resource_ir::ResourceDeclarationKind::Import
+                | crate::resource_ir::ResourceDeclarationKind::Extern
+                | crate::resource_ir::ResourceDeclarationKind::Trait
+                | crate::resource_ir::ResourceDeclarationKind::Impl
         ) && !supported_nominal
     }) {
         return Some(format!(
@@ -7380,7 +7498,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
     if let Some(layout) = concrete_layouts.iter().find(|layout| {
         matches!(
             &layout.kind,
-            FrontendTypeLayoutKind::Opaque {
+            crate::resource_ir::ResourceTypeLayoutKind::Opaque {
                 destructor: DestructorContract::RustNative { .. }
             }
         )
@@ -7403,21 +7521,20 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
     }
 
     let mut auxiliary_lists = BTreeSet::new();
-    for function in &frontend.functions {
-        for expression in &function.expressions {
+    for function in &resources.functions {
+        for expression in &function.values {
             if is_supported_map(&expression.ty) {
                 collect_map_lists(&expression.ty, &mut auxiliary_lists);
             }
-            if let FrontendExpressionKind::Call {
-                callee: FrontendCallable::Method { receiver, name },
+            if let crate::resource_ir::ResourceValueOperation::Call {
+                callee: crate::resource_ir::ResourceCallable::Method { receiver, name },
                 ..
             } = &expression.kind
             {
                 if matches!(name.as_str(), "keys" | "values")
-                    && function
-                        .expressions
-                        .get(receiver.0 as usize)
-                        .is_some_and(|receiver| is_supported_map(&receiver.ty))
+                    && function.values.iter().any(|receiver_value| {
+                        receiver_value.id == *receiver && is_supported_map(&receiver_value.ty)
+                    })
                     && is_supported_list(&expression.ty)
                 {
                     auxiliary_lists.insert(expression.ty.clone());
@@ -7425,24 +7542,29 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 }
             }
         }
-        for local in &function.locals {
-            if is_supported_map(&local.ty) {
-                collect_map_lists(&local.ty, &mut auxiliary_lists);
+        for (_, ty, _) in &function.locals {
+            if is_supported_map(ty) {
+                collect_map_lists(ty, &mut auxiliary_lists);
             }
         }
         if is_supported_map(&function.return_type) {
             collect_map_lists(&function.return_type, &mut auxiliary_lists);
         }
     }
-    let opaque_names = frontend
+    let opaque_names = metadata
         .layouts
         .iter()
         .map(|layout| layout.name.as_str())
         .collect::<BTreeSet<_>>();
-    let struct_names = frontend
+    let struct_names = metadata
         .layouts
         .iter()
-        .filter(|layout| matches!(&layout.kind, FrontendTypeLayoutKind::Struct { .. }))
+        .filter(|layout| {
+            matches!(
+                &layout.kind,
+                crate::resource_ir::ResourceTypeLayoutKind::Struct { .. }
+            )
+        })
         .map(|layout| layout.name.clone())
         .collect::<BTreeSet<_>>();
     let allowed_type = |ty: &Type| match ty {
@@ -7490,19 +7612,12 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
         ),
         _ => None,
     };
-    let known_functions = frontend
+    let known_functions = resources
         .functions
         .iter()
         .map(|function| function.name.as_str())
         .collect::<BTreeSet<_>>();
-    for source in &frontend.functions {
-        let Some(resource) = resources
-            .functions
-            .iter()
-            .find(|candidate| candidate.name == source.name)
-        else {
-            return Some(format!("función '{}' ausente en Resource SSA", source.name));
-        };
+    for resource in &resources.functions {
         if let Some((_, ty, _)) = resource
             .locals
             .iter()
@@ -7523,40 +7638,38 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
         if !allowed_type(&resource.owner_model.return_type) {
             return Some(format!(
                 "retorno no soportado en '{}': {:?}",
-                source.name, resource.owner_model.return_type
+                resource.name, resource.owner_model.return_type
             ));
         }
         if let Some((local, ty, _)) = resource.locals.iter().find(|(_, ty, _)| !allowed_type(ty)) {
             return Some(format!(
                 "local {} de '{}' tiene tipo no soportado: {:?}",
-                local.0, source.name, ty
+                local.0, resource.name, ty
             ));
         }
-        for expression in &source.expressions {
+        for expression in &resource.values {
             if !allowed_type(&expression.ty) {
                 return Some(format!(
                     "ValueId {} de '{}' tiene tipo no soportado: {:?}",
-                    expression.id.0, source.name, expression.ty
+                    expression.id.0, resource.name, expression.ty
                 ));
             }
             match &expression.kind {
-                FrontendExpressionKind::Bool(_)
-                | FrontendExpressionKind::I64(_)
-                | FrontendExpressionKind::String(_)
-                | FrontendExpressionKind::Local(_) => {}
-                FrontendExpressionKind::Symbol(name)
+                crate::resource_ir::ResourceValueOperation::Bool(_)
+                | crate::resource_ir::ResourceValueOperation::I64(_)
+                | crate::resource_ir::ResourceValueOperation::String(_)
+                | crate::resource_ir::ResourceValueOperation::Local(_) => {}
+                crate::resource_ir::ResourceValueOperation::Symbol(name)
                     if name == "unit" && expression.ty == Type::Unit => {}
-                FrontendExpressionKind::Symbol(name)
+                crate::resource_ir::ResourceValueOperation::Symbol(name)
                     if name == "None" && is_supported_option(&expression.ty) => {}
-                FrontendExpressionKind::Symbol(name)
+                crate::resource_ir::ResourceValueOperation::Symbol(name)
                     if concrete_layouts.iter().any(|layout| {
                         Some(layout.name.as_str()) == type_mangle(&expression.ty).as_deref()
-                            && matches!(&layout.kind, FrontendTypeLayoutKind::Enum { variants } if variants.iter().any(|variant| variant.name == *name && variant.fields.is_empty()))
+                            && matches!(&layout.kind, crate::resource_ir::ResourceTypeLayoutKind::Enum { variants } if variants.iter().any(|variant| variant.name == *name && variant.fields.is_empty()))
                     }) => {}
-                FrontendExpressionKind::Try(operand) => {
-                    let operand_type = source
-                        .expressions
-                        .get(operand.0 as usize)
+                crate::resource_ir::ResourceValueOperation::Try(operand) => {
+                    let operand_type = resource_value_by_id(resource, *operand)
                         .map(|value| &value.ty);
                     let valid_result = operand_type.is_some_and(|ty| {
                         result_types(ty).is_some_and(|(ok, _)| ok == &expression.ty)
@@ -7572,39 +7685,39 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         ));
                     }
                 }
-                FrontendExpressionKind::Field { .. } => {
-                    let supported_move = expression.access == FrontendAccess::Own
+                crate::resource_ir::ResourceValueOperation::Field { .. } => {
+                    let supported_move = expression.access == crate::resource_ir::ResourceAccess::Own
                         && (c_move_symbol(&expression.ty).is_some()
                             || matches!(expression.ty, Type::Bool | Type::I64));
-                    let supported_read = expression.access == FrontendAccess::Read
+                    let supported_read = expression.access == crate::resource_ir::ResourceAccess::Read
                         && matches!(expression.ty, Type::String | Type::Bool | Type::I64);
-                    let projection_prefix = expression.access == FrontendAccess::Read
+                    let projection_prefix = expression.access == crate::resource_ir::ResourceAccess::Read
                         && is_nominal_owned_type(&expression.ty)
-                        && source.expressions.iter().any(|candidate| {
-                            matches!(candidate.kind, FrontendExpressionKind::Field { base, .. } if base == expression.id)
+                        && resource.values.iter().any(|candidate| {
+                            matches!(candidate.kind, crate::resource_ir::ResourceValueOperation::Field { base, .. } if base == expression.id)
                         });
-                    let verified_mutation = expression.access == FrontendAccess::Mut
+                    let verified_mutation = expression.access == crate::resource_ir::ResourceAccess::Mut
                         && resource.blocks.iter().any(|block| block.instructions.iter().any(|instruction| matches!(instruction, ResourceInstruction::AssignPlace { target, .. } if *target == expression.id)));
-                    let verified_mut_argument = expression.access == FrontendAccess::Mut
-                        && source.expressions.iter().any(|call| {
-                            let FrontendExpressionKind::Call {
-                                callee: FrontendCallable::Named(name),
+                    let verified_mut_argument = expression.access == crate::resource_ir::ResourceAccess::Mut
+                        && resource.values.iter().any(|call| {
+                            let crate::resource_ir::ResourceValueOperation::Call {
+                                callee: crate::resource_ir::ResourceCallable::Named(name),
                                 arguments,
                                 ..
                             } = &call.kind else { return false; };
                             let Some(index) = arguments.iter().position(|argument| *argument == expression.id) else { return false; };
-                            frontend.functions.iter().find(|function| function.name == *name)
+                            resources.functions.iter().find(|function| function.name == *name)
                                 .and_then(|function| function.params.get(index))
                                 .is_some_and(|parameter| parameter.mode == ParamMode::Mut)
                         });
-                    let mutation_projection_prefix = expression.access == FrontendAccess::Mut
+                    let mutation_projection_prefix = expression.access == crate::resource_ir::ResourceAccess::Mut
                         && resource.blocks.iter().any(|block| {
                             block.instructions.iter().any(|instruction| {
                                 let ResourceInstruction::AssignPlace { target, .. } = instruction else { return false; };
                                 let mut current = *target;
                                 loop {
                                     if current == expression.id { return true; }
-                                    let Some(FrontendExpression { kind: FrontendExpressionKind::Field { base, .. }, .. }) = source.expressions.iter().find(|candidate| candidate.id == current) else { break; };
+                                    let Some(crate::resource_ir::ResourceValue { kind: crate::resource_ir::ResourceValueOperation::Field { base, .. }, .. }) = resource.values.iter().find(|candidate| candidate.id == current) else { break; };
                                     current = *base;
                                 }
                                 false
@@ -7617,13 +7730,11 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         ));
                     }
                 }
-                FrontendExpressionKind::List(items) => {
+                crate::resource_ir::ResourceValueOperation::List(items) => {
                     let element_type = list_element_type(&expression.ty);
                     if !is_supported_list(&expression.ty)
                         || items.iter().any(|item| {
-                            source
-                                .expressions
-                                .get(item.0 as usize)
+                            resource_value_by_id(resource, *item)
                                 .is_none_or(|element| Some(&element.ty) != element_type)
                         })
                     {
@@ -7633,16 +7744,12 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         ));
                     }
                 }
-                FrontendExpressionKind::Map(entries) => {
+                crate::resource_ir::ResourceValueOperation::Map(entries) => {
                     if !is_supported_map(&expression.ty)
                         || entries.iter().any(|(key, value)| {
-                            source
-                                .expressions
-                                .get(key.0 as usize)
+                            resource_value_by_id(resource, *key)
                                 .is_none_or(|key| map_key_type(&expression.ty) != Some(&key.ty))
-                                || source
-                                    .expressions
-                                    .get(value.0 as usize)
+                                || resource_value_by_id(resource, *value)
                                     .is_none_or(|value| {
                                         map_value_type(&expression.ty) != Some(&value.ty)
                                     })
@@ -7654,11 +7761,9 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         ));
                     }
                 }
-                FrontendExpressionKind::Index { base, index } => {
-                    let base_type = source.expressions.get(base.0 as usize).map(|base| &base.ty);
-                    let index_type = source
-                        .expressions
-                        .get(index.0 as usize)
+                crate::resource_ir::ResourceValueOperation::Index { base, index } => {
+                    let base_type = resource.values.iter().find(|candidate| candidate.id == *base).map(|base| &base.ty);
+                    let index_type = resource_value_by_id(resource, *index)
                         .map(|index| &index.ty);
                     let list_index = base_type
                         == Some(&Type::Vega {
@@ -7672,7 +7777,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         base_type
                             .and_then(|ty| map_types(ty))
                             .is_some_and(|(key, value)| {
-                                let is_mutation_target = expression.access == FrontendAccess::Mut
+                                let is_mutation_target = expression.access == crate::resource_ir::ResourceAccess::Mut
                                     && resource.blocks.iter().any(|block| {
                                         block.instructions.iter().any(|instruction| {
                                             matches!(
@@ -7688,7 +7793,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                     && (matches!(value, Type::I64 | Type::Bool)
                                         || (is_mutation_target && supported_map_value(value))
                                         || (*value == Type::String
-                                            && (expression.access == FrontendAccess::Read
+                                            && (expression.access == crate::resource_ir::ResourceAccess::Read
                                                 || is_mutation_target)))
                             });
                     if !list_index && !map_index {
@@ -7698,19 +7803,19 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         ));
                     }
                 }
-                FrontendExpressionKind::Unary { .. } => {
+                crate::resource_ir::ResourceValueOperation::Unary { .. } => {
                     if !matches!(expression.ty, Type::Bool | Type::I64) {
                         return Some(format!("Unary ValueId {} no soportado", expression.id.0));
                     }
                 }
-                FrontendExpressionKind::Binary { op, left, right } => {
-                    let Some(left) = source.expressions.get(left.0 as usize) else {
+                crate::resource_ir::ResourceValueOperation::Binary { op, left, right } => {
+                    let Some(left) = resource.values.iter().find(|candidate| candidate.id == *left) else {
                         return Some(format!(
                             "Binary ValueId {} referencia operando izquierdo inexistente",
                             expression.id.0
                         ));
                     };
-                    let Some(right) = source.expressions.get(right.0 as usize) else {
+                    let Some(right) = resource.values.iter().find(|candidate| candidate.id == *right) else {
                         return Some(format!(
                             "Binary ValueId {} referencia operando derecho inexistente",
                             expression.id.0
@@ -7750,8 +7855,8 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         ));
                     }
                 }
-                FrontendExpressionKind::Call {
-                    callee: FrontendCallable::Named(name),
+                crate::resource_ir::ResourceValueOperation::Call {
+                    callee: crate::resource_ir::ResourceCallable::Named(name),
                     arguments,
                     argument_modes,
                     expected_argument_types,
@@ -7761,12 +7866,12 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     let struct_layout = concrete_layouts.iter().find(|layout| {
                         Some(layout.name.as_str()) == concrete_name.as_deref()
                             && matches!(&expression.ty, Type::Vega { head, .. } if head == name)
-                            && matches!(layout.kind, FrontendTypeLayoutKind::Struct { .. })
+                            && matches!(layout.kind, crate::resource_ir::ResourceTypeLayoutKind::Struct { .. })
                     });
                     let enum_variant = concrete_layouts.iter().find_map(|layout| {
                         (Some(layout.name.as_str()) == concrete_name.as_deref())
                             .then(|| match &layout.kind {
-                                FrontendTypeLayoutKind::Enum { variants } => {
+                                crate::resource_ir::ResourceTypeLayoutKind::Enum { variants } => {
                                     variants.iter().find(|variant| variant.name == *name)
                                 }
                                 _ => None,
@@ -7779,7 +7884,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     let standard_to_string = name == "to_string"
                         && expression.ty == Type::String
                         && arguments.len() == 1
-                        && source.expressions.get(arguments[0].0 as usize).is_some_and(
+                        && resource.values.iter().find(|candidate| candidate.id == arguments[0]).is_some_and(
                             |argument| matches!(argument.ty, Type::String | Type::Bool | Type::I64),
                         );
                     let standard_fs_call = matches!(
@@ -7807,7 +7912,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         && !result_constructor
                         && !option_constructor
                         && !known_functions.contains(name.as_str())
-                        && !frontend.external_calls.contains(name)
+                        && !metadata.external_calls.contains(name)
                     {
                         return Some(format!(
                             "llamada '{}' sin cuerpo Vega, constructor Struct/Result ni contrato externo",
@@ -7822,9 +7927,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                 .zip(arguments)
                                 .any(|(field, argument)| {
                                     layout_type_resource_type(&field.ty).as_ref()
-                                        != source
-                                            .expressions
-                                            .get(argument.0 as usize)
+                                        != resource_value_by_id(resource, *argument)
                                             .map(|value| &value.ty)
                                 })
                         {
@@ -7843,9 +7946,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         };
                         let expected = if name == "Ok" { ok } else { error };
                         if arguments.len() != 1
-                            || source
-                                .expressions
-                                .get(arguments[0].0 as usize)
+                            || resource_value_by_id(resource, arguments[0])
                                 .is_none_or(|argument| &argument.ty != expected)
                         {
                             return Some(format!(
@@ -7859,9 +7960,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             return Some("constructor Option::Some sin payload concreto".into());
                         };
                         if arguments.len() != 1
-                            || source
-                                .expressions
-                                .get(arguments[0].0 as usize)
+                            || resource_value_by_id(resource, arguments[0])
                                 .is_none_or(|argument| &argument.ty != payload)
                         {
                             return Some(
@@ -7871,7 +7970,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         }
                     }
                     if let Some(layout) = struct_layout {
-                        let FrontendTypeLayoutKind::Struct { fields } = &layout.kind else {
+                        let crate::resource_ir::ResourceTypeLayoutKind::Struct { fields } = &layout.kind else {
                             unreachable!()
                         };
                         if !matches!(
@@ -7884,9 +7983,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         ) || fields.len() != arguments.len()
                             || fields.iter().zip(arguments).any(|(field, argument)| {
                                 layout_type_resource_type(&field.ty).as_ref()
-                                    != source
-                                        .expressions
-                                        .get(argument.0 as usize)
+                                    != resource_value_by_id(resource, *argument)
                                         .map(|value| &value.ty)
                             })
                         {
@@ -7896,11 +7993,9 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             ));
                         }
                     }
-                    if frontend.external_calls.contains(name)
+                    if metadata.external_calls.contains(name)
                         && arguments.iter().any(|argument| {
-                            source
-                                .expressions
-                                .get(argument.0 as usize)
+                            resource_value_by_id(resource, *argument)
                                 .is_some_and(|argument| {
                                     is_list_i64(&argument.ty) || is_supported_map(&argument.ty)
                                 })
@@ -7912,32 +8007,28 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         ));
                     }
                 }
-                FrontendExpressionKind::Call {
-                    callee: FrontendCallable::Method { receiver, name },
+                crate::resource_ir::ResourceValueOperation::Call {
+                    callee: crate::resource_ir::ResourceCallable::Method { receiver, name },
                     arguments,
                     receiver_mode,
                     argument_modes,
                     expected_argument_types,
                     ..
                 } => {
-                    let Some(receiver) = source.expressions.get(receiver.0 as usize) else {
+                    let Some(receiver) = resource.values.iter().find(|candidate| candidate.id == *receiver) else {
                         return Some(format!(
                             "método List ValueId {} referencia un receptor inexistente",
                             expression.id.0
                         ));
                     };
                     let args_are_i64 = arguments.iter().all(|argument| {
-                        source
-                            .expressions
-                            .get(argument.0 as usize)
+                        resource_value_by_id(resource, *argument)
                             .is_some_and(|argument| argument.ty == Type::I64)
                     });
                     let map_key = map_key_type(&receiver.ty);
                     let args_match_map_key = arguments.len() == 1
                         && map_key.is_some_and(|key| {
-                            source
-                                .expressions
-                                .get(arguments[0].0 as usize)
+                            resource_value_by_id(resource, arguments[0])
                                 .is_some_and(|argument| &argument.ty == key)
                         });
                     let supported = is_list_i64(&receiver.ty)
@@ -8008,18 +8099,14 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             "contains" => {
                                 *receiver_mode == Some(ParamMode::Read)
                                     && arguments.len() == 1
-                                    && source
-                                        .expressions
-                                        .get(arguments[0].0 as usize)
+                                    && resource_value_by_id(resource, arguments[0])
                                         .is_some_and(|argument| argument.ty == Type::String)
                                     && expression.ty == Type::Bool
                             }
                             "push" | "append" => {
                                 matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
                                     && arguments.len() == 1
-                                    && source
-                                        .expressions
-                                        .get(arguments[0].0 as usize)
+                                    && resource_value_by_id(resource, arguments[0])
                                         .is_some_and(|argument| argument.ty == Type::String)
                                     && expression.ty == Type::Unit
                             }
@@ -8054,7 +8141,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             "push" | "append" => {
                                 matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
                                     && arguments.len() == 1
-                                    && source.expressions.get(arguments[0].0 as usize).is_some_and(
+                                    && resource.values.iter().find(|candidate| candidate.id == arguments[0]).is_some_and(
                                         |argument| {
                                             list_element_type(&receiver.ty) == Some(&argument.ty)
                                         },
@@ -8119,12 +8206,10 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                 matches!(receiver_mode, Some(ParamMode::Mut | ParamMode::Own))
                                     && arguments.len() == 2
                                     && map_key.is_some_and(|key| {
-                                        source
-                                            .expressions
-                                            .get(arguments[0].0 as usize)
+                                        resource_value_by_id(resource, arguments[0])
                                             .is_some_and(|argument| &argument.ty == key)
                                     })
-                                    && source.expressions.get(arguments[1].0 as usize).is_some_and(
+                                    && resource.values.iter().find(|candidate| candidate.id == arguments[1]).is_some_and(
                                         |argument| {
                                             map_value_type(&receiver.ty) == Some(&argument.ty)
                                         },
@@ -8199,7 +8284,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         _ => false,
                     };
                     let external_handle_method = external_method_name(
-                        &frontend.external_calls,
+                        &metadata.external_calls,
                         &receiver.ty,
                         name,
                     )
@@ -8207,7 +8292,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         && is_nominal_owned_type(&receiver.ty)
                         && matches!(receiver_mode, Some(ParamMode::Read | ParamMode::Mut | ParamMode::Own))
                         && match &expression.kind {
-                            FrontendExpressionKind::Call {
+                            crate::resource_ir::ResourceValueOperation::Call {
                                 argument_modes,
                                 expected_argument_types,
                                 ..
@@ -8235,7 +8320,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     {
                         return Some(format!(
                             "método C {} no soportado o con firma incompatible (receptor {:?}, símbolos externos {:?})",
-                            name, receiver.ty, frontend.external_calls
+                            name, receiver.ty, metadata.external_calls
                         ));
                     }
                 }
@@ -8255,10 +8340,8 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     error_conversion,
                     ..
                 } => {
-                    let operand_type = source
-                        .expressions
-                        .get(operand.0 as usize)
-                        .map(|value| &value.ty);
+                    let operand_type =
+                        resource_value_by_id(resource, *operand).map(|value| &value.ty);
                     let option_propagation = operand_type.is_some_and(|ty| {
                         option_payload_type(ty) == Some(&Type::I64)
                             && option_payload_type(&resource.owner_model.return_type)
@@ -8273,9 +8356,15 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                             || error_conversion.as_ref().is_some_and(|conversion| {
                                                 conversion.source == *source_error
                                                     && conversion.destination == *destination_error
-                                                    && frontend.functions.iter().any(|function| {
-                                                        function.name == conversion.function
-                                                    })
+                                                    && metadata.from_conversions.iter().any(
+                                                        |candidate| {
+                                                            candidate.source == *source_error
+                                                                && candidate.destination
+                                                                    == *destination_error
+                                                                && candidate.function
+                                                                    == conversion.function
+                                                        },
+                                                    )
                                             })
                                     },
                                 )
@@ -8286,120 +8375,153 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     if !valid_operand || !valid_return {
                         return Some(format!(
                             "propagación ? de '{}' requiere Result C con tipo de error compatible",
-                            source.name
+                            resource.name
                         ));
                     }
                 }
                 Term::Match {
                     scrutinee, arms, ..
                 } => {
-                    let valid = source
-                        .expressions
-                        .get(scrutinee.0 as usize)
-                        .is_some_and(|value| {
-                            if let Some((ok_type, error_type)) = result_types(&value.ty) {
-                                let mut seen_ok = false;
-                                let mut seen_err = false;
-                                let mut seen_wildcard = false;
-                                arms.iter().all(|(pattern, _)| match pattern {
-                                    crate::verified_ir::FrontendPattern::Variant { name, args }
-                                        if (name == "Ok" || name == "Err") && args.len() == 1 =>
-                                    {
-                                        let (seen, payload) = if name == "Ok" {
-                                            (&mut seen_ok, ok_type)
-                                        } else {
-                                            (&mut seen_err, error_type)
-                                        };
-                                        if *seen {
-                                            return false;
+                    let valid = resource_value_by_id(resource, *scrutinee).is_some_and(|value| {
+                        if let Some((ok_type, error_type)) = result_types(&value.ty) {
+                            let mut seen_ok = false;
+                            let mut seen_err = false;
+                            let mut seen_wildcard = false;
+                            arms.iter().all(|(pattern, _)| match pattern {
+                                crate::verified_ir::FrontendPattern::Variant { name, args }
+                                    if (name == "Ok" || name == "Err") && args.len() == 1 =>
+                                {
+                                    let (seen, payload) = if name == "Ok" {
+                                        (&mut seen_ok, ok_type)
+                                    } else {
+                                        (&mut seen_err, error_type)
+                                    };
+                                    if *seen {
+                                        return false;
+                                    }
+                                    *seen = true;
+                                    match &args[0] {
+                                        crate::verified_ir::FrontendPattern::Wildcard => true,
+                                        crate::verified_ir::FrontendPattern::Bind(local) => {
+                                            resource
+                                                .locals
+                                                .get(local.0 as usize)
+                                                .is_some_and(|(_, ty, _)| ty == payload)
                                         }
-                                        *seen = true;
-                                        match &args[0] {
+                                        _ => false,
+                                    }
+                                }
+                                crate::verified_ir::FrontendPattern::Wildcard if !seen_wildcard => {
+                                    seen_wildcard = true;
+                                    true
+                                }
+                                _ => false,
+                            })
+                        } else if is_option_i64(&value.ty) {
+                            arms.iter().all(|(pattern, _)| match pattern {
+                                crate::verified_ir::FrontendPattern::Wildcard => true,
+                                crate::verified_ir::FrontendPattern::Variant { name, args } => {
+                                    (name == "Some"
+                                        && args.len() == 1
+                                        && matches!(
+                                            args.first(),
+                                            Some(
+                                                crate::verified_ir::FrontendPattern::Bind(_)
+                                                    | crate::verified_ir::FrontendPattern::Wildcard
+                                            )
+                                        ))
+                                        || (name == "None" && args.is_empty())
+                                }
+                                _ => false,
+                            })
+                        } else if let Some(payload) = option_payload_type(&value.ty)
+                            .filter(|_| is_supported_option(&value.ty))
+                        {
+                            let mut seen_some = false;
+                            let mut seen_none = false;
+                            arms.iter().all(|(pattern, _)| match pattern {
+                                crate::verified_ir::FrontendPattern::Wildcard => true,
+                                crate::verified_ir::FrontendPattern::Variant { name, args }
+                                    if name == "Some" && args.len() == 1 && !seen_some =>
+                                {
+                                    seen_some = true;
+                                    match &args[0] {
+                                        crate::verified_ir::FrontendPattern::Wildcard => true,
+                                        crate::verified_ir::FrontendPattern::Bind(local) => {
+                                            resource
+                                                .locals
+                                                .get(local.0 as usize)
+                                                .is_some_and(|(_, ty, _)| ty == payload)
+                                        }
+                                        _ => false,
+                                    }
+                                }
+                                crate::verified_ir::FrontendPattern::Variant { name, args }
+                                    if name == "None" && args.is_empty() && !seen_none =>
+                                {
+                                    seen_none = true;
+                                    true
+                                }
+                                _ => false,
+                            })
+                        } else if let Some(enum_layout) = concrete_layouts.iter().find(|layout| {
+                            Some(layout.name.as_str()) == type_mangle(&value.ty).as_deref()
+                                && matches!(
+                                    layout.kind,
+                                    crate::resource_ir::ResourceTypeLayoutKind::Enum { .. }
+                                )
+                        }) {
+                            let crate::resource_ir::ResourceTypeLayoutKind::Enum { variants } =
+                                &enum_layout.kind
+                            else {
+                                unreachable!()
+                            };
+                            let mut seen = BTreeSet::new();
+                            arms.iter().all(|(pattern, _)| match pattern {
+                                crate::verified_ir::FrontendPattern::Wildcard => true,
+                                crate::verified_ir::FrontendPattern::Variant { name, args } => {
+                                    let Some(variant) =
+                                        variants.iter().find(|variant| variant.name == *name)
+                                    else {
+                                        return false;
+                                    };
+                                    if !seen.insert(name) || args.len() != variant.fields.len() {
+                                        return false;
+                                    }
+                                    args.iter().zip(&variant.fields).all(|(argument, field)| {
+                                        match argument {
                                             crate::verified_ir::FrontendPattern::Wildcard => true,
                                             crate::verified_ir::FrontendPattern::Bind(local) => {
-                                                resource
-                                                    .locals
-                                                    .get(local.0 as usize)
-                                                    .is_some_and(|(_, ty, _)| ty == payload)
+                                                resource.locals.get(local.0 as usize).is_some_and(
+                                                    |(_, ty, _)| {
+                                                        layout_type_resource_type(&field.ty)
+                                                            .as_ref()
+                                                            == Some(ty)
+                                                    },
+                                                )
                                             }
                                             _ => false,
                                         }
-                                    }
-                                    crate::verified_ir::FrontendPattern::Wildcard
-                                        if !seen_wildcard =>
-                                    {
-                                        seen_wildcard = true;
-                                        true
-                                    }
-                                    _ => false,
-                                })
-                            } else if is_option_i64(&value.ty) {
-                                arms.iter().all(|(pattern, _)| match pattern {
-                                    crate::verified_ir::FrontendPattern::Wildcard => true,
-                                    crate::verified_ir::FrontendPattern::Variant { name, args } => {
-                                        (name == "Some"
-                                            && args.len() == 1
-                                            && matches!(
-                                                args.first(),
-                                                Some(
-                                                    crate::verified_ir::FrontendPattern::Bind(_)
-                                                        | crate::verified_ir::FrontendPattern::Wildcard
-                                                )
-                                            ))
-                                            || (name == "None" && args.is_empty())
-                                    }
-                                    _ => false,
-                                })
-                            } else if let Some(payload) = option_payload_type(&value.ty).filter(|_| is_supported_option(&value.ty)) {
-                                let mut seen_some = false;
-                                let mut seen_none = false;
-                                arms.iter().all(|(pattern, _)| match pattern {
-                                    crate::verified_ir::FrontendPattern::Wildcard => true,
-                                    crate::verified_ir::FrontendPattern::Variant { name, args } if name == "Some" && args.len() == 1 && !seen_some => {
-                                        seen_some = true;
-                                        match &args[0] {
-                                            crate::verified_ir::FrontendPattern::Wildcard => true,
-                                            crate::verified_ir::FrontendPattern::Bind(local) => resource.locals.get(local.0 as usize).is_some_and(|(_, ty, _)| ty == payload),
-                                            _ => false,
-                                        }
-                                    }
-                                    crate::verified_ir::FrontendPattern::Variant { name, args } if name == "None" && args.is_empty() && !seen_none => { seen_none = true; true }
-                                    _ => false,
-                                })
-                            } else if let Some(enum_layout) = concrete_layouts.iter().find(|layout| Some(layout.name.as_str()) == type_mangle(&value.ty).as_deref() && matches!(layout.kind, FrontendTypeLayoutKind::Enum { .. })) {
-                                let FrontendTypeLayoutKind::Enum { variants } = &enum_layout.kind else { unreachable!() };
-                                let mut seen = BTreeSet::new();
-                                arms.iter().all(|(pattern, _)| match pattern {
-                                    crate::verified_ir::FrontendPattern::Wildcard => true,
-                                    crate::verified_ir::FrontendPattern::Variant { name, args } => {
-                                        let Some(variant) = variants.iter().find(|variant| variant.name == *name) else { return false; };
-                                        if !seen.insert(name) || args.len() != variant.fields.len() { return false; }
-                                        args.iter().zip(&variant.fields).all(|(argument, field)| match argument {
-                                            crate::verified_ir::FrontendPattern::Wildcard => true,
-                                            crate::verified_ir::FrontendPattern::Bind(local) => resource.locals.get(local.0 as usize).is_some_and(|(_, ty, _)| layout_type_resource_type(&field.ty).as_ref() == Some(ty)),
-                                            _ => false,
-                                        })
-                                    }
-                                    _ => false,
-                                })
-                            } else {
-                                false
-                            }
-                        });
+                                    })
+                                }
+                                _ => false,
+                            })
+                        } else {
+                            false
+                        }
+                    });
                     if !valid {
                         return Some(format!(
                             "Match de '{}' fuera del subconjunto Option[Int]/Result",
-                            source.name
+                            resource.name
                         ));
                     }
                 }
                 Term::ForNext {
                     iterable, pattern, ..
                 } => {
-                    let list_type = source
-                        .expressions
-                        .get(iterable.0 as usize)
-                        .map(|value| &value.ty);
+                    let list_type =
+                        resource_value_by_id(resource, *iterable).map(|value| &value.ty);
                     let element_type = list_type.and_then(list_element_type);
                     let supported_list = list_type.is_some_and(is_list_i64)
                         || element_type.is_some_and(is_nominal_owned_type);
@@ -8415,7 +8537,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     if (!supported_list && !supported_strings) || !valid_pattern {
                         return Some(format!(
                             "ForNext de '{}' fuera del subconjunto List[Int]/List[Struct] verificado",
-                            source.name
+                            resource.name
                         ));
                     }
                 }
@@ -8426,17 +8548,13 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         value,
                         kind: crate::resource_ir::ContainerKind::List,
                         ..
-                    } => source
-                        .expressions
-                        .get(value.0 as usize)
+                    } => resource_value_by_id(resource, *value)
                         .is_some_and(|value| is_supported_list(&value.ty)),
                     ResourceInstruction::Allocate {
                         value,
                         kind: crate::resource_ir::ContainerKind::Map,
                         ..
-                    } => source
-                        .expressions
-                        .get(value.0 as usize)
+                    } => resource_value_by_id(resource, *value)
                         .is_some_and(|value| is_supported_map(&value.ty)),
                     ResourceInstruction::ConstructStruct { .. }
                     | ResourceInstruction::ConstructResult { .. }
@@ -8459,10 +8577,10 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     } => {
                         id.container == *container
                             && id.role == crate::resource_ir::ElementRole::ListValue
-                            && source.expressions.get(container.0 as usize).is_some_and(
+                            && resource.values.iter().find(|candidate| candidate.id == *container).is_some_and(
                                 |list| {
                                     is_supported_list(&list.ty)
-                                        && source.expressions.get(element.0 as usize).is_some_and(
+                                        && resource.values.iter().find(|candidate| candidate.id == *element).is_some_and(
                                             |value| {
                                                 list_element_type(&list.ty) == Some(&value.ty)
                                             },
@@ -8473,12 +8591,12 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                     ResourceInstruction::ListClone {
                         call, source: base, ..
                     } => {
-                        source.expressions.get(call.0 as usize).is_some_and(|call| {
+                        resource.values.iter().find(|candidate| candidate.id == *call).is_some_and(|call| {
                             is_list_i64(&call.ty)
                                 && matches!(
                                     &call.kind,
-                                    FrontendExpressionKind::Call {
-                                        callee: FrontendCallable::Method {
+                                    crate::resource_ir::ResourceValueOperation::Call {
+                                        callee: crate::resource_ir::ResourceCallable::Method {
                                             receiver,
                                             name,
                                         },
@@ -8488,24 +8606,22 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                         && name == "clone"
                                         && arguments.is_empty()
                                 )
-                        }) && source
-                            .expressions
-                            .get(base.0 as usize)
+                        }) && resource_value_by_id(resource, *base)
                             .is_some_and(|value| is_list_i64(&value.ty))
                     }
                     ResourceInstruction::MapClone { call, source: base, .. } => {
-                        source.expressions.get(call.0 as usize).is_some_and(|call| {
+                        resource.values.iter().find(|candidate| candidate.id == *call).is_some_and(|call| {
                             is_supported_map(&call.ty)
                                 && matches!(
                                     &call.kind,
-                                    FrontendExpressionKind::Call {
-                                        callee: FrontendCallable::Method { receiver, name },
+                                    crate::resource_ir::ResourceValueOperation::Call {
+                                        callee: crate::resource_ir::ResourceCallable::Method { receiver, name },
                                         arguments,
                                         receiver_mode: Some(ParamMode::Read),
                                         ..
                                     } if *receiver == *base && name == "clone" && arguments.is_empty()
                                 )
-                        }) && source.expressions.get(base.0 as usize)
+                        }) && resource.values.iter().find(|candidate| candidate.id == *base)
                             .is_some_and(|value| is_supported_map(&value.ty))
                     }
                     ResourceInstruction::ListMutate { operation, .. } => matches!(
@@ -8526,41 +8642,29 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                             && key_id.role == crate::resource_ir::ElementRole::MapKey
                             && value_id.role == crate::resource_ir::ElementRole::MapValue
                             && key_id != value_id
-                            && source
-                                .expressions
-                                .get(container.0 as usize)
+                            && resource_value_by_id(resource, *container)
                                 .is_some_and(|map| is_supported_map(&map.ty))
-                            && source
-                                .expressions
-                                .get(key.0 as usize)
+                            && resource_value_by_id(resource, *key)
                                 .zip(
-                                    source
-                                        .expressions
-                                        .get(container.0 as usize)
+                                    resource_value_by_id(resource, *container)
                                         .and_then(|map| map_key_type(&map.ty)),
                                 )
                                 .is_some_and(|(key, expected)| &key.ty == expected)
-                            && source
-                                .expressions
-                                .get(value.0 as usize)
+                            && resource_value_by_id(resource, *value)
                                 .is_some_and(|value| {
-                                    source
-                                        .expressions
-                                        .get(container.0 as usize)
+                                    resource_value_by_id(resource, *container)
                                         .and_then(|map| map_value_type(&map.ty))
                                         == Some(&value.ty)
                                 })
                     }
-                    ResourceInstruction::MapRead { call, .. } => source
-                        .expressions
-                        .get(call.0 as usize)
+                    ResourceInstruction::MapRead { call, .. } => resource_value_by_id(resource, *call)
                         .is_some_and(|call| {
                             matches!(
                                 &call.kind,
-                                FrontendExpressionKind::Call {
-                                    callee: FrontendCallable::Method { receiver, name },
+                                crate::resource_ir::ResourceValueOperation::Call {
+                                    callee: crate::resource_ir::ResourceCallable::Method { receiver, name },
                                     ..
-                                } if source.expressions.get(receiver.0 as usize)
+                                } if resource.values.iter().find(|candidate| candidate.id == *receiver)
                                     .is_some_and(|receiver| is_supported_map(&receiver.ty))
                                     && matches!(
                                         name.as_str(),
@@ -8575,17 +8679,17 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         arguments,
                         ..
                     } => {
-                        let Some(expression) = source.expressions.get(call.0 as usize) else {
+                        let Some(expression) = resource.values.iter().find(|candidate| candidate.id == *call) else {
                             return Some("ListRead ValueId fuera de rango".into());
                         };
-                        let Some(list) = source.expressions.get(container.0 as usize) else {
+                        let Some(list) = resource.values.iter().find(|candidate| candidate.id == *container) else {
                             return Some("ListRead receptor fuera de rango".into());
                         };
                         let crate::resource_ir::ListReadOperation::Get = operation;
                         matches!(
                             &expression.kind,
-                            FrontendExpressionKind::Call {
-                                callee: FrontendCallable::Method { receiver, name },
+                            crate::resource_ir::ResourceValueOperation::Call {
+                                callee: crate::resource_ir::ResourceCallable::Method { receiver, name },
                                 arguments: call_arguments,
                                 ..
                             } if *receiver == *container
@@ -8594,16 +8698,14 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                 && is_list_i64(&list.ty)
                         )
                     }
-                    ResourceInstruction::MapMutate { call, .. } => source
-                        .expressions
-                        .get(call.0 as usize)
+                    ResourceInstruction::MapMutate { call, .. } => resource_value_by_id(resource, *call)
                         .is_some_and(|call| {
                             matches!(
                                 &call.kind,
-                                FrontendExpressionKind::Call {
-                                    callee: FrontendCallable::Method { receiver, name },
+                                crate::resource_ir::ResourceValueOperation::Call {
+                                    callee: crate::resource_ir::ResourceCallable::Method { receiver, name },
                                     ..
-                                } if source.expressions.get(receiver.0 as usize)
+                                } if resource.values.iter().find(|candidate| candidate.id == *receiver)
                                     .is_some_and(|receiver| is_supported_map(&receiver.ty))
                                     && matches!(name.as_str(), "insert" | "remove" | "clear")
                             )
@@ -8615,7 +8717,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         let enum_match = root_type.zip(target_type).is_some_and(|(root, target)| {
                             let Some(layout_name) = type_mangle(root) else { return false; };
                             let Some(layout) = concrete_layouts.iter().find(|layout| layout.name == layout_name) else { return false; };
-                            let FrontendTypeLayoutKind::Enum { variants } = &layout.kind else { return false; };
+                            let crate::resource_ir::ResourceTypeLayoutKind::Enum { variants } = &layout.kind else { return false; };
                             let [crate::ownership_cfg::Projection::VariantField { variant, index: 0 }] = place.projections.as_slice() else { return false; };
                             variants.iter().find(|item| item.name == *variant).and_then(|item| item.fields.first()).and_then(|field| layout_type_resource_type(&field.ty)).as_ref() == Some(target)
                         });
@@ -8632,27 +8734,21 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                         }
                     }
                     ResourceInstruction::AssignPlace { target, value } => {
-                        source
-                            .expressions
-                            .get(target.0 as usize)
-                            .zip(source.expressions.get(value.0 as usize))
+                        resource_value_by_id(resource, *target)
+                            .zip(resource.values.iter().find(|candidate| candidate.id == *value))
                             .is_some_and(|(target, value)| {
                                 if target.ty != value.ty {
                                     return false;
                                 }
                                 match &target.kind {
-                                    FrontendExpressionKind::Index { base, index } => {
-                                        source
-                                            .expressions
-                                            .get(base.0 as usize)
+                                    crate::resource_ir::ResourceValueOperation::Index { base, index } => {
+                                        resource_value_by_id(resource, *base)
                                             .is_some_and(|base| is_list_i64(&base.ty))
-                                            && source
-                                                .expressions
-                                                .get(index.0 as usize)
+                                            && resource_value_by_id(resource, *index)
                                                 .is_some_and(|index| index.ty == Type::I64)
                                             && value.ty == Type::I64
                                     }
-                                    FrontendExpressionKind::Field { .. } => {
+                                    crate::resource_ir::ResourceValueOperation::Field { .. } => {
                                         if target.ty.is_resource() {
                                             c_owned_drop(&target.ty).is_some()
                                                 && c_move_symbol(&target.ty).is_some()
@@ -8669,7 +8765,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                 if !supported {
                     return Some(format!(
                         "instrucción {:?} sin lowering C Resource SSA para '{}'",
-                        instruction, source.name
+                        instruction, resource.name
                     ));
                 }
             }

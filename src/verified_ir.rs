@@ -456,6 +456,7 @@ pub struct Module {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResourceLowLevelModule {
     pub functions: Vec<ResourceLowLevelFunction>,
+    pub metadata: crate::resource_ir::ResourceModuleMetadata,
     pub source: FrontendModule,
 }
 

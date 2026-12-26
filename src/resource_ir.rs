@@ -1015,6 +1015,19 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
             });
         }
         let local_count = function.locals.len();
+        let expression_ids = module
+            .source
+            .functions
+            .iter()
+            .find(|source| source.name == function.name)
+            .map(|source| {
+                source
+                    .expressions
+                    .iter()
+                    .map(|expression| expression.id)
+                    .collect::<BTreeSet<_>>()
+            })
+            .unwrap_or_default();
         let mut allocation_ids = BTreeSet::new();
         let mut dynamic_ids = BTreeSet::new();
         let mut value_ids = BTreeSet::new();
@@ -1293,6 +1306,46 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                             errors.push(ResourceIrError {
                                 function: function.name.clone(),
                                 message: "IDs dinámicos Map inválidos o duplicados".into(),
+                            });
+                        }
+                    }
+                    ResourceInstruction::MapRead {
+                        call,
+                        container,
+                        arguments,
+                        ..
+                    } => {
+                        let container_is_map = module
+                            .source
+                            .functions
+                            .iter()
+                            .find(|source| source.name == function.name)
+                            .and_then(|source| {
+                                source
+                                    .expressions
+                                    .iter()
+                                    .find(|expression| expression.id == *container)
+                            })
+                            .is_some_and(|expression| {
+                                matches!(
+                                    &expression.ty,
+                                    Type::Vega {
+                                        head,
+                                        ownership: crate::verified_ir::ValueOwnership::Owned,
+                                        ..
+                                    } if head == "Map"
+                                )
+                            });
+                        if !expression_ids.contains(call)
+                            || !expression_ids.contains(container)
+                            || arguments
+                                .iter()
+                                .any(|argument| !expression_ids.contains(argument))
+                            || !container_is_map
+                        {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message: "MapRead referencia ValueId inexistente o un contenedor que no es Map propietario".into(),
                             });
                         }
                     }

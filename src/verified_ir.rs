@@ -929,6 +929,14 @@ pub fn verify(module: &Module) -> Result<(), Vec<Diagnostic>> {
 
 /// Verifies and preserves the exact Resource SSA instance consumed by backends.
 /// A backend cannot substitute, mutate, or independently reconstruct owner IDs.
+///
+/// Resource SSA is validated from its own typed operations and owner model.
+/// Re-lowering `Module.frontend` here used to repeat semantic analysis and
+/// rebuild OwnerIds merely to check that the already-bound module came from
+/// the same compilation. The gate now checks the immutable source snapshot for
+/// exact equality when one is present, then validates Resource SSA and its
+/// exact low-level lowering. A backend bundle can therefore be verified after
+/// dropping the frontend from its scalar module.
 pub fn verify_with_resources(
     module: &Module,
     resources: &crate::resource_ir::ResourceSsaModule,
@@ -946,15 +954,7 @@ pub fn verify_with_resources(
             message: "Resource SSA suministrada no es la instancia enlazada al módulo".into(),
         }]);
     }
-    let frontend = module.frontend.as_ref().ok_or_else(|| {
-        vec![Diagnostic {
-            function: "<módulo>".into(),
-            block: None,
-            instruction: None,
-            message: "Resource SSA requiere el módulo frontend verificado".into(),
-        }]
-    })?;
-    let expected = crate::resource_ir::lower_and_verify(frontend).map_err(|errors| {
+    crate::resource_ir::verify(resources).map_err(|errors| {
         errors
             .into_iter()
             .map(|error| Diagnostic {
@@ -965,14 +965,15 @@ pub fn verify_with_resources(
             })
             .collect::<Vec<_>>()
     })?;
-    if &expected != resources {
-        return Err(vec![Diagnostic {
-            function: "<módulo>".into(),
-            block: None,
-            instruction: None,
-            message: "Resource SSA/OwnerId no corresponde exactamente al frontend verificado"
-                .into(),
-        }]);
+    if let Some(frontend) = module.frontend.as_ref() {
+        if &resources.source != frontend {
+            return Err(vec![Diagnostic {
+                function: "<módulo>".into(),
+                block: None,
+                instruction: None,
+                message: "Resource SSA no conserva el snapshot frontend enlazado".into(),
+            }]);
+        }
     }
     Ok(())
 }

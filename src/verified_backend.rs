@@ -235,6 +235,23 @@ mod tests {
     }
 
     #[test]
+    fn resource_low_level_verification_does_not_relower_the_frontend() {
+        let backend = VerifiedBackendModule::lower_and_verify(lower_source(
+            "fn main():\n    value = \"owned\"\n    print(value)\n",
+        ))
+        .expect("entrada backend común");
+        let mut low_level_only = backend.source().clone();
+        low_level_only.frontend = None;
+
+        let linked_resources = low_level_only
+            .resource_ssa
+            .as_ref()
+            .expect("Resource SSA enlazada en el clon");
+        crate::verified_ir::verify_with_resources(&low_level_only, linked_resources)
+            .expect("el gate verifica Resource SSA y low-level sin frontend");
+    }
+
+    #[test]
     fn verifier_rejects_resource_low_level_operation_forgery() {
         let backend = VerifiedBackendModule::lower_and_verify(lower_source(
             "fn main():\n    value = \"owned\"\n    print(value)\n",

@@ -3,10 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::resource_ir::{ResourceInstruction, ResourceSsaFunction, ResourceSsaModule};
-use crate::verified_ir::{
-    FrontendBinaryOp, FrontendCallable, FrontendExpressionKind, FrontendFunction, FrontendModule,
-    ParamMode, Type, ValueId,
-};
+#[cfg(test)]
+use crate::verified_ir::FrontendModule;
+use crate::verified_ir::{FrontendBinaryOp, ParamMode, Type, ValueId};
 
 const MAP_TEMPLATE: &str = include_str!("map_template.h");
 
@@ -114,7 +113,7 @@ fn unify_external_type(
 }
 
 fn external_generic_symbol(
-    declarations: &[crate::verified_ir::FrontendExternalGeneric],
+    declarations: &[crate::resource_ir::ResourceExternalGeneric],
     name: &str,
     arguments: &[Type],
     return_type: &Type,
@@ -739,31 +738,36 @@ fn substitute_layout_type(
 }
 
 fn specialized_layouts(
-    frontend: &FrontendModule,
+    metadata: &crate::resource_ir::ResourceModuleMetadata,
+    functions: &[ResourceSsaFunction],
 ) -> Result<Vec<crate::verified_ir::FrontendTypeLayout>> {
     use crate::verified_ir::{FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField};
-    let generic_layouts = frontend
+    let generic_layouts = metadata
         .layouts
         .iter()
         .filter(|layout| !layout.generic_params.is_empty())
         .map(|layout| (layout.name.clone(), layout))
         .collect::<HashMap<_, _>>();
     let mut concrete_types = BTreeSet::new();
-    for function in &frontend.functions {
+    for function in functions {
         collect_concrete_types(&function.return_type, &mut concrete_types);
-        for local in &function.locals {
-            collect_concrete_types(&local.ty, &mut concrete_types);
+        for (_, local_ty, _) in &function.locals {
+            collect_concrete_types(local_ty, &mut concrete_types);
         }
-        for expression in &function.expressions {
-            collect_concrete_types(&expression.ty, &mut concrete_types);
+        for value in &function.values {
+            collect_concrete_types(&value.ty, &mut concrete_types);
         }
     }
-    let mut output = frontend
+    let mut output = metadata
         .layouts
         .iter()
         .filter(|layout| layout.generic_params.is_empty())
-        .cloned()
+        .map(resource_layout_to_frontend)
         .collect::<Vec<_>>();
+    let generic_layouts = generic_layouts
+        .into_iter()
+        .map(|(name, layout)| (name, resource_layout_to_frontend(layout)))
+        .collect::<HashMap<_, _>>();
     let mut emitted_names = output
         .iter()
         .map(|layout| layout.name.clone())
@@ -854,6 +858,30 @@ fn specialized_layouts(
     }
     output.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(output)
+}
+
+fn resource_layout_to_frontend(
+    layout: &crate::resource_ir::ResourceTypeLayout,
+) -> crate::verified_ir::FrontendTypeLayout {
+    use crate::resource_ir::ResourceTypeLayoutKind as ResourceKind;
+    use crate::verified_ir::FrontendTypeLayoutKind as FrontendKind;
+    let kind = match &layout.kind {
+        ResourceKind::Struct { fields } => FrontendKind::Struct {
+            fields: fields.clone(),
+        },
+        ResourceKind::Enum { variants } => FrontendKind::Enum {
+            variants: variants.clone(),
+        },
+        ResourceKind::Opaque { destructor } => FrontendKind::Opaque {
+            destructor: destructor.clone(),
+        },
+    };
+    crate::verified_ir::FrontendTypeLayout {
+        name: layout.name.clone(),
+        generic_params: layout.generic_params.clone(),
+        derives_copy: layout.derives_copy,
+        kind,
+    }
 }
 
 fn emit_opaque_layouts(layouts: &[crate::verified_ir::FrontendTypeLayout]) -> Result<String> {
@@ -1172,20 +1200,20 @@ fn emit_layout_drop_glue(layouts: &[crate::verified_ir::FrontendTypeLayout]) -> 
     Ok(output)
 }
 
-fn emit_result_helpers(frontend: &FrontendModule) -> Result<String> {
+fn emit_result_helpers(resources: &ResourceSsaModule) -> Result<String> {
     let mut results = BTreeSet::new();
     let mut collect = |ty: &Type| {
         if is_supported_result(ty) {
             results.insert(ty.clone());
         }
     };
-    for function in &frontend.functions {
+    for function in &resources.functions {
         collect(&function.return_type);
-        for local in &function.locals {
-            collect(&local.ty);
+        for (_, local_ty, _) in &function.locals {
+            collect(local_ty);
         }
-        for expression in &function.expressions {
-            collect(&expression.ty);
+        for value in &function.values {
+            collect(&value.ty);
         }
     }
     if results.is_empty() {
@@ -1231,37 +1259,39 @@ fn emit_result_helpers(frontend: &FrontendModule) -> Result<String> {
     Ok(output)
 }
 
-fn emit_net_runtime_helpers(frontend: &FrontendModule) -> String {
-    let calls = frontend
+fn emit_net_runtime_helpers(resources: &ResourceSsaModule) -> String {
+    let calls = resources
         .functions
         .iter()
-        .flat_map(|function| &function.expressions)
-        .collect::<Vec<_>>();
-    let needs_net = calls.iter().any(|expression| {
+        .flat_map(|function| &function.values);
+    let needs_net = calls.clone().any(|value| {
         matches!(
-            &expression.kind,
-            FrontendExpressionKind::Call {
-                callee: FrontendCallable::Method { name, .. },
-                ..
+            &value.kind,
+            crate::resource_ir::ResourceValueOperation::Call {
+                callee: crate::resource_ir::ResourceCallable::Method { name, .. }, ..
             } if matches!(name.as_str(), "accept" | "read_request" | "respond")
         ) || matches!(
-            &expression.kind,
-            FrontendExpressionKind::Call {
-                callee: FrontendCallable::Named(name),
-                ..
+            &value.kind,
+            crate::resource_ir::ResourceValueOperation::Call {
+                callee: crate::resource_ir::ResourceCallable::Named(name), ..
             } if matches!(name.as_str(), "net.listen" | "net::listen")
         )
     });
     if !needs_net {
         return String::new();
     }
-    let needs_owned_runtime_str = calls.iter().any(|expression| {
-        matches!(
-            &expression.kind,
-            FrontendExpressionKind::Call { callee: FrontendCallable::Method { name, .. }, .. }
-                if name == "read_request"
-        )
-    });
+    let needs_owned_runtime_str = resources
+        .functions
+        .iter()
+        .flat_map(|function| &function.values)
+        .any(|value| {
+            matches!(
+                &value.kind,
+                crate::resource_ir::ResourceValueOperation::Call {
+                    callee: crate::resource_ir::ResourceCallable::Method { name, .. }, ..
+                } if name == "read_request"
+            )
+        });
     let mut output = String::from(
         "static inline lg_Listener lg_move_Listener(lg_Listener *source) { if (source == NULL || source->fd < 0) lg_panic(\"move de Listener inactivo\"); lg_Listener moved = *source; source->fd = -1; return moved; }\nstatic inline lg_Conn lg_move_Conn(lg_Conn *source) { if (source == NULL || source->fd < 0) lg_panic(\"move de Conn inactiva\"); lg_Conn moved = *source; source->fd = -1; return moved; }\n",
     );
@@ -1271,12 +1301,12 @@ fn emit_net_runtime_helpers(frontend: &FrontendModule) -> String {
     output
 }
 
-fn emit_external_prototypes(frontend: &FrontendModule) -> Result<String> {
+fn emit_external_prototypes(resources: &ResourceSsaModule) -> Result<String> {
     let mut signatures = BTreeMap::<String, String>::new();
-    for function in &frontend.functions {
-        for expression in &function.expressions {
-            let FrontendExpressionKind::Call {
-                callee: FrontendCallable::Named(name),
+    for function in &resources.functions {
+        for expression in &function.values {
+            let crate::resource_ir::ResourceValueOperation::Call {
+                callee: crate::resource_ir::ResourceCallable::Named(name),
                 arguments,
                 argument_modes,
                 expected_argument_types,
@@ -1285,7 +1315,7 @@ fn emit_external_prototypes(frontend: &FrontendModule) -> Result<String> {
             else {
                 continue;
             };
-            if !frontend.external_calls.contains(name)
+            if !resources.metadata.external_calls.contains(name)
                 || matches!(
                     name.as_str(),
                     "fs.exists"
@@ -1323,12 +1353,13 @@ fn emit_external_prototypes(frontend: &FrontendModule) -> Result<String> {
                 )
             })?;
             let specialized = external_generic_symbol(
-                &frontend.external_generics,
+                &resources.metadata.external_generics,
                 name,
                 expected_argument_types,
                 &expression.ty,
             );
-            if frontend
+            if resources
+                .metadata
                 .external_generics
                 .iter()
                 .any(|declaration| declaration.name == *name)
@@ -1363,10 +1394,10 @@ fn emit_external_prototypes(frontend: &FrontendModule) -> Result<String> {
             }
         }
     }
-    for function in &frontend.functions {
-        for expression in &function.expressions {
-            let FrontendExpressionKind::Call {
-                callee: FrontendCallable::Method { receiver, name },
+    for function in &resources.functions {
+        for expression in &function.values {
+            let crate::resource_ir::ResourceValueOperation::Call {
+                callee: crate::resource_ir::ResourceCallable::Method { receiver, name },
                 arguments,
                 receiver_mode: Some(receiver_mode),
                 argument_modes,
@@ -1376,12 +1407,13 @@ fn emit_external_prototypes(frontend: &FrontendModule) -> Result<String> {
                 continue;
             };
             let receiver_type = &function
-                .expressions
-                .get(receiver.0 as usize)
+                .values
+                .iter()
+                .find(|value| value.id == *receiver)
                 .ok_or_else(|| err(&function.name, "receptor externo inexistente"))?
                 .ty;
             let Some(external_name) =
-                external_method_name(&frontend.external_calls, receiver_type, name)
+                external_method_name(&resources.metadata.external_calls, receiver_type, name)
             else {
                 continue;
             };
@@ -1782,7 +1814,7 @@ fn emit_map_instance(ty: &Type) -> String {
     output
 }
 
-fn emit_map_helpers(frontend: &FrontendModule) -> String {
+fn emit_map_helpers(resources: &ResourceSsaModule) -> String {
     fn collect(ty: &Type, seen: &mut BTreeSet<Type>, output: &mut Vec<Type>) {
         if let Some((key, value)) = map_types(ty) {
             collect(key, seen, output);
@@ -1799,12 +1831,12 @@ fn emit_map_helpers(frontend: &FrontendModule) -> String {
 
     let mut maps = Vec::new();
     let mut seen = BTreeSet::new();
-    for function in &frontend.functions {
-        for expression in &function.expressions {
-            collect(&expression.ty, &mut seen, &mut maps);
+    for function in &resources.functions {
+        for value in &function.values {
+            collect(&value.ty, &mut seen, &mut maps);
         }
-        for local in &function.locals {
-            collect(&local.ty, &mut seen, &mut maps);
+        for (_, local_ty, _) in &function.locals {
+            collect(local_ty, &mut seen, &mut maps);
         }
         collect(&function.return_type, &mut seen, &mut maps);
     }
@@ -1814,15 +1846,15 @@ fn emit_map_helpers(frontend: &FrontendModule) -> String {
     // Emit every concrete List instance used by the frontend, not only
     // auxiliary lists reachable through a Map. Nested lists need their own
     // storage, move, clone and recursive drop helpers as well.
-    for function in &frontend.functions {
-        for expression in &function.expressions {
-            if is_supported_recursive_list(&expression.ty) {
-                emit_list_helpers_for_type(&expression.ty, &mut list_instances, &mut output);
+    for function in &resources.functions {
+        for value in &function.values {
+            if is_supported_recursive_list(&value.ty) {
+                emit_list_helpers_for_type(&value.ty, &mut list_instances, &mut output);
             }
         }
-        for local in &function.locals {
-            if is_supported_recursive_list(&local.ty) {
-                emit_list_helpers_for_type(&local.ty, &mut list_instances, &mut output);
+        for (_, local_ty, _) in &function.locals {
+            if is_supported_recursive_list(local_ty) {
+                emit_list_helpers_for_type(local_ty, &mut list_instances, &mut output);
             }
         }
         if is_supported_recursive_list(&function.return_type) {
@@ -1846,9 +1878,9 @@ fn emit_map_helpers(frontend: &FrontendModule) -> String {
         }
         output.push_str(&emit_map_instance(&ty));
     }
-    for function in &frontend.functions {
-        for expression in &function.expressions {
-            if let Some(payload) = option_payload_type(&expression.ty) {
+    for function in &resources.functions {
+        for value in &function.values {
+            if let Some(payload) = option_payload_type(&value.ty) {
                 if *payload != Type::I64 && option_types.insert(payload.clone()) {
                     if let Some(declaration) = emit_option_declaration(payload) {
                         output.push_str(&declaration);
@@ -1871,7 +1903,7 @@ fn ssa_name(value: ValueId) -> String {
 }
 
 struct FunctionEmitter<'a> {
-    source: &'a FrontendFunction,
+    source: &'a ResourceSsaFunction,
     resource: &'a ResourceSsaFunction,
     functions: &'a HashMap<String, &'a ResourceSsaFunction>,
     symbols: &'a HashMap<String, String>,
@@ -1892,18 +1924,18 @@ struct FunctionEmitter<'a> {
     next_transfer: usize,
     output: String,
     external_calls: &'a [String],
-    external_generics: &'a [crate::verified_ir::FrontendExternalGeneric],
+    external_generics: &'a [crate::resource_ir::ResourceExternalGeneric],
     layouts: &'a [crate::verified_ir::FrontendTypeLayout],
 }
 
 impl<'a> FunctionEmitter<'a> {
     fn new(
-        source: &'a FrontendFunction,
+        source: &'a ResourceSsaFunction,
         resource: &'a ResourceSsaFunction,
         functions: &'a HashMap<String, &'a ResourceSsaFunction>,
         symbols: &'a HashMap<String, String>,
         external_calls: &'a [String],
-        external_generics: &'a [crate::verified_ir::FrontendExternalGeneric],
+        external_generics: &'a [crate::resource_ir::ResourceExternalGeneric],
         layouts: &'a [crate::verified_ir::FrontendTypeLayout],
     ) -> Self {
         let mut value_slots = resource
@@ -7210,7 +7242,6 @@ pub(crate) fn generate_verified(
 ) -> Result<String> {
     let resources = crate::resource_ir::from_low_level(low_level)
         .map_err(|message| err("<Resource low-level C>", message))?;
-    let frontend = &resources.source;
     if let Some(reason) = support_error(&resources) {
         return Err(err(
             "<Resource SSA C>",
@@ -7227,10 +7258,14 @@ pub(crate) fn generate_verified(
                 .join("; "),
         )
     })?;
-    if frontend.functions.len() != resources.functions.len() {
+    emit_resources(&resources)
+}
+
+fn emit_resources(resources: &ResourceSsaModule) -> Result<String> {
+    if let Some(reason) = support_error(resources) {
         return Err(err(
-            "<módulo>",
-            "Resource SSA no contiene exactamente las funciones frontend",
+            "<Resource SSA C>",
+            format!("sin lowering C completo: {}", reason),
         ));
     }
     let functions = resources
@@ -7240,7 +7275,7 @@ pub(crate) fn generate_verified(
         .collect::<HashMap<_, _>>();
     let mut symbols = HashMap::new();
     let mut used = BTreeSet::new();
-    for function in &frontend.functions {
+    for function in &resources.functions {
         let symbol = if function.name == "main" {
             "main".into()
         } else {
@@ -7255,13 +7290,13 @@ pub(crate) fn generate_verified(
         symbols.insert(function.name.clone(), symbol);
     }
 
-    let concrete_layouts = specialized_layouts(frontend)?;
+    let concrete_layouts = specialized_layouts(&resources.metadata, &resources.functions)?;
     let mut output = emit_opaque_layouts(&concrete_layouts)?;
-    output.push_str(&emit_net_runtime_helpers(frontend));
-    output.push_str(&emit_map_helpers(frontend));
+    output.push_str(&emit_net_runtime_helpers(resources));
+    output.push_str(&emit_map_helpers(resources));
     output.push_str(&emit_layout_drop_glue(&concrete_layouts)?);
-    output.push_str(&emit_result_helpers(frontend)?);
-    output.push_str(&emit_external_prototypes(frontend)?);
+    output.push_str(&emit_result_helpers(resources)?);
+    output.push_str(&emit_external_prototypes(resources)?);
     for resource in &resources.functions {
         let return_type = c_owned_type(&resource.return_type, None).ok_or_else(|| {
             err(
@@ -7306,20 +7341,15 @@ pub(crate) fn generate_verified(
         ));
     }
     output.push('\n');
-    for function in &frontend.functions {
-        let resource = resources
-            .functions
-            .iter()
-            .find(|candidate| candidate.name == function.name)
-            .ok_or_else(|| err(&function.name, "función ausente en Resource SSA"))?;
+    for resource in &resources.functions {
         output.push_str(
             &FunctionEmitter::new(
-                function,
+                resource,
                 resource,
                 &functions,
                 &symbols,
-                &frontend.external_calls,
-                &frontend.external_generics,
+                &resources.metadata.external_calls,
+                &resources.metadata.external_generics,
                 &concrete_layouts,
             )
             .emit()?,
@@ -8778,6 +8808,35 @@ pub fn support_error(resources: &ResourceSsaModule) -> Option<String> {
 mod generated_drop_tests {
     use super::*;
     use crate::verified_ir::{FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField, LayoutType};
+
+    #[test]
+    fn verified_resource_emission_is_independent_of_frontend_source() {
+        let tokens = crate::lexer::Lexer::new(
+            "fn main():\n    value = \"resource metadata\"\n    print(value)\n",
+        )
+        .tokenize()
+        .expect("tokens");
+        let program = crate::parser::Parser::new(tokens)
+            .parse_program()
+            .expect("program");
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            crate::checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+        let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
+            .expect("verified frontend IR");
+        let frontend = module.frontend.as_ref().expect("typed frontend");
+        let mut resources =
+            crate::resource_ir::lower_and_verify(frontend).expect("verified Resource SSA");
+        let low_level = crate::resource_ir::lower_to_low_level(&resources);
+        let expected = generate_verified(&low_level).expect("C from canonical Resource SSA");
+
+        crate::resource_ir::verify(&resources).expect("verify before detaching source");
+        resources.source = FrontendModule::default();
+        let actual = emit_resources(&resources).expect("C emission without frontend source");
+        assert_eq!(actual, expected);
+    }
 
     #[test]
     fn struct_drop_clears_owner_before_recursively_dropping_fields() {

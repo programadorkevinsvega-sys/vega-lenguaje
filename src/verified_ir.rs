@@ -306,6 +306,13 @@ pub enum InstructionKind {
         arguments: Vec<ValueId>,
         inserted_id: Option<crate::resource_ir::DynamicElementId>,
     },
+    ListRead {
+        call: ValueId,
+        container: ValueId,
+        operation: crate::resource_ir::ListReadOperation,
+        arguments: Vec<ValueId>,
+        signature: crate::resource_ir::ListReadSignature,
+    },
     MapMutate {
         call: ValueId,
         container: ValueId,
@@ -376,6 +383,7 @@ impl InstructionKind {
                 | Self::MapInsert { .. }
                 | Self::MapRead { .. }
                 | Self::ListMutate { .. }
+                | Self::ListRead { .. }
                 | Self::MapMutate { .. }
                 | Self::InitializeOwner { .. }
                 | Self::ReadOwner { .. }

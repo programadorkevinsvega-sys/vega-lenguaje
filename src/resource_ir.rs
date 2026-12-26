@@ -46,6 +46,18 @@ pub enum ListOperation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ListReadOperation {
+    Get,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListReadSignature {
+    pub container_type: Type,
+    pub argument_types: Vec<Type>,
+    pub result_type: Type,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MapOperation {
     Insert,
     Remove,
@@ -576,6 +588,27 @@ fn emit_value(
                         inserted_id: None,
                     });
                 }
+                (Some("List"), Some(ParamMode::Read), "get")
+                    if matches!(receiver_type, Type::Vega { head, args, .. }
+                        if head == "List" && args.as_slice() == [Type::I64]) =>
+                {
+                    output.push(ResourceInstruction::ListRead {
+                        call: id,
+                        container: *receiver,
+                        operation: ListReadOperation::Get,
+                        arguments: arguments.clone(),
+                        signature: ListReadSignature {
+                            container_type: receiver_type.clone(),
+                            argument_types: arguments
+                                .iter()
+                                .map(|argument| {
+                                    expression(function, *argument).map(|value| value.ty.clone())
+                                })
+                                .collect::<Result<_, _>>()?,
+                            result_type: expression(function, id)?.ty.clone(),
+                        },
+                    });
+                }
                 (Some("Map"), Some(ParamMode::Mut | ParamMode::Own), "insert") => {
                     let ids = (arguments.len() == 2).then_some((
                         mutation_element_id(*receiver, id, ElementRole::MapKey),
@@ -1095,6 +1128,43 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                     continue;
                 }
                 match instruction {
+                    ResourceInstruction::ListRead {
+                        call,
+                        container,
+                        operation,
+                        arguments,
+                        signature,
+                    } => {
+                        let signature_matches = expression_types
+                            .get(container)
+                            .is_some_and(|ty| *ty == &signature.container_type)
+                            && expression_types
+                                .get(call)
+                                .is_some_and(|ty| *ty == &signature.result_type)
+                            && arguments.len() == signature.argument_types.len()
+                            && arguments.iter().zip(&signature.argument_types).all(
+                                |(argument, ty)| {
+                                    expression_types
+                                        .get(argument)
+                                        .is_some_and(|actual| *actual == ty)
+                                },
+                            );
+                        let operation_matches = matches!(operation, ListReadOperation::Get)
+                            && matches!(&signature.container_type, Type::Vega { head, args, .. }
+                                if head == "List" && args.as_slice() == [Type::I64])
+                            && signature.argument_types.as_slice() == [Type::I64]
+                            && matches!(&signature.result_type, Type::Vega { head, args, .. }
+                                if head == "Option" && args.as_slice() == [Type::I64]);
+                        if !signature_matches || !operation_matches {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message: format!(
+                                    "ListRead {:?} no conserva tipos de argumentos/receptor/retorno verificados",
+                                    operation
+                                ),
+                            });
+                        }
+                    }
                     ResourceInstruction::Allocate {
                         allocation,
                         value,

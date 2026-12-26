@@ -218,6 +218,7 @@ def run_sanitized(source: Path, label: str, work: Path) -> None:
 def main() -> None:
     rng = random.Random(SEED)
     checked = 0
+    scalar_differential_cases = 0
     with tempfile.TemporaryDirectory(prefix="vega-backend-audit-") as temp:
         work = Path(temp)
         for index in range(32):
@@ -260,6 +261,7 @@ def main() -> None:
                     f"ASM={outputs[1]!r}"
                 )
             checked += 1
+            scalar_differential_cases += 1
 
         # Diferencial sobre el CFG escalar que ASM ya soporta: llamadas,
         # ramas, bucles y operaciones checked, con parámetros deterministas.
@@ -300,6 +302,7 @@ def main() -> None:
                 )
                 raise SystemExit(f"Divergencia C/ASM en CFG escalar: {source.name}")
             checked += 1
+            scalar_differential_cases += 1
 
         # Audita también cada fixture positivo histórico, no solo los generados.
         fixtures = sorted((ROOT / "tests/seguridad/positivos").glob("*.lang"))
@@ -343,6 +346,7 @@ def main() -> None:
                 f"{name}\n{detail}\n", encoding="utf-8"
             )
             fixtures.append(source)
+        positive_fixture_total = len(fixtures)
         c_checked = 0
         asm_checked = 0
         accepted_both: list[str] = []
@@ -447,15 +451,29 @@ def main() -> None:
                 preserve_failure(f"negative-asm-only-{fixture.stem}", fixture,
                                  "negative fixture accepted by ASM", SEED)
                 raise SystemExit(f"Fixture negativo aceptado por ASM: {fixture.name}")
+        negative_fixture_total = len(rejected_both) + len(accepted_asm_only)
+        if (len(accepted_both) + len(accepted_c_only) + len(accepted_asm_only)
+                != positive_fixture_total):
+            raise SystemExit(
+                "La partición de fixtures positivos no cubre cada caso exactamente una vez: "
+                f"positivos={positive_fixture_total}, ambos={len(accepted_both)}, "
+                f"solo C={len(accepted_c_only)}, solo ASM={len(accepted_asm_only)}"
+            )
+        if len(rejected_both) + len(accepted_asm_only) != negative_fixture_total:
+            raise SystemExit("La partición de fixtures negativos está incompleta")
         print("Clasificación diferencial:")
+        print(f"  fixtures positivos particionados: {positive_fixture_total}")
         print(f"  aceptados por ambos ({len(accepted_both)}): {', '.join(accepted_both)}")
         print(f"  solo C ({len(accepted_c_only)}): {', '.join(accepted_c_only)}")
         print(f"  solo ASM ({len(accepted_asm_only)}): {', '.join(accepted_asm_only)}")
+        print(f"  fixtures negativos particionados: {negative_fixture_total}")
         print(f"  rechazados por ambos ({len(rejected_both)}): {', '.join(rejected_both)}")
-        print(f"  fuera del subconjunto obligatorio P0 ({len(outside_p0)}): "
+        print(f"  etiqueta superpuesta fuera del subconjunto obligatorio P0 ({len(outside_p0)}): "
               f"{', '.join(outside_p0)}")
 
-    print(f"Auditoría diferencial de aceptados: {checked} programas; seed={SEED}")
+    print(f"Casos escalares generados y ejecutados en ambos backends: "
+          f"{scalar_differential_cases} (32 aritméticos + 16 CFG); seed={SEED}")
+    print(f"Ejecuciones/oráculos escalares verificados: {checked}; seed={SEED}")
 
 
 if __name__ == "__main__":

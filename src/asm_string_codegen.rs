@@ -4296,6 +4296,13 @@ impl<'a> FunctionEmitter<'a> {
                 operation,
                 arguments,
             } => self.emit_map_read(*call, *container, *operation, arguments)?,
+            ResourceInstruction::ListRead {
+                call,
+                container,
+                operation,
+                arguments,
+                signature,
+            } => self.emit_list_read(*call, *container, *operation, arguments, signature)?,
             ResourceInstruction::MapMutate {
                 call,
                 container,
@@ -4655,14 +4662,28 @@ impl<'a> FunctionEmitter<'a> {
                         "BindPattern ASM requiere payload VariantField[0]",
                     ));
                 };
-                let result_ty = &self.local_type(source.local)?.ty;
-                let (ok_ty, err_ty) = result_types(result_ty)
-                    .filter(|_| is_supported_result_type(result_ty, self.drop_plans))
-                    .ok_or_else(|| fail(self.function, "BindPattern ASM requiere Result"))?;
-                let payload_ty = match variant.as_str() {
-                    "Ok" => ok_ty,
-                    "Err" => err_ty,
-                    _ => return Err(fail(self.function, "BindPattern Result variante inválida")),
+                let source_ty = &self.local_type(source.local)?.ty;
+                let (payload_ty, consumes_payload, consumed_tag) = if let Some(payload) =
+                    option_payload_type(source_ty).filter(|_| is_supported_option_type(source_ty))
+                {
+                    if variant != "Some" {
+                        return Err(fail(self.function, "BindPattern Option requiere Some"));
+                    }
+                    (payload, payload.is_resource(), 0)
+                } else {
+                    let (ok_ty, err_ty) = result_types(source_ty)
+                        .filter(|_| is_supported_result_type(source_ty, self.drop_plans))
+                        .ok_or_else(|| {
+                            fail(self.function, "BindPattern ASM requiere Result u Option")
+                        })?;
+                    let payload_ty = match variant.as_str() {
+                        "Ok" => ok_ty,
+                        "Err" => err_ty,
+                        _ => {
+                            return Err(fail(self.function, "BindPattern Result variante inválida"))
+                        }
+                    };
+                    (payload_ty, true, 2)
                 };
                 let binding_ty = self.local_type(*local)?.ty.clone();
                 if binding_ty != *payload_ty || binding_ty == Type::Unit {
@@ -4678,12 +4699,17 @@ impl<'a> FunctionEmitter<'a> {
                 for index in 0..width {
                     self.line(format!("movq {}, %rax", field(source_base, index)));
                     self.line(format!("movq %rax, {}", field(destination, index)));
-                    self.line(format!("movq $0, {}", field(source_base, index)));
+                    if consumes_payload {
+                        self.line(format!("movq $0, {}", field(source_base, index)));
+                    }
                 }
-                self.line(format!(
-                    "movq $2, {}",
-                    field(self.frame.local(source.local)?, 0)
-                ));
+                if consumes_payload {
+                    self.line(format!(
+                        "movq ${}, {}",
+                        consumed_tag,
+                        field(self.frame.local(source.local)?, 0)
+                    ));
+                }
             }
             ResourceInstruction::Invoke { call } | ResourceInstruction::Evaluate(call) => {
                 self.emit_expression(*call, pending_moves)?;
@@ -5058,6 +5084,68 @@ impl<'a> FunctionEmitter<'a> {
         self.line(format!("leaq {}(%rbp), %rdi", list));
         self.line(format!("leaq {}(%rbp), %rsi", self.value_storage(element)?));
         self.line(format!("call {runtime}_push"));
+        Ok(())
+    }
+
+    fn emit_list_read(
+        &mut self,
+        call: ValueId,
+        container: ValueId,
+        operation: crate::resource_ir::ListReadOperation,
+        arguments: &[ValueId],
+        signature: &crate::resource_ir::ListReadSignature,
+    ) -> Result<(), String> {
+        if !is_list_i64(&signature.container_type)
+            || signature.argument_types.len() != arguments.len()
+        {
+            return Err(fail(
+                self.function,
+                "ListRead no conserva el tipo de receptor o la aridad de argumentos",
+            ));
+        }
+        let list = self.list_storage(container)?;
+        let destination = self.value_storage(call)?;
+        match operation {
+            crate::resource_ir::ListReadOperation::Get
+                if arguments.len() == 1
+                    && signature.argument_types.len() == 1
+                    && signature.argument_types[0] == Type::I64
+                    && option_payload_type(&signature.result_type) == Some(&Type::I64) =>
+            {
+                let index = arguments[0];
+                self.emit_expression(index, &mut BTreeSet::new())?;
+                self.line(format!("cmpq $1, {}", field(list, LIST_I64_ACTIVE)));
+                self.line("jne .Lvega_string_invalid_owner");
+                self.line(format!(
+                    "movq {}, %rax",
+                    field(self.value_storage(index)?, 0)
+                ));
+                self.line("testq %rax, %rax");
+                self.line(format!("js .Lvega_list_get_none_{}", call.0));
+                self.line(format!("cmpq {}, %rax", field(list, LIST_I64_LEN)));
+                self.line(format!("jae .Lvega_list_get_none_{}", call.0));
+                self.line(format!("leaq {}(%rbp), %rdi", list));
+                self.line(format!(
+                    "movq {}, %rsi",
+                    field(self.value_storage(index)?, 0)
+                ));
+                self.line("call lg_list_i64_at");
+                self.line(format!("movq %rax, {}", field(destination, 1)));
+                self.line(format!("movq $1, {}", field(destination, 0)));
+                self.line(format!("jmp .Lvega_list_get_done_{}", call.0));
+                self.label(format!(".Lvega_list_get_none_{}", call.0));
+                self.line(format!("movq $0, {}", field(destination, 1)));
+                self.line(format!("movq $0, {}", field(destination, 0)));
+                self.label(format!(".Lvega_list_get_done_{}", call.0));
+            }
+            _ => {
+                return Err(fail(
+                    self.function,
+                    format!("ListRead {operation:?} no soportado o incoherente"),
+                ));
+            }
+        }
+        self.emitted.insert(call);
         Ok(())
     }
 
@@ -6230,10 +6318,12 @@ impl<'a> FunctionEmitter<'a> {
                 otherwise,
             } => {
                 let ty = self.expression(*scrutinee)?.ty.clone();
-                if !is_supported_result_type(&ty, self.drop_plans) {
+                let result_match = is_supported_result_type(&ty, self.drop_plans);
+                let option_match = is_supported_option_type(&ty);
+                if !result_match && !option_match {
                     return Err(fail(
                         self.function,
-                        "Match ASM solo admite Result en esta ruta",
+                        "Match ASM requiere Result u Option con payload soportado",
                     ));
                 }
                 self.emit_expression(*scrutinee, pending_moves)?;
@@ -6246,14 +6336,18 @@ impl<'a> FunctionEmitter<'a> {
                             "Match Result ASM requiere patrones Ok/Err",
                         ));
                     };
-                    if args.len() > 1 || !matches!(name.as_str(), "Ok" | "Err") {
-                        return Err(fail(self.function, "patrón Result ASM inválido"));
-                    }
-                    self.line(format!(
-                        "cmpq ${}, {}",
-                        i32::from(name == "Ok"),
-                        field(source, 0)
-                    ));
+                    let expected = if result_match {
+                        if args.len() > 1 || !matches!(name.as_str(), "Ok" | "Err") {
+                            return Err(fail(self.function, "patrón Result ASM inválido"));
+                        }
+                        i32::from(name == "Ok")
+                    } else {
+                        if args.len() > 1 || !matches!(name.as_str(), "Some" | "None") {
+                            return Err(fail(self.function, "patrón Option ASM inválido"));
+                        }
+                        i32::from(name == "Some")
+                    };
+                    self.line(format!("cmpq ${}, {}", expected, field(source, 0)));
                     self.line(format!("je {}", self.block_label(*target)));
                 }
                 self.line(format!("jmp {}", self.block_label(*otherwise)));

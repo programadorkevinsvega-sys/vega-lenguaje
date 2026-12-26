@@ -273,4 +273,33 @@ mod tests {
             .message
             .contains("no corresponden a la Resource SSA enlazada")));
     }
+
+    #[test]
+    fn resource_list_read_keeps_verified_receiver_argument_and_return_types() {
+        let backend = VerifiedBackendModule::lower_and_verify(lower_source(
+            "fn main():\n    var values: List[Int] = [4]\n    match values.get(0):\n        Some(value) -> print(value)\n        None -> print(0)\n",
+        ))
+        .expect("entrada backend con ListRead verificada");
+        let mut resources = backend.resources().clone();
+        let read = resources
+            .functions
+            .iter_mut()
+            .flat_map(|function| &mut function.blocks)
+            .flat_map(|block| &mut block.instructions)
+            .find_map(|instruction| match instruction {
+                crate::resource_ir::ResourceInstruction::ListRead { signature, .. } => {
+                    Some(&mut signature.result_type)
+                }
+                _ => None,
+            })
+            .expect("ListRead en Resource SSA");
+        *read = crate::verified_ir::Type::Bool;
+        let errors = crate::resource_ir::verify(&resources)
+            .expect_err("el descriptor ListRead adulterado debe rechazarse");
+        assert!(errors.iter().any(|error| {
+            error
+                .message
+                .contains("ListRead Get no conserva tipos de argumentos/receptor/retorno")
+        }));
+    }
 }

@@ -5358,6 +5358,19 @@ impl<'a> FunctionEmitter<'a> {
                 operation,
                 arguments,
             } => self.emit_map_read(*call, *container, *operation, arguments),
+            ResourceInstruction::ListRead {
+                call,
+                container,
+                operation,
+                arguments,
+                signature,
+                ..
+            } => {
+                let crate::resource_ir::ListReadOperation::Get = operation;
+                self.emit_list_method(*call, *container, "get", arguments, &signature.result_type)?;
+                self.emitted.insert(*call);
+                Ok(())
+            }
             ResourceInstruction::MapMutate {
                 call,
                 container,
@@ -8535,6 +8548,32 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
                                     )
                             )
                         }),
+                    ResourceInstruction::ListRead {
+                        call,
+                        container,
+                        operation,
+                        arguments,
+                        ..
+                    } => {
+                        let Some(expression) = source.expressions.get(call.0 as usize) else {
+                            return Some("ListRead ValueId fuera de rango".into());
+                        };
+                        let Some(list) = source.expressions.get(container.0 as usize) else {
+                            return Some("ListRead receptor fuera de rango".into());
+                        };
+                        let crate::resource_ir::ListReadOperation::Get = operation;
+                        matches!(
+                            &expression.kind,
+                            FrontendExpressionKind::Call {
+                                callee: FrontendCallable::Method { receiver, name },
+                                arguments: call_arguments,
+                                ..
+                            } if *receiver == *container
+                                && name == "get"
+                                && call_arguments == arguments
+                                && is_list_i64(&list.ty)
+                        )
+                    }
                     ResourceInstruction::MapMutate { call, .. } => source
                         .expressions
                         .get(call.0 as usize)

@@ -351,6 +351,7 @@ def main() -> None:
         asm_checked = 0
         accepted_both: list[str] = []
         accepted_c_only: list[str] = []
+        c_only_details: list[tuple[str, str, str]] = []
         outside_p0: list[str] = []
         for fixture in fixtures:
             expected_file = fixture.with_suffix(".expected")
@@ -421,6 +422,8 @@ def main() -> None:
                 )
             else:
                 accepted_c_only.append(fixture.name)
+                reason = " ".join(asm.stderr.split())
+                c_only_details.append((fixture.name, repr(expected), reason))
             if fixture.name not in P0_REQUIRED_FIXTURES:
                 outside_p0.append(fixture.name)
         print(f"Fixtures aceptados auditados: C={c_checked}; ASM={asm_checked}; "
@@ -465,6 +468,8 @@ def main() -> None:
         print(f"  fixtures positivos particionados: {positive_fixture_total}")
         print(f"  aceptados por ambos ({len(accepted_both)}): {', '.join(accepted_both)}")
         print(f"  solo C ({len(accepted_c_only)}): {', '.join(accepted_c_only)}")
+        for name, expected_output, reason in c_only_details:
+            print(f"    {name}: C ejecutó {expected_output}; ASM rechazó: {reason}")
         print(f"  solo ASM ({len(accepted_asm_only)}): {', '.join(accepted_asm_only)}")
         print(f"  fixtures negativos particionados: {negative_fixture_total}")
         print(f"  rechazados por ambos ({len(rejected_both)}): {', '.join(rejected_both)}")

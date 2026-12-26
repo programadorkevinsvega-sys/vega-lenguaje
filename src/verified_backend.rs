@@ -175,6 +175,21 @@ mod tests {
     }
 
     #[test]
+    fn resource_verifier_rejects_detached_function_metadata_and_value_facts() {
+        let source = lower_source("fn main():\n    print(1)\n");
+        let frontend = source.frontend.as_ref().expect("frontend tipado");
+        let mut resources = crate::resource_ir::lower_and_verify(frontend)
+            .expect("Resource SSA inicial verificada");
+
+        resources.functions[0].return_type = crate::verified_ir::Type::I64;
+        assert!(crate::resource_ir::verify(&resources).is_err());
+
+        resources.functions[0].return_type = crate::verified_ir::Type::Unit;
+        resources.functions[0].values[0].ty = crate::verified_ir::Type::Bool;
+        assert!(crate::resource_ir::verify(&resources).is_err());
+    }
+
+    #[test]
     fn production_backends_consume_the_bound_resource_ssa_instance() {
         let backend = VerifiedBackendModule::lower_and_verify(lower_source(
             "fn main():\n    value = \"owned\"\n    print(value)\n",

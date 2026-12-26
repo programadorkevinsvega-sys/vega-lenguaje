@@ -88,19 +88,161 @@ pub struct ResourceBlock {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceSsaFunction {
     pub name: String,
+    pub params: Vec<crate::verified_ir::FrontendParameter>,
+    pub generic_params: Vec<String>,
+    pub generic_bounds: Vec<(String, Vec<String>)>,
+    pub attributes: Vec<(String, Vec<String>)>,
+    pub is_async: bool,
+    pub return_type: Type,
+    pub return_origin: Option<String>,
     pub owner_model: crate::owner_model::OwnerFunction,
     pub locals: Vec<(LocalId, Type, Option<ParamMode>)>,
+    pub values: Vec<ResourceValue>,
+    pub temporary_values: Vec<(ValueId, LocalId)>,
     pub blocks: Vec<ResourceBlock>,
     pub entry: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceAccess {
+    Read,
+    Mut,
+    Own,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResourceCallable {
+    Named(String),
+    Value(ValueId),
+    Method { receiver: ValueId, name: String },
+}
+
+/// Typed SSA value operation consumed by resource backends. This is lowered
+/// from frontend expressions once and verified with the Resource CFG; codegen
+/// never needs parser or AST nodes to rediscover the operation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResourceValueOperation {
+    Bool(bool),
+    I64(i64),
+    F64Bits(u64),
+    String(String),
+    Local(LocalId),
+    Symbol(String),
+    Unary {
+        op: crate::verified_ir::UnaryOp,
+        operand: ValueId,
+    },
+    Binary {
+        op: crate::verified_ir::FrontendBinaryOp,
+        left: ValueId,
+        right: ValueId,
+    },
+    Call {
+        callee: ResourceCallable,
+        arguments: Vec<ValueId>,
+        argument_modes: Vec<ParamMode>,
+        expected_argument_types: Vec<Type>,
+        receiver_mode: Option<ParamMode>,
+    },
+    Field {
+        base: ValueId,
+        name: String,
+    },
+    Index {
+        base: ValueId,
+        index: ValueId,
+    },
+    Try(ValueId),
+    Await(ValueId),
+    Lambda {
+        parameters: Vec<String>,
+        body: ValueId,
+    },
+    List(Vec<ValueId>),
+    Map(Vec<(ValueId, ValueId)>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceValue {
+    pub id: ValueId,
+    pub ty: Type,
+    pub access: ResourceAccess,
+    pub operation: ResourceValueOperation,
+}
+
+impl ResourceValue {
+    pub fn from_frontend(expression: &crate::verified_ir::FrontendExpression) -> Self {
+        use crate::verified_ir::{FrontendAccess, FrontendCallable, FrontendExpressionKind};
+        let operation = match &expression.kind {
+            FrontendExpressionKind::Bool(value) => ResourceValueOperation::Bool(*value),
+            FrontendExpressionKind::I64(value) => ResourceValueOperation::I64(*value),
+            FrontendExpressionKind::F64Bits(value) => ResourceValueOperation::F64Bits(*value),
+            FrontendExpressionKind::String(value) => ResourceValueOperation::String(value.clone()),
+            FrontendExpressionKind::Local(local) => ResourceValueOperation::Local(*local),
+            FrontendExpressionKind::Symbol(name) => ResourceValueOperation::Symbol(name.clone()),
+            FrontendExpressionKind::Unary { op, operand } => ResourceValueOperation::Unary {
+                op: *op,
+                operand: *operand,
+            },
+            FrontendExpressionKind::Binary { op, left, right } => ResourceValueOperation::Binary {
+                op: *op,
+                left: *left,
+                right: *right,
+            },
+            FrontendExpressionKind::Call {
+                callee,
+                arguments,
+                argument_modes,
+                expected_argument_types,
+                receiver_mode,
+            } => ResourceValueOperation::Call {
+                callee: match callee {
+                    FrontendCallable::Named(name) => ResourceCallable::Named(name.clone()),
+                    FrontendCallable::Value(value) => ResourceCallable::Value(*value),
+                    FrontendCallable::Method { receiver, name } => ResourceCallable::Method {
+                        receiver: *receiver,
+                        name: name.clone(),
+                    },
+                },
+                arguments: arguments.clone(),
+                argument_modes: argument_modes.clone(),
+                expected_argument_types: expected_argument_types.clone(),
+                receiver_mode: *receiver_mode,
+            },
+            FrontendExpressionKind::Field { base, name } => ResourceValueOperation::Field {
+                base: *base,
+                name: name.clone(),
+            },
+            FrontendExpressionKind::Index { base, index } => ResourceValueOperation::Index {
+                base: *base,
+                index: *index,
+            },
+            FrontendExpressionKind::Try(value) => ResourceValueOperation::Try(*value),
+            FrontendExpressionKind::Await(value) => ResourceValueOperation::Await(*value),
+            FrontendExpressionKind::Lambda { parameters, body } => ResourceValueOperation::Lambda {
+                parameters: parameters.clone(),
+                body: *body,
+            },
+            FrontendExpressionKind::List(values) => ResourceValueOperation::List(values.clone()),
+            FrontendExpressionKind::Map(entries) => ResourceValueOperation::Map(entries.clone()),
+        };
+        Self {
+            id: expression.id,
+            ty: expression.ty.clone(),
+            access: match expression.access {
+                FrontendAccess::Read => ResourceAccess::Read,
+                FrontendAccess::Mut => ResourceAccess::Mut,
+                FrontendAccess::Own => ResourceAccess::Own,
+            },
+            operation,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResourceSsaModule {
     pub functions: Vec<ResourceSsaFunction>,
-    /// Verified typed source facts required by the current resource emitters:
-    /// signatures, expression types/access, contracts, declarations and layouts.
-    /// This is bound into the common backend input so emitters do not reach
-    /// through `Module.frontend` and cannot pair it with another compilation.
+    /// Verified typed facts needed by current resource emitters.
     pub source: FrontendModule,
 }
 
@@ -1039,12 +1181,25 @@ fn lower_function(
     }
     Ok(ResourceSsaFunction {
         name: function.name.clone(),
+        params: function.params.clone(),
+        generic_params: function.generic_params.clone(),
+        generic_bounds: function.generic_bounds.clone(),
+        attributes: function.attributes.clone(),
+        is_async: function.is_async,
+        return_type: function.return_type.clone(),
+        return_origin: function.return_origin.clone(),
         owner_model,
         locals: function
             .locals
             .iter()
             .map(|local| (local.id, local.ty.clone(), local.parameter))
             .collect(),
+        values: function
+            .expressions
+            .iter()
+            .map(ResourceValue::from_frontend)
+            .collect(),
+        temporary_values: function.temporary_values.clone(),
         blocks,
         entry: function.ownership_cfg.entry,
     })
@@ -1081,7 +1236,29 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
             .functions
             .iter()
             .zip(&module.functions)
-            .any(|(source, lowered)| source.name != lowered.name)
+            .any(|(source, lowered)| {
+                source.name != lowered.name
+                    || source.params != lowered.params
+                    || source.generic_params != lowered.generic_params
+                    || source.generic_bounds != lowered.generic_bounds
+                    || source.attributes != lowered.attributes
+                    || source.is_async != lowered.is_async
+                    || source.return_type != lowered.return_type
+                    || source.return_origin != lowered.return_origin
+                    || source
+                        .locals
+                        .iter()
+                        .map(|local| (local.id, local.ty.clone(), local.parameter))
+                        .collect::<Vec<_>>()
+                        != lowered.locals
+                    || source.temporary_values != lowered.temporary_values
+                    || source
+                        .expressions
+                        .iter()
+                        .map(ResourceValue::from_frontend)
+                        .collect::<Vec<_>>()
+                        != lowered.values
+            })
     {
         errors.push(ResourceIrError {
             function: "<módulo>".into(),
@@ -1096,19 +1273,11 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
             });
         }
         let local_count = function.locals.len();
-        let expression_types = module
-            .source
-            .functions
+        let expression_types = function
+            .values
             .iter()
-            .find(|source| source.name == function.name)
-            .map(|source| {
-                source
-                    .expressions
-                    .iter()
-                    .map(|expression| (expression.id, &expression.ty))
-                    .collect::<std::collections::BTreeMap<_, _>>()
-            })
-            .unwrap_or_default();
+            .map(|value| (value.id, &value.ty))
+            .collect::<std::collections::BTreeMap<_, _>>();
         let mut allocation_ids = BTreeSet::new();
         let mut dynamic_ids = BTreeSet::new();
         let mut value_ids = BTreeSet::new();
@@ -1662,6 +1831,12 @@ pub fn from_low_level(
         .functions
         .iter()
         .map(|function| {
+            let source = module
+                .source
+                .functions
+                .iter()
+                .find(|source| source.name == function.name)
+                .ok_or_else(|| format!("{}: firma Resource ausente", function.name))?;
             let blocks = function
                 .blocks
                 .iter()
@@ -1691,8 +1866,21 @@ pub fn from_low_level(
                 .collect::<Result<Vec<_>, String>>()?;
             Ok(ResourceSsaFunction {
                 name: function.name.clone(),
+                params: source.params.clone(),
+                generic_params: source.generic_params.clone(),
+                generic_bounds: source.generic_bounds.clone(),
+                attributes: source.attributes.clone(),
+                is_async: source.is_async,
+                return_type: source.return_type.clone(),
+                return_origin: source.return_origin.clone(),
                 owner_model: function.owner_model.clone(),
                 locals: function.locals.clone(),
+                values: source
+                    .expressions
+                    .iter()
+                    .map(ResourceValue::from_frontend)
+                    .collect(),
+                temporary_values: source.temporary_values.clone(),
                 blocks,
                 entry: function.entry.0,
             })
@@ -1719,6 +1907,13 @@ mod tests {
         let location = crate::owner_model::OwnerLocation::Temporary(value);
         let mut function = ResourceSsaFunction {
             name: "main".into(),
+            params: Vec::new(),
+            generic_params: Vec::new(),
+            generic_bounds: Vec::new(),
+            attributes: Vec::new(),
+            is_async: false,
+            return_type: Type::Unit,
+            return_origin: None,
             owner_model: crate::owner_model::OwnerFunction {
                 name: "main".into(),
                 function_index: 0,
@@ -1744,6 +1939,8 @@ mod tests {
                 entry: 0,
             },
             locals: Vec::new(),
+            values: Vec::new(),
+            temporary_values: Vec::new(),
             blocks: Vec::new(),
             entry: 0,
         };
@@ -1766,6 +1963,13 @@ mod tests {
         let location = crate::owner_model::OwnerLocation::Temporary(value);
         let function = ResourceSsaFunction {
             name: "main".into(),
+            params: Vec::new(),
+            generic_params: Vec::new(),
+            generic_bounds: Vec::new(),
+            attributes: Vec::new(),
+            is_async: false,
+            return_type: Type::Unit,
+            return_origin: None,
             owner_model: crate::owner_model::OwnerFunction {
                 name: "main".into(),
                 function_index: 0,
@@ -1791,6 +1995,8 @@ mod tests {
                 entry: 0,
             },
             locals: Vec::new(),
+            values: Vec::new(),
+            temporary_values: Vec::new(),
             blocks: Vec::new(),
             entry: 0,
         };
@@ -1802,6 +2008,13 @@ mod tests {
         let value = ValueId(4);
         let mut function = ResourceSsaFunction {
             name: "main".into(),
+            params: Vec::new(),
+            generic_params: Vec::new(),
+            generic_bounds: Vec::new(),
+            attributes: Vec::new(),
+            is_async: false,
+            return_type: Type::Unit,
+            return_origin: None,
             owner_model: crate::owner_model::OwnerFunction {
                 name: "main".into(),
                 function_index: 0,
@@ -1817,6 +2030,8 @@ mod tests {
                 entry: 0,
             },
             locals: Vec::new(),
+            values: Vec::new(),
+            temporary_values: Vec::new(),
             blocks: Vec::new(),
             entry: 0,
         };

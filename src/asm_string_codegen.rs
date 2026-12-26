@@ -3,8 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::ownership_cfg::OwnershipTerminator;
 use crate::resource_ir::{AllocationId, ResourceInstruction, ResourceSsaFunction};
 use crate::verified_ir::{
-    FrontendAccess, FrontendBinaryOp, FrontendCallable, FrontendExpression, FrontendExpressionKind,
-    FrontendFunction, LayoutType, LocalId, ParamMode, Type, ValueId,
+    FrontendBinaryOp, FrontendFunction, LayoutType, LocalId, ParamMode, Type, ValueId,
 };
 
 const STRING_WORDS: usize = 7;
@@ -2467,7 +2466,7 @@ struct Frame {
 
 impl Frame {
     fn new(
-        function: &FrontendFunction,
+        function: &ResourceSsaFunction,
         drop_plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
     ) -> Result<Self, String> {
         let mut next_slot = 0usize;
@@ -2481,15 +2480,11 @@ impl Frame {
                 .ok_or_else(|| "offset de frame fuera de rango".to_string())
         };
         let mut locals = Vec::with_capacity(function.locals.len());
-        for local in &function.locals {
-            locals.push(allocate(frame_width(
-                &local.ty,
-                local.parameter,
-                drop_plans,
-            ))?);
+        for (_, ty, parameter) in &function.locals {
+            locals.push(allocate(frame_width(ty, *parameter, drop_plans))?);
         }
-        let mut values = Vec::with_capacity(function.expressions.len());
-        for expression in &function.expressions {
+        let mut values = Vec::with_capacity(function.values.len());
+        for expression in &function.values {
             values.push(allocate(frame_width(&expression.ty, None, drop_plans))?);
         }
         let string_return_pointer = if function.return_type == Type::String {
@@ -2600,7 +2595,8 @@ pub(crate) fn generate(
     let mut runtime_maps = BTreeSet::new();
     let mut runtime_lists = BTreeSet::new();
     for (index, function) in frontend.functions.iter().enumerate() {
-        if function.name != resources.functions[index].name {
+        let resource_function = &resources.functions[index];
+        if function.name != resource_function.name {
             return Err(vec![fail(
                 function,
                 "el orden de funciones difiere entre frontend y Resource SSA",
@@ -2724,23 +2720,23 @@ pub(crate) fn generate(
             && result_types(&function.return_type).is_some_and(|(ok, error)| {
                 *ok == Type::String || *error == Type::String || is_error_type(error)
             });
-        contains_string |= function
-            .expressions
+        contains_string |= resource_function
+            .values
             .iter()
             .any(|expression| expression.ty == Type::String);
-        contains_map |= function
-            .expressions
+        contains_map |= resource_function
+            .values
             .iter()
             .any(|expression| is_supported_map_type(&expression.ty));
-        contains_struct |= function
-            .expressions
+        contains_struct |= resource_function
+            .values
             .iter()
             .any(|expression| is_supported_struct_type(&expression.ty, drop_plans));
-        contains_result |= function
-            .expressions
+        contains_result |= resource_function
+            .values
             .iter()
             .any(|expression| is_supported_result_type(&expression.ty, drop_plans));
-        contains_string |= function.expressions.iter().any(|expression| {
+        contains_string |= resource_function.values.iter().any(|expression| {
             is_supported_result_type(&expression.ty, drop_plans)
                 && result_types(&expression.ty).is_some_and(|(ok, error)| {
                     *ok == Type::String || *error == Type::String || is_error_type(error)
@@ -2752,7 +2748,7 @@ pub(crate) fn generate(
             &mut runtime_lists,
             &mut contains_string,
         );
-        for expression in &function.expressions {
+        for expression in &resource_function.values {
             collect_runtime_types(
                 &expression.ty,
                 &mut runtime_maps,
@@ -2760,7 +2756,7 @@ pub(crate) fn generate(
                 &mut contains_string,
             );
         }
-        if resources.functions[index]
+        if resource_function
             .owner_model
             .definitions
             .iter()
@@ -2779,7 +2775,7 @@ pub(crate) fn generate(
                 "Resource SSA contiene propietarios sin representación ASM",
             )]);
         }
-        for block in &resources.functions[index].blocks {
+        for block in &resource_function.blocks {
             for instruction in &block.instructions {
                 if let ResourceInstruction::AllocateString {
                     allocation, bytes, ..
@@ -2802,15 +2798,15 @@ pub(crate) fn generate(
             }
         }
     }
-    let supported_layouts = frontend
+    let supported_layouts = resources
         .functions
         .iter()
         .flat_map(|function| {
             function
                 .locals
                 .iter()
-                .map(|local| &local.ty)
-                .chain(function.expressions.iter().map(|expression| &expression.ty))
+                .map(|(_, ty, _)| ty)
+                .chain(function.values.iter().map(|expression| &expression.ty))
                 .chain(std::iter::once(&function.return_type))
         })
         .filter_map(|ty| {
@@ -2841,7 +2837,7 @@ pub(crate) fn generate(
     if !symbols.contains_key("main") {
         return Err(vec!["backend ASM: falta fn main()".into()]);
     }
-    let main = frontend
+    let main = resources
         .functions
         .iter()
         .find(|function| function.name == "main")
@@ -2875,14 +2871,20 @@ pub(crate) fn generate(
     }
     output.push_str(".text\n");
 
-    for (index, (function, resources)) in frontend
+    for (index, (function, resource_function)) in frontend
         .functions
         .iter()
         .zip(&resources.functions)
         .enumerate()
     {
         let mut emitter = FunctionEmitter::new(
-            function, resources, frontend, drop_plans, &symbols, &literals, index,
+            function,
+            resource_function,
+            &resources.functions,
+            drop_plans,
+            &symbols,
+            &literals,
+            index,
         )
         .map_err(|error| vec![error])?;
         output.push_str(&emitter.emit().map_err(|error| vec![error])?);
@@ -2951,7 +2953,7 @@ pub(crate) fn generate(
 struct FunctionEmitter<'a> {
     function: &'a FrontendFunction,
     resources: &'a ResourceSsaFunction,
-    module: &'a crate::verified_ir::FrontendModule,
+    module: &'a [ResourceSsaFunction],
     drop_plans: &'a BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
     symbols: &'a HashMap<String, String>,
     literals: &'a HashMap<AllocationId, Literal>,
@@ -2970,7 +2972,7 @@ impl<'a> FunctionEmitter<'a> {
     fn new(
         function: &'a FrontendFunction,
         resources: &'a ResourceSsaFunction,
-        module: &'a crate::verified_ir::FrontendModule,
+        module: &'a [ResourceSsaFunction],
         drop_plans: &'a BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
         symbols: &'a HashMap<String, String>,
         literals: &'a HashMap<AllocationId, Literal>,
@@ -3013,7 +3015,7 @@ impl<'a> FunctionEmitter<'a> {
             symbols,
             literals,
             value_slots,
-            frame: Frame::new(function, drop_plans).map_err(|error| fail(function, error))?,
+            frame: Frame::new(resources, drop_plans).map_err(|error| fail(function, error))?,
             function_index,
             emitted: BTreeSet::new(),
             allocated_literals: BTreeSet::new(),
@@ -3044,19 +3046,19 @@ impl<'a> FunctionEmitter<'a> {
         label
     }
 
-    fn expression(&self, id: ValueId) -> Result<&FrontendExpression, String> {
-        self.function
-            .expressions
+    fn expression(&self, id: ValueId) -> Result<&crate::resource_ir::ResourceValue, String> {
+        self.resources
+            .values
             .get(id.0 as usize)
             .filter(|expression| expression.id == id)
             .ok_or_else(|| fail(self.function, format!("ValueId {} inexistente", id.0)))
     }
 
-    fn local_type(&self, id: LocalId) -> Result<&crate::verified_ir::FrontendLocal, String> {
-        self.function
+    fn local_type(&self, id: LocalId) -> Result<&(LocalId, Type, Option<ParamMode>), String> {
+        self.resources
             .locals
             .get(id.0 as usize)
-            .filter(|local| local.id == id)
+            .filter(|local| local.0 == id)
             .ok_or_else(|| fail(self.function, format!("LocalId {} inexistente", id.0)))
     }
 
@@ -3066,11 +3068,11 @@ impl<'a> FunctionEmitter<'a> {
         let local = loop {
             let expression = self.expression(current)?;
             match &expression.kind {
-                FrontendExpressionKind::Field { base, name } => {
+                crate::resource_ir::ResourceValueOperation::Field { base, name } => {
                     projections.push((name.clone(), expression.ty.clone()));
                     current = *base;
                 }
-                FrontendExpressionKind::Local(local) => break *local,
+                crate::resource_ir::ResourceValueOperation::Local(local) => break *local,
                 _ => {
                     return Err(fail(
                         self.function,
@@ -3079,7 +3081,7 @@ impl<'a> FunctionEmitter<'a> {
                 }
             }
         };
-        let mut ty = self.local_type(local)?.ty.clone();
+        let mut ty = self.local_type(local)?.1.clone();
         let mut offset = 0usize;
         for (name, projected_ty) in projections.iter().rev() {
             let (field_offset, field_layout) = struct_field_offset(&ty, name, self.drop_plans)
@@ -3111,7 +3113,7 @@ impl<'a> FunctionEmitter<'a> {
         local: LocalId,
         projections: &[crate::ownership_cfg::Projection],
     ) -> Result<(isize, Type), String> {
-        let mut ty = self.local_type(local)?.ty.clone();
+        let mut ty = self.local_type(local)?.1.clone();
         let mut offset = 0usize;
         for projection in projections {
             match projection {
@@ -3173,8 +3175,8 @@ impl<'a> FunctionEmitter<'a> {
                 format!("Map no soportado: {:?}", expression.ty),
             ));
         }
-        if let FrontendExpressionKind::Local(local) = &expression.kind {
-            if !is_supported_map_type(&self.local_type(*local)?.ty) {
+        if let crate::resource_ir::ResourceValueOperation::Local(local) = &expression.kind {
+            if !is_supported_map_type(&self.local_type(*local)?.1) {
                 return Err(fail(self.function, "local Map con tipo incoherente"));
             }
             return self.frame.local(*local);
@@ -3190,8 +3192,8 @@ impl<'a> FunctionEmitter<'a> {
                 format!("List no soportada: {:?}", expression.ty),
             ));
         }
-        if let FrontendExpressionKind::Local(local) = &expression.kind {
-            if !is_supported_list_type(&self.local_type(*local)?.ty) {
+        if let crate::resource_ir::ResourceValueOperation::Local(local) = &expression.kind {
+            if !is_supported_list_type(&self.local_type(*local)?.1) {
                 return Err(fail(self.function, "local List con tipo incoherente"));
             }
             return self.frame.local(*local);
@@ -3241,7 +3243,7 @@ impl<'a> FunctionEmitter<'a> {
         self.label(return_label);
         self.line("leave");
         self.line("ret");
-        let name = self.symbols[&self.function.name].clone();
+        let name = self.symbols[&self.resources.name].clone();
         Ok(format!(
             "\n.globl {name}\n.type {name}, @function\n{name}:\n{} .size {name}, .-{name}\n",
             self.body
@@ -3254,9 +3256,9 @@ impl<'a> FunctionEmitter<'a> {
         if self.frame.frame_bytes > 0 {
             self.line(format!("subq ${}, %rsp", self.frame.frame_bytes));
         }
-        for (index, local) in self.function.locals.iter().enumerate() {
-            if local.ty == Type::String {
-                let width = if local.parameter == Some(ParamMode::Read) {
+        for (index, (_, local_type, parameter)) in self.resources.locals.iter().enumerate() {
+            if *local_type == Type::String {
+                let width = if *parameter == Some(ParamMode::Read) {
                     2
                 } else {
                     STRING_WORDS
@@ -3265,19 +3267,19 @@ impl<'a> FunctionEmitter<'a> {
                 for field_index in 0..width {
                     self.line(format!("movq $0, {}", field(base, field_index)));
                 }
-            } else if is_supported_map_type(&local.ty)
-                || is_supported_list_type(&local.ty)
-                || is_supported_option_type(&local.ty)
-                || is_supported_struct_type(&local.ty, self.drop_plans)
-                || is_supported_result_type(&local.ty, self.drop_plans)
+            } else if is_supported_map_type(local_type)
+                || is_supported_list_type(local_type)
+                || is_supported_option_type(local_type)
+                || is_supported_struct_type(local_type, self.drop_plans)
+                || is_supported_result_type(local_type, self.drop_plans)
             {
                 let base = self.frame.locals[index];
-                for field_index in 0..frame_width(&local.ty, local.parameter, self.drop_plans) {
+                for field_index in 0..frame_width(local_type, *parameter, self.drop_plans) {
                     self.line(format!("movq $0, {}", field(base, field_index)));
                 }
             }
         }
-        for expression in &self.function.expressions {
+        for expression in &self.resources.values {
             if expression.ty == Type::String {
                 let base = self.frame.value(expression.id)?;
                 for field_index in 0..STRING_WORDS {
@@ -3296,35 +3298,35 @@ impl<'a> FunctionEmitter<'a> {
             }
         }
         let mut register = 0usize;
-        if self.function.return_type == Type::String {
+        if self.resources.return_type == Type::String {
             let return_slot = self
                 .frame
                 .string_return_pointer
                 .ok_or_else(|| fail(self.function, "falta slot de retorno String"))?;
             self.line(format!("movq %rdi, {}", field(return_slot, 0)));
             register = 1;
-        } else if is_supported_map_type(&self.function.return_type) {
+        } else if is_supported_map_type(&self.resources.return_type) {
             let return_slot = self
                 .frame
                 .map_return_pointer
                 .ok_or_else(|| fail(self.function, "falta slot de retorno Map"))?;
             self.line(format!("movq %rdi, {}", field(return_slot, 0)));
             register = 1;
-        } else if is_supported_list_type(&self.function.return_type) {
+        } else if is_supported_list_type(&self.resources.return_type) {
             let return_slot = self
                 .frame
                 .list_return_pointer
                 .ok_or_else(|| fail(self.function, "falta slot de retorno List"))?;
             self.line(format!("movq %rdi, {}", field(return_slot, 0)));
             register = 1;
-        } else if is_supported_struct_type(&self.function.return_type, self.drop_plans) {
+        } else if is_supported_struct_type(&self.resources.return_type, self.drop_plans) {
             let return_slot = self
                 .frame
                 .struct_return_pointer
                 .ok_or_else(|| fail(self.function, "falta slot sret Struct"))?;
             self.line(format!("movq %rdi, {}", field(return_slot, 0)));
             register = 1;
-        } else if is_supported_result_type(&self.function.return_type, self.drop_plans) {
+        } else if is_supported_result_type(&self.resources.return_type, self.drop_plans) {
             let return_slot = self
                 .frame
                 .result_return_pointer
@@ -3332,10 +3334,10 @@ impl<'a> FunctionEmitter<'a> {
             self.line(format!("movq %rdi, {}", field(return_slot, 0)));
             register = 1;
         }
-        for parameter in &self.function.params {
+        for parameter in &self.resources.params {
             let local = self.local_type(parameter.local)?;
             let base = self.frame.local(parameter.local)?;
-            if local.ty == Type::String {
+            if local.1 == Type::String {
                 match parameter.mode {
                     ParamMode::Read => {
                         if register + 1 >= 6 {
@@ -3364,7 +3366,7 @@ impl<'a> FunctionEmitter<'a> {
                         return Err(fail(self.function, "parámetro String mut no soportado"))
                     }
                 }
-            } else if is_supported_map_type(&local.ty) {
+            } else if is_supported_map_type(&local.1) {
                 if register >= 6 {
                     return Err(fail(self.function, "ABI Map excede seis registros"));
                 }
@@ -3381,7 +3383,7 @@ impl<'a> FunctionEmitter<'a> {
                     }
                 }
                 register += 1;
-            } else if is_supported_list_type(&local.ty) {
+            } else if is_supported_list_type(&local.1) {
                 if register >= 6 {
                     return Err(fail(self.function, "ABI List excede seis registros"));
                 }
@@ -3394,7 +3396,7 @@ impl<'a> FunctionEmitter<'a> {
                     }
                 }
                 register += 1;
-            } else if is_supported_struct_type(&local.ty, self.drop_plans) {
+            } else if is_supported_struct_type(&local.1, self.drop_plans) {
                 if register >= 6 {
                     return Err(fail(
                         self.function,
@@ -3402,14 +3404,14 @@ impl<'a> FunctionEmitter<'a> {
                     ));
                 }
                 if parameter.mode == ParamMode::Own {
-                    let ty = local.ty.clone();
+                    let ty = local.1.clone();
                     self.move_aggregate_from_pointer(
                         crate::asm_codegen::ARG_REGS[register],
                         base,
                         &ty,
                     )?;
                 } else if parameter.mode == ParamMode::Read {
-                    let width = frame_width(&local.ty, Some(ParamMode::Read), self.drop_plans);
+                    let width = frame_width(&local.1, Some(ParamMode::Read), self.drop_plans);
                     for index in 0..width {
                         self.line(format!(
                             "movq {}({}), %rax",
@@ -3422,7 +3424,7 @@ impl<'a> FunctionEmitter<'a> {
                     return Err(fail(self.function, "parámetro Struct mut no soportado"));
                 }
                 register += 1;
-            } else if is_supported_result_type(&local.ty, self.drop_plans) {
+            } else if is_supported_result_type(&local.1, self.drop_plans) {
                 if parameter.mode != ParamMode::Own || register >= 6 {
                     return Err(fail(
                         self.function,
@@ -3430,7 +3432,7 @@ impl<'a> FunctionEmitter<'a> {
                     ));
                 }
                 let source_register = crate::asm_codegen::ARG_REGS[register];
-                let width = frame_width(&local.ty, None, self.drop_plans);
+                let width = frame_width(&local.1, None, self.drop_plans);
                 self.line(format!("movq {}, %r10", source_register));
                 self.line("testq %r10, %r10");
                 self.line("je .Lvega_string_invalid_owner");
@@ -4146,7 +4148,7 @@ impl<'a> FunctionEmitter<'a> {
             return true;
         }
         self.expression(value).is_ok_and(|expression| {
-            matches!(expression.kind, FrontendExpressionKind::Local(source) if source == local)
+            matches!(expression.kind, crate::resource_ir::ResourceValueOperation::Local(source) if source == local)
         })
     }
 
@@ -4338,7 +4340,7 @@ impl<'a> FunctionEmitter<'a> {
                 id,
             } => self.emit_list_insert(*container, *element, *id, pending_moves)?,
             ResourceInstruction::MoveOwner { place } => {
-                let ty = &self.local_type(place.local)?.ty;
+                let ty = &self.local_type(place.local)?.1;
                 let projected_struct_field = !place.projections.is_empty()
                     && (is_supported_struct_type(ty, self.drop_plans)
                         || is_supported_result_type(ty, self.drop_plans))
@@ -4360,7 +4362,7 @@ impl<'a> FunctionEmitter<'a> {
                         "MoveOwner ASM no tiene layout para esta raíz o proyección",
                     ));
                 }
-                if self.local_type(place.local)?.parameter == Some(ParamMode::Read) {
+                if self.local_type(place.local)?.2 == Some(ParamMode::Read) {
                     return Err(fail(self.function, "no se puede mover un parámetro read"));
                 }
                 if place.projections.is_empty() {
@@ -4426,10 +4428,10 @@ impl<'a> FunctionEmitter<'a> {
                 value,
                 replaces_owner,
             } => {
-                let local_ty = self.local_type(*local)?.ty.clone();
+                let local_ty = self.local_type(*local)?.1.clone();
                 let value_ty = &self.expression(*value)?.ty;
                 if &local_ty != value_ty
-                    || self.local_type(*local)?.parameter == Some(ParamMode::Read)
+                    || self.local_type(*local)?.2 == Some(ParamMode::Read)
                     || (!local_ty.is_resource()
                         && !matches!(&local_ty, Type::I64 | Type::Bool)
                         && !is_supported_option_type(&local_ty))
@@ -4570,7 +4572,7 @@ impl<'a> FunctionEmitter<'a> {
                 self.move_record(source, destination);
             }
             ResourceInstruction::AssignLocal { local, value } => {
-                let local_ty = self.local_type(*local)?.ty.clone();
+                let local_ty = self.local_type(*local)?.1.clone();
                 if (!matches!(local_ty, Type::I64 | Type::Bool)
                     && !is_supported_option_type(&local_ty))
                     || self.expression(*value)?.ty != local_ty
@@ -4595,7 +4597,9 @@ impl<'a> FunctionEmitter<'a> {
             }
             ResourceInstruction::AssignPlace { target, value } => {
                 let target_expression = self.expression(*target)?.clone();
-                let FrontendExpressionKind::Field { .. } = target_expression.kind else {
+                let crate::resource_ir::ResourceValueOperation::Field { .. } =
+                    target_expression.kind
+                else {
                     return Err(fail(
                         self.function,
                         "AssignPlace ASM requiere un campo Struct",
@@ -4631,7 +4635,7 @@ impl<'a> FunctionEmitter<'a> {
                 }
             }
             ResourceInstruction::AssumeVariant { place, variant } => {
-                let owner_ty = &self.local_type(place.local)?.ty;
+                let owner_ty = &self.local_type(place.local)?.1;
                 let (ok_ty, error_ty) = result_types(owner_ty)
                     .filter(|_| is_supported_result_type(owner_ty, self.drop_plans))
                     .ok_or_else(|| fail(self.function, "AssumeVariant ASM requiere Result"))?;
@@ -4662,7 +4666,7 @@ impl<'a> FunctionEmitter<'a> {
                         "BindPattern ASM requiere payload VariantField[0]",
                     ));
                 };
-                let source_ty = &self.local_type(source.local)?.ty;
+                let source_ty = &self.local_type(source.local)?.1;
                 let (payload_ty, consumes_payload, consumed_tag) = if let Some(payload) =
                     option_payload_type(source_ty).filter(|_| is_supported_option_type(source_ty))
                 {
@@ -4685,7 +4689,7 @@ impl<'a> FunctionEmitter<'a> {
                     };
                     (payload_ty, true, 2)
                 };
-                let binding_ty = self.local_type(*local)?.ty.clone();
+                let binding_ty = self.local_type(*local)?.1.clone();
                 if binding_ty != *payload_ty || binding_ty == Type::Unit {
                     return Err(fail(
                         self.function,
@@ -4789,8 +4793,8 @@ impl<'a> FunctionEmitter<'a> {
         arguments: &[ValueId],
     ) -> Result<(), String> {
         let expression = self.expression(call)?.clone();
-        let FrontendExpressionKind::Call {
-            callee: FrontendCallable::Method { receiver, name },
+        let crate::resource_ir::ResourceValueOperation::Call {
+            callee: crate::resource_ir::ResourceCallable::Method { receiver, name },
             arguments: call_arguments,
             ..
         } = expression.kind
@@ -4946,8 +4950,8 @@ impl<'a> FunctionEmitter<'a> {
     ) -> Result<(), String> {
         let (inserted_key_id, inserted_value_id) = inserted_ids;
         let expression = self.expression(call)?.clone();
-        let FrontendExpressionKind::Call {
-            callee: FrontendCallable::Method { receiver, name },
+        let crate::resource_ir::ResourceValueOperation::Call {
+            callee: crate::resource_ir::ResourceCallable::Method { receiver, name },
             arguments: call_arguments,
             argument_modes,
             ..
@@ -5159,8 +5163,8 @@ impl<'a> FunctionEmitter<'a> {
         pending_moves: &mut BTreeSet<LocalId>,
     ) -> Result<(), String> {
         let expression = self.expression(call)?.clone();
-        let FrontendExpressionKind::Call {
-            callee: FrontendCallable::Method { receiver, name },
+        let crate::resource_ir::ResourceValueOperation::Call {
+            callee: crate::resource_ir::ResourceCallable::Method { receiver, name },
             arguments: call_arguments,
             argument_modes,
             ..
@@ -5224,7 +5228,7 @@ impl<'a> FunctionEmitter<'a> {
         let expression = self.expression(id)?.clone();
         let destination = self.value_storage(id)?;
         match expression.kind {
-            FrontendExpressionKind::String(_) => {
+            crate::resource_ir::ResourceValueOperation::String(_) => {
                 if !self.allocated_literals.contains(&id) {
                     return Err(fail(
                         self.function,
@@ -5232,7 +5236,7 @@ impl<'a> FunctionEmitter<'a> {
                     ));
                 }
             }
-            FrontendExpressionKind::Map(_) => {
+            crate::resource_ir::ResourceValueOperation::Map(_) => {
                 if !self.allocated_maps.contains(&id) {
                     return Err(fail(
                         self.function,
@@ -5240,18 +5244,18 @@ impl<'a> FunctionEmitter<'a> {
                     ));
                 }
             }
-            FrontendExpressionKind::F64Bits(_) => {
+            crate::resource_ir::ResourceValueOperation::F64Bits(_) => {
                 return Err(fail(self.function, "Float no tiene lowering ASM String"));
             }
-            FrontendExpressionKind::Bool(value) => {
+            crate::resource_ir::ResourceValueOperation::Bool(value) => {
                 self.line(format!("movq ${}, %rax", i32::from(value)));
                 self.line(format!("movq %rax, {}", field(destination, 0)));
             }
-            FrontendExpressionKind::I64(value) => {
+            crate::resource_ir::ResourceValueOperation::I64(value) => {
                 self.line(format!("movabsq ${value}, %rax"));
                 self.line(format!("movq %rax, {}", field(destination, 0)));
             }
-            FrontendExpressionKind::Local(local) => {
+            crate::resource_ir::ResourceValueOperation::Local(local) => {
                 let source = self.frame.local(local)?;
                 match expression.ty {
                     Type::String => {
@@ -5279,7 +5283,7 @@ impl<'a> FunctionEmitter<'a> {
                     _ => return Err(fail(self.function, "lectura local no soportada")),
                 }
             }
-            FrontendExpressionKind::Unary { op, operand } => {
+            crate::resource_ir::ResourceValueOperation::Unary { op, operand } => {
                 self.emit_expression(operand, pending_moves)?;
                 self.line(format!(
                     "movq {}, %rax",
@@ -5298,7 +5302,7 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 self.line(format!("movq %rax, {}", field(destination, 0)));
             }
-            FrontendExpressionKind::Binary { op, left, right } => {
+            crate::resource_ir::ResourceValueOperation::Binary { op, left, right } => {
                 let left_type = self.expression(left)?.ty.clone();
                 let right_type = self.expression(right)?.ty.clone();
                 if expression.ty == Type::String
@@ -5324,10 +5328,10 @@ impl<'a> FunctionEmitter<'a> {
                     self.emit_scalar_binary(op, left, right, destination)?;
                 }
             }
-            FrontendExpressionKind::Call {
+            crate::resource_ir::ResourceValueOperation::Call {
                 callee, arguments, ..
             } => self.emit_call(id, callee, &arguments, pending_moves)?,
-            FrontendExpressionKind::Index { base, index } => {
+            crate::resource_ir::ResourceValueOperation::Index { base, index } => {
                 if !is_list_i64(&self.expression(base)?.ty)
                     || self.expression(index)?.ty != Type::I64
                     || expression.ty != Type::I64
@@ -5346,10 +5350,10 @@ impl<'a> FunctionEmitter<'a> {
                 self.line("call lg_list_i64_at");
                 self.line(format!("movq %rax, {}", field(destination, 0)));
             }
-            FrontendExpressionKind::Field { .. } => {
+            crate::resource_ir::ResourceValueOperation::Field { .. } => {
                 let (local, offset, field_ty) = self.local_field_location(id)?;
                 let source = self.frame.local(local)? + offset;
-                if expression.access == FrontendAccess::Own {
+                if expression.access == crate::resource_ir::ResourceAccess::Own {
                     let destination = self.value_storage(id)?;
                     if field_ty == Type::String {
                         self.move_record(source, destination);
@@ -5365,7 +5369,9 @@ impl<'a> FunctionEmitter<'a> {
                     return Ok(());
                 }
                 match field_ty {
-                    Type::String if expression.access == FrontendAccess::Read => {
+                    Type::String
+                        if expression.access == crate::resource_ir::ResourceAccess::Read =>
+                    {
                         for index in [STRING_PTR, STRING_LEN] {
                             self.line(format!("movq {}, %rax", field(source, index)));
                             self.line(format!("movq %rax, {}", field(destination, index)));
@@ -5383,16 +5389,16 @@ impl<'a> FunctionEmitter<'a> {
                     }
                 }
             }
-            FrontendExpressionKind::Symbol(_)
-            | FrontendExpressionKind::Try(_)
-            | FrontendExpressionKind::Await(_)
-            | FrontendExpressionKind::Lambda { .. } => {
+            crate::resource_ir::ResourceValueOperation::Symbol(_)
+            | crate::resource_ir::ResourceValueOperation::Try(_)
+            | crate::resource_ir::ResourceValueOperation::Await(_)
+            | crate::resource_ir::ResourceValueOperation::Lambda { .. } => {
                 return Err(fail(
                     self.function,
                     format!("expresión ASM String no soportada: {:?}", expression.kind),
                 ))
             }
-            FrontendExpressionKind::List(_) => {
+            crate::resource_ir::ResourceValueOperation::List(_) => {
                 if !is_supported_list_type(&expression.ty) || !self.allocated_lists.contains(&id) {
                     return Err(fail(
                         self.function,
@@ -5412,8 +5418,8 @@ impl<'a> FunctionEmitter<'a> {
     ) -> Result<(), String> {
         let expression = self.expression(id)?.clone();
         if is_supported_struct_type(&expression.ty, self.drop_plans) {
-            if let FrontendExpressionKind::Local(local) = expression.kind {
-                if self.local_type(local)?.parameter == Some(ParamMode::Read) {
+            if let crate::resource_ir::ResourceValueOperation::Local(local) = expression.kind {
+                if self.local_type(local)?.2 == Some(ParamMode::Read) {
                     return Err(fail(self.function, "no se puede mover un Struct read"));
                 }
                 let source = self.frame.local(local)?;
@@ -5425,9 +5431,11 @@ impl<'a> FunctionEmitter<'a> {
             }
             return self.emit_expression(id, pending_moves);
         }
-        if matches!(expression.kind, FrontendExpressionKind::Field { .. })
-            && (expression.ty == Type::String
-                || is_supported_struct_type(&expression.ty, self.drop_plans))
+        if matches!(
+            expression.kind,
+            crate::resource_ir::ResourceValueOperation::Field { .. }
+        ) && (expression.ty == Type::String
+            || is_supported_struct_type(&expression.ty, self.drop_plans))
         {
             let (local, offset, field_ty) = self.local_field_location(id)?;
             let source = self.frame.local(local)? + offset;
@@ -5441,7 +5449,7 @@ impl<'a> FunctionEmitter<'a> {
             return Ok(());
         }
         if is_supported_map_type(&expression.ty) {
-            if let FrontendExpressionKind::Local(local) = expression.kind {
+            if let crate::resource_ir::ResourceValueOperation::Local(local) = expression.kind {
                 let source = self.frame.local(local)?;
                 let destination = self.value_storage(id)?;
                 self.move_map_record(source, destination);
@@ -5452,8 +5460,8 @@ impl<'a> FunctionEmitter<'a> {
             return self.emit_expression(id, pending_moves);
         }
         if is_supported_list_type(&expression.ty) {
-            if let FrontendExpressionKind::Local(local) = expression.kind {
-                if self.local_type(local)?.parameter == Some(ParamMode::Read) {
+            if let crate::resource_ir::ResourceValueOperation::Local(local) = expression.kind {
+                if self.local_type(local)?.2 == Some(ParamMode::Read) {
                     return Err(fail(self.function, "no se puede mover un parámetro read"));
                 }
                 let source = self.frame.local(local)?;
@@ -5466,8 +5474,8 @@ impl<'a> FunctionEmitter<'a> {
             return self.emit_expression(id, pending_moves);
         }
         if is_supported_option_type(&expression.ty) {
-            if let FrontendExpressionKind::Local(local) = expression.kind {
-                if self.local_type(local)?.parameter == Some(ParamMode::Read) {
+            if let crate::resource_ir::ResourceValueOperation::Local(local) = expression.kind {
+                if self.local_type(local)?.2 == Some(ParamMode::Read) {
                     return Err(fail(self.function, "no se puede mover un parámetro read"));
                 }
                 let source = self.frame.local(local)?;
@@ -5484,8 +5492,8 @@ impl<'a> FunctionEmitter<'a> {
             return self.emit_expression(id, pending_moves);
         }
         if is_supported_result_type(&expression.ty, self.drop_plans) {
-            if let FrontendExpressionKind::Local(local) = expression.kind {
-                if self.local_type(local)?.parameter == Some(ParamMode::Read) {
+            if let crate::resource_ir::ResourceValueOperation::Local(local) = expression.kind {
+                if self.local_type(local)?.2 == Some(ParamMode::Read) {
                     return Err(fail(self.function, "no se puede mover un parámetro read"));
                 }
                 let source = self.frame.local(local)?;
@@ -5509,8 +5517,8 @@ impl<'a> FunctionEmitter<'a> {
             return self.emit_expression(id, pending_moves);
         }
         if is_error_type(&expression.ty) {
-            if let FrontendExpressionKind::Local(local) = expression.kind {
-                if self.local_type(local)?.parameter == Some(ParamMode::Read) {
+            if let crate::resource_ir::ResourceValueOperation::Local(local) = expression.kind {
+                if self.local_type(local)?.2 == Some(ParamMode::Read) {
                     return Err(fail(self.function, "no se puede mover un Error read"));
                 }
                 self.move_record(self.frame.local(local)?, self.value_storage(id)?);
@@ -5523,9 +5531,9 @@ impl<'a> FunctionEmitter<'a> {
         if expression.ty != Type::String {
             return self.emit_expression(id, pending_moves);
         }
-        if let FrontendExpressionKind::Local(local) = expression.kind {
+        if let crate::resource_ir::ResourceValueOperation::Local(local) = expression.kind {
             let local_info = self.local_type(local)?;
-            if local_info.parameter == Some(ParamMode::Read) {
+            if local_info.2 == Some(ParamMode::Read) {
                 return Err(fail(self.function, "no se puede mover un parámetro read"));
             }
             let source = self.frame.local(local)?;
@@ -5799,15 +5807,15 @@ impl<'a> FunctionEmitter<'a> {
     fn emit_call(
         &mut self,
         call: ValueId,
-        callee: FrontendCallable,
+        callee: crate::resource_ir::ResourceCallable,
         arguments: &[ValueId],
         pending_moves: &mut BTreeSet<LocalId>,
     ) -> Result<(), String> {
         let expression = self.expression(call)?.clone();
-        if matches!(&callee, FrontendCallable::Named(name) if name == "error") {
+        if matches!(&callee, crate::resource_ir::ResourceCallable::Named(name) if name == "error") {
             return self.emit_error_value(call, arguments, pending_moves);
         }
-        if let FrontendCallable::Method { receiver, name } = &callee {
+        if let crate::resource_ir::ResourceCallable::Method { receiver, name } = &callee {
             if name == "len"
                 && arguments.is_empty()
                 && self.expression(*receiver)?.ty == Type::String
@@ -5852,7 +5860,7 @@ impl<'a> FunctionEmitter<'a> {
             }
         }
         let name = match callee {
-            FrontendCallable::Method { receiver, name }
+            crate::resource_ir::ResourceCallable::Method { receiver, name }
                 if name == "unwrap"
                     && result_types(&self.expression(receiver)?.ty)
                         .is_some_and(|(ok, _)| ok == &expression.ty)
@@ -5878,16 +5886,18 @@ impl<'a> FunctionEmitter<'a> {
                 self.emitted.insert(receiver);
                 return Ok(());
             }
-            FrontendCallable::Method { receiver, name }
+            crate::resource_ir::ResourceCallable::Method { receiver, name }
                 if name == "unwrap"
                     && arguments.is_empty()
                     && option_payload_type(&self.expression(receiver)?.ty)
                         == Some(&expression.ty)
                     && is_supported_option_type(&self.expression(receiver)?.ty) =>
             {
-                if let FrontendExpressionKind::Local(local) = &self.expression(receiver)?.kind {
+                if let crate::resource_ir::ResourceValueOperation::Local(local) =
+                    &self.expression(receiver)?.kind
+                {
                     let local = *local;
-                    if self.local_type(local)?.parameter == Some(ParamMode::Read) {
+                    if self.local_type(local)?.2 == Some(ParamMode::Read) {
                         return Err(fail(self.function, "no se puede mover un parámetro read"));
                     }
                     let source = self.frame.local(local)?;
@@ -5917,7 +5927,7 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 return Ok(());
             }
-            FrontendCallable::Method { receiver, name }
+            crate::resource_ir::ResourceCallable::Method { receiver, name }
                 if name == "len"
                     && arguments.is_empty()
                     && is_supported_list_type(&self.expression(receiver)?.ty)
@@ -5937,7 +5947,7 @@ impl<'a> FunctionEmitter<'a> {
                 ));
                 return Ok(());
             }
-            FrontendCallable::Named(name) => name,
+            crate::resource_ir::ResourceCallable::Named(name) => name,
             _ => {
                 return Err(fail(
                     self.function,
@@ -5999,7 +6009,6 @@ impl<'a> FunctionEmitter<'a> {
         }
         let callee_function = self
             .module
-            .functions
             .iter()
             .find(|candidate| candidate.name == name)
             .ok_or_else(|| {
@@ -6068,7 +6077,7 @@ impl<'a> FunctionEmitter<'a> {
             let local = callee_function
                 .locals
                 .get(parameter.local.0 as usize)
-                .filter(|local| local.id == parameter.local)
+                .filter(|local| local.0 == parameter.local)
                 .ok_or_else(|| {
                     fail(
                         self.function,
@@ -6079,19 +6088,19 @@ impl<'a> FunctionEmitter<'a> {
                     )
                 })?;
             let argument_type = &self.expression(*argument)?.ty;
-            if *argument_type != local.ty {
+            if *argument_type != local.1 {
                 return Err(fail(
                     self.function,
                     format!(
-                        "argumento {} {:?} incompatible con parámetro '{}' {:?} en llamada a {name}",
+                        "argumento {} {:?} incompatible con parámetro LocalId {} {:?} en llamada a {name}",
                         index,
                         argument_type,
-                        local.name,
-                        local.ty
+                        parameter.local.0,
+                        local.1
                     ),
                 ));
             }
-            if local.ty == Type::String {
+            if local.1 == Type::String {
                 match parameter.mode {
                     ParamMode::Read => {
                         if register + 1 >= 6 {
@@ -6112,7 +6121,8 @@ impl<'a> FunctionEmitter<'a> {
                     }
                     ParamMode::Own => {
                         if register >= 6
-                            || self.expression(*argument)?.access != FrontendAccess::Own
+                            || self.expression(*argument)?.access
+                                != crate::resource_ir::ResourceAccess::Own
                         {
                             return Err(fail(
                                 self.function,
@@ -6130,15 +6140,15 @@ impl<'a> FunctionEmitter<'a> {
                         return Err(fail(self.function, "parámetro String mut no soportado"))
                     }
                 }
-            } else if is_supported_map_type(&local.ty) {
-                if register >= 6 || self.expression(*argument)?.ty != local.ty {
+            } else if is_supported_map_type(&local.1) {
+                if register >= 6 || self.expression(*argument)?.ty != local.1 {
                     return Err(fail(
                         self.function,
                         "argumento Map incompatible o ABI excedido",
                     ));
                 }
                 if parameter.mode == ParamMode::Own
-                    && self.expression(*argument)?.access != FrontendAccess::Own
+                    && self.expression(*argument)?.access != crate::resource_ir::ResourceAccess::Own
                 {
                     return Err(fail(
                         self.function,
@@ -6156,15 +6166,15 @@ impl<'a> FunctionEmitter<'a> {
                     crate::asm_codegen::ARG_REGS[register]
                 ));
                 register += 1;
-            } else if is_supported_list_type(&local.ty) {
-                if register >= 6 || self.expression(*argument)?.ty != local.ty {
+            } else if is_supported_list_type(&local.1) {
+                if register >= 6 || self.expression(*argument)?.ty != local.1 {
                     return Err(fail(
                         self.function,
                         "argumento List incompatible o ABI excedido",
                     ));
                 }
                 if parameter.mode == ParamMode::Own
-                    && self.expression(*argument)?.access != FrontendAccess::Own
+                    && self.expression(*argument)?.access != crate::resource_ir::ResourceAccess::Own
                 {
                     return Err(fail(
                         self.function,
@@ -6180,7 +6190,7 @@ impl<'a> FunctionEmitter<'a> {
                     crate::asm_codegen::ARG_REGS[register]
                 ));
                 register += 1;
-            } else if is_supported_struct_type(&local.ty, self.drop_plans) {
+            } else if is_supported_struct_type(&local.1, self.drop_plans) {
                 if register >= 6 {
                     return Err(fail(
                         self.function,
@@ -6188,7 +6198,8 @@ impl<'a> FunctionEmitter<'a> {
                     ));
                 }
                 if parameter.mode == ParamMode::Own {
-                    if self.expression(*argument)?.access != FrontendAccess::Own {
+                    if self.expression(*argument)?.access != crate::resource_ir::ResourceAccess::Own
+                    {
                         return Err(fail(
                             self.function,
                             "argumento Struct own no tiene transferencia verificada",
@@ -6201,8 +6212,10 @@ impl<'a> FunctionEmitter<'a> {
                     ));
                 } else if parameter.mode == ParamMode::Read {
                     let source = match self.expression(*argument)?.kind {
-                        FrontendExpressionKind::Local(local) => self.frame.local(local)?,
-                        FrontendExpressionKind::Field { .. } => {
+                        crate::resource_ir::ResourceValueOperation::Local(local) => {
+                            self.frame.local(local)?
+                        }
+                        crate::resource_ir::ResourceValueOperation::Field { .. } => {
                             let (local, offset, field_ty) = self.local_field_location(*argument)?;
                             if field_ty != self.expression(*argument)?.ty {
                                 return Err(fail(
@@ -6228,10 +6241,10 @@ impl<'a> FunctionEmitter<'a> {
                     return Err(fail(self.function, "parámetro Struct mut no soportado"));
                 }
                 register += 1;
-            } else if is_supported_result_type(&local.ty, self.drop_plans) {
+            } else if is_supported_result_type(&local.1, self.drop_plans) {
                 if parameter.mode != ParamMode::Own
                     || register >= 6
-                    || self.expression(*argument)?.access != FrontendAccess::Own
+                    || self.expression(*argument)?.access != crate::resource_ir::ResourceAccess::Own
                 {
                     return Err(fail(
                         self.function,
@@ -6363,9 +6376,9 @@ impl<'a> FunctionEmitter<'a> {
                 let (ok_ty, err_ty) = result_types(&operand_ty)
                     .filter(|_| is_supported_result_type(&operand_ty, self.drop_plans))
                     .ok_or_else(|| fail(self.function, "? requiere Result con layout/Drop ASM"))?;
-                let (return_ok, return_err) = result_types(&self.function.return_type)
+                let (return_ok, return_err) = result_types(&self.resources.return_type)
                     .filter(|_| {
-                        is_supported_result_type(&self.function.return_type, self.drop_plans)
+                        is_supported_result_type(&self.resources.return_type, self.drop_plans)
                     })
                     .ok_or_else(|| fail(self.function, "la función con ? debe retornar Result"))?;
                 let conversion = error_conversion.as_ref().filter(|conversion| {
@@ -6415,9 +6428,9 @@ impl<'a> FunctionEmitter<'a> {
                 let (_, err_ty) = result_types(&operand_ty)
                     .filter(|_| is_supported_result_type(&operand_ty, self.drop_plans))
                     .ok_or_else(|| fail(self.function, "propagación requiere Result"))?;
-                let (_, return_err) = result_types(&self.function.return_type)
+                let (_, return_err) = result_types(&self.resources.return_type)
                     .filter(|_| {
-                        is_supported_result_type(&self.function.return_type, self.drop_plans)
+                        is_supported_result_type(&self.resources.return_type, self.drop_plans)
                     })
                     .ok_or_else(|| fail(self.function, "la función debe retornar Result"))?;
                 let conversion = error_conversion.as_ref().filter(|conversion| {
@@ -6436,7 +6449,7 @@ impl<'a> FunctionEmitter<'a> {
                     .ok_or_else(|| fail(self.function, "falta slot sret para propagación"))?;
                 let error_payload_width = result_payload_words(err_ty, self.drop_plans)
                     .ok_or_else(|| fail(self.function, "payload Err sin layout ASM"))?;
-                let return_width = frame_width(&self.function.return_type, None, self.drop_plans);
+                let return_width = frame_width(&self.resources.return_type, None, self.drop_plans);
                 let is_error = self.fresh_label("try_propagate_error");
                 self.line(format!("cmpq $0, {}", field(source, 0)));
                 self.line(format!("je {is_error}"));
@@ -6503,7 +6516,7 @@ impl<'a> FunctionEmitter<'a> {
             }
             OwnershipTerminator::Return(value) => {
                 if let Some(value) = value {
-                    match &self.function.return_type {
+                    match &self.resources.return_type {
                         Type::String => {
                             self.emit_owned_expression(*value, pending_moves)?;
                             self.move_record_to_pointer(
@@ -6568,11 +6581,11 @@ impl<'a> FunctionEmitter<'a> {
                 } else {
                     self.line("xorl %eax, %eax");
                 }
-                if self.function.name == "main"
-                    && self.module.functions.iter().any(|function| {
+                if self.resources.name == "main"
+                    && self.module.iter().any(|function| {
                         function.locals.iter().any(|local| {
-                            is_supported_map_type(&local.ty) || is_supported_list_type(&local.ty)
-                        }) || function.expressions.iter().any(|expression| {
+                            is_supported_map_type(&local.1) || is_supported_list_type(&local.1)
+                        }) || function.values.iter().any(|expression| {
                             is_supported_map_type(&expression.ty)
                                 || is_supported_list_type(&expression.ty)
                         })

@@ -1873,9 +1873,9 @@ fn ssa_name(value: ValueId) -> String {
 struct FunctionEmitter<'a> {
     source: &'a FrontendFunction,
     resource: &'a ResourceSsaFunction,
-    functions: &'a HashMap<String, &'a FrontendFunction>,
+    functions: &'a HashMap<String, &'a ResourceSsaFunction>,
     symbols: &'a HashMap<String, String>,
-    expressions: BTreeMap<ValueId, &'a FrontendExpression>,
+    expressions: BTreeMap<ValueId, &'a crate::resource_ir::ResourceValue>,
     emitted: BTreeSet<ValueId>,
     executed_list_mutations: BTreeSet<ValueId>,
     value_slots: HashMap<ValueId, crate::verified_ir::LocalId>,
@@ -1900,7 +1900,7 @@ impl<'a> FunctionEmitter<'a> {
     fn new(
         source: &'a FrontendFunction,
         resource: &'a ResourceSsaFunction,
-        functions: &'a HashMap<String, &'a FrontendFunction>,
+        functions: &'a HashMap<String, &'a ResourceSsaFunction>,
         symbols: &'a HashMap<String, String>,
         external_calls: &'a [String],
         external_generics: &'a [crate::verified_ir::FrontendExternalGeneric],
@@ -1932,11 +1932,12 @@ impl<'a> FunctionEmitter<'a> {
                 }
             }
         }
-        let mut owned_values = source
-            .expressions
+        let mut owned_values = resource
+            .values
             .iter()
             .filter(|expression| {
-                expression.ty.is_resource() && expression.access == FrontendAccess::Own
+                expression.ty.is_resource()
+                    && expression.access == crate::resource_ir::ResourceAccess::Own
             })
             .map(|expression| expression.id)
             .collect::<BTreeSet<_>>();
@@ -1944,29 +1945,29 @@ impl<'a> FunctionEmitter<'a> {
             for instruction in &block.instructions {
                 match instruction {
                     ResourceInstruction::AssignOwner { value, .. } => {
-                        if source.expressions.iter().any(|expression| {
+                        if resource.values.iter().any(|expression| {
                             expression.id == *value && expression.ty.is_resource()
                         }) {
                             owned_values.insert(*value);
                         }
                     }
                     ResourceInstruction::Invoke { call } | ResourceInstruction::Evaluate(call) => {
-                        if let Some(FrontendExpression {
+                        if let Some(crate::resource_ir::ResourceValue {
                             kind:
-                                FrontendExpressionKind::Call {
+                                crate::resource_ir::ResourceValueOperation::Call {
                                     arguments,
                                     argument_modes,
                                     ..
                                 },
                             ..
-                        }) = source
-                            .expressions
+                        }) = resource
+                            .values
                             .iter()
                             .find(|expression| expression.id == *call)
                         {
                             for (argument, mode) in arguments.iter().zip(argument_modes) {
                                 if *mode == ParamMode::Own
-                                    && source.expressions.iter().any(|expression| {
+                                    && resource.values.iter().any(|expression| {
                                         expression.id == *argument && expression.ty.is_resource()
                                     })
                                 {
@@ -2014,9 +2015,10 @@ impl<'a> FunctionEmitter<'a> {
                 else {
                     return None;
                 };
-                let element = source
-                    .expressions
+                let element = resource
+                    .values
                     .get(iterable.0 as usize)
+                    .filter(|expression| expression.id == *iterable)
                     .and_then(|expression| list_element_type(&expression.ty))?;
                 is_nominal_owned_type(element).then_some((*local, block.id))
             })
@@ -2026,10 +2028,10 @@ impl<'a> FunctionEmitter<'a> {
             resource,
             functions,
             symbols,
-            expressions: source
-                .expressions
+            expressions: resource
+                .values
                 .iter()
-                .map(|expr| (expr.id, expr))
+                .map(|value| (value.id, value))
                 .collect(),
             emitted: BTreeSet::new(),
             executed_list_mutations: BTreeSet::new(),
@@ -2078,7 +2080,7 @@ impl<'a> FunctionEmitter<'a> {
             ));
         }
         match &expression.kind {
-            FrontendExpressionKind::Local(local) => {
+            crate::resource_ir::ResourceValueOperation::Local(local) => {
                 let (_, mode) = self.local_type(*local)?;
                 if mode == Some(ParamMode::Read) {
                     Ok(local_name(*local))
@@ -2086,7 +2088,7 @@ impl<'a> FunctionEmitter<'a> {
                     Ok(format!("&{}", local_name(*local)))
                 }
             }
-            FrontendExpressionKind::Field { .. } => {
+            crate::resource_ir::ResourceValueOperation::Field { .. } => {
                 let (local, fields) = self.local_field_path(id).ok_or_else(|| {
                     err(&self.source.name, "vista de campo nominal sin origen local")
                 })?;
@@ -2110,10 +2112,13 @@ impl<'a> FunctionEmitter<'a> {
     }
 
     fn local_field_path(&self, id: ValueId) -> Option<(crate::verified_ir::LocalId, Vec<String>)> {
-        let expression = self.source.expressions.get(id.0 as usize)?;
+        let expression = self.resource.values.get(id.0 as usize)?;
+        if expression.id != id {
+            return None;
+        }
         match &expression.kind {
-            FrontendExpressionKind::Local(local) => Some((*local, Vec::new())),
-            FrontendExpressionKind::Field { base, name } => {
+            crate::resource_ir::ResourceValueOperation::Local(local) => Some((*local, Vec::new())),
+            crate::resource_ir::ResourceValueOperation::Field { base, name } => {
                 let (local, mut fields) = self.local_field_path(*base)?;
                 fields.push(name.clone());
                 Some((local, fields))
@@ -2122,7 +2127,7 @@ impl<'a> FunctionEmitter<'a> {
         }
     }
 
-    fn expression(&self, id: ValueId) -> Result<&'a FrontendExpression> {
+    fn expression(&self, id: ValueId) -> Result<&'a crate::resource_ir::ResourceValue> {
         self.expressions
             .get(&id)
             .copied()
@@ -2174,7 +2179,7 @@ impl<'a> FunctionEmitter<'a> {
             .get(&value)
             .copied()
             .or(match &expression.kind {
-                FrontendExpressionKind::Local(local) => Some(*local),
+                crate::resource_ir::ResourceValueOperation::Local(local) => Some(*local),
                 _ => None,
             });
         Ok(local.map(local_name).unwrap_or_else(|| ssa_name(value)))
@@ -2183,7 +2188,7 @@ impl<'a> FunctionEmitter<'a> {
     fn list_view_expression(&mut self, value: ValueId) -> Result<String> {
         self.emit_expression(value)?;
         let expression = self.expression(value)?;
-        if let FrontendExpressionKind::Local(local) = &expression.kind {
+        if let crate::resource_ir::ResourceValueOperation::Local(local) = &expression.kind {
             let (_, mode) = self.local_type(*local)?;
             if mode == Some(ParamMode::Read) {
                 return Ok(local_name(*local));
@@ -2200,7 +2205,7 @@ impl<'a> FunctionEmitter<'a> {
 
     fn list_mut_expression(&self, value: ValueId) -> Result<String> {
         let expression = self.expression(value)?;
-        if let FrontendExpressionKind::Local(local) = &expression.kind {
+        if let crate::resource_ir::ResourceValueOperation::Local(local) = &expression.kind {
             if self.local_type(*local)?.1 == Some(ParamMode::Read) {
                 return Err(err(
                     &self.source.name,
@@ -2230,7 +2235,7 @@ impl<'a> FunctionEmitter<'a> {
             .get(&value)
             .copied()
             .or(match &expression.kind {
-                FrontendExpressionKind::Local(local) => Some(*local),
+                crate::resource_ir::ResourceValueOperation::Local(local) => Some(*local),
                 _ => None,
             });
         Ok(local.map(local_name).unwrap_or_else(|| ssa_name(value)))
@@ -2239,7 +2244,7 @@ impl<'a> FunctionEmitter<'a> {
     fn list_string_view_expression(&mut self, value: ValueId) -> Result<String> {
         self.emit_expression(value)?;
         let expression = self.expression(value)?;
-        if let FrontendExpressionKind::Local(local) = &expression.kind {
+        if let crate::resource_ir::ResourceValueOperation::Local(local) = &expression.kind {
             if self.local_type(*local)?.1 == Some(ParamMode::Read) {
                 return Ok(local_name(*local));
             }
@@ -2265,7 +2270,7 @@ impl<'a> FunctionEmitter<'a> {
             .get(&value)
             .copied()
             .or(match &expression.kind {
-                FrontendExpressionKind::Local(local) => Some(*local),
+                crate::resource_ir::ResourceValueOperation::Local(local) => Some(*local),
                 _ => None,
             });
         if let Some(local) = local {
@@ -2291,7 +2296,7 @@ impl<'a> FunctionEmitter<'a> {
             .get(&value)
             .copied()
             .or(match &expression.kind {
-                FrontendExpressionKind::Local(local) => Some(*local),
+                crate::resource_ir::ResourceValueOperation::Local(local) => Some(*local),
                 _ => None,
             });
         Ok(local.map(local_name).unwrap_or_else(|| ssa_name(value)))
@@ -2301,7 +2306,7 @@ impl<'a> FunctionEmitter<'a> {
         self.emit_expression(value)?;
         let expression = self.expression(value)?;
         let source = self.map_source(value)?;
-        if let FrontendExpressionKind::Local(local) = &expression.kind {
+        if let crate::resource_ir::ResourceValueOperation::Local(local) = &expression.kind {
             if self.local_type(*local)?.1 == Some(ParamMode::Read) {
                 return Ok(source);
             }
@@ -2311,7 +2316,7 @@ impl<'a> FunctionEmitter<'a> {
 
     fn map_mut_expression(&self, value: ValueId) -> Result<String> {
         let expression = self.expression(value)?;
-        if let FrontendExpressionKind::Local(local) = &expression.kind {
+        if let crate::resource_ir::ResourceValueOperation::Local(local) = &expression.kind {
             if self.local_type(*local)?.1 == Some(ParamMode::Read) {
                 return Err(err(
                     &self.source.name,
@@ -2490,8 +2495,8 @@ impl<'a> FunctionEmitter<'a> {
         inserted_id: Option<crate::resource_ir::DynamicElementId>,
     ) -> Result<()> {
         let expression = self.expression(call)?.clone();
-        let FrontendExpressionKind::Call {
-            callee: FrontendCallable::Method { receiver, name },
+        let crate::resource_ir::ResourceValueOperation::Call {
+            callee: crate::resource_ir::ResourceCallable::Method { receiver, name },
             arguments: call_arguments,
             ..
         } = &expression.kind
@@ -2854,8 +2859,8 @@ impl<'a> FunctionEmitter<'a> {
         arguments: &[ValueId],
     ) -> Result<()> {
         let expression = self.expression(call)?;
-        let FrontendExpressionKind::Call {
-            callee: FrontendCallable::Method { receiver, name },
+        let crate::resource_ir::ResourceValueOperation::Call {
+            callee: crate::resource_ir::ResourceCallable::Method { receiver, name },
             arguments: call_arguments,
             ..
         } = &expression.kind
@@ -3033,8 +3038,8 @@ impl<'a> FunctionEmitter<'a> {
         inserted_value_id: Option<crate::resource_ir::DynamicElementId>,
     ) -> Result<()> {
         let expression = self.expression(call)?;
-        let FrontendExpressionKind::Call {
-            callee: FrontendCallable::Method { receiver, name },
+        let crate::resource_ir::ResourceValueOperation::Call {
+            callee: crate::resource_ir::ResourceCallable::Method { receiver, name },
             arguments: call_arguments,
             argument_modes,
             ..
@@ -3228,19 +3233,20 @@ impl<'a> FunctionEmitter<'a> {
         match name {
             "is_ok" | "is_err" if *return_type == Type::Bool => {
                 self.emit_expression(receiver)?;
-                let source = if let FrontendExpressionKind::Local(local) = result.kind {
-                    if result.access == FrontendAccess::Own {
-                        ssa_name(receiver)
+                let source =
+                    if let crate::resource_ir::ResourceValueOperation::Local(local) = result.kind {
+                        if result.access == crate::resource_ir::ResourceAccess::Own {
+                            ssa_name(receiver)
+                        } else {
+                            local_name(local)
+                        }
                     } else {
-                        local_name(local)
-                    }
-                } else {
-                    self.value_slots
-                        .get(&receiver)
-                        .copied()
-                        .map(local_name)
-                        .unwrap_or_else(|| ssa_name(receiver))
-                };
+                        self.value_slots
+                            .get(&receiver)
+                            .copied()
+                            .map(local_name)
+                            .unwrap_or_else(|| ssa_name(receiver))
+                    };
                 let predicate = if name == "is_ok" {
                     format!("{}.ok", source)
                 } else {
@@ -3309,7 +3315,7 @@ impl<'a> FunctionEmitter<'a> {
         let receiver_type = self.expression(receiver)?.ty.clone();
         let return_type = self.expression(call)?.ty.clone();
         let receiver_name = match self.expression(receiver)?.kind {
-            FrontendExpressionKind::Local(local) => self.local_access(local),
+            crate::resource_ir::ResourceValueOperation::Local(local) => self.local_access(local),
             _ => {
                 return Err(err(
                     &self.source.name,
@@ -3408,8 +3414,8 @@ impl<'a> FunctionEmitter<'a> {
             ));
         }
         self.emit_expression(receiver)?;
-        let source = if let FrontendExpressionKind::Local(local) = option.kind {
-            if option.access == FrontendAccess::Own {
+        let source = if let crate::resource_ir::ResourceValueOperation::Local(local) = option.kind {
+            if option.access == crate::resource_ir::ResourceAccess::Own {
                 ssa_name(receiver)
             } else {
                 local_name(local)
@@ -3481,7 +3487,7 @@ impl<'a> FunctionEmitter<'a> {
                 format!("ValueId {} no es String", id.0),
             ));
         }
-        if let FrontendExpressionKind::Index { base, index } = expression.kind {
+        if let crate::resource_ir::ResourceValueOperation::Index { base, index } = expression.kind {
             let base_type = self.expression(base)?.ty.clone();
             if map_value_type(&base_type) == Some(&Type::String) {
                 let (key_type, _) = map_types(&base_type)
@@ -3501,14 +3507,17 @@ impl<'a> FunctionEmitter<'a> {
                 ));
             }
         }
-        if let FrontendExpressionKind::Local(local) = &expression.kind {
+        if let crate::resource_ir::ResourceValueOperation::Local(local) = &expression.kind {
             let (_, mode) = self.local_type(*local)?;
             if mode == Some(ParamMode::Read) {
                 return Ok(local_name(*local));
             }
             return Ok(format!("lg_owned_str_borrow(&{})", local_name(*local)));
         }
-        if matches!(&expression.kind, FrontendExpressionKind::Field { .. }) {
+        if matches!(
+            &expression.kind,
+            crate::resource_ir::ResourceValueOperation::Field { .. }
+        ) {
             let (local, fields) = self.local_field_path(id).ok_or_else(|| {
                 err(
                     &self.source.name,
@@ -3539,7 +3548,10 @@ impl<'a> FunctionEmitter<'a> {
 
     fn owned_expression(&mut self, id: ValueId) -> Result<String> {
         let expression = self.expression(id)?.clone();
-        if matches!(&expression.kind, FrontendExpressionKind::Field { .. }) {
+        if matches!(
+            &expression.kind,
+            crate::resource_ir::ResourceValueOperation::Field { .. }
+        ) {
             let (local, fields) = self.local_field_path(id).ok_or_else(|| {
                 err(
                     &self.source.name,
@@ -3609,7 +3621,7 @@ impl<'a> FunctionEmitter<'a> {
                     format!("ValueId propietario {} se consume más de una vez", id.0),
                 ));
             }
-            if let FrontendExpressionKind::Local(local) = expression.kind {
+            if let crate::resource_ir::ResourceValueOperation::Local(local) = expression.kind {
                 if !self.emitted.insert(id) {
                     if c_has_active_state(&expression.ty) {
                         self.output.push_str(&format!(
@@ -3672,7 +3684,7 @@ impl<'a> FunctionEmitter<'a> {
                 format!("ValueId String {} se consume más de una vez", id.0),
             ));
         }
-        if let FrontendExpressionKind::Local(local) = expression.kind {
+        if let crate::resource_ir::ResourceValueOperation::Local(local) = expression.kind {
             if !self.emitted.insert(id) {
                 self.output.push_str(&format!(
                     "    if (!{}.active) lg_panic(\"Resource SSA {}: ValueId {} ya consumido\");\n",
@@ -3743,7 +3755,7 @@ impl<'a> FunctionEmitter<'a> {
         }
         let expression = self.expression(id)?.clone();
         match expression.kind {
-            FrontendExpressionKind::String(_) => {
+            crate::resource_ir::ResourceValueOperation::String(_) => {
                 return Err(err(
                     &self.source.name,
                     format!(
@@ -3752,7 +3764,7 @@ impl<'a> FunctionEmitter<'a> {
                     ),
                 ));
             }
-            FrontendExpressionKind::List(_) => {
+            crate::resource_ir::ResourceValueOperation::List(_) => {
                 return Err(err(
                     &self.source.name,
                     format!(
@@ -3761,24 +3773,24 @@ impl<'a> FunctionEmitter<'a> {
                     ),
                 ));
             }
-            FrontendExpressionKind::Bool(value) => {
+            crate::resource_ir::ResourceValueOperation::Bool(value) => {
                 self.output.push_str(&format!(
                     "    {} = {};\n",
                     ssa_name(id),
                     if value { "true" } else { "false" }
                 ));
             }
-            FrontendExpressionKind::I64(value) => {
+            crate::resource_ir::ResourceValueOperation::I64(value) => {
                 self.output
                     .push_str(&format!("    {} = INT64_C({});\n", ssa_name(id), value));
             }
-            FrontendExpressionKind::Symbol(name)
+            crate::resource_ir::ResourceValueOperation::Symbol(name)
                 if name == "unit" && expression.ty == Type::Unit =>
             {
                 self.output
                     .push_str(&format!("    {} = (lg_unit)0;\n", ssa_name(id)));
             }
-            FrontendExpressionKind::Symbol(name)
+            crate::resource_ir::ResourceValueOperation::Symbol(name)
                 if name == "None" && is_supported_option(&expression.ty) =>
             {
                 self.output.push_str(&format!(
@@ -3788,7 +3800,7 @@ impl<'a> FunctionEmitter<'a> {
                         .ok_or_else(|| err(&self.source.name, "None sin tipo C"))?
                 ));
             }
-            FrontendExpressionKind::Symbol(name) => {
+            crate::resource_ir::ResourceValueOperation::Symbol(name) => {
                 let enum_name = type_mangle(&expression.ty)
                     .ok_or_else(|| err(&self.source.name, "símbolo enum sin tipo concreto"))?;
                 let layout = self
@@ -3823,7 +3835,7 @@ impl<'a> FunctionEmitter<'a> {
                     ident(&name)
                 ));
             }
-            FrontendExpressionKind::Field { .. } => {
+            crate::resource_ir::ResourceValueOperation::Field { .. } => {
                 let (local, fields) = self.local_field_path(id).ok_or_else(|| {
                     err(
                         &self.source.name,
@@ -3844,11 +3856,12 @@ impl<'a> FunctionEmitter<'a> {
                         self.output
                             .push_str(&format!("    {} = {};\n", ssa_name(id), source))
                     }
-                    Type::String if expression.access == FrontendAccess::Read => {}
+                    Type::String
+                        if expression.access == crate::resource_ir::ResourceAccess::Read => {}
                     Type::Vega {
                         ownership: crate::verified_ir::ValueOwnership::Owned,
                         ..
-                    } if expression.access == FrontendAccess::Read
+                    } if expression.access == crate::resource_ir::ResourceAccess::Read
                         && is_nominal_owned_type(&expression.ty) =>
                     {
                         // Intermediate struct projections are addressed directly through
@@ -3862,10 +3875,12 @@ impl<'a> FunctionEmitter<'a> {
                     }
                 }
             }
-            FrontendExpressionKind::Local(local) => {
+            crate::resource_ir::ResourceValueOperation::Local(local) => {
                 let (ty, mode) = self.local_type(local)?;
                 match ty {
-                    Type::String if expression.access == FrontendAccess::Own => {
+                    Type::String
+                        if expression.access == crate::resource_ir::ResourceAccess::Own =>
+                    {
                         if mode == Some(ParamMode::Read) {
                             return Err(err(
                                 &self.source.name,
@@ -3901,7 +3916,7 @@ impl<'a> FunctionEmitter<'a> {
                     | Type::Vega {
                         ownership: crate::verified_ir::ValueOwnership::Owned,
                         ..
-                    } if expression.access == FrontendAccess::Own => {
+                    } if expression.access == crate::resource_ir::ResourceAccess::Own => {
                         if mode == Some(ParamMode::Read) {
                             return Err(err(
                                 &self.source.name,
@@ -3966,7 +3981,7 @@ impl<'a> FunctionEmitter<'a> {
                     }
                 }
             }
-            FrontendExpressionKind::Binary { op, left, right } => {
+            crate::resource_ir::ResourceValueOperation::Binary { op, left, right } => {
                 let left_expr = self.expression(left)?.clone();
                 let right_expr = self.expression(right)?.clone();
                 if expression.ty == Type::String && op == FrontendBinaryOp::Add {
@@ -4093,7 +4108,7 @@ impl<'a> FunctionEmitter<'a> {
                     ));
                 }
             }
-            FrontendExpressionKind::Index { base, index } => {
+            crate::resource_ir::ResourceValueOperation::Index { base, index } => {
                 let base_type = self.expression(base)?.ty.clone();
                 if let Some((key_type, value_type)) = map_types(&base_type) {
                     if !is_supported_map(&base_type)
@@ -4147,14 +4162,14 @@ impl<'a> FunctionEmitter<'a> {
                     ));
                 }
             }
-            FrontendExpressionKind::Call {
+            crate::resource_ir::ResourceValueOperation::Call {
                 callee,
                 arguments,
                 receiver_mode,
                 argument_modes,
                 expected_argument_types,
             } => {
-                if let FrontendCallable::Method { receiver, name } = callee {
+                if let crate::resource_ir::ResourceCallable::Method { receiver, name } = callee {
                     let receiver_type = self.expression(receiver)?.ty.clone();
                     let external_method =
                         external_method_name(self.external_calls, &receiver_type, &name);
@@ -4199,7 +4214,7 @@ impl<'a> FunctionEmitter<'a> {
                         let receiver_argument = match receiver_mode {
                             ParamMode::Own => self.owned_expression(receiver)?,
                             ParamMode::Mut => {
-                                let FrontendExpressionKind::Local(local) =
+                                let crate::resource_ir::ResourceValueOperation::Local(local) =
                                     self.expression(receiver)?.kind
                                 else {
                                     return Err(err(
@@ -4210,7 +4225,9 @@ impl<'a> FunctionEmitter<'a> {
                                 format!("&{}", local_name(local))
                             }
                             ParamMode::Read => match self.expression(receiver)?.kind {
-                                FrontendExpressionKind::Local(local) => local_name(local),
+                                crate::resource_ir::ResourceValueOperation::Local(local) => {
+                                    local_name(local)
+                                }
                                 _ => {
                                     self.emit_expression(receiver)?;
                                     ssa_name(receiver)
@@ -4417,7 +4434,7 @@ impl<'a> FunctionEmitter<'a> {
                         self.emit_list_method(id, receiver, &name, &arguments, &expression.ty)?;
                     }
                 } else {
-                    let FrontendCallable::Named(name) = callee else {
+                    let crate::resource_ir::ResourceCallable::Named(name) = callee else {
                         return Err(err(
                             &self.source.name,
                             "solo se admiten llamadas directas verificadas en Resource SSA C",
@@ -4708,7 +4725,7 @@ impl<'a> FunctionEmitter<'a> {
                             _ => unreachable!(),
                         }
                     } else if matches!(name.as_str(), "net.listen" | "net::listen") {
-                        let FrontendExpressionKind::Call {
+                        let crate::resource_ir::ResourceValueOperation::Call {
                             argument_modes,
                             expected_argument_types,
                             ..
@@ -4745,7 +4762,7 @@ impl<'a> FunctionEmitter<'a> {
                             destination, result_name, listener, destination, result_name, error_value
                         ));
                     } else if self.external_calls.contains(&name) {
-                        let FrontendExpressionKind::Call {
+                        let crate::resource_ir::ResourceValueOperation::Call {
                             argument_modes,
                             expected_argument_types,
                             ..
@@ -5039,7 +5056,7 @@ impl<'a> FunctionEmitter<'a> {
                     }
                 }
             }
-            FrontendExpressionKind::Unary { op, operand } => {
+            crate::resource_ir::ResourceValueOperation::Unary { op, operand } => {
                 self.emit_expression(operand)?;
                 if c_owned_type(&expression.ty, None).is_none() {
                     return Err(err(&self.source.name, "tipo Unary no soportado"));
@@ -5128,8 +5145,8 @@ impl<'a> FunctionEmitter<'a> {
                 let source_ty = self.expression(*source)?.ty.clone();
                 let valid_call = matches!(
                     &self.expression(*call)?.kind,
-                    FrontendExpressionKind::Call {
-                        callee: FrontendCallable::Method { receiver, name },
+                    crate::resource_ir::ResourceValueOperation::Call {
+                        callee: crate::resource_ir::ResourceCallable::Method { receiver, name },
                         arguments,
                         receiver_mode: Some(ParamMode::Read),
                         ..
@@ -5515,7 +5532,7 @@ impl<'a> FunctionEmitter<'a> {
                 let target_expression = self.expression(*target)?.clone();
                 if matches!(
                     &target_expression.kind,
-                    FrontendExpressionKind::Field { .. }
+                    crate::resource_ir::ResourceValueOperation::Field { .. }
                 ) {
                     let (local, fields) = self.local_field_path(*target).ok_or_else(|| {
                         err(
@@ -5556,7 +5573,9 @@ impl<'a> FunctionEmitter<'a> {
                     }
                     return Ok(());
                 }
-                let FrontendExpressionKind::Index { base, index } = &target_expression.kind else {
+                let crate::resource_ir::ResourceValueOperation::Index { base, index } =
+                    &target_expression.kind
+                else {
                     return Err(err(
                         &self.source.name,
                         format!(
@@ -5803,8 +5822,8 @@ impl<'a> FunctionEmitter<'a> {
                             .join(".")
                     );
                     let field_expression = self
-                        .source
-                        .expressions
+                        .resource
+                        .values
                         .iter()
                         .find(|expression| {
                             self.local_field_path(expression.id)
@@ -5820,7 +5839,7 @@ impl<'a> FunctionEmitter<'a> {
                             )
                         })?;
                     if c_move_symbol(&field_expression.ty).is_none()
-                        || field_expression.access != FrontendAccess::Own
+                        || field_expression.access != crate::resource_ir::ResourceAccess::Own
                     {
                         return Err(err(
                             &self.source.name,
@@ -5915,15 +5934,15 @@ impl<'a> FunctionEmitter<'a> {
                         (*temporary == place.local).then_some(*value)
                     });
                     let consumer = temporary_value.and_then(|temporary| {
-                        self.source
-                            .expressions
+                        self.resource
+                            .values
                             .iter()
                             .filter(|expression| expression.id.0 > temporary.0)
                             .find(|expression| {
                                 matches!(
                                     expression.kind,
-                                    FrontendExpressionKind::Binary { .. }
-                                        | FrontendExpressionKind::Index { .. }
+                                    crate::resource_ir::ResourceValueOperation::Binary { .. }
+                                        | crate::resource_ir::ResourceValueOperation::Index { .. }
                                 ) && self.value_uses_local(
                                     expression.id,
                                     place.local,
@@ -6100,7 +6119,7 @@ impl<'a> FunctionEmitter<'a> {
             return false;
         }
         match &expression.kind {
-            FrontendExpressionKind::Local(source) => *source == local,
+            crate::resource_ir::ResourceValueOperation::Local(source) => *source == local,
             _ => self.value_slots.get(&value).copied() == Some(local),
         }
     }
@@ -6120,7 +6139,7 @@ impl<'a> FunctionEmitter<'a> {
         let Ok(expression) = self.expression(value) else {
             return false;
         };
-        use FrontendExpressionKind as Kind;
+        use crate::resource_ir::ResourceValueOperation as Kind;
         match &expression.kind {
             Kind::Local(found) => *found == local,
             Kind::Unary { operand, .. } | Kind::Try(operand) | Kind::Await(operand) => {
@@ -6137,7 +6156,7 @@ impl<'a> FunctionEmitter<'a> {
             Kind::Call {
                 callee, arguments, ..
             } => {
-                let receiver_uses = matches!(callee, FrontendCallable::Method { receiver, .. } if self.value_uses_local(*receiver, local, seen));
+                let receiver_uses = matches!(callee, crate::resource_ir::ResourceCallable::Method { receiver, .. } if self.value_uses_local(*receiver, local, seen));
                 receiver_uses
                     || arguments
                         .iter()
@@ -6231,8 +6250,10 @@ impl<'a> FunctionEmitter<'a> {
                 if let Some((ok_type, error_type)) = result_types(&scrutinee_type) {
                     self.emit_expression(*scrutinee)?;
                     let expression = self.expression(*scrutinee)?;
-                    let source = if let FrontendExpressionKind::Local(local) = &expression.kind {
-                        if expression.access == FrontendAccess::Own {
+                    let source = if let crate::resource_ir::ResourceValueOperation::Local(local) =
+                        &expression.kind
+                    {
+                        if expression.access == crate::resource_ir::ResourceAccess::Own {
                             ssa_name(*scrutinee)
                         } else {
                             self.local_access(*local)
@@ -6380,8 +6401,10 @@ impl<'a> FunctionEmitter<'a> {
                 {
                     self.emit_expression(*scrutinee)?;
                     let expression = self.expression(*scrutinee)?;
-                    let source = if let FrontendExpressionKind::Local(local) = &expression.kind {
-                        if expression.access == FrontendAccess::Own {
+                    let source = if let crate::resource_ir::ResourceValueOperation::Local(local) =
+                        &expression.kind
+                    {
+                        if expression.access == crate::resource_ir::ResourceAccess::Own {
                             ssa_name(*scrutinee)
                         } else {
                             self.local_access(*local)
@@ -6451,20 +6474,22 @@ impl<'a> FunctionEmitter<'a> {
                 }) {
                     self.emit_expression(*scrutinee)?;
                     let expression = self.expression(*scrutinee)?;
-                    let enum_source = if let FrontendExpressionKind::Local(local) = &expression.kind
-                    {
-                        if expression.access == FrontendAccess::Own {
-                            ssa_name(*scrutinee)
+                    let enum_source =
+                        if let crate::resource_ir::ResourceValueOperation::Local(local) =
+                            &expression.kind
+                        {
+                            if expression.access == crate::resource_ir::ResourceAccess::Own {
+                                ssa_name(*scrutinee)
+                            } else {
+                                self.local_access(*local)
+                            }
                         } else {
-                            self.local_access(*local)
-                        }
-                    } else {
-                        self.value_slots
-                            .get(scrutinee)
-                            .copied()
-                            .map(local_name)
-                            .unwrap_or_else(|| ssa_name(*scrutinee))
-                    };
+                            self.value_slots
+                                .get(scrutinee)
+                                .copied()
+                                .map(local_name)
+                                .unwrap_or_else(|| ssa_name(*scrutinee))
+                        };
                     let crate::verified_ir::FrontendTypeLayoutKind::Enum { variants } =
                         &enum_layout.kind
                     else {
@@ -6612,8 +6637,9 @@ impl<'a> FunctionEmitter<'a> {
                     }
                     self.emit_expression(*operand)?;
                     let source = match &self.expression(*operand)?.kind {
-                        FrontendExpressionKind::Local(local)
-                            if self.expression(*operand)?.access != FrontendAccess::Own =>
+                        crate::resource_ir::ResourceValueOperation::Local(local)
+                            if self.expression(*operand)?.access
+                                != crate::resource_ir::ResourceAccess::Own =>
                         {
                             local_name(*local)
                         }
@@ -6880,7 +6906,7 @@ impl<'a> FunctionEmitter<'a> {
 
     fn emit(mut self) -> Result<String> {
         let mut parameter_locals = BTreeSet::new();
-        for parameter in &self.source.params {
+        for parameter in &self.resource.params {
             parameter_locals.insert(parameter.local);
         }
         let return_type =
@@ -6896,7 +6922,7 @@ impl<'a> FunctionEmitter<'a> {
             return_type
         };
         let mut parameters = Vec::new();
-        for parameter in &self.source.params {
+        for parameter in &self.resource.params {
             let (ty, _mode) = self.local_type(parameter.local)?;
             let cty = c_owned_type(ty, Some(parameter.mode)).ok_or_else(|| {
                 err(
@@ -6983,11 +7009,11 @@ impl<'a> FunctionEmitter<'a> {
             self.output
                 .push_str(&format!("    const {} *for_item_{} = NULL;\n", cty, block));
         }
-        for expression in &self.source.expressions {
+        for expression in &self.resource.values {
             match &expression.ty {
                 Type::String => {
                     let needs_owned_temp = match &expression.kind {
-                        FrontendExpressionKind::Local(_) => {
+                        crate::resource_ir::ResourceValueOperation::Local(_) => {
                             self.owned_values.contains(&expression.id)
                         }
                         _ => !self.value_slots.contains_key(&expression.id),
@@ -7053,7 +7079,7 @@ impl<'a> FunctionEmitter<'a> {
             if expression.ty == Type::String
                 && matches!(
                     &expression.kind,
-                    FrontendExpressionKind::Binary {
+                    crate::resource_ir::ResourceValueOperation::Binary {
                         op: FrontendBinaryOp::Add,
                         ..
                     }
@@ -7105,9 +7131,9 @@ impl<'a> FunctionEmitter<'a> {
                     .push_str(&format!("    (void){};\n", local_name(*local)));
             }
         }
-        for expression in &self.source.expressions {
+        for expression in &self.resource.values {
             let has_ssa_storage = match (&expression.ty, &expression.kind) {
-                (Type::String, FrontendExpressionKind::Local(_)) => {
+                (Type::String, crate::resource_ir::ResourceValueOperation::Local(_)) => {
                     self.owned_values.contains(&expression.id)
                 }
                 (Type::String, _) => !self.value_slots.contains_key(&expression.id),
@@ -7207,10 +7233,10 @@ pub(crate) fn generate_verified(
             "Resource SSA no contiene exactamente las funciones frontend",
         ));
     }
-    let functions = frontend
+    let functions = resources
         .functions
         .iter()
-        .map(|f| (f.name.clone(), f))
+        .map(|function| (function.name.clone(), function))
         .collect::<HashMap<_, _>>();
     let mut symbols = HashMap::new();
     let mut used = BTreeSet::new();
@@ -7236,33 +7262,27 @@ pub(crate) fn generate_verified(
     output.push_str(&emit_layout_drop_glue(&concrete_layouts)?);
     output.push_str(&emit_result_helpers(frontend)?);
     output.push_str(&emit_external_prototypes(frontend)?);
-    for function in &frontend.functions {
-        let resource = resources
-            .functions
-            .iter()
-            .find(|candidate| candidate.name == function.name)
-            .ok_or_else(|| err(&function.name, "función ausente en Resource SSA"))?;
-        let return_type =
-            c_owned_type(&resource.owner_model.return_type, None).ok_or_else(|| {
-                err(
-                    &function.name,
-                    "tipo de retorno no soportado por Resource SSA C",
-                )
-            })?;
-        let c_return = if function.name == "main" {
+    for resource in &resources.functions {
+        let return_type = c_owned_type(&resource.return_type, None).ok_or_else(|| {
+            err(
+                &resource.name,
+                "tipo de retorno no soportado por Resource SSA C",
+            )
+        })?;
+        let c_return = if resource.name == "main" {
             "int".to_string()
         } else {
             return_type
         };
         let mut params = Vec::new();
-        for parameter in &function.params {
+        for parameter in &resource.params {
             let local = resource
                 .locals
                 .get(parameter.local.0 as usize)
-                .ok_or_else(|| err(&function.name, "parámetro con LocalId inexistente"))?;
+                .ok_or_else(|| err(&resource.name, "parámetro con LocalId inexistente"))?;
             let ty = c_owned_type(&local.1, Some(parameter.mode)).ok_or_else(|| {
                 err(
-                    &function.name,
+                    &resource.name,
                     "tipo de parámetro no soportado por Resource SSA C",
                 )
             })?;
@@ -7277,7 +7297,7 @@ pub(crate) fn generate_verified(
         output.push_str(&format!(
             "{} {}({});\n",
             c_return,
-            symbols[&function.name],
+            symbols[&resource.name],
             if params.is_empty() {
                 "void".into()
             } else {

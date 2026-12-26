@@ -462,8 +462,17 @@ pub struct ResourceLowLevelModule {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceLowLevelFunction {
     pub name: String,
+    pub params: Vec<FrontendParameter>,
+    pub generic_params: Vec<String>,
+    pub generic_bounds: Vec<(String, Vec<String>)>,
+    pub attributes: Vec<(String, Vec<String>)>,
+    pub is_async: bool,
+    pub return_type: Type,
+    pub return_origin: Option<String>,
     pub owner_model: crate::owner_model::OwnerFunction,
     pub locals: Vec<(LocalId, Type, Option<ParamMode>)>,
+    pub values: Vec<crate::resource_ir::ResourceValue>,
+    pub temporary_values: Vec<(ValueId, LocalId)>,
     pub blocks: Vec<ResourceLowLevelBlock>,
     pub entry: BlockId,
 }

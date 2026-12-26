@@ -228,6 +228,28 @@ mod tests {
     }
 
     #[test]
+    fn c_resource_generation_uses_low_level_value_metadata_without_frontend_expressions() {
+        let backend = VerifiedBackendModule::lower_and_verify(lower_source(
+            "fn main():\n    value = \"verified\"\n    print(value)\n",
+        ))
+        .expect("entrada backend común");
+        let mut low_level = backend
+            .source()
+            .resource_low_level
+            .as_ref()
+            .expect("Resource low-level")
+            .clone();
+        for function in &mut low_level.source.functions {
+            function.expressions.clear();
+        }
+
+        let actual = crate::resource_c_codegen::generate_verified(&low_level)
+            .expect("C no consulta expresiones frontend");
+        assert!(actual.contains("lg_owned_str_init"), "{actual}");
+        assert!(actual.contains("lg_print_str"), "{actual}");
+    }
+
+    #[test]
     fn verifier_rejects_a_resource_module_detached_from_its_verified_bundle() {
         let backend = VerifiedBackendModule::lower_and_verify(lower_source(
             "fn main():\n    value = \"owned\"\n    print(value)\n",

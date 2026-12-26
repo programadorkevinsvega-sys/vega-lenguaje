@@ -686,6 +686,31 @@ mod tests {
         }));
     }
 
+    #[test]
+    fn asm_resource_generation_uses_low_level_value_metadata_without_frontend_expressions() {
+        let module =
+            lower_verified_source("fn main():\n    value = \"verified\"\n    print(value)\n")
+                .expect("frontend verificado");
+        let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
+            .expect("bundle Resource verificado");
+        let low_level = backend
+            .source()
+            .resource_low_level
+            .as_ref()
+            .expect("Resource low-level")
+            .clone();
+        let expected = crate::asm_string_codegen::generate(&low_level, backend.drop_plans())
+            .expect("ASM generado desde metadata Resource");
+
+        let mut detached_source = low_level;
+        for function in &mut detached_source.source.functions {
+            function.expressions.clear();
+        }
+        let actual = crate::asm_string_codegen::generate(&detached_source, backend.drop_plans())
+            .expect("ASM no consulta expresiones frontend");
+        assert_eq!(actual, expected);
+    }
+
     fn lower_verified_source(source: &str) -> Result<crate::verified_ir::Module, Vec<String>> {
         let tokens = Lexer::new(source)
             .tokenize()

@@ -74,30 +74,30 @@ fn generate_with_resources(
     >,
     verify_binding: bool,
 ) -> Result<String, Vec<String>> {
-    let source = &resources.source;
+    let metadata = &resources.metadata;
     {
-        if source.declarations.iter().any(|declaration| {
-            declaration.kind == crate::verified_ir::FrontendDeclarationKind::Extern
+        if metadata.declarations.iter().any(|declaration| {
+            declaration.kind == crate::resource_ir::ResourceDeclarationKind::Extern
         }) {
             return Err(vec![
                 "backend ASM: no se admite FFI ni bloques extern en esta etapa".into(),
             ]);
         }
-        if source.declarations.iter().any(|declaration| {
+        if metadata.declarations.iter().any(|declaration| {
             !matches!(
                 declaration.kind,
-                crate::verified_ir::FrontendDeclarationKind::Struct
-                    | crate::verified_ir::FrontendDeclarationKind::Impl
+                crate::resource_ir::ResourceDeclarationKind::Struct
+                    | crate::resource_ir::ResourceDeclarationKind::Impl
             )
         }) {
-            return Err(source
+            return Err(metadata
                 .declarations
                 .iter()
                 .filter(|declaration| {
                     !matches!(
                         declaration.kind,
-                        crate::verified_ir::FrontendDeclarationKind::Struct
-                            | crate::verified_ir::FrontendDeclarationKind::Impl
+                        crate::resource_ir::ResourceDeclarationKind::Struct
+                            | crate::resource_ir::ResourceDeclarationKind::Impl
                     )
                 })
                 .map(|declaration| {
@@ -108,7 +108,7 @@ fn generate_with_resources(
                 })
                 .collect());
         }
-        if !source.borrow_contracts.is_empty() {
+        if !metadata.borrow_contracts.is_empty() {
             return Err(vec![
                 "backend ASM: los contratos de retorno prestado requieren metadatos de préstamo low-level".into(),
             ]);
@@ -149,15 +149,15 @@ fn generate_with_resources(
         lowered_for_emission = crate::resource_ir::lower_to_low_level(resources);
         &lowered_for_emission
     };
-    let has_resource_operations = low_level.functions.iter().any(|function| {
-        function.blocks.iter().any(|block| {
-            block
-                .instructions
-                .iter()
-                .any(|instruction| instruction.kind.is_resource_operation())
-        })
+    // Resource SSA also carries scalar evaluation/assignment instructions.
+    // Their presence alone does not select the Resource runtime emitter: doing
+    // so routed ordinary scalar programs to a backend that correctly requires
+    // at least one owned resource representation.
+    let has_resource_values = resources.functions.iter().any(|function| {
+        function.values.iter().any(|value| value.ty.is_resource())
+            || !function.owner_model.definitions.is_empty()
     });
-    if has_resource_operations || !drop_plans.is_empty() {
+    if has_resource_values || !drop_plans.is_empty() {
         return crate::asm_string_codegen::generate(low_level, drop_plans);
     }
     if resources
@@ -666,11 +666,9 @@ mod tests {
             .expect("ASM generado desde metadata Resource");
 
         let mut detached_source = low_level;
-        for function in &mut detached_source.source.functions {
-            function.expressions.clear();
-        }
+        detached_source.source = crate::verified_ir::FrontendModule::default();
         let actual = crate::asm_string_codegen::generate(&detached_source, backend.drop_plans())
-            .expect("ASM no consulta expresiones frontend");
+            .expect("ASM no consulta el frontend");
         assert_eq!(actual, expected);
     }
 

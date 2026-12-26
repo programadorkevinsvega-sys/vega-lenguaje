@@ -2,9 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::ownership_cfg::OwnershipTerminator;
 use crate::resource_ir::{AllocationId, ResourceInstruction, ResourceSsaFunction};
-use crate::verified_ir::{
-    FrontendBinaryOp, FrontendFunction, LayoutType, LocalId, ParamMode, Type, ValueId,
-};
+use crate::verified_ir::{FrontendBinaryOp, LayoutType, LocalId, ParamMode, Type, ValueId};
 
 const STRING_WORDS: usize = 7;
 const STRING_PTR: usize = 0;
@@ -2593,7 +2591,7 @@ fn field(base: isize, index: usize) -> String {
     format!("{}(%rbp)", base + 8 * index as isize)
 }
 
-fn fail(function: &FrontendFunction, message: impl Into<String>) -> String {
+fn fail(function: &ResourceSsaFunction, message: impl Into<String>) -> String {
     format!("backend ASM String: {}: {}", function.name, message.into())
 }
 
@@ -2613,7 +2611,6 @@ pub(crate) fn generate(
 ) -> Result<String, Vec<String>> {
     let resources = crate::resource_ir::from_low_level(low_level)
         .map_err(|message| vec![format!("backend ASM String: {message}")])?;
-    let frontend = &resources.source;
     for function in &resources.functions {
         for value in &function.values {
             let crate::resource_ir::ResourceValueOperation::Call {
@@ -2643,21 +2640,16 @@ pub(crate) fn generate(
             }
         }
     }
-    if frontend.declarations.iter().any(|declaration| {
+    if resources.metadata.declarations.iter().any(|declaration| {
         !matches!(
             declaration.kind,
-            crate::verified_ir::FrontendDeclarationKind::Struct
-                | crate::verified_ir::FrontendDeclarationKind::Impl
+            crate::resource_ir::ResourceDeclarationKind::Struct
+                | crate::resource_ir::ResourceDeclarationKind::Impl
         )
-    }) || !frontend.borrow_contracts.is_empty()
+    }) || !resources.metadata.borrow_contracts.is_empty()
     {
         return Err(vec![
             "backend ASM Resource solo admite Struct e implementaciones Vega verificadas; FFI y retornos prestados no tienen lowering".into(),
-        ]);
-    }
-    if resources.functions.len() != frontend.functions.len() {
-        return Err(vec![
-            "backend ASM String recibió módulos frontend y Resource SSA incompatibles".into(),
         ]);
     }
     let mut symbols = HashMap::new();
@@ -2670,14 +2662,8 @@ pub(crate) fn generate(
     let mut contains_result = false;
     let mut runtime_maps = BTreeSet::new();
     let mut runtime_lists = BTreeSet::new();
-    for (index, function) in frontend.functions.iter().enumerate() {
-        let resource_function = &resources.functions[index];
-        if function.name != resource_function.name {
-            return Err(vec![fail(
-                function,
-                "el orden de funciones difiere entre frontend y Resource SSA",
-            )]);
-        }
+    for function in &resources.functions {
+        let resource_function = function;
         let assembly_symbol = crate::asm_codegen::symbol(&function.name);
         if symbols
             .insert(function.name.clone(), assembly_symbol.clone())
@@ -2719,71 +2705,71 @@ pub(crate) fn generate(
             };
             return Err(vec![fail(function, message)]);
         }
-        for local in &function.locals {
-            if !matches!(local.ty, Type::Unit | Type::Bool | Type::I64 | Type::String)
-                && !is_supported_map_type(&local.ty)
-                && !is_supported_list_type(&local.ty)
-                && !is_supported_option_type(&local.ty)
-                && !is_supported_struct_type(&local.ty, drop_plans)
-                && !is_supported_result_type(&local.ty, drop_plans)
-                && !is_error_type(&local.ty)
+        for (_, local_ty, local_parameter) in &function.locals {
+            if !matches!(local_ty, Type::Unit | Type::Bool | Type::I64 | Type::String)
+                && !is_supported_map_type(local_ty)
+                && !is_supported_list_type(local_ty)
+                && !is_supported_option_type(local_ty)
+                && !is_supported_struct_type(local_ty, drop_plans)
+                && !is_supported_result_type(local_ty, drop_plans)
+                && !is_error_type(local_ty)
             {
                 let message = if matches!(
-                    &local.ty,
+                    local_ty,
                     Type::Vega { head, .. } if head == "Map"
                 ) {
-                    if map_types(&local.ty)
+                    if map_types(local_ty)
                         .is_some_and(|(key, _)| !matches!(key, Type::I64 | Type::String))
                     {
                         format!(
                             "Hash/Eq ASM no está verificado para la clave {:?}",
-                            map_types(&local.ty).unwrap().0
+                            map_types(local_ty).unwrap().0
                         )
                     } else {
                         format!(
                             "Map ASM no tiene representación verificada para {:?}",
-                            local.ty
+                            local_ty
                         )
                     }
                 } else if matches!(
-                    &local.ty,
+                    local_ty,
                     Type::Vega { head, .. } if head == "List"
                 ) {
                     format!(
                         "List ASM no implementado para la representación verificada {:?}",
-                        local.ty
+                        local_ty
                     )
                 } else {
-                    format!("tipo local no soportado: {:?}", local.ty)
+                    format!("tipo local no soportado: {:?}", local_ty)
                 };
                 return Err(vec![fail(function, message)]);
             }
-            if local.parameter == Some(ParamMode::Mut) {
+            if *local_parameter == Some(ParamMode::Mut) {
                 return Err(vec![fail(
                     function,
                     "parámetros mut no tienen ABI String nativo",
                 )]);
             }
-            if is_supported_map_type(&local.ty) && local.parameter == Some(ParamMode::Mut) {
+            if is_supported_map_type(local_ty) && *local_parameter == Some(ParamMode::Mut) {
                 return Err(vec![fail(function, "parámetro Map mut no soportado")]);
             }
-            contains_string |= local.ty == Type::String;
-            contains_map |= is_supported_map_type(&local.ty);
-            contains_list |= is_supported_list_type(&local.ty);
-            contains_struct |= is_supported_struct_type(&local.ty, drop_plans);
-            contains_result |= is_supported_result_type(&local.ty, drop_plans);
-            contains_string |= is_supported_result_type(&local.ty, drop_plans)
-                && result_types(&local.ty).is_some_and(|(ok, error)| {
+            contains_string |= *local_ty == Type::String;
+            contains_map |= is_supported_map_type(local_ty);
+            contains_list |= is_supported_list_type(local_ty);
+            contains_struct |= is_supported_struct_type(local_ty, drop_plans);
+            contains_result |= is_supported_result_type(local_ty, drop_plans);
+            contains_string |= is_supported_result_type(local_ty, drop_plans)
+                && result_types(local_ty).is_some_and(|(ok, error)| {
                     *ok == Type::String || *error == Type::String || is_error_type(error)
                 });
-            if is_supported_struct_type(&local.ty, drop_plans) {
+            if is_supported_struct_type(local_ty, drop_plans) {
                 contains_string |=
-                    struct_fields_for_type(&local.ty, drop_plans).is_some_and(|fields| {
+                    struct_fields_for_type(local_ty, drop_plans).is_some_and(|fields| {
                         fields.iter().any(|field| field.ty == LayoutType::String)
                     });
             }
             collect_runtime_types(
-                &local.ty,
+                local_ty,
                 &mut runtime_maps,
                 &mut runtime_lists,
                 &mut contains_string,
@@ -2953,15 +2939,10 @@ pub(crate) fn generate(
     }
     output.push_str(".text\n");
 
-    for (index, (function, resource_function)) in frontend
-        .functions
-        .iter()
-        .zip(&resources.functions)
-        .enumerate()
-    {
+    for (index, function) in resources.functions.iter().enumerate() {
         let mut emitter = FunctionEmitter::new(
             function,
-            resource_function,
+            function,
             &resources.functions,
             drop_plans,
             &symbols,
@@ -3033,7 +3014,7 @@ pub(crate) fn generate(
 }
 
 struct FunctionEmitter<'a> {
-    function: &'a FrontendFunction,
+    function: &'a ResourceSsaFunction,
     resources: &'a ResourceSsaFunction,
     module: &'a [ResourceSsaFunction],
     drop_plans: &'a BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
@@ -3052,7 +3033,7 @@ struct FunctionEmitter<'a> {
 
 impl<'a> FunctionEmitter<'a> {
     fn new(
-        function: &'a FrontendFunction,
+        function: &'a ResourceSsaFunction,
         resources: &'a ResourceSsaFunction,
         module: &'a [ResourceSsaFunction],
         drop_plans: &'a BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
@@ -3060,7 +3041,7 @@ impl<'a> FunctionEmitter<'a> {
         literals: &'a HashMap<AllocationId, Literal>,
         function_index: usize,
     ) -> Result<Self, String> {
-        if function.ownership_cfg.blocks.is_empty() {
+        if function.blocks.is_empty() {
             return Err(fail(function, "falta CFG de ownership"));
         }
         let mut value_slots = resources

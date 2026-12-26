@@ -83,10 +83,15 @@ fn generate_with_resources(
                 "backend ASM: no se admite FFI ni bloques extern en esta etapa".into(),
             ]);
         }
-        if !source.declarations.is_empty() {
+        if source.declarations.iter().any(|declaration| {
+            declaration.kind != crate::verified_ir::FrontendDeclarationKind::Struct
+        }) {
             return Err(source
                 .declarations
                 .iter()
+                .filter(|declaration| {
+                    declaration.kind != crate::verified_ir::FrontendDeclarationKind::Struct
+                })
                 .map(|declaration| {
                     format!(
                     "backend ASM: {:?} '{}' todavía no tiene representación en la IR scalar SSA",
@@ -132,12 +137,22 @@ fn generate_with_resources(
     let has_string = resource_module_has_type(resources, |ty| {
         matches!(ty, crate::verified_ir::Type::String)
             || matches!(ty, crate::verified_ir::Type::Vega { head, .. } if head == "String")
+    }) || drop_plans.values().any(|plan| {
+        plan.functions
+            .values()
+            .any(|body| matches!(body, crate::drop_glue::DropGlueBody::String))
     });
     let has_map = resource_module_has_type(
         resources,
         |ty| matches!(ty, crate::verified_ir::Type::Vega { head, .. } if head == "Map"),
     );
-    if has_string || has_map {
+    let has_struct = drop_plans.values().any(|plan| {
+        matches!(
+            plan.functions.get(&plan.root),
+            Some(crate::drop_glue::DropGlueBody::Struct { .. })
+        )
+    });
+    if has_string || has_map || has_struct {
         let lowered_for_emission;
         let low_level = if let Some(low_level) = module.resource_low_level.as_ref() {
             low_level

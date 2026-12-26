@@ -8,16 +8,23 @@ struct Pair:
 fn take(value: own Buffer):
     print(value.value)
 
+fn consume_pair(value: own Pair):
+    print(value.left.value)
+    print(value.right.value)
+
 fn main():
-    var pair = Pair(Buffer("original"), Buffer("right"))
+    var pair = Pair(Buffer("origi" + "nal"), Buffer("ri" + "ght"))
     left = pair.left
-    pair.left = Buffer("replacement")
+    pair.left = Buffer("replace" + "ment")
     print(left.value)
     print(pair.left.value)
     print(pair.right.value)
 
-    var second = Pair(Buffer("left"), Buffer("right"))
+    var second = Pair(Buffer("le" + "ft"), Buffer("ri" + "ght"))
     take(second.left)
     print(second.right.value)
-    second.left = Buffer("restored")
+    second.left = Buffer("rest" + "ored")
     take(second.left)
+
+    var third = Pair(Buffer("third-left"), Buffer("third-right"))
+    consume_pair(third)

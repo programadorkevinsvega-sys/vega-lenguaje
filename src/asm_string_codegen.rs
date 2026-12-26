@@ -22,6 +22,7 @@ const LIST_I64_WORDS: usize = 8;
 const LIST_I64_LEN: usize = 2;
 const LIST_I64_CAP: usize = 3;
 const LIST_I64_ACTIVE: usize = 7;
+const STRUCT_HEADER_WORDS: usize = 4;
 
 #[derive(Clone)]
 struct Literal {
@@ -125,6 +126,110 @@ fn record_words(ty: &Type) -> Option<usize> {
     }
 }
 
+fn drop_body_for_layout<'a>(
+    layout: &LayoutType,
+    plans: &'a BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+) -> Option<&'a crate::drop_glue::DropGlueBody> {
+    plans.values().find_map(|plan| plan.functions.get(layout))
+}
+
+fn layout_words(
+    layout: &LayoutType,
+    plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+) -> Option<usize> {
+    use crate::drop_glue::DropGlueBody;
+    match layout {
+        LayoutType::Bool
+        | LayoutType::I8
+        | LayoutType::I16
+        | LayoutType::I32
+        | LayoutType::I64
+        | LayoutType::U8
+        | LayoutType::U16
+        | LayoutType::U32
+        | LayoutType::U64
+        | LayoutType::F32
+        | LayoutType::F64
+        | LayoutType::Char => Some(1),
+        LayoutType::String => Some(STRING_WORDS),
+        LayoutType::Named { name, args } if name == "List" => Some(LIST_I64_WORDS),
+        LayoutType::Named { name, args } if name == "Map" => Some(MAP_I64_WORDS),
+        LayoutType::Named { name, args } if name == "Option" && args.len() == 1 => {
+            Some(1 + layout_words(&args[0], plans)?)
+        }
+        LayoutType::Named { name, .. } => match drop_body_for_layout(layout, plans)? {
+            DropGlueBody::Struct { fields } => {
+                fields.iter().try_fold(STRUCT_HEADER_WORDS, |words, field| {
+                    words.checked_add(layout_words(&field.ty, plans)?)
+                })
+            }
+            _ if name == "Error" => Some(STRING_WORDS),
+            _ => None,
+        },
+        LayoutType::Unit | LayoutType::Parameter(_) | LayoutType::View => None,
+    }
+}
+
+fn struct_fields_for_type<'a>(
+    ty: &Type,
+    plans: &'a BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+) -> Option<&'a [crate::drop_glue::DropFieldCall]> {
+    let layout = layout_type(ty)?;
+    match drop_body_for_layout(&layout, plans)? {
+        crate::drop_glue::DropGlueBody::Struct { fields } => Some(fields),
+        _ => None,
+    }
+}
+
+fn is_supported_struct_type(
+    ty: &Type,
+    plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+) -> bool {
+    struct_fields_for_type(ty, plans).is_some_and(|fields| {
+        fields.iter().all(|field| match &field.ty {
+            LayoutType::String | LayoutType::Bool | LayoutType::I64 => true,
+            LayoutType::Named { .. } => matches!(
+                drop_body_for_layout(&field.ty, plans),
+                Some(crate::drop_glue::DropGlueBody::Struct { .. })
+            ),
+            _ => false,
+        })
+    })
+}
+
+fn struct_field_offset(
+    ty: &Type,
+    name: &str,
+    plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+) -> Option<(usize, LayoutType)> {
+    let fields = struct_fields_for_type(ty, plans)?;
+    let mut offset = STRUCT_HEADER_WORDS;
+    for candidate in fields {
+        if candidate.name == name {
+            return Some((offset, candidate.ty.clone()));
+        }
+        offset = offset.checked_add(layout_words(&candidate.ty, plans)?)?;
+    }
+    None
+}
+
+fn type_from_layout(layout: &LayoutType) -> Option<Type> {
+    match layout {
+        LayoutType::Bool => Some(Type::Bool),
+        LayoutType::I64 => Some(Type::I64),
+        LayoutType::String => Some(Type::String),
+        LayoutType::Named { name, args } => Some(Type::Vega {
+            head: name.clone(),
+            args: args
+                .iter()
+                .map(type_from_layout)
+                .collect::<Option<Vec<_>>>()?,
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        }),
+        _ => None,
+    }
+}
+
 fn record_bytes(ty: &Type) -> Option<usize> {
     record_words(ty)?.checked_mul(8)
 }
@@ -211,7 +316,11 @@ fn is_supported_option_type(ty: &Type) -> bool {
     })
 }
 
-fn frame_width(ty: &Type, mode: Option<ParamMode>) -> usize {
+fn frame_width(
+    ty: &Type,
+    mode: Option<ParamMode>,
+    plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+) -> usize {
     if ty == &Type::String {
         if mode == Some(ParamMode::Read) {
             2
@@ -224,6 +333,8 @@ fn frame_width(ty: &Type, mode: Option<ParamMode>) -> usize {
         LIST_I64_WORDS
     } else if let Some(payload) = option_payload_type(ty).filter(|_| is_supported_option_type(ty)) {
         1 + record_words(payload).unwrap_or(1)
+    } else if let Some(layout) = layout_type(ty) {
+        layout_words(&layout, plans).unwrap_or(1)
     } else {
         1
     }
@@ -2274,11 +2385,15 @@ struct Frame {
     string_return_pointer: Option<isize>,
     map_return_pointer: Option<isize>,
     list_return_pointer: Option<isize>,
+    struct_return_pointer: Option<isize>,
     frame_bytes: usize,
 }
 
 impl Frame {
-    fn new(function: &FrontendFunction) -> Result<Self, String> {
+    fn new(
+        function: &FrontendFunction,
+        drop_plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+    ) -> Result<Self, String> {
         let mut next_slot = 0usize;
         let mut allocate = |width: usize| -> Result<isize, String> {
             next_slot = next_slot
@@ -2291,11 +2406,15 @@ impl Frame {
         };
         let mut locals = Vec::with_capacity(function.locals.len());
         for local in &function.locals {
-            locals.push(allocate(frame_width(&local.ty, local.parameter))?);
+            locals.push(allocate(frame_width(
+                &local.ty,
+                local.parameter,
+                drop_plans,
+            ))?);
         }
         let mut values = Vec::with_capacity(function.expressions.len());
         for expression in &function.expressions {
-            values.push(allocate(frame_width(&expression.ty, None))?);
+            values.push(allocate(frame_width(&expression.ty, None, drop_plans))?);
         }
         let string_return_pointer = if function.return_type == Type::String {
             Some(allocate(1)?)
@@ -2312,6 +2431,11 @@ impl Frame {
         } else {
             None
         };
+        let struct_return_pointer = if is_supported_struct_type(&function.return_type, drop_plans) {
+            Some(allocate(1)?)
+        } else {
+            None
+        };
         let bytes = next_slot
             .checked_mul(8)
             .ok_or_else(|| "tamaño de frame fuera de rango".to_string())?;
@@ -2322,6 +2446,7 @@ impl Frame {
             string_return_pointer,
             map_return_pointer,
             list_return_pointer,
+            struct_return_pointer,
             frame_bytes,
         })
     }
@@ -2366,9 +2491,14 @@ pub(crate) fn generate(
     let resources = crate::resource_ir::from_low_level(low_level)
         .map_err(|message| vec![format!("backend ASM String: {message}")])?;
     let frontend = &resources.source;
-    if !frontend.declarations.is_empty() || !frontend.borrow_contracts.is_empty() {
+    if frontend
+        .declarations
+        .iter()
+        .any(|declaration| declaration.kind != crate::verified_ir::FrontendDeclarationKind::Struct)
+        || !frontend.borrow_contracts.is_empty()
+    {
         return Err(vec![
-            "backend ASM String no admite declaraciones, FFI ni retornos prestados".into(),
+            "backend ASM String solo admite declaraciones Struct verificadas; FFI y retornos prestados no tienen lowering".into(),
         ]);
     }
     if resources.functions.len() != frontend.functions.len() {
@@ -2381,6 +2511,7 @@ pub(crate) fn generate(
     let mut literals = HashMap::<AllocationId, Literal>::new();
     let mut contains_string = false;
     let mut contains_map = false;
+    let mut contains_struct = false;
     let mut runtime_maps = BTreeSet::new();
     let mut runtime_lists = BTreeSet::new();
     for (index, function) in frontend.functions.iter().enumerate() {
@@ -2414,6 +2545,7 @@ pub(crate) fn generate(
             Type::Unit | Type::Bool | Type::I64 | Type::String
         ) && !is_supported_map_type(&function.return_type)
             && !is_supported_list_type(&function.return_type)
+            && !is_supported_struct_type(&function.return_type, drop_plans)
         {
             let message = match &function.return_type {
                 Type::Vega { head, .. } if head == "Map" => format!(
@@ -2433,6 +2565,7 @@ pub(crate) fn generate(
                 && !is_supported_map_type(&local.ty)
                 && !is_supported_list_type(&local.ty)
                 && !is_supported_option_type(&local.ty)
+                && !is_supported_struct_type(&local.ty, drop_plans)
             {
                 let message = if matches!(
                     &local.ty,
@@ -2475,6 +2608,13 @@ pub(crate) fn generate(
             }
             contains_string |= local.ty == Type::String;
             contains_map |= is_supported_map_type(&local.ty);
+            contains_struct |= is_supported_struct_type(&local.ty, drop_plans);
+            if is_supported_struct_type(&local.ty, drop_plans) {
+                contains_string |=
+                    struct_fields_for_type(&local.ty, drop_plans).is_some_and(|fields| {
+                        fields.iter().any(|field| field.ty == LayoutType::String)
+                    });
+            }
             collect_runtime_types(
                 &local.ty,
                 &mut runtime_maps,
@@ -2484,6 +2624,7 @@ pub(crate) fn generate(
         }
         contains_string |= function.return_type == Type::String;
         contains_map |= is_supported_map_type(&function.return_type);
+        contains_struct |= is_supported_struct_type(&function.return_type, drop_plans);
         contains_string |= function
             .expressions
             .iter()
@@ -2492,6 +2633,10 @@ pub(crate) fn generate(
             .expressions
             .iter()
             .any(|expression| is_supported_map_type(&expression.ty));
+        contains_struct |= function
+            .expressions
+            .iter()
+            .any(|expression| is_supported_struct_type(&expression.ty, drop_plans));
         collect_runtime_types(
             &function.return_type,
             &mut runtime_maps,
@@ -2515,6 +2660,7 @@ pub(crate) fn generate(
                     && !is_supported_map_type(&definition.ty)
                     && !is_supported_list_type(&definition.ty)
                     && !is_supported_option_type(&definition.ty)
+                    && !is_supported_struct_type(&definition.ty, drop_plans)
             })
         {
             return Err(vec![fail(
@@ -2560,7 +2706,8 @@ pub(crate) fn generate(
             (ty == &Type::String
                 || is_supported_map_type(ty)
                 || is_supported_list_type(ty)
-                || is_supported_option_type(ty))
+                || is_supported_option_type(ty)
+                || is_supported_struct_type(ty, drop_plans))
             .then(|| layout_type(ty))
             .flatten()
         })
@@ -2573,7 +2720,7 @@ pub(crate) fn generate(
             "backend ASM Resource no tiene Drop glue para el tipo propietario solicitado".into(),
         ]);
     }
-    if !contains_string && !contains_map {
+    if !contains_string && !contains_map && !contains_struct {
         return Err(vec![
             "backend ASM Resource se invocó sin recursos String o Map compatibles".into(),
         ]);
@@ -2621,9 +2768,10 @@ pub(crate) fn generate(
         .zip(&resources.functions)
         .enumerate()
     {
-        let mut emitter =
-            FunctionEmitter::new(function, resources, frontend, &symbols, &literals, index)
-                .map_err(|error| vec![error])?;
+        let mut emitter = FunctionEmitter::new(
+            function, resources, frontend, drop_plans, &symbols, &literals, index,
+        )
+        .map_err(|error| vec![error])?;
         output.push_str(&emitter.emit().map_err(|error| vec![error])?);
     }
     if contains_string {
@@ -2691,6 +2839,7 @@ struct FunctionEmitter<'a> {
     function: &'a FrontendFunction,
     resources: &'a ResourceSsaFunction,
     module: &'a crate::verified_ir::FrontendModule,
+    drop_plans: &'a BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
     symbols: &'a HashMap<String, String>,
     literals: &'a HashMap<AllocationId, Literal>,
     value_slots: HashMap<ValueId, LocalId>,
@@ -2709,6 +2858,7 @@ impl<'a> FunctionEmitter<'a> {
         function: &'a FrontendFunction,
         resources: &'a ResourceSsaFunction,
         module: &'a crate::verified_ir::FrontendModule,
+        drop_plans: &'a BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
         symbols: &'a HashMap<String, String>,
         literals: &'a HashMap<AllocationId, Literal>,
         function_index: usize,
@@ -2746,10 +2896,11 @@ impl<'a> FunctionEmitter<'a> {
             function,
             resources,
             module,
+            drop_plans,
             symbols,
             literals,
             value_slots,
-            frame: Frame::new(function).map_err(|error| fail(function, error))?,
+            frame: Frame::new(function, drop_plans).map_err(|error| fail(function, error))?,
             function_index,
             emitted: BTreeSet::new(),
             allocated_literals: BTreeSet::new(),
@@ -2794,6 +2945,84 @@ impl<'a> FunctionEmitter<'a> {
             .get(id.0 as usize)
             .filter(|local| local.id == id)
             .ok_or_else(|| fail(self.function, format!("LocalId {} inexistente", id.0)))
+    }
+
+    fn local_field_location(&self, id: ValueId) -> Result<(LocalId, isize, Type), String> {
+        let mut current = id;
+        let mut projections = Vec::new();
+        let local = loop {
+            let expression = self.expression(current)?;
+            match &expression.kind {
+                FrontendExpressionKind::Field { base, name } => {
+                    projections.push((name.clone(), expression.ty.clone()));
+                    current = *base;
+                }
+                FrontendExpressionKind::Local(local) => break *local,
+                _ => {
+                    return Err(fail(
+                        self.function,
+                        "proyección Struct no parte de un local",
+                    ))
+                }
+            }
+        };
+        let mut ty = self.local_type(local)?.ty.clone();
+        let mut offset = 0usize;
+        for (name, projected_ty) in projections.iter().rev() {
+            let (field_offset, field_layout) = struct_field_offset(&ty, name, self.drop_plans)
+                .ok_or_else(|| {
+                    fail(self.function, format!("campo Struct no verificado: {name}"))
+                })?;
+            let expected = layout_type(projected_ty)
+                .ok_or_else(|| fail(self.function, "tipo de proyección sin layout ASM"))?;
+            if expected != field_layout {
+                return Err(fail(
+                    self.function,
+                    "tipo de proyección difiere del layout Struct",
+                ));
+            }
+            offset = offset
+                .checked_add(field_offset)
+                .ok_or_else(|| fail(self.function, "overflow en offset de campo Struct"))?;
+            ty = projected_ty.clone();
+        }
+        let byte_offset = isize::try_from(offset)
+            .ok()
+            .and_then(|words| words.checked_mul(8))
+            .ok_or_else(|| fail(self.function, "offset de campo Struct fuera de rango"))?;
+        Ok((local, byte_offset, ty))
+    }
+
+    fn local_place_location(
+        &self,
+        local: LocalId,
+        projections: &[crate::ownership_cfg::Projection],
+    ) -> Result<(isize, Type), String> {
+        let mut ty = self.local_type(local)?.ty.clone();
+        let mut offset = 0usize;
+        for projection in projections {
+            let crate::ownership_cfg::Projection::Field(name) = projection else {
+                return Err(fail(
+                    self.function,
+                    "ASM Struct solo admite proyecciones nominales",
+                ));
+            };
+            let (field_offset, field_layout) = struct_field_offset(&ty, name, self.drop_plans)
+                .ok_or_else(|| {
+                    fail(self.function, format!("campo Struct no verificado: {name}"))
+                })?;
+            offset = offset
+                .checked_add(field_offset)
+                .ok_or_else(|| fail(self.function, "overflow en offset de campo Struct"))?;
+            ty = type_from_layout(&field_layout).ok_or_else(|| {
+                fail(self.function, "tipo de campo Struct sin representación ASM")
+            })?;
+        }
+        let byte_offset = isize::try_from(offset)
+            .ok()
+            .and_then(|words| words.checked_mul(8))
+            .ok_or_else(|| fail(self.function, "offset de campo Struct fuera de rango"))?;
+        Ok((byte_offset, ty))
     }
 
     fn value_storage(&self, id: ValueId) -> Result<isize, String> {
@@ -2906,9 +3135,10 @@ impl<'a> FunctionEmitter<'a> {
             } else if is_supported_map_type(&local.ty)
                 || is_supported_list_type(&local.ty)
                 || is_supported_option_type(&local.ty)
+                || is_supported_struct_type(&local.ty, self.drop_plans)
             {
                 let base = self.frame.locals[index];
-                for field_index in 0..frame_width(&local.ty, local.parameter) {
+                for field_index in 0..frame_width(&local.ty, local.parameter, self.drop_plans) {
                     self.line(format!("movq $0, {}", field(base, field_index)));
                 }
             }
@@ -2922,9 +3152,10 @@ impl<'a> FunctionEmitter<'a> {
             } else if is_supported_map_type(&expression.ty)
                 || is_supported_list_type(&expression.ty)
                 || is_supported_option_type(&expression.ty)
+                || is_supported_struct_type(&expression.ty, self.drop_plans)
             {
                 let base = self.frame.value(expression.id)?;
-                for field_index in 0..frame_width(&expression.ty, None) {
+                for field_index in 0..frame_width(&expression.ty, None, self.drop_plans) {
                     self.line(format!("movq $0, {}", field(base, field_index)));
                 }
             }
@@ -2949,6 +3180,13 @@ impl<'a> FunctionEmitter<'a> {
                 .frame
                 .list_return_pointer
                 .ok_or_else(|| fail(self.function, "falta slot de retorno List"))?;
+            self.line(format!("movq %rdi, {}", field(return_slot, 0)));
+            register = 1;
+        } else if is_supported_struct_type(&self.function.return_type, self.drop_plans) {
+            let return_slot = self
+                .frame
+                .struct_return_pointer
+                .ok_or_else(|| fail(self.function, "falta slot sret Struct"))?;
             self.line(format!("movq %rdi, {}", field(return_slot, 0)));
             register = 1;
         }
@@ -3014,6 +3252,34 @@ impl<'a> FunctionEmitter<'a> {
                     }
                 }
                 register += 1;
+            } else if is_supported_struct_type(&local.ty, self.drop_plans) {
+                if register >= 6 {
+                    return Err(fail(
+                        self.function,
+                        "parámetro Struct excede los registros ABI",
+                    ));
+                }
+                if parameter.mode == ParamMode::Own {
+                    let ty = local.ty.clone();
+                    self.move_aggregate_from_pointer(
+                        crate::asm_codegen::ARG_REGS[register],
+                        base,
+                        &ty,
+                    )?;
+                } else if parameter.mode == ParamMode::Read {
+                    let width = frame_width(&local.ty, Some(ParamMode::Read), self.drop_plans);
+                    for index in 0..width {
+                        self.line(format!(
+                            "movq {}({}), %rax",
+                            index * 8,
+                            crate::asm_codegen::ARG_REGS[register]
+                        ));
+                        self.line(format!("movq %rax, {}", field(base, index)));
+                    }
+                } else {
+                    return Err(fail(self.function, "parámetro Struct mut no soportado"));
+                }
+                register += 1;
             } else {
                 if register >= 6 {
                     return Err(fail(self.function, "ABI scalar excede seis registros"));
@@ -3077,18 +3343,10 @@ impl<'a> FunctionEmitter<'a> {
     }
 
     fn emit_drop(&mut self, base: isize, block: u32, instruction: usize, conditional: bool) {
-        let done = format!(
-            ".Lvega_{}_drop_{}_{}_done",
-            self.function_index, block, instruction
-        );
-        let active = format!(
-            ".Lvega_{}_drop_{}_{}_active",
-            self.function_index, block, instruction
-        );
-        let skip_free = format!(
-            ".Lvega_{}_drop_{}_{}_clear",
-            self.function_index, block, instruction
-        );
+        let _ = (block, instruction);
+        let done = self.fresh_label("drop_done");
+        let active = self.fresh_label("drop_active");
+        let skip_free = self.fresh_label("drop_clear");
         self.line(format!("cmpq $1, {}", field(base, STRING_ACTIVE)));
         self.line(format!("je {active}"));
         self.line(format!("cmpq $0, {}", field(base, STRING_ACTIVE)));
@@ -3111,6 +3369,236 @@ impl<'a> FunctionEmitter<'a> {
             self.line(format!("movq $0, {}", field(base, index)));
         }
         self.label(done);
+    }
+
+    fn emit_move_aggregate(
+        &mut self,
+        source: isize,
+        destination: isize,
+        ty: &Type,
+    ) -> Result<(), String> {
+        let width = frame_width(ty, None, self.drop_plans);
+        if source == destination {
+            return Ok(());
+        }
+        if width < STRUCT_HEADER_WORDS {
+            return Err(fail(self.function, "Struct ASM sin header de ownership"));
+        }
+        self.line(format!("cmpq $1, {}", field(source, 3)));
+        self.line("jne .Lvega_string_invalid_owner");
+        for index in 0..width {
+            self.line(format!("movq {}, %rax", field(source, index)));
+            self.line(format!("movq %rax, {}", field(destination, index)));
+        }
+        for index in 0..width {
+            self.line(format!("movq $0, {}", field(source, index)));
+        }
+        Ok(())
+    }
+
+    fn move_aggregate_from_pointer(
+        &mut self,
+        source_register: &str,
+        destination: isize,
+        ty: &Type,
+    ) -> Result<(), String> {
+        let width = frame_width(ty, None, self.drop_plans);
+        self.line(format!("movq {}, %r10", source_register));
+        self.line("testq %r10, %r10");
+        self.line("je .Lvega_string_invalid_owner");
+        self.line(format!("cmpq $1, {}(%r10)", 3 * 8));
+        self.line("jne .Lvega_string_invalid_owner");
+        for index in 0..width {
+            self.line(format!("movq {}(%r10), %rax", index * 8));
+            self.line(format!("movq %rax, {}", field(destination, index)));
+        }
+        for index in 0..width {
+            self.line(format!("movq $0, {}(%r10)", index * 8));
+        }
+        Ok(())
+    }
+
+    fn move_aggregate_to_pointer(
+        &mut self,
+        source: isize,
+        pointer_slot: isize,
+        ty: &Type,
+    ) -> Result<(), String> {
+        let width = frame_width(ty, None, self.drop_plans);
+        self.line(format!("movq {}, %r10", field(pointer_slot, 0)));
+        self.line("testq %r10, %r10");
+        self.line("je .Lvega_string_invalid_owner");
+        self.line(format!("cmpq $1, {}", field(source, 3)));
+        self.line("jne .Lvega_string_invalid_owner");
+        for index in 0..width {
+            self.line(format!("movq {}, %rax", field(source, index)));
+            self.line(format!("movq %rax, {}(%r10)", index * 8));
+        }
+        for index in 0..width {
+            self.line(format!("movq $0, {}", field(source, index)));
+        }
+        Ok(())
+    }
+
+    fn emit_struct_drop_layout(
+        &mut self,
+        base: isize,
+        layout: &LayoutType,
+        block: u32,
+        instruction: usize,
+        conditional: bool,
+    ) -> Result<(), String> {
+        let crate::drop_glue::DropGlueBody::Struct { fields } =
+            drop_body_for_layout(layout, self.drop_plans).ok_or_else(|| {
+                fail(
+                    self.function,
+                    format!("Drop glue Struct no encontrado: {layout:?}"),
+                )
+            })?
+        else {
+            return Err(fail(
+                self.function,
+                format!("Drop glue no es Struct: {layout:?}"),
+            ));
+        };
+        let done = self.fresh_label("struct_drop_done");
+        let active = self.fresh_label("struct_drop_active");
+        self.line(format!("cmpq $1, {}", field(base, 3)));
+        self.line(format!("je {active}"));
+        self.line(format!("cmpq $0, {}", field(base, 3)));
+        self.line("jne .Lvega_string_invalid_owner");
+        if !conditional {
+            self.line("jmp .Lvega_string_invalid_owner");
+        }
+        self.line(format!("jmp {done}"));
+        self.label(active);
+        let mut offset = STRUCT_HEADER_WORDS;
+        for (field_index, field_layout) in fields.iter().enumerate() {
+            let field_base = base + (offset as isize) * 8;
+            match &field_layout.ty {
+                LayoutType::String => {
+                    self.emit_drop(field_base, block, instruction + field_index + 1, true);
+                }
+                LayoutType::Named { .. }
+                    if matches!(
+                        drop_body_for_layout(&field_layout.ty, self.drop_plans),
+                        Some(crate::drop_glue::DropGlueBody::Struct { .. })
+                    ) =>
+                {
+                    self.emit_struct_drop_layout(
+                        field_base,
+                        &field_layout.ty,
+                        block,
+                        instruction + field_index + 1,
+                        true,
+                    )?;
+                }
+                LayoutType::I64 | LayoutType::Bool => {}
+                other => {
+                    return Err(fail(
+                        self.function,
+                        format!("Drop de campo Struct ASM no soportado: {other:?}"),
+                    ));
+                }
+            }
+            offset =
+                offset
+                    .checked_add(layout_words(&field_layout.ty, self.drop_plans).ok_or_else(
+                        || fail(self.function, "tamaño de campo Struct no verificado"),
+                    )?)
+                    .ok_or_else(|| fail(self.function, "overflow en layout Struct"))?;
+        }
+        let width = layout_words(layout, self.drop_plans)
+            .ok_or_else(|| fail(self.function, "tamaño de Struct no verificado"))?;
+        for index in 0..width {
+            self.line(format!("movq $0, {}", field(base, index)));
+        }
+        self.label(done);
+        Ok(())
+    }
+
+    fn emit_struct_constructor(
+        &mut self,
+        value: ValueId,
+        ty: &Type,
+        arguments: &[ValueId],
+        owner_slot: Option<LocalId>,
+        pending_moves: &mut BTreeSet<LocalId>,
+    ) -> Result<(), String> {
+        let layout = layout_type(ty).ok_or_else(|| fail(self.function, "Struct sin layout"))?;
+        let fields = struct_fields_for_type(ty, self.drop_plans).ok_or_else(|| {
+            fail(
+                self.function,
+                format!("Struct sin Drop/layout verificado: {ty:?}"),
+            )
+        })?;
+        if fields.len() != arguments.len() {
+            return Err(fail(
+                self.function,
+                "aridad ConstructStruct no coincide con layout",
+            ));
+        }
+        if let Some(slot) = owner_slot {
+            self.value_slots.insert(value, slot);
+        }
+        let destination = self.value_storage(value)?;
+        let owner = self.owner_for(value)?;
+        for index in 0..STRUCT_HEADER_WORDS {
+            self.line(format!("movq $0, {}", field(destination, index)));
+        }
+        self.line(format!(
+            "movq ${}, {}",
+            owner.function,
+            field(destination, 0)
+        ));
+        self.line(format!("movq ${}, {}", owner.index, field(destination, 1)));
+        self.line(format!(
+            "movq ${}, {}",
+            owner_kind(owner.kind),
+            field(destination, 2)
+        ));
+        self.line(format!("movq $1, {}", field(destination, 3)));
+
+        let mut offset = STRUCT_HEADER_WORDS;
+        for (field_layout, argument) in fields.iter().zip(arguments) {
+            let actual = self.expression(*argument)?.ty.clone();
+            let field_base = destination + (offset as isize) * 8;
+            let expected_layout = layout_type(&actual)
+                .ok_or_else(|| fail(self.function, "tipo de campo sin representación ASM"))?;
+            if expected_layout != field_layout.ty {
+                return Err(fail(
+                    self.function,
+                    format!(
+                        "ConstructStruct field '{}' no coincide con tipo concreto",
+                        field_layout.name
+                    ),
+                ));
+            }
+            if actual == Type::String {
+                self.emit_owned_expression(*argument, pending_moves)?;
+                self.move_record(self.value_storage(*argument)?, field_base);
+            } else if is_supported_struct_type(&actual, self.drop_plans) {
+                self.emit_owned_expression(*argument, pending_moves)?;
+                self.emit_move_aggregate(self.value_storage(*argument)?, field_base, &actual)?;
+            } else if matches!(actual, Type::I64 | Type::Bool) {
+                self.emit_expression(*argument, pending_moves)?;
+                self.line(format!(
+                    "movq {}, %rax",
+                    field(self.value_storage(*argument)?, 0)
+                ));
+                self.line(format!("movq %rax, {}", field(field_base, 0)));
+            } else {
+                return Err(fail(
+                    self.function,
+                    format!("campo Struct ASM no soportado: {actual:?}"),
+                ));
+            }
+            offset += layout_words(&field_layout.ty, self.drop_plans)
+                .ok_or_else(|| fail(self.function, "tamaño de campo Struct no verificado"))?;
+        }
+        let _ = layout;
+        self.emitted.insert(value);
+        Ok(())
     }
 
     fn move_map_record(&mut self, source: isize, destination: isize) {
@@ -3313,7 +3801,7 @@ impl<'a> FunctionEmitter<'a> {
                 format!("Drop de Option no soportado: {ty:?}"),
             ));
         }
-        for index in 0..frame_width(ty, None) {
+        for index in 0..frame_width(ty, None, self.drop_plans) {
             self.line(format!("movq $0, {}", field(base, index)));
         }
         self.label(done);
@@ -3441,6 +3929,21 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!("call {runtime}_init"));
                 self.allocated_lists.insert(*value);
             }
+            ResourceInstruction::ConstructStruct {
+                value,
+                arguments,
+                owner_slot,
+                ..
+            } => {
+                let ty = self.expression(*value)?.ty.clone();
+                if !is_supported_struct_type(&ty, self.drop_plans) {
+                    return Err(fail(
+                        self.function,
+                        format!("ConstructStruct ASM no soportado: {ty:?}"),
+                    ));
+                }
+                self.emit_struct_constructor(*value, &ty, arguments, *owner_slot, pending_moves)?;
+            }
             ResourceInstruction::MapInsert {
                 container,
                 key,
@@ -3492,49 +3995,76 @@ impl<'a> FunctionEmitter<'a> {
             } => self.emit_list_insert(*container, *element, *id, pending_moves)?,
             ResourceInstruction::MoveOwner { place } => {
                 let ty = &self.local_type(place.local)?.ty;
-                if !place.projections.is_empty()
-                    || (ty != &Type::String
+                let projected_struct_field = !place.projections.is_empty()
+                    && is_supported_struct_type(ty, self.drop_plans)
+                    && self
+                        .local_place_location(place.local, &place.projections)
+                        .is_ok();
+                if (!place.projections.is_empty() && !projected_struct_field)
+                    || (place.projections.is_empty()
+                        && ty != &Type::String
                         && !is_supported_map_type(ty)
                         && !is_supported_list_type(ty)
-                        && !is_supported_option_type(ty))
+                        && !is_supported_option_type(ty)
+                        && !is_supported_struct_type(ty, self.drop_plans))
                 {
                     return Err(fail(
                         self.function,
-                        "MoveOwner ASM solo admite slots String, Map, List u Option compatibles raíz",
+                        "MoveOwner ASM no tiene layout para esta raíz o proyección",
                     ));
                 }
                 if self.local_type(place.local)?.parameter == Some(ParamMode::Read) {
                     return Err(fail(self.function, "no se puede mover un parámetro read"));
                 }
-                pending_moves.insert(place.local);
+                if place.projections.is_empty() {
+                    pending_moves.insert(place.local);
+                }
             }
             ResourceInstruction::DropOwner {
                 place,
                 ty,
                 conditional,
             } => {
-                if !place.projections.is_empty()
-                    || (*ty != Type::String
+                let (field_offset, field_ty) = if place.projections.is_empty() {
+                    (0, ty.clone())
+                } else {
+                    self.local_place_location(place.local, &place.projections)?
+                };
+                let projected_struct_field = !place.projections.is_empty();
+                if (projected_struct_field && field_ty != *ty)
+                    || (place.projections.is_empty()
+                        && *ty != Type::String
                         && !is_supported_map_type(ty)
                         && !is_supported_list_type(ty)
-                        && !is_supported_option_type(ty))
+                        && !is_supported_option_type(ty)
+                        && !is_supported_struct_type(ty, self.drop_plans))
                 {
                     return Err(fail(
                         self.function,
-                        "DropOwner ASM solo admite slots String, Map, List u Option compatibles raíz",
+                        "DropOwner ASM no tiene layout para esta raíz o proyección",
                     ));
                 }
                 if matches!(terminator, OwnershipTerminator::Return(Some(value)) if self.returns_from_local(*value, place.local))
                 {
                     return Ok(());
                 }
-                let base = self.frame.local(place.local)?;
+                let base = self.frame.local(place.local)? + field_offset;
                 if *ty == Type::String {
                     self.emit_drop(base, block, instruction_index, *conditional);
                 } else if is_supported_map_type(ty) {
                     self.emit_map_drop(base, ty, block, instruction_index, *conditional);
                 } else if is_supported_list_type(ty) {
                     self.emit_list_drop(base, ty, block, instruction_index, *conditional);
+                } else if is_supported_struct_type(ty, self.drop_plans) {
+                    let layout = layout_type(ty)
+                        .ok_or_else(|| fail(self.function, "Struct Drop sin layout"))?;
+                    self.emit_struct_drop_layout(
+                        base,
+                        &layout,
+                        block,
+                        instruction_index,
+                        *conditional,
+                    )?;
                 } else {
                     self.emit_option_drop(base, ty, block, instruction_index, *conditional)?;
                 }
@@ -3555,7 +4085,8 @@ impl<'a> FunctionEmitter<'a> {
                         && local_ty != Type::String
                         && !is_supported_map_type(&local_ty)
                         && !is_supported_list_type(&local_ty)
-                        && !is_supported_option_type(&local_ty))
+                        && !is_supported_option_type(&local_ty)
+                        && !is_supported_struct_type(&local_ty, self.drop_plans))
                 {
                     return Err(fail(
                         self.function,
@@ -3566,7 +4097,7 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 if !local_ty.is_resource() {
                     self.emit_expression(*value, pending_moves)?;
-                    for index in 0..frame_width(&local_ty, None) {
+                    for index in 0..frame_width(&local_ty, None, self.drop_plans) {
                         self.line(format!(
                             "movq {}, %rax",
                             field(self.value_storage(*value)?, index)
@@ -3626,11 +4157,29 @@ impl<'a> FunctionEmitter<'a> {
                             true,
                         )?;
                     }
-                    for index in 0..frame_width(&local_ty, None) {
+                    for index in 0..frame_width(&local_ty, None, self.drop_plans) {
                         self.line(format!("movq {}, %rax", field(source, index)));
                         self.line(format!("movq %rax, {}", field(destination, index)));
                         self.line(format!("movq $0, {}", field(source, index)));
                     }
+                    return Ok(());
+                }
+                if is_supported_struct_type(&local_ty, self.drop_plans) {
+                    let destination = self.frame.local(*local)?;
+                    let source = self.value_storage(*value)?;
+                    self.emit_owned_expression(*value, pending_moves)?;
+                    if *replaces_owner {
+                        let layout = layout_type(&local_ty)
+                            .ok_or_else(|| fail(self.function, "Struct assignment sin layout"))?;
+                        self.emit_struct_drop_layout(
+                            destination,
+                            &layout,
+                            block,
+                            instruction_index,
+                            true,
+                        )?;
+                    }
+                    self.emit_move_aggregate(source, destination, &local_ty)?;
                     return Ok(());
                 }
                 self.emit_owned_expression(*value, pending_moves)?;
@@ -3656,7 +4205,7 @@ impl<'a> FunctionEmitter<'a> {
                     ));
                 }
                 self.emit_expression(*value, pending_moves)?;
-                let width = frame_width(&local_ty, None);
+                let width = frame_width(&local_ty, None, self.drop_plans);
                 for index in 0..width {
                     self.line(format!(
                         "movq {}, %rax",
@@ -3665,6 +4214,43 @@ impl<'a> FunctionEmitter<'a> {
                     self.line(format!(
                         "movq %rax, {}",
                         field(self.frame.local(*local)?, index)
+                    ));
+                }
+            }
+            ResourceInstruction::AssignPlace { target, value } => {
+                let target_expression = self.expression(*target)?.clone();
+                let FrontendExpressionKind::Field { .. } = target_expression.kind else {
+                    return Err(fail(
+                        self.function,
+                        "AssignPlace ASM requiere un campo Struct",
+                    ));
+                };
+                let (local, offset, target_ty) = self.local_field_location(*target)?;
+                let value_ty = self.expression(*value)?.ty.clone();
+                if target_ty != value_ty {
+                    return Err(fail(
+                        self.function,
+                        "AssignPlace cambia el tipo concreto del campo",
+                    ));
+                }
+                let destination = self.frame.local(local)? + offset;
+                if value_ty == Type::String {
+                    self.emit_owned_expression(*value, pending_moves)?;
+                    self.move_record(self.value_storage(*value)?, destination);
+                } else if is_supported_struct_type(&value_ty, self.drop_plans) {
+                    self.emit_owned_expression(*value, pending_moves)?;
+                    self.emit_move_aggregate(self.value_storage(*value)?, destination, &value_ty)?;
+                } else if matches!(value_ty, Type::I64 | Type::Bool) {
+                    self.emit_expression(*value, pending_moves)?;
+                    self.line(format!(
+                        "movq {}, %rax",
+                        field(self.value_storage(*value)?, 0)
+                    ));
+                    self.line(format!("movq %rax, {}", field(destination, 0)));
+                } else {
+                    return Err(fail(
+                        self.function,
+                        format!("AssignPlace Struct ASM no soportado: {value_ty:?}"),
                     ));
                 }
             }
@@ -4160,7 +4746,7 @@ impl<'a> FunctionEmitter<'a> {
                         self.line(format!("movq %rax, {}", field(destination, 0)));
                     }
                     ty if is_supported_option_type(&ty) => {
-                        for index in 0..frame_width(&ty, None) {
+                        for index in 0..frame_width(&ty, None, self.drop_plans) {
                             self.line(format!("movq {}, %rax", field(source, index)));
                             self.line(format!("movq %rax, {}", field(destination, index)));
                         }
@@ -4235,8 +4821,44 @@ impl<'a> FunctionEmitter<'a> {
                 self.line("call lg_list_i64_at");
                 self.line(format!("movq %rax, {}", field(destination, 0)));
             }
+            FrontendExpressionKind::Field { .. } => {
+                let (local, offset, field_ty) = self.local_field_location(id)?;
+                let source = self.frame.local(local)? + offset;
+                if expression.access == FrontendAccess::Own {
+                    let destination = self.value_storage(id)?;
+                    if field_ty == Type::String {
+                        self.move_record(source, destination);
+                    } else if is_supported_struct_type(&field_ty, self.drop_plans) {
+                        self.emit_move_aggregate(source, destination, &field_ty)?;
+                    } else {
+                        return Err(fail(
+                            self.function,
+                            format!("movimiento de campo Struct ASM no soportado: {field_ty:?}"),
+                        ));
+                    }
+                    self.emitted.insert(id);
+                    return Ok(());
+                }
+                match field_ty {
+                    Type::String if expression.access == FrontendAccess::Read => {
+                        for index in [STRING_PTR, STRING_LEN] {
+                            self.line(format!("movq {}, %rax", field(source, index)));
+                            self.line(format!("movq %rax, {}", field(destination, index)));
+                        }
+                    }
+                    Type::I64 | Type::Bool => {
+                        self.line(format!("movq {}, %rax", field(source, 0)));
+                        self.line(format!("movq %rax, {}", field(destination, 0)));
+                    }
+                    other => {
+                        return Err(fail(
+                            self.function,
+                            format!("lectura de campo Struct ASM no soportada: {other:?}"),
+                        ));
+                    }
+                }
+            }
             FrontendExpressionKind::Symbol(_)
-            | FrontendExpressionKind::Field { .. }
             | FrontendExpressionKind::Try(_)
             | FrontendExpressionKind::Await(_)
             | FrontendExpressionKind::Lambda { .. } => {
@@ -4264,6 +4886,35 @@ impl<'a> FunctionEmitter<'a> {
         pending_moves: &mut BTreeSet<LocalId>,
     ) -> Result<(), String> {
         let expression = self.expression(id)?.clone();
+        if is_supported_struct_type(&expression.ty, self.drop_plans) {
+            if let FrontendExpressionKind::Local(local) = expression.kind {
+                if self.local_type(local)?.parameter == Some(ParamMode::Read) {
+                    return Err(fail(self.function, "no se puede mover un Struct read"));
+                }
+                let source = self.frame.local(local)?;
+                let destination = self.value_storage(id)?;
+                self.emit_move_aggregate(source, destination, &expression.ty)?;
+                pending_moves.remove(&local);
+                self.emitted.insert(id);
+                return Ok(());
+            }
+            return self.emit_expression(id, pending_moves);
+        }
+        if matches!(expression.kind, FrontendExpressionKind::Field { .. })
+            && (expression.ty == Type::String
+                || is_supported_struct_type(&expression.ty, self.drop_plans))
+        {
+            let (local, offset, field_ty) = self.local_field_location(id)?;
+            let source = self.frame.local(local)? + offset;
+            let destination = self.value_storage(id)?;
+            if field_ty == Type::String {
+                self.move_record(source, destination);
+            } else {
+                self.emit_move_aggregate(source, destination, &field_ty)?;
+            }
+            self.emitted.insert(id);
+            return Ok(());
+        }
         if is_supported_map_type(&expression.ty) {
             if let FrontendExpressionKind::Local(local) = expression.kind {
                 let source = self.frame.local(local)?;
@@ -4296,7 +4947,7 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 let source = self.frame.local(local)?;
                 let destination = self.value_storage(id)?;
-                for index in 0..frame_width(&expression.ty, None) {
+                for index in 0..frame_width(&expression.ty, None, self.drop_plans) {
                     self.line(format!("movq {}, %rax", field(source, index)));
                     self.line(format!("movq %rax, {}", field(destination, index)));
                     self.line(format!("movq $0, {}", field(source, index)));
@@ -4672,6 +5323,11 @@ impl<'a> FunctionEmitter<'a> {
         for (argument, parameter) in arguments.iter().zip(&callee_function.params) {
             if parameter.mode == ParamMode::Own {
                 self.emit_owned_expression(*argument, pending_moves)?;
+            } else if parameter.mode == ParamMode::Read
+                && is_supported_struct_type(&self.expression(*argument)?.ty, self.drop_plans)
+            {
+                // Struct read is passed by address below; materializing an
+                // aggregate copy here would incorrectly imply ownership.
             } else if is_supported_map_type(&self.expression(*argument)?.ty) {
                 self.map_storage(*argument)?;
             } else if is_supported_list_type(&self.expression(*argument)?.ty) {
@@ -4696,6 +5352,12 @@ impl<'a> FunctionEmitter<'a> {
         } else if is_supported_list_type(&callee_function.return_type) {
             if !is_supported_list_type(&expression.ty) {
                 return Err(fail(self.function, "tipo de retorno List incoherente"));
+            }
+            self.line(format!("leaq {}(%rbp), %rdi", self.value_storage(call)?));
+            register = 1;
+        } else if is_supported_struct_type(&callee_function.return_type, self.drop_plans) {
+            if !is_supported_struct_type(&expression.ty, self.drop_plans) {
+                return Err(fail(self.function, "tipo de retorno Struct incoherente"));
             }
             self.line(format!("leaq {}(%rbp), %rdi", self.value_storage(call)?));
             register = 1;
@@ -4818,6 +5480,54 @@ impl<'a> FunctionEmitter<'a> {
                     crate::asm_codegen::ARG_REGS[register]
                 ));
                 register += 1;
+            } else if is_supported_struct_type(&local.ty, self.drop_plans) {
+                if register >= 6 {
+                    return Err(fail(
+                        self.function,
+                        "argumento Struct excede los registros ABI",
+                    ));
+                }
+                if parameter.mode == ParamMode::Own {
+                    if self.expression(*argument)?.access != FrontendAccess::Own {
+                        return Err(fail(
+                            self.function,
+                            "argumento Struct own no tiene transferencia verificada",
+                        ));
+                    }
+                    self.line(format!(
+                        "leaq {}(%rbp), {}",
+                        self.value_storage(*argument)?,
+                        crate::asm_codegen::ARG_REGS[register]
+                    ));
+                } else if parameter.mode == ParamMode::Read {
+                    let source = match self.expression(*argument)?.kind {
+                        FrontendExpressionKind::Local(local) => self.frame.local(local)?,
+                        FrontendExpressionKind::Field { .. } => {
+                            let (local, offset, field_ty) = self.local_field_location(*argument)?;
+                            if field_ty != self.expression(*argument)?.ty {
+                                return Err(fail(
+                                    self.function,
+                                    "lectura Struct de campo con tipo/layout incoherente",
+                                ));
+                            }
+                            self.frame.local(local)? + offset
+                        }
+                        _ => {
+                            return Err(fail(
+                                self.function,
+                                "Struct read debe provenir de un lugar verificado",
+                            ))
+                        }
+                    };
+                    self.line(format!(
+                        "leaq {}(%rbp), {}",
+                        source,
+                        crate::asm_codegen::ARG_REGS[register]
+                    ));
+                } else {
+                    return Err(fail(self.function, "parámetro Struct mut no soportado"));
+                }
+                register += 1;
             } else {
                 if register >= 6 {
                     return Err(fail(self.function, "llamada excede registros ABI"));
@@ -4846,6 +5556,10 @@ impl<'a> FunctionEmitter<'a> {
         } else if is_supported_list_type(&expression.ty) {
             if !is_supported_list_type(&callee_function.return_type) {
                 return Err(fail(self.function, "retorno List incompatible"));
+            }
+        } else if is_supported_struct_type(&expression.ty, self.drop_plans) {
+            if !is_supported_struct_type(&callee_function.return_type, self.drop_plans) {
+                return Err(fail(self.function, "retorno Struct incompatible"));
             }
         } else if expression.ty != Type::Unit {
             self.line(format!(
@@ -4907,6 +5621,16 @@ impl<'a> FunctionEmitter<'a> {
                                     fail(self.function, "falta slot de retorno List")
                                 })?,
                             );
+                        }
+                        ty if is_supported_struct_type(ty, self.drop_plans) => {
+                            self.emit_owned_expression(*value, pending_moves)?;
+                            self.move_aggregate_to_pointer(
+                                self.value_storage(*value)?,
+                                self.frame
+                                    .struct_return_pointer
+                                    .ok_or_else(|| fail(self.function, "falta slot sret Struct"))?,
+                                ty,
+                            )?;
                         }
                         Type::I64 | Type::Bool => {
                             self.emit_expression(*value, pending_moves)?;

@@ -974,7 +974,7 @@ fn lower_function(
                 )?;
             }
             crate::ownership_cfg::OwnershipTerminator::Try { operand, .. }
-            | crate::ownership_cfg::OwnershipTerminator::Propagate { operand } => {
+            | crate::ownership_cfg::OwnershipTerminator::Propagate { operand, .. } => {
                 emit_value(
                     function,
                     function_index,

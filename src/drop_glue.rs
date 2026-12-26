@@ -2452,7 +2452,7 @@ pub(crate) fn infer_drop_path_move_destination(
             return Some(DropPathDestination::Return);
         }
     }
-    if let OwnershipTerminator::Propagate { operand } = &block.terminator {
+    if let OwnershipTerminator::Propagate { operand, .. } = &block.terminator {
         let operand_place = drop_path_place_of(function, *operand).or_else(|| {
             function
                 .temporary_values
@@ -3542,6 +3542,7 @@ mod tests {
                     instructions: Vec::new(),
                     terminator: OwnershipTerminator::Try {
                         operand: ValueId(1),
+                        result: ValueId(2),
                         success: 1,
                         error: 2,
                     },
@@ -3562,6 +3563,7 @@ mod tests {
                     })],
                     terminator: OwnershipTerminator::Propagate {
                         operand: ValueId(1),
+                        result: ValueId(2),
                     },
                 },
             ],
@@ -3576,6 +3578,12 @@ mod tests {
             },
             access: FrontendAccess::Read,
             kind: FrontendExpressionKind::Symbol("result".into()),
+        });
+        function.expressions.push(FrontendExpression {
+            id: ValueId(2),
+            ty: Type::I64,
+            access: FrontendAccess::Read,
+            kind: FrontendExpressionKind::Try(ValueId(1)),
         });
 
         for (path, expected_exit) in [

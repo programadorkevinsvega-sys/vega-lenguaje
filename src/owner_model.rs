@@ -656,7 +656,8 @@ fn collect_block_deferred_transfers(
     let mut locations = BTreeSet::new();
     let mut visited = BTreeSet::new();
     match &block.terminator {
-        OwnershipTerminator::Try { operand, .. } | OwnershipTerminator::Propagate { operand } => {
+        OwnershipTerminator::Try { operand, .. }
+        | OwnershipTerminator::Propagate { operand, .. } => {
             locations.insert(location_for_value(function, *operand)?);
             collect_aggregate_child_locations(function, *operand, &mut locations, &mut visited)?;
         }
@@ -1053,7 +1054,7 @@ fn lower_function(
                                     value: *value,
                                 });
                             }
-                            OwnershipTerminator::Propagate { operand }
+                            OwnershipTerminator::Propagate { operand, .. }
                                 if location_for_value(function, *operand).ok().as_ref()
                                     == Some(&location) =>
                             {
@@ -1519,7 +1520,7 @@ fn lower_function(
             {
                 actions.push(OwnerAction::Return { source: location_for_value(function, *value)?, value: *value });
             }
-            OwnershipTerminator::Propagate { operand }
+            OwnershipTerminator::Propagate { operand, .. }
                 if is_owned_value(function, *operand)
                     && !actions.iter().any(|action| matches!(action, OwnerAction::Propagate { operand: propagated, .. } if propagated == operand)) =>
             {
@@ -1537,14 +1538,20 @@ fn lower_function(
     for cfg_block in &function.ownership_cfg.blocks {
         if let OwnershipTerminator::Try {
             operand,
+            result,
             success,
             error,
         } = &cfg_block.terminator
         {
             if is_owned_value(function, *operand) {
-                let try_value = function.expressions.iter().find(|item|
-                    matches!(item.kind, FrontendExpressionKind::Try(value) if value == *operand))
-                    .ok_or_else(|| format!("Try sobre ValueId {} sin expresión asociada", operand.0))?;
+                let try_value = expr(function, *result)?;
+                if !matches!(&try_value.kind, FrontendExpressionKind::Try(value) if *value == *operand)
+                {
+                    return Err(format!(
+                        "Try ValueId {} no corresponde al operando ValueId {}",
+                        result.0, operand.0
+                    ));
+                }
                 let payload_type = match &expr(function, *operand)?.ty {
                     Type::Vega { head, args, .. } if head == "Result" => args
                         .first()
@@ -1599,7 +1606,7 @@ fn lower_function(
                     insert_at,
                     OwnerAction::UnwrapTry {
                         source,
-                        result: location_for_value(function, try_value.id)?,
+                        result: location_for_value(function, *result)?,
                         payload_type,
                     },
                 );

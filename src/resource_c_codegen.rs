@@ -6564,6 +6564,7 @@ impl<'a> FunctionEmitter<'a> {
             }
             Term::Try {
                 operand,
+                result: try_value,
                 success,
                 error,
             } => {
@@ -6591,18 +6592,17 @@ impl<'a> FunctionEmitter<'a> {
                         "    if (!{}.is_some) goto vega_block_{};\n",
                         source, error
                     ));
-                    let try_value = self.source.expressions.iter().find(|expression| matches!(&expression.kind, FrontendExpressionKind::Try(value) if *value == *operand)).map(|expression| expression.id).ok_or_else(|| err(&self.source.name, "CFG Try sin expresión frontend asociada"))?;
                     let destination = self
                         .value_slots
-                        .get(&try_value)
+                        .get(try_value)
                         .copied()
                         .map(local_name)
-                        .unwrap_or_else(|| ssa_name(try_value));
+                        .unwrap_or_else(|| ssa_name(*try_value));
                     self.output.push_str(&format!(
                         "    {} = {}.value;\n    goto vega_block_{};\n",
                         destination, source, success
                     ));
-                    self.emitted.insert(try_value);
+                    self.emitted.insert(*try_value);
                     return Ok(());
                 }
                 let (ok_type, error_type) = result_types(&operand_type).ok_or_else(|| {
@@ -6632,21 +6632,12 @@ impl<'a> FunctionEmitter<'a> {
                     "    {} = {};\n    if (!{}.ok) goto vega_block_{};\n",
                     temporary, moved, temporary, error
                 ));
-                let try_value = self
-                    .source
-                    .expressions
-                    .iter()
-                    .find(|expression| {
-                        matches!(&expression.kind, FrontendExpressionKind::Try(value) if *value == *operand)
-                    })
-                    .map(|expression| expression.id)
-                    .ok_or_else(|| err(&self.source.name, "CFG Try sin expresión frontend asociada"))?;
                 let destination = self
                     .value_slots
-                    .get(&try_value)
+                    .get(try_value)
                     .copied()
                     .map(local_name)
-                    .unwrap_or_else(|| ssa_name(try_value));
+                    .unwrap_or_else(|| ssa_name(*try_value));
                 if ok_type.is_resource() {
                     let move_symbol = c_move_symbol(ok_type)
                         .ok_or_else(|| err(&self.source.name, "payload Ok sin move C"))?;
@@ -6662,9 +6653,9 @@ impl<'a> FunctionEmitter<'a> {
                     "    {}(&{});\n    goto vega_block_{};\n",
                     result_drop, temporary, success
                 ));
-                self.emitted.insert(try_value);
+                self.emitted.insert(*try_value);
             }
-            Term::Propagate { operand } => {
+            Term::Propagate { operand, result } => {
                 let operand_type = self.expression(*operand)?.ty.clone();
                 if option_payload_type(&operand_type) == Some(&Type::I64)
                     && option_payload_type(&self.resource.owner_model.return_type)
@@ -6707,8 +6698,9 @@ impl<'a> FunctionEmitter<'a> {
                             &block.terminator,
                             Term::Try {
                                 operand: source,
+                                result: try_value,
                                 ..
-                            } if source == operand
+                            } if source == operand && try_value == result
                         )
                     })
                     .collect::<Vec<_>>();
@@ -8160,7 +8152,7 @@ pub fn support_error(frontend: &FrontendModule, resources: &ResourceSsaModule) -
         for block in &resource.blocks {
             match &block.terminator {
                 Term::Jump(_) | Term::Branch { .. } | Term::Return(_) | Term::Unreachable => {}
-                Term::Try { operand, .. } | Term::Propagate { operand } => {
+                Term::Try { operand, .. } | Term::Propagate { operand, .. } => {
                     let operand_type = source
                         .expressions
                         .get(operand.0 as usize)

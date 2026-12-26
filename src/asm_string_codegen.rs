@@ -4385,7 +4385,7 @@ impl<'a> FunctionEmitter<'a> {
                     ));
                 }
                 if matches!(terminator, OwnershipTerminator::Return(Some(value)) if self.returns_from_local(*value, place.local))
-                    || matches!(terminator, OwnershipTerminator::Propagate { operand } if self.returns_from_local(*operand, place.local))
+                    || matches!(terminator, OwnershipTerminator::Propagate { operand, .. } if self.returns_from_local(*operand, place.local))
                 {
                     return Ok(());
                 }
@@ -6244,6 +6244,7 @@ impl<'a> FunctionEmitter<'a> {
             }
             OwnershipTerminator::Try {
                 operand,
+                result: try_value,
                 success,
                 error,
             } => {
@@ -6262,17 +6263,8 @@ impl<'a> FunctionEmitter<'a> {
                         "? requiere el mismo tipo Error; From no tiene conversión verificada ASM",
                     ));
                 }
-                let try_value = self
-                    .function
-                    .expressions
-                    .iter()
-                    .find(|expression| {
-                        matches!(expression.kind, FrontendExpressionKind::Try(value) if value == *operand)
-                    })
-                    .map(|expression| expression.id)
-                    .ok_or_else(|| fail(self.function, "CFG Try sin expresión Try asociada"))?;
-                if self.expression(try_value)?.ty != *ok_ty
-                    || *return_ok != self.expression(try_value)?.ty
+                if self.expression(*try_value)?.ty != *ok_ty
+                    || *return_ok != self.expression(*try_value)?.ty
                 {
                     return Err(fail(
                         self.function,
@@ -6290,17 +6282,17 @@ impl<'a> FunctionEmitter<'a> {
                 self.label(success_label);
                 let payload_width = result_payload_words(ok_ty, self.drop_plans)
                     .ok_or_else(|| fail(self.function, "payload Ok sin layout ASM"))?;
-                let destination = self.value_storage(try_value)?;
+                let destination = self.value_storage(*try_value)?;
                 for index in 0..payload_width {
                     self.line(format!("movq {}, %rax", field(source + 8, index)));
                     self.line(format!("movq %rax, {}", field(destination, index)));
                     self.line(format!("movq $0, {}", field(source + 8, index)));
                 }
                 self.line(format!("movq $2, {}", field(source, 0)));
-                self.emitted.insert(try_value);
+                self.emitted.insert(*try_value);
                 self.line(format!("jmp {}", self.block_label(*success)));
             }
-            OwnershipTerminator::Propagate { operand } => {
+            OwnershipTerminator::Propagate { operand, result: _ } => {
                 let operand_ty = self.expression(*operand)?.ty.clone();
                 let (_, err_ty) = result_types(&operand_ty)
                     .filter(|_| is_supported_result_type(&operand_ty, self.drop_plans))

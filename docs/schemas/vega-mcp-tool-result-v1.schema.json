@@ -28,7 +28,7 @@
       "type": "object"
     },
     "error": {
-      "$ref": "vega-mcp-error-v1.schema.json"
+      "$ref": "urn:vega:mcp-error:v1"
     }
   }
 }

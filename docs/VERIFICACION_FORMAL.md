@@ -87,7 +87,7 @@ Propiedades de overflow, índices, memoria, estados válidos, recursos, concurre
 
 Cada etapa tendrá una relación matemática apropiada entre entrada y salida. Los teoremas de preservación deben cubrir, progresivamente:
 
-1. Fuente, tokens, parser y AST: correspondencia sintáctica, rechazo y diagnósticos; posiciones/errores se tratarán como observables según el contrato fijado.
+1. Fuente UTF-8, lexer, parser y AST: teorema explícito source→tokens→AST sobre gramática/versiones fijadas, precedencia/asociatividad, rechazo de entradas inválidas, spans y diagnósticos; la representación de posiciones (bytes/Unicode/UTF-16) debe quedar definida por contrato.
 2. Resolución, typeck y ownership: preservación de nombres y firmas, derivaciones de tipos, hechos de acceso, modos, LoanId y estado de propietarios. Un programa aceptado satisface el juicio que el modelo atribuye a su AST.
 3. AST a Verified IR: valores, evaluación, efectos, control de flujo, retornos y errores.
 4. Verified IR a Resource SSA: tipos, ValueId/OwnerId/AllocationId/LoanId, ubicación, inicialización, movimiento, préstamo, mutación, propagación y Drop.
@@ -142,6 +142,8 @@ La IA puede sugerir fórmulas, invariantes, lemas o términos de prueba. No pued
 VFV se ampliará usando la misma semántica y los mismos tipos canónicos de Vega. Las futuras familias numéricas (`Float16`, `BFloat16`, `Complex`, `Rational`, `Decimal`, `Quantity`, vectores, matrices, tensores y NDArray), autodiferenciación, colecciones, concurrencia, FFI, Web, Data, RPC, Protobuf/gRPC, contratos de APIs, backend nativo y self-hosting requieren definir sus dominios, operaciones y efectos en la semántica común y probar las transformaciones que los consumen. No se crean dialectos o lógicas por área.
 
 El ecosistema de adaptadores LSP/MCP se conecta mediante [VEGA_AI_INTEGRATION.md](VEGA_AI_INTEGRATION.md); paralelismo y hardware mediante [COMPUTACION_PARALELA_VEGA.md](COMPUTACION_PARALELA_VEGA.md) y [ACELERACION_HARDWARE_VEGA.md](ACELERACION_HARDWARE_VEGA.md); la extensión hacia la confianza de las herramientas mediante [VEGA_VERIFIED_BOOTSTRAP.md](VEGA_VERIFIED_BOOTSTRAP.md) y [VEGA_TRUST_CHAIN.md](VEGA_TRUST_CHAIN.md). Estas áreas no crean un kernel o una semántica adicional.
+
+La implementación inicial de VFV usa tooling host en Rust y kernel Lean 4 fijado según [IMPLEMENTATION_LANGUAGE_POLICY.md](IMPLEMENTATION_LANGUAGE_POLICY.md). La selección de Lean no demuestra la corrección de su kernel/binario/toolchain: estos permanecen explícitos en la base de confianza.
 
 ## 9. Estado actual
 

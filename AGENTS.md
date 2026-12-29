@@ -292,7 +292,8 @@ Cada cambio de memoria, ownership, préstamos, IR, backend, runtime, FFI, colecc
 - Ejecutar formato, check/build, Clippy con warnings como errores, tests unitarios/integración, ejemplos y pruebas de seguridad exigidas por workflows.
 - Si CI falla, corregir en la misma rama/PR de la tarea activa y volver a ejecutar pipeline completo. No abrir PR duplicados.
 - No trabajar directamente sobre main, no fusionar ni cerrar PR sin autorización y respetar dependencias entre ramas/PR.
-- Procurar que archivos nuevos no superen 200 líneas cuando sea viable, dividiendo por responsabilidad; nunca omitir verificaciones por ese límite.
+- Ningún archivo de código fuente de primera parte puede superar 300 líneas lógicas de código, inclusive. La regla cubre Rust, C/C++, headers, ASM, Python, Shell, JavaScript/TypeScript, Vega, ejemplos, tests, fixtures, scripts, templates y código generado de primera parte mantenido en el repositorio. Reporta también las líneas físicas por separado. Ejecuta `python3 tests/architecture/test_source_line_limit.py`; CI exige ese control en `quality`. No omitas ni justifiques archivos largos para hacer pasar el gate: divídelos por responsabilidad conservando implementación y pruebas.
+- El control solo excluye outputs temporales de build y cachés explícitamente enumerados y justificados en `tests/architecture/test_source_line_limit.py`, binarios y dependencias de terceros vendorizadas que se comprueben sin modificaciones. No excluyas directorios enteros de código del proyecto; cualquier nueva excepción debe ser puntual, explícita y justificada.
 - No iniciar el siguiente punto de una fase hasta que el activo esté implementado, conectado a producción, documentado, probado positiva y negativamente, auditado y con CI verde.
 - La entrega indica rama/PR, archivos, commit, pruebas realmente ejecutadas, resultados CI y limitaciones pendientes. Nunca afirmar una prueba o garantía sin evidencia observable.
 

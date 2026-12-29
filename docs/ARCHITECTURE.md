@@ -101,11 +101,21 @@ The following are architectural constraints for every refactoring change:
 7. Update this map only after the resulting structure exists and is verified.
 8. Do not claim the architecture is complete while high-priority monoliths or
    unverified dependency boundaries remain.
+9. Every first-party maintained source file has a hard maximum of 300 logical
+   code lines, inclusive. The automated test also reports physical lines.
+   The gate covers Rust, C/C++, headers, assembly, Python, Shell,
+   JavaScript/TypeScript, Vega, executable examples, tests, fixtures, scripts,
+   source templates, and committed first-party generated source.
+10. The mandatory gate is
+    `python3 tests/architecture/test_source_line_limit.py`; CI includes it in
+    the required `quality` aggregate. It is intentionally blocking while
+    existing oversized files remain.
 
 ## Known large-file work remaining
 
-Line counts below were measured on the `main` baseline `cb1c801` before this
-refactor branch. They are prioritization evidence, not hard file-size limits.
+Physical line counts below were measured on the `main` baseline `cb1c801`
+before this refactor branch. The 300-line requirement applies to logical code
+lines; physical counts are reported separately by the mandatory test.
 
 | Baseline file | Lines | Follow-up |
 |---|---:|---|
@@ -119,6 +129,12 @@ refactor branch. They are prioritization evidence, not hard file-size limits.
 | `ir_lowering.rs` | 3,084 | Identify lowering responsibilities without changing frontend facts or IR semantics. |
 | `typeck.rs` | 2,708 | Preserve type facts and diagnostic behavior. |
 | `checker.rs` | 2,676 | Preserve ownership checker behavior and both existing verification barriers. |
+
+The initial strict scan checks 148 source/fixture files. It found 38 files
+over the logical limit; CI prints both logical and physical counts for every
+violation. No source or test directory is excluded. The scan's explicit
+non-source classifications and temporary-output/cache exclusions are
+documented next to the test implementation.
 
 The complete current milestone status and remaining migration queue are
 maintained in [REFACTORING_ARCHITECTURE_PROGRESS.md](REFACTORING_ARCHITECTURE_PROGRESS.md).

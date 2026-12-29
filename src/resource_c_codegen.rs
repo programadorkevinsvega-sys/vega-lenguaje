@@ -214,7 +214,13 @@ fn is_nominal_owned_type(ty: &Type) -> bool {
             head,
             ownership: crate::verified_ir::ValueOwnership::Owned,
             ..
-        } if !matches!(head.as_str(), "String" | "List" | "Map" | "Option" | "Result" | "Box" | "Shared" | "Weak" | "Mutex")
+        } if !matches!(head.as_str(),
+            "Unit" | "Bool" | "Int" | "UInt" | "Float" | "Char"
+            | "I8" | "I16" | "I32" | "I64" | "I128"
+            | "U8" | "U16" | "U32" | "U64" | "U128"
+            | "F32" | "F64" | "String" | "str" | "List" | "Map"
+            | "Set" | "Option" | "Result" | "Error" | "Box" | "Shared"
+            | "Weak" | "Mutex")
     )
 }
 
@@ -473,6 +479,9 @@ fn c_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
 }
 
 fn c_owned_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
+    if is_error_type(ty) {
+        return Some("lg_Error".into());
+    }
     if is_supported_result(ty) {
         return Some(format!("lg_{}", type_mangle(ty)?));
     }
@@ -528,6 +537,32 @@ fn c_owned_drop(ty: &Type) -> Option<String> {
         Type::Vega { head, args, .. } if head == "String" && args.is_empty() => {
             Some("lg_owned_str_drop".into())
         }
+        Type::Vega { head, args, .. }
+            if args.is_empty()
+                && matches!(
+                    head.as_str(),
+                    "Unit"
+                        | "Bool"
+                        | "Int"
+                        | "UInt"
+                        | "Float"
+                        | "Char"
+                        | "I8"
+                        | "I16"
+                        | "I32"
+                        | "I64"
+                        | "I128"
+                        | "U8"
+                        | "U16"
+                        | "U32"
+                        | "U64"
+                        | "U128"
+                        | "F32"
+                        | "F64"
+                ) =>
+        {
+            None
+        }
         ty if is_supported_map(ty) => Some(format!("lg_owned_{}_drop", map_mangle(ty)?)),
         ty if is_list_string(ty) => Some("lg_drop_List_Str".into()),
         ty if is_supported_list(ty) => Some(format!("{}_drop", owned_list_type(ty)?)),
@@ -539,7 +574,31 @@ fn c_owned_drop(ty: &Type) -> Option<String> {
                 type_mangle(option_payload_type(ty)?)?
             ))
         }
-        Type::Resource(name) => Some(format!("lg_drop_{}", ident(name))),
+        Type::Resource(name)
+            if !matches!(
+                name.as_str(),
+                "Unit"
+                    | "Bool"
+                    | "Int"
+                    | "UInt"
+                    | "Float"
+                    | "Char"
+                    | "I8"
+                    | "I16"
+                    | "I32"
+                    | "I64"
+                    | "I128"
+                    | "U8"
+                    | "U16"
+                    | "U32"
+                    | "U64"
+                    | "U128"
+                    | "F32"
+                    | "F64"
+            ) =>
+        {
+            Some(format!("lg_drop_{}", ident(name)))
+        }
         Type::Vega { ownership, .. }
             if is_nominal_owned_type(ty)
                 && *ownership == crate::verified_ir::ValueOwnership::Owned =>
@@ -548,6 +607,37 @@ fn c_owned_drop(ty: &Type) -> Option<String> {
         }
         _ => None,
     }
+}
+
+fn is_scalar_resource_type(ty: &Type) -> bool {
+    let name = match ty {
+        Type::Resource(name) => Some(name.as_str()),
+        Type::Vega { head, args, .. } if args.is_empty() => Some(head.as_str()),
+        _ => None,
+    };
+    name.is_some_and(|name| {
+        matches!(
+            name,
+            "Unit"
+                | "Bool"
+                | "Int"
+                | "UInt"
+                | "Float"
+                | "Char"
+                | "I8"
+                | "I16"
+                | "I32"
+                | "I64"
+                | "I128"
+                | "U8"
+                | "U16"
+                | "U32"
+                | "U64"
+                | "U128"
+                | "F32"
+                | "F64"
+        )
+    })
 }
 
 fn c_move_symbol(ty: &Type) -> Option<String> {
@@ -1137,7 +1227,7 @@ fn emit_layout_drop_glue(layouts: &[crate::verified_ir::FrontendTypeLayout]) -> 
                             drop_fn,
                             ident(&field.name)
                         ));
-                    } else if field_ty.is_resource() {
+                    } else if field_ty.is_resource() && !is_scalar_resource_type(&field_ty) {
                         return Err(err(
                             "<layouts>",
                             format!(
@@ -1178,7 +1268,7 @@ fn emit_layout_drop_glue(layouts: &[crate::verified_ir::FrontendTypeLayout]) -> 
                                 ident(&variant.name),
                                 field_index
                             ));
-                        } else if field_ty.is_resource() {
+                        } else if field_ty.is_resource() && !is_scalar_resource_type(&field_ty) {
                             return Err(err(
                                 "<layouts>",
                                 format!(

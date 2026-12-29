@@ -1186,7 +1186,25 @@ fn emit_verified_drop_body(
         };
         symbol.ok_or_else(|| format!("no hay símbolo C para el Drop hijo {child:?}"))
     };
-    let mut out = String::new();
+    let child_needs_drop = |child: &LayoutType| {
+        !matches!(
+            child,
+            LayoutType::Unit
+                | LayoutType::Bool
+                | LayoutType::I8
+                | LayoutType::I16
+                | LayoutType::I32
+                | LayoutType::I64
+                | LayoutType::U8
+                | LayoutType::U16
+                | LayoutType::U32
+                | LayoutType::U64
+                | LayoutType::F32
+                | LayoutType::F64
+                | LayoutType::Char
+        )
+    };
+    let mut out = String::from("    (void)v;\n");
     match body {
         Body::String => out.push_str("    lg_drop_str(v);\n"),
         Body::Error => out.push_str("    lg_drop_str(&v->msg);\n"),
@@ -1219,8 +1237,10 @@ fn emit_verified_drop_body(
                         c_ident(&field.name)
                     ));
                 } else {
-                    let drop = child_drop(&field.ty)?;
-                    out.push_str(&format!("    {drop}(&v->f_{});\n", c_ident(&field.name)));
+                    if child_needs_drop(&field.ty) {
+                        let drop = child_drop(&field.ty)?;
+                        out.push_str(&format!("    {drop}(&v->f_{});\n", c_ident(&field.name)));
+                    }
                 }
             }
         }
@@ -1242,12 +1262,14 @@ fn emit_verified_drop_body(
                             index
                         ));
                     } else {
-                        let drop = child_drop(field_ty)?;
-                        out.push_str(&format!(
-                            "        {drop}(&v->as.{}.f{});\n",
-                            c_ident(&variant.name),
-                            index
-                        ));
+                        if child_needs_drop(field_ty) {
+                            let drop = child_drop(field_ty)?;
+                            out.push_str(&format!(
+                                "        {drop}(&v->as.{}.f{});\n",
+                                c_ident(&variant.name),
+                                index
+                            ));
+                        }
                     }
                 }
                 out.push_str("        break;\n");
@@ -1395,6 +1417,8 @@ fn replace_c_function_body(source: &mut String, symbol: &str, body: &str) -> Res
     let parameter_name = &source[start..open];
     let normalized_body = if parameter_name.contains("*value") {
         body.replace("v->", "value->")
+            .replace("(void)v;", "(void)value;")
+            .replace("(v)", "(value)")
     } else {
         body.to_string()
     };

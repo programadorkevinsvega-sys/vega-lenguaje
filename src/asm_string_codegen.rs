@@ -97,7 +97,313 @@ fn type_suffix(ty: &Type) -> Option<String> {
             let (key, value) = map_types(ty)?;
             Some(format!("map_{}_{}", type_suffix(key)?, type_suffix(value)?))
         }
+        Type::Vega { head, args, .. }
+            if !matches!(head.as_str(), "Option" | "Result" | "Error" | "Set") =>
+        {
+            let name = head
+                .chars()
+                .map(|ch| {
+                    if ch.is_ascii_alphanumeric() {
+                        ch.to_ascii_lowercase()
+                    } else {
+                        '_'
+                    }
+                })
+                .collect::<String>();
+            let arguments = args.iter().map(type_suffix).collect::<Option<Vec<_>>>()?;
+            Some(if arguments.is_empty() {
+                format!("struct_{name}")
+            } else {
+                format!("struct_{name}_{}", arguments.join("_"))
+            })
+        }
         _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AsmCapability {
+    Supported,
+    Unsupported(&'static str),
+}
+
+fn classify_resource_instruction(instruction: &ResourceInstruction) -> AsmCapability {
+    use crate::verified_ir::InstructionKind as I;
+    match instruction {
+        I::Allocate {
+            kind: crate::resource_ir::ContainerKind::List | crate::resource_ir::ContainerKind::Map,
+            ..
+        }
+        | I::AllocateString { .. }
+        | I::ConstructStruct { .. }
+        | I::ConstructResult { .. }
+        | I::ListInsert { .. }
+        | I::ListClone { .. }
+        | I::MapInsert { .. }
+        | I::MapRead { .. }
+        | I::ListMutate { .. }
+        | I::ListRead { .. }
+        | I::MapMutate { .. }
+        | I::InitializeOwner { .. }
+        | I::ReadOwner { .. }
+        | I::MoveOwner { .. }
+        | I::BorrowOwner { .. }
+        | I::EndResourceBorrow { .. }
+        | I::DropOwner { .. }
+        | I::AssignOwner { .. }
+        | I::AssignLocal { .. }
+        | I::AssignPlace { .. }
+        | I::BindPattern { .. }
+        | I::Invoke { .. }
+        | I::Evaluate(_)
+        | I::AssumeVariant { .. } => AsmCapability::Supported,
+        I::MapClone { .. } => AsmCapability::Unsupported("MapClone no tiene lowering ASM"),
+        I::Const { .. }
+        | I::LoadCopy { .. }
+        | I::Store { .. }
+        | I::MoveOut { .. }
+        | I::Borrow { .. }
+        | I::EndBorrow { .. }
+        | I::Unary { .. }
+        | I::Binary { .. }
+        | I::Call { .. }
+        | I::Print { .. }
+        | I::Drop { .. } => {
+            AsmCapability::Unsupported("instrucción scalar fuera del dispatch Resource ASM")
+        }
+    }
+}
+
+fn classify_resource_value(value: &crate::resource_ir::ResourceValue) -> AsmCapability {
+    use crate::resource_ir::ResourceValueOperation as V;
+    match &value.kind {
+        V::Bool(_)
+        | V::I64(_)
+        | V::String(_)
+        | V::Local(_)
+        | V::Unary { .. }
+        | V::Binary { .. }
+        | V::Call { .. }
+        | V::Field { .. }
+        | V::Index { .. }
+        | V::Try(_)
+        | V::List(_)
+        | V::Map(_) => AsmCapability::Supported,
+        V::Symbol(name) if name == "None" && is_supported_option_type(&value.ty) => {
+            AsmCapability::Supported
+        }
+        V::Symbol(name) if name == "unit" && value.ty == Type::Unit => AsmCapability::Supported,
+        V::Symbol(_) => AsmCapability::Unsupported("símbolo sin lowering Resource ASM"),
+        V::F64Bits(_) => AsmCapability::Unsupported("Float no tiene representación ASM verificada"),
+        V::Await(_) => AsmCapability::Unsupported("Await no tiene lowering ASM"),
+        V::Lambda { .. } => AsmCapability::Unsupported("Lambda no tiene lowering ASM"),
+    }
+}
+
+fn classify_resource_terminator(terminator: &OwnershipTerminator) -> AsmCapability {
+    match terminator {
+        OwnershipTerminator::Jump(_)
+        | OwnershipTerminator::Branch { .. }
+        | OwnershipTerminator::Match { .. }
+        | OwnershipTerminator::ForNext { .. }
+        | OwnershipTerminator::Try { .. }
+        | OwnershipTerminator::Return(_)
+        | OwnershipTerminator::Propagate { .. }
+        | OwnershipTerminator::Unreachable => AsmCapability::Supported,
+    }
+}
+
+fn classify_asm_type(
+    ty: &Type,
+    drop_plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+) -> AsmCapability {
+    match ty {
+        Type::Unit | Type::Bool | Type::I64 | Type::String => AsmCapability::Supported,
+        Type::F64 => AsmCapability::Unsupported("Float no tiene lowering ASM String"),
+        Type::Resource(name) if name == "Error" => AsmCapability::Supported,
+        Type::Resource(_) => AsmCapability::Unsupported("recurso sin layout ASM concreto"),
+        Type::Vega { head, args, .. }
+            if args.is_empty()
+                && matches!(head.as_str(), "Unit" | "Bool" | "Int" | "String" | "Error") =>
+        {
+            AsmCapability::Supported
+        }
+        Type::Vega { head, .. } if head == "List" => {
+            if is_supported_list_type(ty) {
+                AsmCapability::Supported
+            } else {
+                AsmCapability::Unsupported("List sin especialización física ASM")
+            }
+        }
+        Type::Vega { head, .. } if head == "Map" => {
+            if is_supported_map_type(ty) {
+                AsmCapability::Supported
+            } else if map_types(ty).is_some_and(|(key, _)| !matches!(key, Type::I64 | Type::String))
+            {
+                AsmCapability::Unsupported("Hash/Eq ASM no está verificado para la clave Bool")
+            } else {
+                AsmCapability::Unsupported("Map sin especialización física ASM")
+            }
+        }
+        Type::Vega { head, .. } if head == "Option" => {
+            if is_supported_option_type(ty) {
+                AsmCapability::Supported
+            } else {
+                AsmCapability::Unsupported("Option sin payload ASM soportado")
+            }
+        }
+        Type::Vega { head, .. } if head == "Result" => {
+            if is_supported_result_type(ty, drop_plans) {
+                AsmCapability::Supported
+            } else {
+                AsmCapability::Unsupported("Result sin layout o Drop ASM verificado")
+            }
+        }
+        Type::Vega { .. } => {
+            if is_supported_struct_type(ty, drop_plans) {
+                AsmCapability::Supported
+            } else {
+                AsmCapability::Unsupported("tipo nominal sin layout y Drop ASM verificados")
+            }
+        }
+        Type::Function { .. } => AsmCapability::Unsupported("tipo Function sin representación ASM"),
+        Type::Unknown(_) => AsmCapability::Unsupported("tipo Unknown no puede llegar a ASM"),
+        Type::AnyRead => AsmCapability::Unsupported("AnyRead sin representación Resource ASM"),
+        Type::Ref { .. } => AsmCapability::Unsupported("préstamo sin representación ASM"),
+    }
+}
+
+fn validate_asm_capability_inventory(
+    resources: &crate::resource_ir::ResourceSsaModule,
+    drop_plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+) -> Result<(), Vec<String>> {
+    let mut errors = Vec::new();
+    for function in &resources.functions {
+        for ty in std::iter::once(&function.return_type)
+            .chain(function.locals.iter().map(|local| &local.1))
+            .chain(function.values.iter().map(|value| &value.ty))
+        {
+            if let AsmCapability::Unsupported(reason) = classify_asm_type(ty, drop_plans) {
+                errors.push(format!(
+                    "backend ASM: {} tipo {:?} sin capacidad: {reason}",
+                    function.name, ty
+                ));
+            }
+        }
+        for value in &function.values {
+            if let AsmCapability::Unsupported(reason) = classify_resource_value(value) {
+                errors.push(format!(
+                    "backend ASM: {} ValueId {} sin capacidad: {reason}",
+                    function.name, value.id.0
+                ));
+            }
+        }
+        for block in &function.blocks {
+            for (index, instruction) in block.instructions.iter().enumerate() {
+                if let AsmCapability::Unsupported(reason) =
+                    classify_resource_instruction(instruction)
+                {
+                    errors.push(format!(
+                        "backend ASM: {} bloque {} instrucción {} sin capacidad: {reason}",
+                        function.name, block.id, index
+                    ));
+                }
+            }
+            if let AsmCapability::Unsupported(reason) =
+                classify_resource_terminator(&block.terminator)
+            {
+                errors.push(format!(
+                    "backend ASM: {} bloque {} terminador sin capacidad: {reason}",
+                    function.name, block.id
+                ));
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+#[cfg(test)]
+mod capability_inventory_tests {
+    use super::*;
+    use crate::resource_ir::{ResourceAccess, ResourceValue, ResourceValueOperation};
+    use crate::verified_ir::{Constant, InstructionKind};
+
+    fn option(inner: Type) -> Type {
+        Type::Vega {
+            head: "Option".into(),
+            args: vec![inner],
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        }
+    }
+
+    #[test]
+    fn symbol_inventory_matches_the_only_symbol_lowered_by_resource_asm() {
+        let none = ResourceValue {
+            id: crate::verified_ir::ValueId(0),
+            ty: option(Type::I64),
+            access: ResourceAccess::Own,
+            kind: ResourceValueOperation::Symbol("None".into()),
+        };
+        assert_eq!(classify_resource_value(&none), AsmCapability::Supported);
+
+        let named = ResourceValue {
+            kind: ResourceValueOperation::Symbol("Some".into()),
+            ..none.clone()
+        };
+        assert!(matches!(
+            classify_resource_value(&named),
+            AsmCapability::Unsupported(_)
+        ));
+
+        let unsupported_option = ResourceValue {
+            ty: option(Type::F64),
+            ..none
+        };
+        assert!(matches!(
+            classify_resource_value(&unsupported_option),
+            AsmCapability::Unsupported(_)
+        ));
+    }
+
+    #[test]
+    fn instruction_inventory_rejects_scalar_variants_outside_resource_dispatch() {
+        assert!(matches!(
+            classify_resource_instruction(&InstructionKind::Allocate {
+                allocation: crate::resource_ir::AllocationId(0),
+                value: crate::verified_ir::ValueId(0),
+                owner_slot: None,
+                kind: crate::resource_ir::ContainerKind::List,
+                capacity: 0,
+            }),
+            AsmCapability::Supported
+        ));
+        assert!(matches!(
+            classify_resource_instruction(&InstructionKind::Const {
+                value: Constant::I64(1),
+            }),
+            AsmCapability::Unsupported(_)
+        ));
+    }
+
+    #[test]
+    fn type_inventory_rejects_float_and_accepts_supported_scalars() {
+        let plans = BTreeMap::new();
+        assert_eq!(
+            classify_asm_type(&Type::I64, &plans),
+            AsmCapability::Supported
+        );
+        assert_eq!(
+            classify_asm_type(&Type::Bool, &plans),
+            AsmCapability::Supported
+        );
+        assert!(matches!(
+            classify_asm_type(&Type::F64, &plans),
+            AsmCapability::Unsupported(_)
+        ));
     }
 }
 
@@ -113,14 +419,21 @@ fn list_runtime_name(ty: &Type) -> Option<String> {
     is_supported_list_type(ty).then(|| format!("lg_{}", type_suffix(ty).unwrap()))
 }
 
-fn record_words(ty: &Type) -> Option<usize> {
+fn record_words(
+    ty: &Type,
+    plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+) -> Option<usize> {
     match ty {
         Type::I64 | Type::Bool => Some(1),
         Type::String => Some(STRING_WORDS),
         ty if is_list_type(ty) => Some(LIST_I64_WORDS),
         ty if is_map_type(ty) => Some(MAP_I64_WORDS),
-        _ => None,
+        _ => layout_type(ty).and_then(|layout| layout_words(&layout, plans)),
     }
+}
+
+fn is_nominal_struct_type(ty: &Type) -> bool {
+    matches!(ty, Type::Vega { head, .. } if !matches!(head.as_str(), "List" | "Map" | "Option" | "Result" | "Error" | "Set"))
 }
 
 fn drop_body_for_layout<'a>(
@@ -189,6 +502,28 @@ fn is_supported_struct_type(
     struct_fields_for_type(ty, plans).is_some_and(|fields| {
         fields.iter().all(|field| match &field.ty {
             LayoutType::String | LayoutType::Bool | LayoutType::I64 => true,
+            LayoutType::Named { name, args } if name == "List" && args.len() == 1 => {
+                let Some(element) = type_from_layout(&args[0]) else {
+                    return false;
+                };
+                is_supported_list_type(&Type::Vega {
+                    head: "List".into(),
+                    args: vec![element],
+                    ownership: crate::verified_ir::ValueOwnership::Owned,
+                })
+            }
+            LayoutType::Named { name, args } if name == "Map" && args.len() == 2 => {
+                let (Some(key), Some(value)) =
+                    (type_from_layout(&args[0]), type_from_layout(&args[1]))
+                else {
+                    return false;
+                };
+                is_supported_map_type(&Type::Vega {
+                    head: "Map".into(),
+                    args: vec![key, value],
+                    ownership: crate::verified_ir::ValueOwnership::Owned,
+                })
+            }
             LayoutType::Named { .. } => matches!(
                 drop_body_for_layout(&field.ty, plans),
                 Some(crate::drop_glue::DropGlueBody::Struct { .. })
@@ -235,12 +570,15 @@ fn type_from_layout(layout: &LayoutType) -> Option<Type> {
     }
 }
 
-fn record_bytes(ty: &Type) -> Option<usize> {
-    record_words(ty)?.checked_mul(8)
+fn record_bytes(
+    ty: &Type,
+    plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+) -> Option<usize> {
+    record_words(ty, plans)?.checked_mul(8)
 }
 
 fn is_owner_type(ty: &Type) -> bool {
-    *ty == Type::String || is_map_type(ty) || is_list_type(ty)
+    *ty == Type::String || is_map_type(ty) || is_list_type(ty) || is_nominal_struct_type(ty)
 }
 
 fn drop_runtime_name(ty: &Type) -> Option<String> {
@@ -256,6 +594,8 @@ fn drop_runtime_name(ty: &Type) -> Option<String> {
             "{}_drop",
             list_runtime_name(ty).expect("supported List runtime")
         ))
+    } else if is_nominal_struct_type(ty) {
+        Some(format!("lg_{}_drop", type_suffix(ty)?))
     } else {
         None
     }
@@ -285,6 +625,7 @@ fn is_supported_list_type(ty: &Type) -> bool {
     };
     match element {
         Type::I64 | Type::Bool | Type::String => true,
+        ty if is_nominal_struct_type(ty) => true,
         ty if is_list_type(ty) => is_supported_list_type(ty),
         ty if is_map_type(ty) => is_supported_map_type(ty),
         _ => false,
@@ -385,7 +726,7 @@ fn frame_width(
     } else if is_supported_list_type(ty) {
         LIST_I64_WORDS
     } else if let Some(payload) = option_payload_type(ty).filter(|_| is_supported_option_type(ty)) {
-        1 + record_words(payload).unwrap_or(1)
+        1 + record_words(payload, plans).unwrap_or(1)
     } else if result_types(ty).is_some() {
         layout_type(ty)
             .and_then(|layout| layout_words(&layout, plans))
@@ -438,6 +779,7 @@ fn collect_runtime_types(
     maps: &mut BTreeSet<Type>,
     lists: &mut BTreeSet<Type>,
     has_string: &mut bool,
+    plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
 ) {
     if *ty == Type::String {
         *has_string = true;
@@ -446,7 +788,7 @@ fn collect_runtime_types(
     if let Some(element) = list_element_type(ty) {
         if is_supported_list_type(ty) {
             lists.insert(ty.clone());
-            collect_runtime_types(element, maps, lists, has_string);
+            collect_runtime_types(element, maps, lists, has_string, plans);
         }
         return;
     }
@@ -458,13 +800,23 @@ fn collect_runtime_types(
                 if is_supported_list_type(&list_ty) {
                     lists.insert(list_ty);
                 }
-                collect_runtime_types(element, maps, lists, has_string);
+                collect_runtime_types(element, maps, lists, has_string, plans);
             }
         }
         return;
     }
     if let Some(payload) = option_payload_type(ty) {
-        collect_runtime_types(payload, maps, lists, has_string);
+        collect_runtime_types(payload, maps, lists, has_string, plans);
+        return;
+    }
+    if is_nominal_struct_type(ty) {
+        if let Some(fields) = struct_fields_for_type(ty, plans) {
+            for field in fields {
+                if let Some(field_ty) = type_from_layout(&field.ty) {
+                    collect_runtime_types(&field_ty, maps, lists, has_string, plans);
+                }
+            }
+        }
     }
 }
 
@@ -1463,14 +1815,51 @@ lg_string_from_bool:
 "#
 }
 
-fn list_runtime_for(ty: &Type) -> Option<String> {
+fn struct_drop_runtime_for(
+    ty: &Type,
+    plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+) -> Option<String> {
+    let layout = layout_type(ty)?;
+    let crate::drop_glue::DropGlueBody::Struct { fields } = drop_body_for_layout(&layout, plans)?
+    else {
+        return None;
+    };
+    let width = layout_words(&layout, plans)?;
+    let name = drop_runtime_name(ty)?;
+    let mut body = format!(
+        ".type {name}, @function\n{name}:\n    pushq %rbp\n    movq %rsp, %rbp\n    subq $16, %rsp\n    movq %rdi, -8(%rbp)\n    cmpq $1, 24(%rdi)\n    jne .Lvega_string_invalid_owner\n"
+    );
+    let mut offset = STRUCT_HEADER_WORDS;
+    for field in fields {
+        let field_ty = type_from_layout(&field.ty)?;
+        if let Some(drop) = drop_runtime_name(&field_ty) {
+            body.push_str(&format!(
+                "    movq -8(%rbp), %r10\n    leaq {}(%r10), %rdi\n    call {drop}\n",
+                offset * 8
+            ));
+        }
+        offset = offset.checked_add(layout_words(&field.ty, plans)?)?;
+    }
+    body.push_str("    movq -8(%rbp), %r10\n");
+    for index in 0..width {
+        body.push_str(&format!("    movq $0, {}(%r10)\n", index * 8));
+    }
+    body.push_str("    leave\n    ret\n");
+    body.push_str(&format!(".size {name}, .-{name}\n"));
+    Some(body)
+}
+
+fn list_runtime_for(
+    ty: &Type,
+    plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+) -> Option<String> {
     let element = list_element_type(ty)?;
     if !is_supported_list_type(ty) {
         return None;
     }
     let name = list_runtime_name(ty)?;
-    let size = record_bytes(element)?;
-    let words = record_words(element)?;
+    let size = record_bytes(element, plans)?;
+    let words = record_words(element, plans)?;
     let owned = is_owner_type(element);
     let temp_offset = size + 64;
     let move_clear = if owned {
@@ -1817,15 +2206,18 @@ fn list_runtime_for(ty: &Type) -> Option<String> {
     Some(output)
 }
 
-fn map_runtime_for(ty: &Type) -> Option<String> {
+fn map_runtime_for(
+    ty: &Type,
+    plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
+) -> Option<String> {
     let (key_type, value_type) = map_types(ty)?;
     if !is_supported_map_type(ty) || is_map_i64_i64(ty) {
         return None;
     }
     let name = map_runtime_name(ty)?;
-    let key_bytes = record_bytes(key_type)?;
-    let value_bytes = record_bytes(value_type)?;
-    let value_words = record_words(value_type)?;
+    let key_bytes = record_bytes(key_type, plans)?;
+    let value_bytes = record_bytes(value_type, plans)?;
+    let value_words = record_words(value_type, plans)?;
     let key_offset = 128usize;
     let value_offset = key_offset + key_bytes + value_bytes + 8;
     let clone_stack = (value_offset + value_bytes + 64).div_ceil(16) * 16;
@@ -1833,7 +2225,7 @@ fn map_runtime_for(ty: &Type) -> Option<String> {
     let key_move_clear = if is_owner_type(key_type) {
         format!(
             "    movq -16(%rbp), %rdi\n    movq ${}, %rcx\n    xorl %eax, %eax\n    rep stosq\n",
-            record_words(key_type)?
+            record_words(key_type, plans)?
         )
     } else {
         String::new()
@@ -2154,7 +2546,10 @@ fn map_runtime_for(ty: &Type) -> Option<String> {
     movq -48(%rbp), %rax
     testq %rax, %rax
     jne .L@NAME@_find_exhausted_return
-    jmp .Lvega_map_runtime_failure
+    xorl %eax, %eax
+    xorl %edx, %edx
+    leave
+    ret
 .L@NAME@_find_exhausted_return:
     xorl %edx, %edx
     leave
@@ -2858,6 +3253,7 @@ pub(crate) fn generate(
             }
         }
     }
+    validate_asm_capability_inventory(&resources, drop_plans)?;
     if resources.metadata.declarations.iter().any(|declaration| {
         !matches!(
             declaration.kind,
@@ -2992,6 +3388,7 @@ pub(crate) fn generate(
                 &mut runtime_maps,
                 &mut runtime_lists,
                 &mut contains_string,
+                drop_plans,
             );
         }
         contains_string |= function.return_type == Type::String;
@@ -3034,6 +3431,7 @@ pub(crate) fn generate(
             &mut runtime_maps,
             &mut runtime_lists,
             &mut contains_string,
+            drop_plans,
         );
         for expression in &resource_function.values {
             collect_runtime_types(
@@ -3041,6 +3439,7 @@ pub(crate) fn generate(
                 &mut runtime_maps,
                 &mut runtime_lists,
                 &mut contains_string,
+                drop_plans,
             );
         }
         if resource_function
@@ -3187,17 +3586,32 @@ pub(crate) fn generate(
     if contains_string {
         output.push_str(string_runtime());
     }
+    let mut runtime_structs = BTreeSet::new();
+    for plan in drop_plans.values() {
+        for (layout, body) in &plan.functions {
+            if matches!(body, crate::drop_glue::DropGlueBody::Struct { .. }) {
+                if let Some(ty) = type_from_layout(layout).filter(is_nominal_struct_type) {
+                    runtime_structs.insert(ty);
+                }
+            }
+        }
+    }
+    for ty in runtime_structs {
+        if let Some(runtime) = struct_drop_runtime_for(&ty, drop_plans) {
+            output.push_str(&runtime);
+        }
+    }
     if contains_map || !runtime_lists.is_empty() {
         output.push_str(map_i64_runtime());
         output.push_str(map_i64_projection_runtime());
     }
     for list_type in &runtime_lists {
-        if let Some(runtime) = list_runtime_for(list_type) {
+        if let Some(runtime) = list_runtime_for(list_type, drop_plans) {
             output.push_str(&runtime);
         }
     }
     for map_type in &runtime_maps {
-        if let Some(runtime) = map_runtime_for(map_type) {
+        if let Some(runtime) = map_runtime_for(map_type, drop_plans) {
             output.push_str(&runtime);
         }
     }
@@ -3993,6 +4407,22 @@ impl<'a> FunctionEmitter<'a> {
                         true,
                     )?;
                 }
+                LayoutType::Named { name, args } if name == "List" && args.len() == 1 => {
+                    let field_ty = type_from_layout(&field_layout.ty)
+                        .ok_or_else(|| fail(self.function, "campo List sin tipo ASM"))?;
+                    let runtime = list_runtime_name(&field_ty)
+                        .ok_or_else(|| fail(self.function, "List de campo sin runtime ASM"))?;
+                    self.line(format!("leaq {}(%rbp), %rdi", field_base));
+                    self.line(format!("call {runtime}_drop"));
+                }
+                LayoutType::Named { name, args } if name == "Map" && args.len() == 2 => {
+                    let field_ty = type_from_layout(&field_layout.ty)
+                        .ok_or_else(|| fail(self.function, "campo Map sin tipo ASM"))?;
+                    let runtime = map_runtime_name(&field_ty)
+                        .ok_or_else(|| fail(self.function, "Map de campo sin runtime ASM"))?;
+                    self.line(format!("leaq {}(%rbp), %rdi", field_base));
+                    self.line(format!("call {runtime}_drop"));
+                }
                 LayoutType::I64 | LayoutType::Bool => {}
                 other => {
                     return Err(fail(
@@ -4077,6 +4507,12 @@ impl<'a> FunctionEmitter<'a> {
             if actual == Type::String {
                 self.emit_owned_expression(*argument, pending_moves)?;
                 self.move_record(self.value_storage(*argument)?, field_base);
+            } else if is_supported_list_type(&actual) {
+                self.emit_owned_expression(*argument, pending_moves)?;
+                self.move_list_record(self.value_storage(*argument)?, field_base);
+            } else if is_supported_map_type(&actual) {
+                self.emit_owned_expression(*argument, pending_moves)?;
+                self.move_map_record(self.value_storage(*argument)?, field_base);
             } else if is_supported_struct_type(&actual, self.drop_plans) {
                 self.emit_owned_expression(*argument, pending_moves)?;
                 self.emit_move_aggregate(self.value_storage(*argument)?, field_base, &actual)?;
@@ -4616,6 +5052,9 @@ impl<'a> FunctionEmitter<'a> {
                 source,
                 owner_slot,
             } => self.emit_list_clone(*call, *source, *owner_slot)?,
+            ResourceInstruction::MapClone { .. } => {
+                return Err(fail(self.function, "MapClone no tiene lowering ASM"));
+            }
             ResourceInstruction::MapMutate {
                 call,
                 container,
@@ -5074,10 +5513,20 @@ impl<'a> FunctionEmitter<'a> {
             | ResourceInstruction::ReadOwner { .. }
             | ResourceInstruction::BorrowOwner { .. }
             | ResourceInstruction::EndResourceBorrow { .. } => {}
-            other => {
+            ResourceInstruction::Const { .. }
+            | ResourceInstruction::LoadCopy { .. }
+            | ResourceInstruction::Store { .. }
+            | ResourceInstruction::MoveOut { .. }
+            | ResourceInstruction::Borrow { .. }
+            | ResourceInstruction::EndBorrow { .. }
+            | ResourceInstruction::Unary { .. }
+            | ResourceInstruction::Binary { .. }
+            | ResourceInstruction::Call { .. }
+            | ResourceInstruction::Print { .. }
+            | ResourceInstruction::Drop { .. } => {
                 return Err(fail(
                     self.function,
-                    format!("instrucción Resource SSA sin lowering ASM String: {other:?}"),
+                    format!("instrucción scalar fuera del dispatch Resource ASM: {instruction:?}"),
                 ))
             }
         }
@@ -6386,7 +6835,7 @@ impl<'a> FunctionEmitter<'a> {
                 self.emit_expression(argument, pending_moves)?;
                 let destination = self.value_storage(call)?;
                 self.line(format!("movq $1, {}", field(destination, 0)));
-                for index in 0..record_words(payload)
+                for index in 0..record_words(payload, self.drop_plans)
                     .ok_or_else(|| fail(self.function, "payload Some sin layout"))?
                 {
                     self.line(format!(
@@ -6595,7 +7044,7 @@ impl<'a> FunctionEmitter<'a> {
                     let destination = self.value_storage(call)?;
                     self.line(format!("cmpq $1, {}", field(source, 0)));
                     self.line("jne .Lvega_option_unwrap_failure");
-                    for index in 0..record_words(&expression.ty).unwrap_or(1) {
+                    for index in 0..record_words(&expression.ty, self.drop_plans).unwrap_or(1) {
                         self.line(format!("movq {}, %rax", field(source, index + 1)));
                         self.line(format!("movq %rax, {}", field(destination, index)));
                         if !self.expression(receiver)?.ty.is_copy() {
@@ -6613,7 +7062,7 @@ impl<'a> FunctionEmitter<'a> {
                     let destination = self.value_storage(call)?;
                     self.line(format!("cmpq $1, {}", field(source, 0)));
                     self.line("jne .Lvega_option_unwrap_failure");
-                    for index in 0..record_words(&expression.ty).unwrap_or(1) {
+                    for index in 0..record_words(&expression.ty, self.drop_plans).unwrap_or(1) {
                         self.line(format!("movq {}, %rax", field(source, index + 1)));
                         self.line(format!("movq %rax, {}", field(destination, index)));
                         if !self.expression(receiver)?.ty.is_copy() {
@@ -7052,15 +7501,19 @@ impl<'a> FunctionEmitter<'a> {
                 exit,
             } => {
                 let list_type = self.expression(*iterable)?.ty.clone();
-                if !is_list_i64(&list_type) || *mutable {
+                let element_type = list_element_type(&list_type)
+                    .ok_or_else(|| fail(self.function, "ForNext requiere un List tipado"))?;
+                let supported_element = element_type == &Type::I64
+                    || is_supported_struct_type(element_type, self.drop_plans);
+                if !is_supported_list_type(&list_type) || !supported_element || *mutable {
                     return Err(fail(
                         self.function,
-                        format!("ForNext ASM solo admite iteración read sobre List[Int], recibió {list_type:?}"),
+                        format!("ForNext ASM requiere iteración read de List[Int] o List[Struct] verificado, recibió {list_type:?}"),
                     ));
                 }
                 let binding = match pattern {
                     crate::verified_ir::FrontendPattern::Bind(local)
-                        if self.local_type(*local)?.1 == Type::I64 =>
+                        if self.local_type(*local)?.1 == *element_type =>
                     {
                         Some(*local)
                     }
@@ -7068,7 +7521,7 @@ impl<'a> FunctionEmitter<'a> {
                     _ => {
                         return Err(fail(
                             self.function,
-                            "patrón ForNext ASM incompatible con List[Int]",
+                            "patrón ForNext ASM incompatible con el elemento List",
                         ))
                     }
                 };
@@ -7105,8 +7558,21 @@ impl<'a> FunctionEmitter<'a> {
                     self.line(format!("movq {}, %rcx", field(list, 0)));
                     self.line("testq %rcx, %rcx");
                     self.line("je .Lvega_string_invalid_owner");
-                    self.line("movq (%rcx,%rax,8), %rdx");
-                    self.line(format!("movq %rdx, {}", field(self.frame.local(local)?, 0)));
+                    let destination = self.frame.local(local)?;
+                    if element_type == &Type::I64 {
+                        self.line("movq (%rcx,%rax,8), %rdx");
+                        self.line(format!("movq %rdx, {}", field(destination, 0)));
+                    } else {
+                        let words = record_words(element_type, self.drop_plans)
+                            .ok_or_else(|| fail(self.function, "elemento List sin layout"))?;
+                        self.line(format!("imulq ${}, %rax", words * 8));
+                        self.line("jo .Lvega_string_invalid_owner");
+                        self.line("addq %rax, %rcx");
+                        for index in STRUCT_HEADER_WORDS..words {
+                            self.line(format!("movq {}(%rcx), %rdx", index * 8));
+                            self.line(format!("movq %rdx, {}", field(destination, index)));
+                        }
+                    }
                 }
                 self.line(format!("incq {}", field(index_slot, 0)));
                 self.line(format!("jmp {}", self.block_label(*body)));
@@ -7278,7 +7744,7 @@ impl<'a> FunctionEmitter<'a> {
                     self.line("jne .Lvega_string_invalid_owner");
                     self.line(format!("jmp {}", self.block_label(*error)));
                     self.label(success_label);
-                    let payload_width = record_words(payload_ty)
+                    let payload_width = record_words(payload_ty, self.drop_plans)
                         .ok_or_else(|| fail(self.function, "payload Option sin layout"))?;
                     let destination = self.value_storage(*try_value)?;
                     for index in 0..payload_width {
@@ -7294,7 +7760,7 @@ impl<'a> FunctionEmitter<'a> {
                 let (ok_ty, err_ty) = result_types(&operand_ty)
                     .filter(|_| is_supported_result_type(&operand_ty, self.drop_plans))
                     .ok_or_else(|| fail(self.function, "? requiere Result con layout/Drop ASM"))?;
-                let (return_ok, return_err) = result_types(&self.resources.return_type)
+                let (_, return_err) = result_types(&self.resources.return_type)
                     .filter(|_| {
                         is_supported_result_type(&self.resources.return_type, self.drop_plans)
                     })
@@ -7308,9 +7774,7 @@ impl<'a> FunctionEmitter<'a> {
                         "? requiere un From resuelto y verificado en el IR",
                     ));
                 }
-                if self.expression(*try_value)?.ty != *ok_ty
-                    || *return_ok != self.expression(*try_value)?.ty
-                {
+                if self.expression(*try_value)?.ty != *ok_ty {
                     return Err(fail(
                         self.function,
                         "payload Ok de ? no coincide con el retorno",

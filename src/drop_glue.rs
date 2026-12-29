@@ -1368,10 +1368,38 @@ pub fn build_module_drop_plans(
                 continue;
             }
         }
-        // Owned/move-only values with no resources (e.g. a struct of integers)
-        // have no destructor and therefore correctly produce no Drop plan.
+        // Preserve a concrete aggregate layout for owner structs whose fields
+        // need no destructor. Backends still need the verified field offsets
+        // and move width even though dropping this specialization is a no-op.
         if let Some(plan) = plan {
             plans.insert(root, plan);
+        } else if let LayoutType::Named { name, args } = &root {
+            if let Some(FrontendTypeLayout {
+                generic_params,
+                kind: FrontendTypeLayoutKind::Struct { fields },
+                ..
+            }) = verified_layouts.get(name)
+            {
+                let substitutions = generic_params
+                    .iter()
+                    .zip(args.iter())
+                    .map(|(parameter, argument)| (parameter.name.clone(), argument.clone()))
+                    .collect::<BTreeMap<_, _>>();
+                let fields = fields
+                    .iter()
+                    .map(|field| DropFieldCall {
+                        name: field.name.clone(),
+                        ty: substitute(&field.ty, &substitutions),
+                    })
+                    .collect();
+                plans.insert(
+                    root.clone(),
+                    DropGluePlan {
+                        root: root.clone(),
+                        functions: BTreeMap::from([(root, DropGlueBody::Struct { fields })]),
+                    },
+                );
+            }
         }
     }
 

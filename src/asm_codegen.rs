@@ -847,6 +847,79 @@ __attribute__((destructor)) static void verify_memory_balance(void) {
         std::fs::remove_dir_all(directory).expect("limpiar directorio temporal");
     }
 
+    fn assert_owner_fixture_parity(source: &str, expected: &[u8], label: &str) {
+        let module = lower_verified_source(source).expect("fixture frontend verificado");
+        let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
+            .expect("fixture Resource verificado");
+        let assembly = generate_from_verified_backend(&backend).expect("ASM nativo generado");
+        let c_source = crate::codegen::generate_from_verified_backend(&backend)
+            .expect("C generado desde Resource verificada");
+        static NEXT_TEMP_ID: std::sync::atomic::AtomicUsize =
+            std::sync::atomic::AtomicUsize::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "vega_owner_parity_{}_{}_{}",
+            label,
+            std::process::id(),
+            NEXT_TEMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&directory).expect("directorio temporal");
+        let assembly_path = directory.join("fixture.s");
+        let c_path = directory.join("fixture.c");
+        let asm_executable = directory.join("fixture_asm");
+        let c_executable = directory.join("fixture_c");
+        std::fs::write(&assembly_path, assembly).expect("escribir ASM");
+        std::fs::write(&c_path, c_source).expect("escribir C");
+        for (path, executable, c_backend) in [
+            (&assembly_path, &asm_executable, false),
+            (&c_path, &c_executable, true),
+        ] {
+            let mut command = Command::new("cc");
+            if c_backend {
+                command.args(["-std=gnu11"]);
+            }
+            let compiled = command
+                .arg("-o")
+                .arg(executable)
+                .arg(path)
+                .output()
+                .unwrap();
+            assert!(
+                compiled.status.success(),
+                "{} compile failed: {}",
+                if c_backend { "C" } else { "ASM" },
+                String::from_utf8_lossy(&compiled.stderr)
+            );
+        }
+        let run_asm = Command::new(&asm_executable)
+            .output()
+            .expect("ejecutar ASM");
+        let run_c = Command::new(&c_executable).output().expect("ejecutar C");
+        assert!(run_asm.status.success(), "ASM: {:?}", run_asm);
+        assert!(run_c.status.success(), "C: {:?}", run_c);
+        assert_eq!(run_asm.stdout, expected);
+        assert_eq!(run_c.stdout, expected);
+        assert_eq!(run_asm.stdout, run_c.stdout);
+        std::fs::remove_dir_all(directory).expect("limpiar directorio temporal");
+    }
+
+    #[test]
+    fn list_of_nested_owner_structs_has_c_asm_parity() {
+        assert_owner_fixture_parity(
+            include_str!("../tests/seguridad/positivos/destruccion_caminos.lang"),
+            include_bytes!("../tests/seguridad/positivos/destruccion_caminos.expected"),
+            "list_envelope",
+        );
+    }
+
+    #[test]
+    fn specialized_generic_struct_and_resizing_string_map_have_c_asm_parity() {
+        assert_owner_fixture_parity(
+            include_str!("../tests/seguridad/positivos/estres_colecciones.lang"),
+            include_bytes!("../tests/seguridad/positivos/estres_colecciones.expected"),
+            "caja_int",
+        );
+    }
+
     #[test]
     fn asm_rejects_unimplemented_to_string_before_emitting_code() {
         let module = lower_verified_source("fn main():\n    print(to_string(1.5))\n")

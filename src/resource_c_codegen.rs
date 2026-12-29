@@ -1587,11 +1587,12 @@ fn emit_owned_list_instance_body(
     format!(
         "typedef struct {{ {element_c} *ptr; uint64_t *ids; int64_t len; int64_t cap; }} {list};\n\
          typedef struct {{ const {element_c} *ptr; int64_t len; }} {view};\n\
+         /* Validacion estructural O(1); los slots se validan al consumirlos. */\n\
          static inline void {list}_validate(const {list} *list) {{\n\
              if (list == NULL || list->len < 0 || list->cap < 0 || list->len > list->cap) lg_panic(\"estado {list} invalido\");\n\
              if (list->cap == 0) {{ if (list->len != 0 || list->ptr != NULL || list->ids != NULL) lg_panic(\"buffer {list} invalido\"); return; }}\n\
              if (list->ptr == NULL || list->ids == NULL) lg_panic(\"buffer {list} ausente\");\n\
-             for (int64_t i = 0; i < list->len; i++) {{ if (list->ids[i] == 0) lg_panic(\"ID de elemento {list} ausente\"); {validate_element} }}\n\
+             /* Los slots se comprueban al consumirlos, no en cada push/reserve. */\n\
          }}\n\
          static inline void {list}_view_validate({view} view) {{ if (view.len < 0 || (view.len > 0 && view.ptr == NULL)) lg_panic(\"vista {list} invalida\"); }}\n\
          static inline bool {list}_reserve({list} *l, int64_t requested) {{\n\
@@ -1629,12 +1630,12 @@ fn emit_owned_list_instance_body(
          }}\n\
          static inline void {list}_clear({list} *list) {{\n\
              {list}_validate(list);\n\
-             for (int64_t i = list->len; i-- > 0;) {{ lg_runtime_retire_id(&list->ids[i]); {element_drop} }}\n\
+             for (int64_t i = list->len; i-- > 0;) {{ {validate_element} lg_runtime_retire_id(&list->ids[i]); {element_drop} }}\n\
              list->len = 0;\n\
          }}\n\
          static inline void {list}_drop({list} *list) {{\n\
              {list}_validate(list);\n\
-             for (int64_t i = list->len; i-- > 0;) {{ lg_runtime_retire_id(&list->ids[i]); {element_drop} }}\n\
+             for (int64_t i = list->len; i-- > 0;) {{ {validate_element} lg_runtime_retire_id(&list->ids[i]); {element_drop} }}\n\
              lg_runtime_release_list_storage(list->ptr, list->ids); *list = ({list}){{ 0 }};\n\
          }}\n\
          static inline void lg_drop_List_{suffix}({list} *v) {{ {list}_drop(v); }}\n\

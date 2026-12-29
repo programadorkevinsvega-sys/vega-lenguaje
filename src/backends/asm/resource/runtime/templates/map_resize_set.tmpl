@@ -1,0 +1,178 @@
+
+.type {name}_resize, @function
+{name}_resize:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $80, %rsp
+    movq %rdi, -8(%rbp)
+    movq 0(%rdi), %rax
+    movq %rax, -16(%rbp)
+    movq 16(%rdi), %rax
+    movabsq $0x03ffffffffffffff, %rcx
+    cmpq %rcx, %rax
+    ja .Lvega_map_runtime_failure
+    movq %rax, -24(%rbp)
+    shlq $1, %rax
+    jo .Lvega_map_runtime_failure
+    movq %rax, -32(%rbp)
+    movq %rax, %rdi
+    movq $64, %rsi
+    call calloc@PLT
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq %rax, -40(%rbp)
+    movq -8(%rbp), %r10
+    movq %rax, 0(%r10)
+    movq -32(%rbp), %rax
+    movq %rax, 16(%r10)
+    movq $0, 8(%r10)
+    movq $0, -48(%rbp)
+.L{name}_resize_loop:
+    movq -48(%rbp), %rax
+    cmpq -24(%rbp), %rax
+    jae .L{name}_resize_done
+    shlq $6, %rax
+    addq -16(%rbp), %rax
+    movq %rax, -56(%rbp)
+    cmpq $1, 0(%rax)
+    jne .L{name}_resize_next
+    movq 8(%rax), %rcx
+    movq -32(%rbp), %rdx
+    decq %rdx
+    andq %rdx, %rcx
+.L{name}_resize_probe:
+    movq %rcx, %rdx
+    shlq $6, %rdx
+    addq -40(%rbp), %rdx
+    cmpq $0, 0(%rdx)
+    je .L{name}_resize_place
+    incq %rcx
+    movq -32(%rbp), %rdx
+    decq %rdx
+    andq %rdx, %rcx
+    jmp .L{name}_resize_probe
+.L{name}_resize_place:
+    movq -56(%rbp), %rsi
+    movq %rdx, %rdi
+    movq $8, %rcx
+    rep movsq
+    movq -8(%rbp), %r10
+    incq 8(%r10)
+.L{name}_resize_next:
+    incq -48(%rbp)
+    jmp .L{name}_resize_loop
+.L{name}_resize_done:
+    movq -16(%rbp), %rdi
+    call free@PLT
+    leave
+    ret
+.size {name}_resize, .-{name}_resize
+
+.type {name}_set, @function
+{name}_set:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $96, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    movq %rdx, -24(%rbp)
+.L{name}_set_find:
+    movq -8(%rbp), %rdi
+    movq -16(%rbp), %rsi
+    call {name}_find
+    testq %rax, %rax
+    je .L{name}_set_resize
+    movq %rax, -32(%rbp)
+    cmpq $1, %rdx
+    je .L{name}_set_update
+    movq -8(%rbp), %r10
+    movq 8(%r10), %rax
+    movq 16(%r10), %rcx
+    cmpq %rcx, %rax
+    jae .L{name}_set_resize
+    movq ${key_bytes}, %rdi
+    call malloc@PLT
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq %rax, -40(%rbp)
+    movq ${value_bytes}, %rdi
+    call malloc@PLT
+    testq %rax, %rax
+    je .L{name}_set_free_key
+    movq %rax, -48(%rbp)
+    movq -16(%rbp), %rsi
+    movq -40(%rbp), %rdi
+    movq ${key_bytes}, %rcx
+    rep movsb
+{key_move_clear_set}    movq -24(%rbp), %rsi
+    movq -48(%rbp), %rdi
+    movq ${value_bytes}, %rcx
+    rep movsb
+{value_move_clear_set}    movq -32(%rbp), %r10
+    movq $1, 0(%r10)
+    movq -8(%rbp), %r10
+    movq 24(%r10), %rsi
+    movq -40(%rbp), %rdi
+    call {name}_hash_key
+    movq -32(%rbp), %r10
+    movq %rax, 8(%r10)
+    movq -8(%rbp), %r10
+    movq 64(%r10), %rax
+    cmpq $-1, %rax
+    je .Lvega_map_runtime_failure
+    movq -32(%rbp), %r10
+    movq %rax, 16(%r10)
+    movq -40(%rbp), %rax
+    movq %rax, 40(%r10)
+    movq -48(%rbp), %rax
+    movq %rax, 48(%r10)
+    movq -8(%rbp), %r10
+    incq 64(%r10)
+    movq -32(%rbp), %r10
+    call lg_map_i64_next_id
+    movq -32(%rbp), %r10
+    movq %rax, 24(%r10)
+    call lg_map_i64_next_id
+    movq -32(%rbp), %r10
+    movq %rax, 32(%r10)
+    movq -8(%rbp), %r10
+    incq 8(%r10)
+    movq -32(%rbp), %rax
+    leave
+    ret
+.L{name}_set_update:
+{key_drop_incoming}    movq -32(%rbp), %r10
+{value_drop_stored}    movq -32(%rbp), %r10
+    movq 48(%r10), %rdi
+    call free@PLT
+    movq -32(%rbp), %r10
+    leaq 32(%r10), %rdi
+    call lg_map_i64_retire_id
+    movq ${value_bytes}, %rdi
+    call malloc@PLT
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq %rax, -48(%rbp)
+    movq -24(%rbp), %rsi
+    movq %rax, %rdi
+    movq ${value_bytes}, %rcx
+    rep movsb
+{value_move_clear_set}    movq -32(%rbp), %r10
+    movq -48(%rbp), %rax
+    movq %rax, 48(%r10)
+    leaq 32(%r10), %rdi
+    call lg_map_i64_next_id
+    movq -32(%rbp), %r10
+    movq %rax, 32(%r10)
+    movq -32(%rbp), %rax
+    leave
+    ret
+.L{name}_set_free_key:
+    movq -40(%rbp), %rdi
+    call free@PLT
+    jmp .Lvega_map_runtime_failure
+.L{name}_set_resize:
+    movq -8(%rbp), %rdi
+    call {name}_resize
+    jmp .L{name}_set_find
+.size {name}_set, .-{name}_set

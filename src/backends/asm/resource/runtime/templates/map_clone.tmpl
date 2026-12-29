@@ -1,0 +1,49 @@
+
+.type {name}_clone, @function
+{name}_clone:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq ${clone_stack}, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    movq %rdx, -24(%rbp)
+    movq %rcx, -32(%rbp)
+    movq %r8, -40(%rbp)
+    cmpq $1, 56(%rdi)
+    jne .Lvega_map_runtime_failure
+    movq 8(%rdi), %rsi
+    movq -16(%rbp), %rdi
+    movq -24(%rbp), %rdx
+    movq -32(%rbp), %rcx
+    movq -40(%rbp), %r8
+    call {name}_init
+    movq $0, -48(%rbp)
+.L{name}_clone_loop:
+    movq -48(%rbp), %rax
+    movq -8(%rbp), %r10
+    cmpq 16(%r10), %rax
+    jae .L{name}_clone_done
+    shlq $6, %rax
+    addq 0(%r10), %rax
+    movq %rax, -56(%rbp)
+    cmpq $1, 0(%rax)
+    jne .L{name}_clone_next
+    movq -56(%rbp), %r10
+{clone_key_for_copy}{clone_value_for_copy}    movq -16(%rbp), %rdi
+    leaq -{key_offset}(%rbp), %rsi
+    leaq -{value_offset}(%rbp), %rdx
+    call {name}_set
+    movq -56(%rbp), %r10
+    movq 16(%r10), %rdx
+    movq %rdx, 16(%rax)
+.L{name}_clone_next:
+    incq -48(%rbp)
+    jmp .L{name}_clone_loop
+.L{name}_clone_done:
+    movq -8(%rbp), %r10
+    movq 64(%r10), %rax
+    movq -16(%rbp), %r10
+    movq %rax, 64(%r10)
+    leave
+    ret
+.size {name}_clone, .-{name}_clone

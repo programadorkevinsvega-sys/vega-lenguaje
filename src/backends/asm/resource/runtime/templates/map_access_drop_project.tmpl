@@ -1,0 +1,278 @@
+
+.type {name}_get, @function
+{name}_get:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $96, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    movq %rdx, -24(%rbp)
+    movq %rcx, -32(%rbp)
+    movq %r8, -40(%rbp)
+    movq %r9, -48(%rbp)
+    movq -24(%rbp), %r11
+{option_clear}    movq -8(%rbp), %rdi
+    movq -16(%rbp), %rsi
+    call {name}_find
+    cmpq $1, %rdx
+    jne .L{name}_get_done
+    movq %rax, -56(%rbp)
+    movq -56(%rbp), %r10
+    movq 48(%r10), %rdi
+    movq -24(%rbp), %r11
+    leaq 8(%r11), %rsi
+    movq -32(%rbp), %rdx
+    movq -40(%rbp), %rcx
+    movq -48(%rbp), %r8
+{clone_get_value}
+    movq -24(%rbp), %r11
+    movq $1, 0(%r11)
+.L{name}_get_done:
+    leave
+    ret
+.size {name}_get, .-{name}_get
+
+.type {name}_contains, @function
+{name}_contains:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $16, %rsp
+    call {name}_find
+    movq %rdx, %rax
+    leave
+    ret
+.size {name}_contains, .-{name}_contains
+
+.type {name}_remove, @function
+{name}_remove:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $96, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    movq %rdx, -24(%rbp)
+    movq %rcx, -32(%rbp)
+    movq %r8, -40(%rbp)
+    movq %r9, -48(%rbp)
+    movq -24(%rbp), %r11
+{option_clear}    movq -8(%rbp), %rdi
+    movq -16(%rbp), %rsi
+    call {name}_find
+    cmpq $1, %rdx
+    jne .L{name}_remove_done
+    movq %rax, -56(%rbp)
+    movq -56(%rbp), %r10
+    movq 48(%r10), %rsi
+    movq -24(%rbp), %r11
+    leaq 8(%r11), %rdi
+    movq ${value_bytes}, %rcx
+    rep movsb
+    movq -56(%rbp), %r10
+{key_drop_stored}    movq -56(%rbp), %r10
+    movq 40(%r10), %rdi
+    call free@PLT
+    movq -56(%rbp), %r10
+    movq 48(%r10), %rdi
+    call free@PLT
+    movq -56(%rbp), %r10
+    leaq 24(%r10), %rdi
+    call lg_map_i64_retire_id
+    movq -56(%rbp), %r10
+    leaq 32(%r10), %rdi
+    call lg_map_i64_retire_id
+    movq -56(%rbp), %r10
+    movq $2, 0(%r10)
+    movq $0, 8(%r10)
+    movq $0, 16(%r10)
+    movq $0, 24(%r10)
+    movq $0, 32(%r10)
+    movq $0, 40(%r10)
+    movq $0, 48(%r10)
+    movq -8(%rbp), %r10
+    decq 8(%r10)
+    movq -24(%rbp), %r11
+    movq $1, 0(%r11)
+.L{name}_remove_done:
+    leave
+    ret
+.size {name}_remove, .-{name}_remove
+
+.type {name}_clear, @function
+{name}_clear:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $64, %rsp
+    movq %rdi, -8(%rbp)
+    cmpq $1, 56(%rdi)
+    jne .Lvega_map_runtime_failure
+    movq $0, -16(%rbp)
+.L{name}_clear_loop:
+    movq -16(%rbp), %rax
+    movq -8(%rbp), %r10
+    cmpq 16(%r10), %rax
+    jae .L{name}_clear_done
+    shlq $6, %rax
+    addq 0(%r10), %rax
+    movq %rax, -24(%rbp)
+    cmpq $1, 0(%rax)
+    jne .L{name}_clear_reset
+    movq 40(%rax), %rax
+    movq %rax, -40(%rbp)
+    movq -24(%rbp), %r10
+    movq 48(%r10), %rax
+    movq %rax, -48(%rbp)
+{key_drop_clear}{value_drop_clear}    movq -40(%rbp), %rdi
+    call free@PLT
+    movq -48(%rbp), %rdi
+    call free@PLT
+    movq -24(%rbp), %r10
+    leaq 24(%r10), %rdi
+    call lg_map_i64_retire_id
+    movq -24(%rbp), %r10
+    leaq 32(%r10), %rdi
+    call lg_map_i64_retire_id
+.L{name}_clear_reset:
+    movq -24(%rbp), %rdi
+    movq $8, %rcx
+    xorl %eax, %eax
+    rep stosq
+    incq -16(%rbp)
+    jmp .L{name}_clear_loop
+.L{name}_clear_done:
+    movq -8(%rbp), %r10
+    movq $0, 8(%r10)
+    movq $0, 64(%r10)
+    leave
+    ret
+.size {name}_clear, .-{name}_clear
+
+.type {name}_drop, @function
+{name}_drop:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $16, %rsp
+    movq %rdi, -8(%rbp)
+    cmpq $1, 56(%rdi)
+    jne .Lvega_map_runtime_failure
+    call {name}_clear
+    movq -8(%rbp), %rax
+    movq 0(%rax), %rdi
+    call free@PLT
+    movq -8(%rbp), %rdi
+    movq $0, 0(%rdi)
+    movq $0, 8(%rdi)
+    movq $0, 16(%rdi)
+    movq $0, 24(%rdi)
+    movq $0, 32(%rdi)
+    movq $0, 40(%rdi)
+    movq $0, 48(%rdi)
+    movq $0, 56(%rdi)
+    movq $0, 64(%rdi)
+    leave
+    ret
+.size {name}_drop, .-{name}_drop
+
+.type {name}_project, @function
+{name}_project:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $128, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    movq %rdx, -24(%rbp)
+    movq %rcx, -32(%rbp)
+    movq %r8, -40(%rbp)
+    movq %r9, -48(%rbp)
+    movq 8(%rdi), %rsi
+    movq %rsi, -56(%rbp)
+    movq -48(%rbp), %rax
+    testq %rax, %rax
+    jne .L{name}_project_init_values
+    movq -16(%rbp), %rdi
+    movq -24(%rbp), %rdx
+    movq -32(%rbp), %rcx
+    movq -40(%rbp), %r8
+    call {key_list_name}_init
+    jmp .L{name}_project_init_done
+.L{name}_project_init_values:
+    movq -16(%rbp), %rdi
+    movq -24(%rbp), %rdx
+    movq -32(%rbp), %rcx
+    movq -40(%rbp), %r8
+    call {value_list_name}_init
+.L{name}_project_init_done:
+    movq $0, -64(%rbp)
+    movq $0, -72(%rbp)
+.L{name}_project_output:
+    movq -64(%rbp), %rax
+    cmpq -56(%rbp), %rax
+    jae .L{name}_project_done
+    movq $0, -80(%rbp)
+    movq $0, -88(%rbp)
+    movq $-1, -96(%rbp)
+    movq $0, -104(%rbp)
+.L{name}_project_scan:
+    movq -104(%rbp), %rax
+    movq -8(%rbp), %r10
+    cmpq 16(%r10), %rax
+    jae .L{name}_project_select
+    shlq $6, %rax
+    addq 0(%r10), %rax
+    cmpq $1, 0(%rax)
+    jne .L{name}_project_next
+    movq 16(%rax), %rcx
+    cmpq $0, -72(%rbp)
+    je .L{name}_project_candidate
+    cmpq -80(%rbp), %rcx
+    jbe .L{name}_project_next
+.L{name}_project_candidate:
+    cmpq -96(%rbp), %rcx
+    jae .L{name}_project_next
+    movq %rcx, -96(%rbp)
+    movq %rax, -88(%rbp)
+.L{name}_project_next:
+    incq -104(%rbp)
+    jmp .L{name}_project_scan
+.L{name}_project_select:
+    movq -88(%rbp), %r10
+    testq %r10, %r10
+    je .Lvega_map_runtime_failure
+    movq -48(%rbp), %rax
+    cmpq $0, %rax
+    jne .L{name}_project_value
+    movq 40(%r10), %rsi
+    jmp .L{name}_project_push
+.L{name}_project_value:
+    movq 48(%r10), %rsi
+.L{name}_project_push:
+    movq -48(%rbp), %rax
+    testq %rax, %rax
+    jne .L{name}_project_push_value
+    movq -16(%rbp), %rdi
+    call {key_list_name}_push_clone
+    jmp .L{name}_project_push_done
+.L{name}_project_push_value:
+    movq -16(%rbp), %rdi
+    call {value_list_name}_push_clone
+.L{name}_project_push_done:
+    movq -96(%rbp), %rax
+    movq %rax, -80(%rbp)
+    movq $1, -72(%rbp)
+    incq -64(%rbp)
+    jmp .L{name}_project_output
+.L{name}_project_done:
+    leave
+    ret
+.size {name}_project, .-{name}_project
+
+.type {name}_keys, @function
+{name}_keys:
+    movq $0, %r9
+    jmp {name}_project
+.size {name}_keys, .-{name}_keys
+
+.type {name}_values, @function
+{name}_values:
+    movq $1, %r9
+    jmp {name}_project
+.size {name}_values, .-{name}_values

@@ -1,0 +1,33 @@
+
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $32, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    movq 8(%rdi), %rax
+    cmpq 8(%rsi), %rax
+    jne .L@NAME@_eq_false
+    testq %rax, %rax
+    je .L@NAME@_eq_true
+    movq 0(%rdi), %rdi
+    testq %rdi, %rdi
+    je .Lvega_map_runtime_failure
+    movq 0(%rsi), %rsi
+    testq %rsi, %rsi
+    je .Lvega_map_runtime_failure
+    movq -8(%rbp), %rdx
+    movq 8(%rdx), %rdx
+    call memcmp@PLT
+    testl %eax, %eax
+    sete %al
+    movzbq %al, %rax
+    leave
+    ret
+.L@NAME@_eq_false:
+    xorl %eax, %eax
+    leave
+    ret
+.L@NAME@_eq_true:
+    movq $1, %rax
+    leave
+    ret

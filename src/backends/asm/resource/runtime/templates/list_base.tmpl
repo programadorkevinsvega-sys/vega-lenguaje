@@ -1,0 +1,181 @@
+
+.type {name}_init, @function
+{name}_init:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $64, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    movq %rdx, -24(%rbp)
+    movq %rcx, -32(%rbp)
+    movq %r8, -40(%rbp)
+    cmpq $4, -16(%rbp)
+    jae .L{name}_init_capacity
+    movq $4, -16(%rbp)
+.L{name}_init_capacity:
+    movq -16(%rbp), %rax
+    movabsq ${max_capacity}, %rcx
+    cmpq %rcx, %rax
+    ja .Lvega_map_runtime_failure
+    imulq ${size}, %rax
+    jo .Lvega_map_runtime_failure
+    movq %rax, %rdi
+    movq $1, %rsi
+    call calloc@PLT
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq %rax, -48(%rbp)
+    movq -16(%rbp), %rdi
+    movq $8, %rsi
+    call calloc@PLT
+    testq %rax, %rax
+    je .L{name}_init_ids_failed
+    movq -8(%rbp), %r10
+    movq -48(%rbp), %rcx
+    movq %rcx, 0(%r10)
+    movq %rax, 8(%r10)
+    movq $0, 16(%r10)
+    movq -16(%rbp), %rcx
+    movq %rcx, 24(%r10)
+    movq -24(%rbp), %rcx
+    movq %rcx, 32(%r10)
+    movq -32(%rbp), %rcx
+    movq %rcx, 40(%r10)
+    movq -40(%rbp), %rcx
+    movq %rcx, 48(%r10)
+    movq $1, 56(%r10)
+    leave
+    ret
+.L{name}_init_ids_failed:
+    movq -48(%rbp), %rdi
+    call free@PLT
+    jmp .Lvega_map_runtime_failure
+.size {name}_init, .-{name}_init
+
+.type {name}_push, @function
+{name}_push:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $80, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    cmpq $1, 56(%rdi)
+    jne .Lvega_map_runtime_failure
+    movq 16(%rdi), %rax
+    testq %rax, %rax
+    js .Lvega_map_runtime_failure
+    movq %rax, -24(%rbp)
+    movq 24(%rdi), %rcx
+    testq %rcx, %rcx
+    je .Lvega_map_runtime_failure
+    cmpq %rcx, %rax
+    jb .L{name}_push_store
+    movq %rcx, %rax
+    movabsq ${max_capacity}, %rdx
+    cmpq %rdx, %rax
+    jae .Lvega_map_runtime_failure
+    shlq $1, %rax
+    jo .Lvega_map_runtime_failure
+    movq %rax, -32(%rbp)
+    imulq ${size}, %rax
+    jo .Lvega_map_runtime_failure
+    movq %rax, %rsi
+    movq 0(%rdi), %rdi
+    call realloc@PLT
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq -8(%rbp), %r10
+    movq %rax, 0(%r10)
+    movq -32(%rbp), %rax
+    movq %rax, %rsi
+    shlq $3, %rsi
+    movq 8(%r10), %rdi
+    call realloc@PLT
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq -8(%rbp), %r10
+    movq %rax, 8(%r10)
+    movq -32(%rbp), %rax
+    movq %rax, 24(%r10)
+.L{name}_push_store:
+    movq -8(%rbp), %r10
+    movq -24(%rbp), %rax
+    imulq ${size}, %rax
+    jo .Lvega_map_runtime_failure
+    addq 0(%r10), %rax
+    movq %rax, -40(%rbp)
+    movq -16(%rbp), %rsi
+    movq %rax, %rdi
+    movq ${size}, %rcx
+    rep movsb
+{move_clear}    call lg_map_i64_next_id
+    movq -8(%rbp), %r10
+    movq -24(%rbp), %rdx
+    movq 8(%r10), %rcx
+    movq %rax, (%rcx,%rdx,8)
+    incq 16(%r10)
+    leave
+    ret
+.size {name}_push, .-{name}_push
+
+.type {name}_push_clone, @function
+{name}_push_clone:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $(({temp_bytes} + 64 + 15) / 16 * 16), %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    leaq -{temp_offset}(%rbp), %rdi
+    xorl %eax, %eax
+    movq ${words}, %rcx
+    rep stosq
+    movq -8(%rbp), %r10
+    movq -16(%rbp), %rdi
+    leaq -{temp_offset}(%rbp), %rsi
+    movq 32(%r10), %rdx
+    movq 40(%r10), %rcx
+    movq 48(%r10), %r8
+{clone_element}    movq -8(%rbp), %rdi
+    leaq -{temp_offset}(%rbp), %rsi
+    call {name}_push
+    leave
+    ret
+.size {name}_push_clone, .-{name}_push_clone
+
+.type {name}_clone, @function
+{name}_clone:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $64, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    movq %rdx, -24(%rbp)
+    movq %rcx, -32(%rbp)
+    movq %r8, -40(%rbp)
+    cmpq $1, 56(%rdi)
+    jne .Lvega_map_runtime_failure
+    movq 16(%rdi), %rsi
+    movq %rsi, -48(%rbp)
+    movq -16(%rbp), %rdi
+    movq -24(%rbp), %rdx
+    movq -32(%rbp), %rcx
+    movq -40(%rbp), %r8
+    call {name}_init
+    movq $0, -56(%rbp)
+.L{name}_clone_loop:
+    movq -56(%rbp), %rax
+    cmpq -48(%rbp), %rax
+    jae .L{name}_clone_done
+    movq -8(%rbp), %r10
+    imulq ${size}, %rax
+    jo .Lvega_map_runtime_failure
+    addq 0(%r10), %rax
+    movq -16(%rbp), %rdi
+    movq %rax, %rsi
+    call {name}_push_clone
+    incq -56(%rbp)
+    jmp .L{name}_clone_loop
+.L{name}_clone_done:
+    leave
+    ret
+.size {name}_clone, .-{name}_clone

@@ -1,0 +1,100 @@
+name: Ci Examples
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Formato, comprobación y compilación
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Verificar formato
+        run: cargo fmt --all -- --check
+      - name: Comprobar proyecto
+        run: cargo check --all-targets
+      - name: Compilar compilador Vega
+        run: cargo build --verbose
+      - name: Publicar compilador Vega
+        uses: actions/upload-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug/lenguaje
+          if-no-files-found: error
+          retention-days: 1
+  examples:
+    name: Ejemplos Vega
+    runs-on: ubuntu-latest
+    needs: prepare
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug
+      - name: Habilitar ejecución del compilador
+        run: chmod +x target/debug/lenguaje
+      - name: Ejecutar Ejemplos Vega
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler="./target/debug/lenguaje"
+          count=0
+
+          for source in ejemplos/*.lang; do
+            if [[ ! -f "$source" ]]; then
+              echo "::error::No se encontraron ejemplos .lang en ejemplos/"
+              exit 1
+            fi
+
+            name="$(basename "$source" .lang)"
+            output="/tmp/vega-example-$name"
+            echo "::group::Validando $source"
+            case "$name" in
+              api)
+                # API declara contratos extern. El frontend verifica tipos y ownership;
+                # async/callback aún no tienen codegen C.
+                "$compiler" "$source"
+                echo "Contratos externos verificados (frontend): $source"
+                ;;
+              *)
+                "$compiler" --build -o "$output" "$source"
+                ;;
+            esac
+            echo "::endgroup::"
+            count=$((count + 1))
+          done
+
+          if [[ "$count" -eq 0 ]]; then
+            echo "::error::No se compiló ningún ejemplo Vega"
+            exit 1
+          fi
+
+          echo "Se compilaron $count ejemplos Vega."
+
+      - name: Ejecutar ejemplos Vega finitos
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Estos ejemplos son servidores o aplicaciones que esperan servicios
+          # externos; se compilan en el paso anterior, pero no se ejecutan aquí.
+          for name in archivos genericos hola listas mapas memoria; do
+            binary="/tmp/vega-example-$name"
+            if [[ ! -x "$binary" ]]; then
+              echo "::error::No existe el ejecutable del ejemplo $name"
+              exit 1
+            fi
+
+            echo "::group::Ejecutando ejemplos/$name.lang"
+            timeout 15s "$binary"
+            echo "::endgroup::"
+          done

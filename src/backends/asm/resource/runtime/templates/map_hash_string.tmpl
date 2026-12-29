@@ -1,0 +1,46 @@
+
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $32, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    movq 8(%rdi), %rcx
+    testq %rcx, %rcx
+    js .Lvega_map_runtime_failure
+    movq 0(%rdi), %rdx
+    testq %rdx, %rdx
+    jne .L@NAME@_hash_string_ptr
+    testq %rcx, %rcx
+    jne .Lvega_map_runtime_failure
+.L@NAME@_hash_string_ptr:
+    movq %rdx, -24(%rbp)
+    movq %rcx, -32(%rbp)
+    movabsq $0xcbf29ce484222325, %rax
+    xorq -16(%rbp), %rax
+.L@NAME@_hash_loop:
+    cmpq $0, -32(%rbp)
+    je .L@NAME@_hash_finish
+    movq -24(%rbp), %rcx
+    movzbq (%rcx), %rdx
+    xorq %rdx, %rax
+    movabsq $0x100000001b3, %rcx
+    imulq %rcx, %rax
+    incq -24(%rbp)
+    decq -32(%rbp)
+    jmp .L@NAME@_hash_loop
+.L@NAME@_hash_finish:
+    movq %rax, %rdx
+    shrq $30, %rdx
+    xorq %rdx, %rax
+    movabsq $0xbf58476d1ce4e5b9, %rcx
+    imulq %rcx, %rax
+    movq %rax, %rdx
+    shrq $27, %rdx
+    xorq %rdx, %rax
+    movabsq $0x94d049bb133111eb, %rcx
+    imulq %rcx, %rax
+    movq %rax, %rdx
+    shrq $31, %rdx
+    xorq %rdx, %rax
+    leave
+    ret

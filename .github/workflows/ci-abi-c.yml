@@ -1,0 +1,61 @@
+name: Ci Abi C
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Formato, comprobación y compilación
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Verificar formato
+        run: cargo fmt --all -- --check
+      - name: Comprobar proyecto
+        run: cargo check --all-targets
+      - name: Compilar compilador Vega
+        run: cargo build --verbose
+      - name: Publicar compilador Vega
+        uses: actions/upload-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug/lenguaje
+          if-no-files-found: error
+          retention-days: 1
+  abi-c:
+    name: ABI C
+    runs-on: ubuntu-latest
+    needs: prepare
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug
+      - name: Habilitar ejecución del compilador
+        run: chmod +x target/debug/lenguaje
+      - name: Ejecutar ABI C
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler="./target/debug/lenguaje"
+          sealed="/tmp/vega-ffi-manifest-c-v2.json"
+          source="tests/fixtures/ffi-manifest-mathkit.lang"
+
+          "$compiler" --seal-ffi-manifest tests/fixtures/ffi-manifest-c-v2.json "$source" > "$sealed"
+          "$compiler" --check-ffi-manifest "$sealed" "$source"
+
+          if "$compiler" --check-ffi-manifest "$sealed" tests/fixtures/ffi-manifest-mathkit-mismatch.lang; then
+            echo "::error::Se aceptó incorrectamente una firma distinta a la declarada en el manifiesto"
+            exit 1
+          fi
+
+          echo "Manifiesto C v2 derivado del AST, sellado con el toolchain real y rechazado ante firma incompatible."

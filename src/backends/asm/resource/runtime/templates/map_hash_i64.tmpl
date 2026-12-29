@@ -1,0 +1,17 @@
+
+    movq (%rdi), %rax
+    xorq %rsi, %rax
+    movq %rax, %rdx
+    shrq $30, %rdx
+    xorq %rdx, %rax
+    movabsq $0xbf58476d1ce4e5b9, %rcx
+    imulq %rcx, %rax
+    movq %rax, %rdx
+    shrq $27, %rdx
+    xorq %rdx, %rax
+    movabsq $0x94d049bb133111eb, %rcx
+    imulq %rcx, %rax
+    movq %rax, %rdx
+    shrq $31, %rdx
+    xorq %rdx, %rax
+    ret

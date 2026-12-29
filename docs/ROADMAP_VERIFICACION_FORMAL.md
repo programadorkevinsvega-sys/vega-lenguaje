@@ -6,6 +6,18 @@ La arquitectura y los perfiles de garantía están en [VERIFICACION_FORMAL.md](V
 
 La dependencia posterior entre VFV, concurrencia/hardware y Verified Bootstrap está en [ROADMAP_AI_PARALLEL_BOOTSTRAP.md](ROADMAP_AI_PARALLEL_BOOTSTRAP.md). Bootstrap no sustituye este roadmap: depende de su kernel y de certificados operativos.
 
+La propuesta de OOP opcional y sus contratos de compilador están en
+[OOP_VEGA.md](OOP_VEGA.md), [OOP_ARCHITECTURE.md](OOP_ARCHITECTURE.md) y
+[ROADMAP_OOP.md](ROADMAP_OOP.md). OOP no está implementado. Sus obligaciones
+formales se registran abajo sin alterar el gate P0 ni iniciar VFV/OOP antes de
+las dependencias establecidas.
+
+El diseño del [Vega Automatic Testing Engine](AUTOMATIC_TESTING_VEGA.md) y su
+[roadmap](ROADMAP_AUTOMATIC_TESTING.md) registran evidencia ejecutable y
+trazabilidad futura, no un kernel ni certificados. TEST no renumera VF1–VF8:
+un test, fuzzing, cobertura o ejecución diferencial no cambia por sí solo el
+estado de una obligación formal.
+
 ## 1. Puerta de entrada: cierre real de P0
 
 VF1 **no inicia** mientras no haya evidencia sobre el commit de cierre que cumpla todos estos criterios:
@@ -21,6 +33,39 @@ VF1 **no inicia** mientras no haya evidencia sobre el commit de cierre que cumpl
 
 Hasta que esto ocurra, el estado es **P0 abierto** y el roadmap VFV solo tiene trabajo documental. No se inicia un núcleo, se cambia el parser ni se agrega sintaxis de contratos como trabajo lateral.
 
+## 1.1 Coordinación de OOP y Automatic Testing con VFV
+
+El orden entre estas fases es:
+
+1. Mientras P0 esté abierto, VF1 no comienza. Pueden mantenerse documentos y
+   diseños de OOP/TEST, pero no se inician sus milestones formales ni su
+   implementación.
+2. Al cerrar P0, VF1 comienza automáticamente. Los milestones de diseño
+   OOP-0 y TEST-0 pueden avanzar en paralelo con VF1 únicamente si ya se
+   cumplen las condiciones de entrada propias de sus roadmaps. Son trabajo de
+   diseño: no modifican código de producción ni la semántica que VF1 formaliza.
+3. La gramática, especificación normativa y fuentes usadas por VF1 quedan
+   fijadas por versión/revisión. Un cambio de diseño que afecte ese alcance no
+   puede incorporarse silenciosamente mientras VF1 lo formaliza; debe esperar
+   a que VF1 cierre su baseline o rebaselinar explícitamente su alcance antes
+   de aceptar la prueba.
+4. OOP-1 y TEST-1, los primeros milestones de implementación de esas fases,
+   pueden comenzar solo después de que VF1 haya cerrado, su respectivo
+   OOP-0/TEST-0 haya salido y las puertas de entrada específicas sigan
+   satisfechas en la revisión de inicio. No es necesario esperar VF2–VF8
+   completos para empezar código; las afirmaciones formales de cada feature
+   siguen bloqueadas hasta completar las fases VF que le correspondan.
+5. Si un cambio posterior de OOP/TEST afecta una frontera que una fase VF
+   activa está probando, se coordina una actualización explícita de alcance y
+   fingerprint; no se considera automáticamente cubierto por un teorema
+   anterior.
+
+Esta regla permite avanzar diseño después del gate común de P0 sin desplazar
+VF1, y evita que implementaciones OOP/TEST alteren a mitad de trabajo el
+baseline formal del lenguaje. Los detalles de entrada y salida permanecen en
+[ROADMAP_OOP.md](ROADMAP_OOP.md) y
+[ROADMAP_AUTOMATIC_TESTING.md](ROADMAP_AUTOMATIC_TESTING.md).
+
 ### Registro inicial de obligaciones formales pendientes
 
 Este registro no es un gate adicional de P0: la implementación de las demostraciones comienza después del cierre técnico de P0. Los estados son obligaciones arquitectónicas, no teoremas generados ni certificados.
@@ -32,6 +77,37 @@ Este registro no es un gate adicional de P0: la implementación de las demostrac
 | Resource SSA → Resource low-level | Pendiente | Hay verificación estructural y reconstrucción determinista; no es un certificado formal. | VF5 |
 | Low-level IR → C/ASM | Pendiente | La auditoría diferencial es evidencia empírica; se limita a los targets/subconjuntos probados. | VF6 |
 | Artefacto → comportamiento ejecutado | Pendiente | Runtime, ABI, toolchain, assembler/linker, CPU y OS conservan hipótesis externas explícitas. | VF7 |
+
+### Registro de obligaciones formales de OOP
+
+Estas obligaciones solo adquieren un dominio y un teorema cuando la semántica
+OOP correspondiente sea aprobada e implementada. Mientras tanto cada fila es
+**pendiente**, no una garantía existente.
+
+| Obligación | Estado | Contrato/hipótesis que deberá formalizarse | Fase objetivo |
+|---|---|---|---|
+| Preservación de layout de clases | Pendiente | Layout especializado por target, tamaño, alineación, campos, padding y metadata. | VF4/VF5 |
+| Correctitud del layout de herencia | Pendiente | Base subobject, offsets y conversiones de vistas preservan representación y acceso. | VF4/VF5 |
+| Inicialización de constructores | Pendiente | Un objeto solo escapa tras satisfacer todos sus invariantes. | VF4/VF5 |
+| Limpieza por fallo de constructor | Pendiente | Cada subobjeto ya inicializado se destruye exactamente una vez en el orden aprobado. | VF5 |
+| Soundness del control de acceso | Pendiente | Resolución de visibilidad coincide con reglas de módulo, clase y herencia, incluida compilación separada si se soporta. | VF4 |
+| Correctitud de method dispatch | Pendiente | Una llamada dinámica selecciona la implementación verificada y preserva firma/modos del receptor. | VF4/VF6 |
+| Correctitud de interface dispatch | Pendiente | Descriptor/tabla y método satisfacen la interfaz y su firma object-safe. | VF4/VF6 |
+| Herencia de interfaces y defaults | Pendiente | Grafo acíclico, sustituciones, constantes heredadas y resolución inequívoca de defaults respetan el contrato aprobado. | VF4/VF5 |
+| Compatibilidad de overrides | Pendiente | Firma, retorno, visibilidad, genéricos, receiver mode y efectos satisfacen la regla aprobada. | VF4 |
+| Condiciones de substitutability | Pendiente | Conversión derivada→base conserva operaciones permitidas, ownership, errores y comportamiento especificado. | VF4/VF5 |
+| Seguridad de downcast | Pendiente | Cast checked solo tiene éxito para un tipo dinámico compatible y mantiene duración/propiedad. | VF4/VF5 |
+| Refinamiento de pruebas de tipo | Pendiente | La rama exitosa de un type test/pattern establece solo una vista compatible y conserva modo/lifetime; fallo no altera el valor. | VF4/VF5 |
+| Seguridad de atributos/metadata | Pendiente | Metadatos de compile time están validados y no otorgan permisos, confianza, efectos ni cambios ABI no verificados. | VF4 |
+| Seguridad de clases/tipos locales y anónimos | Pendiente | El modelo de tipo local/implementación anónima o su equivalente aprobado preserva identidad/dispatch, capturas, lifetimes y destrucción sin escapes inválidos. | VF4/VF5 |
+| Semántica de manejo de errores OOP | Pendiente | El mecanismo Vega elegido preserva propagación, recuperación/selección de handler y limpieza exactamente una vez; cualquier constructo de handler/unwind se representa y verifica explícitamente. | VF4/VF5/VF6 |
+| Preservación de ownership | Pendiente | Identidad del dueño, movimientos, préstamos, aliases y temporales sobreviven cada llamada/vista OOP. | VF5 |
+| Orden de destrucción de objetos | Pendiente | Campos, clase derivada y bases se destruyen exactamente una vez conforme al orden aprobado. | VF5 |
+| Preservación de identidad de objeto | Pendiente | La identidad lógica elegida no depende de dirección ni se duplica/reutiliza incorrectamente. | VF5 |
+| Contratos de operaciones comunes | Pendiente | Igualdad/hash, formato textual y clonación preservan sus axiomas/effects, ownership, identidad y fallos aprobados. | VF4/VF5/VF6 |
+| Correctitud de especialización genérica | Pendiente | Sustitución de tipos preserva límites, métodos, layouts y planes Drop. | VF4/VF5 |
+| Preservación en cada transformación IR | Pendiente | Cada lowering/refinement conserva jerarquía, dispatch, inicialización, ownership y Drop. | VF4/VF5 |
+| Equivalencia semántica de backends | Pendiente | C y ASM implementan el mismo subset OOP bajo perfiles target/ABI declarados. | VF6 |
 
 `vega proof status --format=json` informa estas obligaciones como `pending`, kernel `not-integrated` y sin digest de certificado. Ningún test, auditoría, build o respuesta de IA cambia ese estado a `checked`.
 

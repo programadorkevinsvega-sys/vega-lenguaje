@@ -34,7 +34,7 @@ El renderer incluye un resumen con ubicación, labels de “movido aquí/présta
 
 Los ejemplos incorrecto/correcto son versionados junto al registro/doc y se clasifican como ejecutables, rechazo esperado o conceptuales. Si dependen de API aún planificada, se etiquetan así y no se presentan como solución que compila.
 
-## 4. Schema JSON v1
+## 4. Schemas JSON versionados
 
 La compatibilidad histórica se conserva en [`schemas/vega-diagnostic-v1.schema.json`](schemas/vega-diagnostic-v1.schema.json). El contrato vigente para nuevos diagnósticos y quick fixes es [`schemas/vega-diagnostic-v2.schema.json`](schemas/vega-diagnostic-v2.schema.json), JSON Schema Draft 2020-12; v2 exige snapshot/hash, precondiciones y revalidación para cada fix. Los códigos se asignan en [`schemas/vega-diagnostic-codes-v1.json`](schemas/vega-diagnostic-codes-v1.json); no se reutilizan y su estado distingue reservas planificadas de códigos realmente emitidos. Campos top-level desconocidos se rechazan para detectar errores de spelling; extensiones van bajo `extensions`. El schema exige campos de identidad y salida, y permite spans/explicación contextual donde aplican.
 

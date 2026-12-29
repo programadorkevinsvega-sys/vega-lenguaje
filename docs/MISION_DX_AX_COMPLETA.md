@@ -1,5 +1,8 @@
 # MISIÓN ARQUITECTÓNICA — VEGA DEVELOPER & AGENT EXPERIENCE (DX/AX)
 
+> **Archivo de la misión original.** Este documento conserva la solicitud y los criterios iniciales. Las especificaciones canónicas y el estado actual se mantienen en los documentos enlazados desde `AGENTS.md` y en el roadmap correspondiente. Si este texto histórico difiere de una especificación canónica posterior, prevalece la especificación canónica; no se debe tratar este archivo como estado de implementación.
+
+
 # CONSTRUIR UN LENGUAJE DISEÑADO PARA PROGRAMADORES HUMANOS Y AGENTES DE INTELIGENCIA ARTIFICIAL
 
 ## 1. VISIÓN Y OBJETIVO PRINCIPAL

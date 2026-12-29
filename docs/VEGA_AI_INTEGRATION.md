@@ -30,6 +30,10 @@ Un transporte remoto exige una especificación separada de identidad, autenticac
 
 Cada request/response declara schema major, versión de compilador/lenguaje, target y backend cuando aplican, snapshot/commit consultado, límites/paginación y estado de evidencia. Cambios incompatibles incrementan major. Los resultados formales identifican obligación, certificado, versión de semántica, kernel y estado comprobado. Ausencia de certificado se reporta como no demostrado.
 
+## Lenguaje de implementación y migración
+
+Los servicios locales, LSP y MCP se implementan inicialmente como tooling host en Rust. Self-hosting del compilador no obliga a migrarlos a Vega: pueden permanecer en Rust. La migración de herramientas es selectiva y requiere equivalencia/gates según [IMPLEMENTATION_LANGUAGE_POLICY.md](IMPLEMENTATION_LANGUAGE_POLICY.md). MCP sigue siendo un adaptador opcional y neutral al proveedor.
+
 ## Estado y aceptación
 
 | Capacidad | Estado al documentar | Aceptación futura |

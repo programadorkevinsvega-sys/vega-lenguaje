@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:vega:mcp-tool-result:v1",
+  "title": "Vega MCP Tool Result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tool",
+    "ok",
+    "snapshot"
+  ],
+  "properties": {
+    "schema": {
+      "const": "vega.mcp-tool-result.v1"
+    },
+    "tool": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "snapshot": {
+      "type": "string"
+    },
+    "structured_content": {
+      "type": "object"
+    },
+    "error": {
+      "$ref": "vega-mcp-error-v1.schema.json"
+    }
+  }
+}

@@ -18,7 +18,7 @@ La arquitectura de integración con editores y agentes, sus permisos y criterios
 ## 2. Comandos planeados
 
 ```sh
-vega check --format=json [--diagnostics-schema v1] <project-or-files>
+vega check --format=json [--diagnostics-schema v2] <project-or-files>
 vega build --format=json [--backend c|asm] [--target TARGET] <project>
 vega capabilities [query] --format=json
 vega docs search QUERY [--format=json]
@@ -55,7 +55,7 @@ Los schemas describen payloads Vega. Handshake, framing, negociación y envelope
 
 Incluyen `schema`, `ok`, `command`, `compiler`, `language_version`, `project` (si se conoce), `backend`, `target`, `artifacts`/`outputs`, `diagnostics`, `capabilities_used`, `blocked_by` y `timings` opcionales. Un éxito de build significa que el pipeline y toolchain indicados terminaron; no que código matemáticamente esté probado. Formal status se informa solo con certificado VFV comprobado.
 
-Cada elemento de `diagnostics` cumple [vega-diagnostic-v1.schema.json](schemas/vega-diagnostic-v1.schema.json). Un fallo antes de parsear conserva el objeto de respuesta con error de protocolo/CLI y sin diagnóstico fabricado.
+Cada diagnóstico nuevo de `diagnostics` cumple [vega-diagnostic-v2.schema.json](schemas/vega-diagnostic-v2.schema.json); consumidores antiguos pueden usar el contrato histórico v1 cuando no se ofrezcan quick fixes protegidos. Un fallo antes de parsear conserva el objeto de respuesta con error de protocolo/CLI y sin diagnóstico fabricado.
 
 ### Capabilities
 

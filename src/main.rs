@@ -1,7 +1,10 @@
+#[path = "backends/asm/scalar.rs"]
 mod asm_codegen;
+#[path = "backends/asm/resource.rs"]
 mod asm_string_codegen;
 mod ast;
 mod checker;
+#[path = "backends/c/scalar.rs"]
 mod codegen;
 mod contracts;
 pub mod drop_glue;
@@ -18,6 +21,7 @@ pub mod multi_function_drop;
 pub mod owner_model;
 pub mod ownership_cfg;
 mod parser;
+#[path = "backends/c/resource.rs"]
 mod resource_c_codegen;
 pub mod resource_ir;
 pub mod runtime_semantics;

@@ -787,7 +787,7 @@ __attribute__((destructor)) static void verify_memory_balance(void) {
 
     #[test]
     fn option_result_negative_branches_execute_equivalently_in_c_and_asm() {
-        let source = include_str!("../tests/seguridad/positivos/option_result.lang");
+        let source = include_str!("../../../tests/seguridad/positivos/option_result.lang");
         let module = lower_verified_source(source).expect("fixture frontend verificado");
         let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
             .expect("fixture Resource verificado");
@@ -901,8 +901,8 @@ __attribute__((destructor)) static void verify_memory_balance(void) {
     #[test]
     fn list_of_nested_owner_structs_has_c_asm_parity() {
         assert_owner_fixture_parity(
-            include_str!("../tests/seguridad/positivos/destruccion_caminos.lang"),
-            include_bytes!("../tests/seguridad/positivos/destruccion_caminos.expected"),
+            include_str!("../../../tests/seguridad/positivos/destruccion_caminos.lang"),
+            include_bytes!("../../../tests/seguridad/positivos/destruccion_caminos.expected"),
             "list_envelope",
         );
     }
@@ -910,8 +910,8 @@ __attribute__((destructor)) static void verify_memory_balance(void) {
     #[test]
     fn specialized_generic_struct_and_resizing_string_map_have_c_asm_parity() {
         assert_owner_fixture_parity(
-            include_str!("../tests/seguridad/positivos/estres_colecciones.lang"),
-            include_bytes!("../tests/seguridad/positivos/estres_colecciones.expected"),
+            include_str!("../../../tests/seguridad/positivos/estres_colecciones.lang"),
+            include_bytes!("../../../tests/seguridad/positivos/estres_colecciones.expected"),
             "caja_int",
         );
     }

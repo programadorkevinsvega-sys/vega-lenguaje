@@ -58,12 +58,12 @@ use std::fmt;
 
 use crate::ast::*;
 
-const RUNTIME: &str = include_str!("runtime.h");
-const RUNTIME_LIST_I64: &str = include_str!("runtime_list_i64.h");
-const RUNTIME_OWNED_LIST_I64: &str = include_str!("runtime_owned_list_i64.h");
-const RUNTIME_LIST_OWNED_STR: &str = include_str!("runtime_list_owned_str.h");
-const RUNTIME_OWNED_LIST_OWNED_STR: &str = include_str!("runtime_owned_list_owned_str.h");
-const MAP_TEMPLATE: &str = include_str!("map_template.h");
+const RUNTIME: &str = include_str!("../../runtime.h");
+const RUNTIME_LIST_I64: &str = include_str!("../../runtime_list_i64.h");
+const RUNTIME_OWNED_LIST_I64: &str = include_str!("../../runtime_owned_list_i64.h");
+const RUNTIME_LIST_OWNED_STR: &str = include_str!("../../runtime_list_owned_str.h");
+const RUNTIME_OWNED_LIST_OWNED_STR: &str = include_str!("../../runtime_owned_list_owned_str.h");
+const MAP_TEMPLATE: &str = include_str!("../../map_template.h");
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodegenError {
@@ -5389,7 +5389,7 @@ mod tests {
         use std::process::Stdio;
         use std::time::Duration;
 
-        let src = include_str!("../ejemplos/servidor.lang");
+        let src = include_str!("../../../ejemplos/servidor.lang");
         let exe = match construye_exe(src, "servidor", true) {
             Some(e) => e,
             None => return,
@@ -5646,7 +5646,7 @@ mod tests {
 
     #[test]
     fn archivos_se_leen_y_escriben_sin_fugas() {
-        let src = include_str!("../ejemplos/archivos.lang");
+        let src = include_str!("../../../ejemplos/archivos.lang");
         if let Some((stdout, stderr, ok)) = construye_y_ejecuta(src, "archivos", true) {
             assert!(ok, "{}", stderr);
             assert!(!stderr.contains("Sanitizer"), "{}", stderr);
@@ -5857,7 +5857,7 @@ __attribute__((destructor)) static void verify_dynamic_element_ids(void) {
 
     #[test]
     fn mapas_funcionan_y_no_tienen_fugas() {
-        let src = include_str!("../ejemplos/mapas.lang");
+        let src = include_str!("../../../ejemplos/mapas.lang");
         if let Some((stdout, stderr, ok)) = construye_y_ejecuta(src, "mapas", true) {
             assert!(ok, "{}", stderr);
             assert!(!stderr.contains("Sanitizer"), "{}", stderr);
@@ -5907,7 +5907,7 @@ __attribute__((destructor)) static void verify_dynamic_element_ids(void) {
 
     #[test]
     fn ffi_emite_abi_tipos_opacos_metodos_y_destructores() {
-        let src = include_str!("../tests/seguridad/ffi/main.lang");
+        let src = include_str!("../../../tests/seguridad/ffi/main.lang");
         let c = genera(src).expect("codegen FFI");
         assert!(
             c.contains("typedef struct lg_store_Buffer { void *ptr; } lg_store_Buffer"),
@@ -6137,7 +6137,7 @@ __attribute__((destructor)) static void verify_ffi_drop_count(void) {
 
     #[test]
     fn listas_funcionan_y_no_tienen_fugas() {
-        let src = include_str!("../ejemplos/listas.lang");
+        let src = include_str!("../../../ejemplos/listas.lang");
         if let Some((stdout, stderr, ok)) = construye_y_ejecuta(src, "listas", true) {
             assert!(ok, "{}", stderr);
             assert!(!stderr.contains("Sanitizer"), "{}", stderr);
@@ -6159,7 +6159,7 @@ __attribute__((destructor)) static void verify_ffi_drop_count(void) {
 
     #[test]
     fn genericos_traits_y_metodos_por_defecto_sin_fugas() {
-        let src = include_str!("../ejemplos/genericos.lang");
+        let src = include_str!("../../../ejemplos/genericos.lang");
         if let Some((stdout, stderr, ok)) = construye_y_ejecuta(src, "genericos", true) {
             assert!(ok, "{}", stderr);
             assert!(!stderr.contains("Sanitizer"), "{}", stderr);
@@ -6172,7 +6172,7 @@ __attribute__((destructor)) static void verify_ffi_drop_count(void) {
 
     #[test]
     fn hola_compila_y_se_ejecuta_si_hay_cc() {
-        let src = include_str!("../ejemplos/hola.lang");
+        let src = include_str!("../../../ejemplos/hola.lang");
         let (stdout, _stderr, ok) = match construye_y_ejecuta(src, "hola", false) {
             Some(r) => r,
             None => return,
@@ -6184,7 +6184,7 @@ __attribute__((destructor)) static void verify_ffi_drop_count(void) {
 
     #[test]
     fn hola_no_tiene_fugas_ni_errores_de_memoria() {
-        let src = include_str!("../ejemplos/hola.lang");
+        let src = include_str!("../../../ejemplos/hola.lang");
         if let Some((_, stderr, ok)) = construye_y_ejecuta(src, "hola_asan", true) {
             assert!(ok, "{}", stderr);
             assert!(!stderr.contains("Sanitizer"), "{}", stderr);
@@ -6254,7 +6254,7 @@ fn main():
 
     #[test]
     fn memoria_mueve_clona_y_libera_sin_fugas() {
-        let src = include_str!("../ejemplos/memoria.lang");
+        let src = include_str!("../../../ejemplos/memoria.lang");
         if let Some((stdout, stderr, ok)) = construye_y_ejecuta(src, "memoria", true) {
             assert!(ok, "{}", stderr);
             assert!(!stderr.contains("Sanitizer"), "{}", stderr);

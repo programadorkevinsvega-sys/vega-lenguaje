@@ -7,7 +7,7 @@ use crate::resource_ir::{ResourceInstruction, ResourceSsaFunction, ResourceSsaMo
 use crate::verified_ir::FrontendModule;
 use crate::verified_ir::{FrontendBinaryOp, ParamMode, Type, ValueId};
 
-const MAP_TEMPLATE: &str = include_str!("map_template.h");
+const MAP_TEMPLATE: &str = include_str!("../../map_template.h");
 
 #[derive(Debug, Clone)]
 pub struct Error {

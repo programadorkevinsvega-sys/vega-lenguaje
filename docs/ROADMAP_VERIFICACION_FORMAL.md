@@ -99,8 +99,8 @@ OOP correspondiente sea aprobada e implementada. Mientras tanto cada fila es
 | Seguridad de downcast | Pendiente | Cast checked solo tiene éxito para un tipo dinámico compatible y mantiene duración/propiedad. | VF4/VF5 |
 | Refinamiento de pruebas de tipo | Pendiente | La rama exitosa de un type test/pattern establece solo una vista compatible y conserva modo/lifetime; fallo no altera el valor. | VF4/VF5 |
 | Seguridad de atributos/metadata | Pendiente | Metadatos de compile time están validados y no otorgan permisos, confianza, efectos ni cambios ABI no verificados. | VF4 |
-| Seguridad de clases locales/anónimas | Pendiente | Si se aprueban, identidad léxica y capturas no permiten escapes de préstamos ni destrucción inválida. | VF4/VF5 |
-| Semántica de errores OOP | Pendiente | `Result`/`?` o cualquier modelo aprobado conserva errores y ejecuta Drop exactamente una vez; excepciones requieren modelar handler/unwind/finally explícitos. | VF4/VF5/VF6 |
+| Seguridad de clases/tipos locales y anónimos | Pendiente | El modelo de tipo local/implementación anónima o su equivalente aprobado preserva identidad/dispatch, capturas, lifetimes y destrucción sin escapes inválidos. | VF4/VF5 |
+| Semántica de manejo de errores OOP | Pendiente | El mecanismo Vega elegido preserva propagación, recuperación/selección de handler y limpieza exactamente una vez; cualquier constructo de handler/unwind se representa y verifica explícitamente. | VF4/VF5/VF6 |
 | Preservación de ownership | Pendiente | Identidad del dueño, movimientos, préstamos, aliases y temporales sobreviven cada llamada/vista OOP. | VF5 |
 | Orden de destrucción de objetos | Pendiente | Campos, clase derivada y bases se destruyen exactamente una vez conforme al orden aprobado. | VF5 |
 | Preservación de identidad de objeto | Pendiente | La identidad lógica elegida no depende de dirección ni se duplica/reutiliza incorrectamente. | VF5 |

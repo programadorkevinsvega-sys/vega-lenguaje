@@ -18,6 +18,13 @@ frontend, and the canonical verified representations. It must not add:
 - Runtime assumptions based on raw pointers, implicit `Box`, garbage
   collection, or uncontrolled shared references.
 
+The mission covers the capability families listed in
+[OOP_VEGA.md](OOP_VEGA.md#24-mission-scope-commitment). Local/anonymous types
+and complete error-handling/recovery semantics may be scheduled after the
+initial subset, but cannot be omitted from the final architecture. OOP-0 may
+choose Vega-native equivalents instead of Java constructs only after it
+records their capability mapping and acceptance criteria.
+
 The intended pipeline is:
 
 ```text
@@ -93,7 +100,7 @@ identity is an approval decision.
 | Lexer/parser | Eventually parse approved class, visibility, constructor, inheritance, override, interface, checked type-test/pattern, and attribute syntax. | **NOT SUPPORTED** for class OOP. Existing `struct`, `enum`, `trait`, `impl`, method, generic, and receiver syntax is parsed. |
 | AST/name resolution | Represent declarations and resolve names, imports, inherited members, visibility, overload sets, lexical local/anonymous type scope, validated metadata, and ambiguity deterministically. | Existing AST models structs/enums/traits/impls; no class/inheritance graph. |
 | Type checking | Check base/interface contracts, constructors, access, object-safety, overrides/attributes, method modes, static/dynamic calls, generic constraints, type-pattern refinement, and approved equality/hash/clone contracts. | Existing checker handles only current v0 type/trait/method capabilities. |
-| Ownership and initialization | Check moves, borrows, `self`, partial initialization, constructor escape, subobjects, explicit captures, error propagation, and destruction paths. Any future exception handler must be modeled in the same control-flow/Drop semantics. | Existing ownership model is not a class lifecycle verifier. |
+| Ownership and initialization | Check moves, borrows, `self`, partial initialization, constructor escape, subobjects, explicit captures, error propagation/recovery, and destruction paths. Any selected handler or cleanup construct must be modeled in the same control-flow/Drop semantics. | Existing ownership model is not a class lifecycle verifier. |
 | Typed frontend model | Preserve resolved class IDs, selected methods, receiver modes, base/interface relations, visibility decisions, layouts' source facts, and initialization states. | Existing frontend model has no OOP class model. |
 | Verified IR | Independently validate class declarations, hierarchy constraints, dispatch targets, constructors, conversions, and effects. | Current Verified IR has no class instructions or inheritance contract. |
 | Resource SSA | Preserve owner/object identity relationships, projections, field initialization, dynamic views, calls, and Drop across paths. | Existing Resource SSA supports documented non-OOP subsets only. |
@@ -101,7 +108,7 @@ identity is an approval decision.
 | C backend | Lower the verified class/dispatch semantics to native C structures and calls, with explicit runtime support where needed. | No complete class backend. Existing resource subsets remain independent. |
 | ASM backend | Lower the same verified semantics natively for each declared target/ABI; reject missing lowerings without C fallback. | No complete class backend. Existing ASM support remains subset-specific. |
 | Native backend | When available, consume the same verified semantic contract or a verified refinement. | No OOP support or parity claim. |
-| Tests/certification | Exercise each supported feature at every applicable layer, including error cleanup, type refinement, metadata, interface conflicts, and common-object contracts; report evidence by target/subset. | OOP-specific suite and certification do not exist. |
+| Tests/certification | Exercise every OOP mission-scope capability or its approved Vega-native equivalent at each applicable layer, including local/anonymous types, error recovery/cleanup, type refinement, metadata, interface conflicts, and common-object contracts; report evidence by target/subset. | OOP-specific suite and certification do not exist. |
 
 ## 4. Type-system extensions to design
 
@@ -124,12 +131,16 @@ Before adding syntax, settle these type-system questions:
 9. How class equality, identity, hashing, and `Copy`/`Clone` relate.
 10. Which auto traits or compiler-generated implementations are allowed, and
     how each derives only from verified field/base properties.
-11. Whether recoverable failures remain `Result`/`?`, and whether
-    `throw`/`catch`/`finally` are excluded; define interaction with panic,
-    unwinding, and Drop.
-12. Whether local or anonymous classes are excluded initially; if later
-    admitted, define lexical identity, scope, generic environment, and
-    explicit capture/lifetime rules.
+11. Which Vega-native mechanism provides the complete OOP error-handling
+    capability: propagation, local recovery/handler selection, composition,
+    and guaranteed cleanup. Define interaction with panic, unwinding, FFI,
+    and Drop. `Result`/`?` is a candidate, not an automatic equivalence proof
+    for every `throw`/`catch`/`finally` use case.
+12. Which representation provides local and anonymous type capabilities:
+    local nominal declarations, anonymous contract implementations, or a
+    demonstrated composition of local types/closures/traits. Define lexical
+    identity, scope, generic environment, and explicit capture/lifetime rules;
+    these capabilities remain in mission scope even if implemented later.
 13. Whether runtime type identification is available only through checked
     patterns/refinement or also a predicate; define its relationship to
     `match`, `Option`, and borrowed/owned views.
@@ -244,16 +255,20 @@ until the existing async state-machine contract supports them.
 ### 7.1 Error and exception paths
 
 The initial design candidate uses explicit `Result`/`?` edges for recoverable
-errors and does not add `throw`/`catch`/`finally`. Panic/unwind is a separate
-runtime behavior, not an implicit conversion to a typed exception. This
-remains an approval decision and cannot change v0 by implication.
+errors. Whether that model, combined with `match` and verified scope cleanup,
+covers the full OOP error-handling capability is an OOP-0 decision; do not
+exclude recovery/handler use cases merely because traditional Java keywords
+are absent. A Vega-native handler or cleanup construct is required if the
+candidate leaves a documented capability gap. Panic/unwind is separate from
+recoverable typed errors and is not an implicit conversion to a caught error.
 
-Every propagation or constructor-failure edge must carry initialized-field
-state into verified cleanup and execute Drop exactly once. A future exception
-proposal would need explicit effect/handler semantics, unwind boundaries,
-rethrow rules, destructor-failure behavior, FFI interaction, and verified
-cleanup for catch/finally exits. No handler or `finally` block may bypass the
-canonical ownership and Drop contract.
+Every propagation, recovery, or constructor-failure edge must carry
+initialized-field state into verified cleanup and execute Drop exactly once.
+Any explicit handler/error-recovery construct must define selection,
+effects, unwind boundaries, rethrow behavior where applicable,
+destructor-failure behavior, FFI interaction, and verified cleanup for every
+exit. No handler or cleanup form may bypass the canonical ownership and Drop
+contract.
 
 ## 8. Verified IR and Resource SSA obligations
 
@@ -328,10 +343,10 @@ The formal roadmap must receive explicit obligations for class and base
 layout preservation, constructor initialization/failure cleanup, access
 control, method/interface dispatch, override compatibility, substitutability,
 checked casts/type-test refinement, ownership and Drop ordering, error
-propagation/exception cleanup if approved, object identity and common
-operations, interface inheritance/default resolution, metadata validation,
-local/anonymous capture safety if approved, generic specialization, each IR
-transformation, and backend equivalence.
+propagation, selected recovery/handler semantics and cleanup, object identity
+and common operations, interface inheritance/default resolution, metadata
+validation, local/anonymous capture safety or its approved equivalent, generic
+specialization, each IR transformation, and backend equivalence.
 
 Tests, fuzzing, sanitizers, differential execution, or a successful compiler
 build provide empirical evidence. They do not prove these mathematical

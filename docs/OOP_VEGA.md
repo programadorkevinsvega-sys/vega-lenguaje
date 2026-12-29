@@ -92,6 +92,41 @@ roadmap gates. They are **NOT SUPPORTED** in v0. Existing `Result`/`?`
 semantics are distinct from a proposed exception model. Until approval, this
 document is a design input and cannot be used to claim that programs compile.
 
+### 2.4 Mission-scope commitment
+
+The OOP mission commits to delivering the capability families catalogued in
+this proposal and its decision register, including error handling/recovery and
+local or anonymous type behavior. "Comparable to Java" describes breadth of
+developer capability, not a requirement to copy Java syntax, ABI, runtime, or
+semantics. A Vega-native construct or composition of constructs is acceptable
+only when OOP-0 documents how it satisfies the relevant use cases and safety
+contracts.
+
+The minimum scope inventory includes nominal classes and instances;
+encapsulation and constructors; inheritance and abstraction; interfaces,
+polymorphism and dispatch; overloads and static/final/sealed members; nested,
+local and anonymous types; checked runtime type identification; attributes and
+metadata; common equality/identity/hash/format/clone operations; generics; and
+recoverable error propagation, handling and cleanup. OOP-0 must review this
+inventory for omissions against the mission request; this list is a floor,
+not permission to exclude a requested capability family.
+
+An item may be deferred to a later OOP milestone, but it does not thereby
+leave mission scope. It cannot be marked "out of scope", omitted from OOP-5,
+or treated as covered by an analogy without an explicit user-approved scope
+change recorded in this document and the roadmap. OOP-0 must inventory each
+capability family, choose its Vega design or equivalent, define rejection and
+compatibility behavior, assign an implementation milestone, and add positive
+and negative acceptance cases. A proposal is not evidence that the capability
+is implemented; OOP-5 cannot close while an in-scope family remains only
+documented or frontend-recognized.
+
+Implementation mechanisms such as garbage collection, implicit sharing,
+nullable references, a universal root class, Java's ABI, or Java syntax are
+not themselves required. Their absence is not an excuse to omit the user-facing
+capability: OOP-0 must specify a Vega-native alternative where the mechanism
+is intentionally different.
+
 ## 3. Paradigm-neutral model
 
 The preferred proposal distinguishes:
@@ -397,31 +432,40 @@ explicit move pattern says so. Whether Vega needs a standalone boolean
 operator analogous to `instanceof`, or only type-aware patterns, remains open.
 No spelling in examples is approved syntax.
 
-Local classes declared inside a function/block and anonymous classes with no
-source-level name are not in the initial proposed subset. If reconsidered,
-their lexical visibility, type identity, generic environment, capture rules,
-and lifetime/Drop behavior must be explicit. They must not silently capture
-an enclosing `self` or local; named static nested types or existing
-closures/functions are not evidence that local/anonymous class semantics
-already exist.
+Local classes declared inside a function/block and anonymous/ad-hoc class
+implementations with no source-level type name remain in the mission scope,
+though they may be scheduled after the initial class subset. OOP-0 must decide
+whether Vega provides those capabilities with local nominal declarations,
+anonymous implementations, or a documented composition of local types,
+closures, and existing traits. That composition counts only if it supports
+the required lexical visibility, type identity or equivalent dispatch,
+generic environment, explicit capture, and lifetime/Drop behavior. Existing
+closures/functions alone are not evidence of equivalence. No form may
+silently capture an enclosing `self` or local.
 
 ### 5.11 Error propagation and exception model
 
 The initial design candidate keeps Vega's explicit `Result[T, E]` and `?`
-propagation model and does not add traditional `throw`/`catch`/`finally`
-semantics. This is a proposed design boundary, not a normative decision.
-`panic`/unwind, where defined by a specific runtime, remains distinct from
-recoverable typed errors and must not be relabelled as a caught exception.
+propagation model. This is a candidate for the mission's error-handling
+capability, not a decision that it is by itself a complete replacement for
+`throw`/`catch`/`finally`. OOP-0 must cover propagation, local recovery and
+handler selection, composition across calls, and guaranteed cleanup. It may
+choose `Result`/`?`, `match`, and verified scope cleanup as a Vega-native
+equivalent only after those use cases are explicitly mapped and tested; any
+gap requires a further Vega-native construct or an approved exception model.
+The literal Java keywords are not mandatory if the equivalent capability is
+complete. `panic`/unwind, where defined by a specific runtime, remains distinct
+from recoverable typed errors and must not be relabelled as a caught exception.
 
 With explicit `Result`, error propagation is an ordinary control-flow edge:
 the verified ownership/Drop plan cleans every live value exactly once before
-returning the error. A Java-like `finally` block has no implicit equivalent;
-deterministic scope cleanup is provided only by the approved Drop/cleanup
-semantics. If traditional exceptions are later considered, the proposal must
-specify checked versus unchecked effects, handler nesting, rethrow, unwind
-boundaries, foreign exceptions/panics, destructor panics, and exact cleanup
-order for every exit. `finally` cannot replace or skip Drop, and no exception
-path may bypass ownership verification.
+returning the error. Verified Drop/scope cleanup is a candidate equivalent for
+guaranteed cleanup, but OOP-0 must identify any explicit cleanup use case it
+does not cover. If the selected design includes handlers or exceptions, it
+must specify checked versus unchecked effects, handler nesting, rethrow,
+unwind boundaries, foreign exceptions/panics, destructor panics, and exact
+cleanup order for every exit. No handler or cleanup construct can replace or
+skip Drop, and no error path may bypass ownership verification.
 
 ### 5.12 Attributes and metadata
 
@@ -579,11 +623,11 @@ layers. The test corpus must include:
   ambiguous overloads, and unsupported method hiding.
 - Static/dynamic dispatch, default-method conflicts, multiple interfaces, and
   generic specialization.
-- Error propagation through `Result`/`?`, constructor failures, and cleanup
-  on every error edge; if an exception model is ever approved, handler,
-  unwind, `finally`, and destructor-failure paths.
-- Local/anonymous class scope, type identity, captures, lifetime escape, and
-  exactly-once destruction, if those features are approved.
+- The complete approved error-handling capability: propagation, local
+  recovery/handler selection, constructor failures, cleanup on every error
+  edge, panic/unwind boundaries, and destructor-failure paths.
+- Local/anonymous type scope or its approved equivalent, type/dispatch
+  identity, captures, lifetime escape, and exactly-once destruction.
 - Runtime type tests refined through pattern matching, including failed
   tests, base/interface views, and preserved receiver ownership modes.
 - Attribute validation, unknown attributes, metadata inheritance, and proof
@@ -630,8 +674,8 @@ may infer approval from this document or its examples.
 | Dynamic dispatch | Explicit dispatch only through an object-safe view; vtable is a candidate. | No dynamic dispatch; tagged-union dispatch; dictionary passing. | Static trait bounds remain static. | Receiver mode is carried through call. | Indirect call and metadata cost only when selected. | Typed dispatch operation with target/method identity. | Independent native C and ASM lowering; unsupported dispatch rejects. | Verify descriptor/signature before indirect call. | Dispatch target, override, invalid table mutation. | YES |
 | Vtable ABI | No stable cross-toolchain ABI initially; internal target-specific metadata only. | Stable ABI; compiler-private table; dictionary passing. | Compatible with target/profile-scoped ABI policy. | Entries cannot manufacture ownership or extend lifetimes. | Table shape and indirection are measurable. | Versioned verified descriptor, not raw pointer semantics. | C/ASM layout per target; FFI requires separate versioning. | Validate slot/type/signature and prohibit forged tables. | Mismatch, stale descriptor, target profile tests. | YES |
 | Constructors/chaining | Constructors establish full invariants; base init precedes derived init; failure returns explicit error and cleans partial fields. | Default zero constructor; factory-only API; Java-like implicit chaining. | Preserve explicit Result and no partially observable `Self`. | Initialize each owner once; reverse cleanup on failure. | No hidden initialization or allocation. | Constructor and partial-init/drop states explicit. | Both backends implement same cleanup graph or reject. | Prevent uninitialized reads/escape and double drop. | Wrong args, delegated/base order, each failure point. | YES |
-| Error and exception model | Prefer `Result`/`?` for recoverable errors; no traditional `throw`/`catch`/`finally` in the initial proposal. Panic/unwind remains distinct, and every propagation/failed construction executes verified Drop cleanup. | Checked or unchecked exceptions; effect-typed exceptions; `finally`; explicit Result only. | Align with current Result/`?` direction without claiming a finalized OOP contract. | Cleanup on every error edge; no handler skips or duplicates Drop. | Result edges are explicit; exception tables/unwinding add runtime and code-size costs. | Error edges, cleanup state, and any future handler/unwind semantics must be represented. | C/ASM must preserve the same error and cleanup semantics or reject. | Prevent unwind across unsupported FFI/ABI and destructor panic from corrupting ownership. | Propagation, constructor failure, nested handlers if approved, Drop/panic interactions. | YES |
-| Local and anonymous classes | Exclude local and anonymous classes from the initial subset; require explicit capture/identity/lifetime rules before any later addition. | Local named classes; anonymous implementations; closures/factories only; no nested declarations. | Keep lexical scope and names deterministic; do not infer Java capture semantics. | Captures must be declared borrows/owners and cannot outlive sources. | Local types may add monomorphization/layout/code-size complexity. | Lexical type identity, generic environment, capture projections, and Drop state. | Per-target lowering only after a concrete representation exists. | Reject hidden captures and escaping borrowed environments. | Scope/name resolution, capture escape, type identity, lifetime and Drop. | YES |
+| Error and exception model | The mission requires error propagation, recoverable handling, composition, and guaranteed cleanup. `Result`/`?` is a candidate Vega-native design, not presumed complete until OOP-0 closes its use-case matrix. | Result/match/scope-cleanup composition; an explicit Vega handler construct; effect-typed exceptions; traditional `throw`/`catch`/`finally` if needed to close a documented gap. | Preserve explicit errors and panic distinction; literal Java syntax is optional, equivalent capability is not. | Cleanup on every error edge; no handler skips or duplicates Drop. | Result edges are explicit; handlers/unwinding add runtime and code-size costs. | Error edges, cleanup state, handlers and unwind semantics are represented when selected. | C/ASM preserve the same error and cleanup semantics or reject. | Prevent unsupported FFI unwind and destructor panic from corrupting ownership. | Propagation, local recovery, handler selection, constructor failure, cleanup, nested errors, Drop/panic interactions. | YES |
+| Local and anonymous types | Local and anonymous/ad-hoc type capabilities remain in mission scope; OOP-0 chooses explicit declarations or a Vega-native composition only if it satisfies the capability matrix. They may be implemented in a later milestone. | Local nominal types; anonymous contract implementations; local types composed with closures/traits when demonstrated equivalent. | Keep lexical scope and names deterministic; do not infer Java capture semantics. | Captures must be declared borrows/owners and cannot outlive sources. | Local types may add monomorphization/layout/code-size complexity. | Lexical type identity or equivalent dispatch identity, generic environment, capture projections, and Drop state. | Per-target lowering only after a concrete representation exists. | Reject hidden captures and escaping borrowed environments. | Scope/name resolution, capture escape, type identity/dispatch, lifetime and Drop. | YES |
 | Runtime type test and pattern refinement | Prefer a checked type-aware pattern that yields a scoped, verified base/interface/concrete view; decide whether a standalone boolean test is needed. Failure uses explicit `Option`/`Result`-style control, not an unchecked cast. | `instanceof`-like predicate; pattern-only refinement; no runtime tests; full reflection. | Preserve pattern-match semantics and explicit absence; syntax remains open. | Successful refinement preserves receiver mode and source lifetime; no implicit move/clone. | Descriptor lookup cost only when requested. | Verified dynamic type test, branch refinement, and explicit success/failure edge. | C/ASM implement only verified descriptor checks for declared targets. | Reject forged descriptors, type confusion, and unchecked pointer casts. | Positive/negative matches, wrong subtype/interface, moved owner, borrow scope, generics. | YES |
 | Attributes and metadata | Consider only compiler-checked compile-time attributes initially: Override-like validation and Deprecated-like diagnostics. Unknown attributes, inheritance, retention, and user-defined metadata require explicit policy; no attribute suppresses safety checks. | Keyword modifiers; built-in attributes; extensible compile-time attributes; runtime-retained annotations/reflection. | Keep metadata distinct from syntax, semantics, and runtime capabilities. | Attributes cannot grant ownership, lifetime, trust, or alias permissions. | Compile-time-only attributes avoid runtime cost; processors may add build cost. | Validated metadata facts must be attached to declarations and independently checked where safety-relevant. | Emitters receive validated facts; they do not reinterpret annotation names. | Reject forged/safety-suppressing metadata and unsafe processors. | Missing/invalid override, unknown attributes, deprecation diagnostics, inheritance and schema/version cases. | YES |
 | Static initialization | Prefer compile-time constants and static methods; mutable static state requires explicit synchronization. | Arbitrary class initializer; lazy once; no mutable statics. | Avoid hidden startup order and global alias changes. | Shared state requires explicit synchronization/ownership. | Lazy/once guards have runtime cost. | Initialization effects and failure state represented. | Runtime support must be equivalent per target. | Reject cycles, reentrancy hazards, unsynchronized mutation. | Initialization order, races, failure and cycle tests. | YES |

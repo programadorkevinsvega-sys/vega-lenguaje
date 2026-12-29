@@ -326,86 +326,6 @@ fn validate_asm_capability_inventory(
     }
 }
 
-#[cfg(test)]
-mod capability_inventory_tests {
-    use super::*;
-    use crate::resource_ir::{ResourceAccess, ResourceValue, ResourceValueOperation};
-    use crate::verified_ir::{Constant, InstructionKind};
-
-    fn option(inner: Type) -> Type {
-        Type::Vega {
-            head: "Option".into(),
-            args: vec![inner],
-            ownership: crate::verified_ir::ValueOwnership::Owned,
-        }
-    }
-
-    #[test]
-    fn symbol_inventory_matches_the_only_symbol_lowered_by_resource_asm() {
-        let none = ResourceValue {
-            id: crate::verified_ir::ValueId(0),
-            ty: option(Type::I64),
-            access: ResourceAccess::Own,
-            kind: ResourceValueOperation::Symbol("None".into()),
-        };
-        assert_eq!(classify_resource_value(&none), AsmCapability::Supported);
-
-        let named = ResourceValue {
-            kind: ResourceValueOperation::Symbol("Some".into()),
-            ..none.clone()
-        };
-        assert!(matches!(
-            classify_resource_value(&named),
-            AsmCapability::Unsupported(_)
-        ));
-
-        let unsupported_option = ResourceValue {
-            ty: option(Type::F64),
-            ..none
-        };
-        assert!(matches!(
-            classify_resource_value(&unsupported_option),
-            AsmCapability::Unsupported(_)
-        ));
-    }
-
-    #[test]
-    fn instruction_inventory_rejects_scalar_variants_outside_resource_dispatch() {
-        assert!(matches!(
-            classify_resource_instruction(&InstructionKind::Allocate {
-                allocation: crate::resource_ir::AllocationId(0),
-                value: crate::verified_ir::ValueId(0),
-                owner_slot: None,
-                kind: crate::resource_ir::ContainerKind::List,
-                capacity: 0,
-            }),
-            AsmCapability::Supported
-        ));
-        assert!(matches!(
-            classify_resource_instruction(&InstructionKind::Const {
-                value: Constant::I64(1),
-            }),
-            AsmCapability::Unsupported(_)
-        ));
-    }
-
-    #[test]
-    fn type_inventory_rejects_float_and_accepts_supported_scalars() {
-        let plans = BTreeMap::new();
-        assert_eq!(
-            classify_asm_type(&Type::I64, &plans),
-            AsmCapability::Supported
-        );
-        assert_eq!(
-            classify_asm_type(&Type::Bool, &plans),
-            AsmCapability::Supported
-        );
-        assert!(matches!(
-            classify_asm_type(&Type::F64, &plans),
-            AsmCapability::Unsupported(_)
-        ));
-    }
-}
 
 fn map_runtime_name(ty: &Type) -> Option<String> {
     if is_map_i64_i64(ty) {
@@ -8023,5 +7943,87 @@ impl<'a> FunctionEmitter<'a> {
             OwnershipTerminator::Unreachable => self.line("ud2"),
         }
         Ok(())
+    }
+}
+
+
+#[cfg(test)]
+mod capability_inventory_tests {
+    use super::*;
+    use crate::resource_ir::{ResourceAccess, ResourceValue, ResourceValueOperation};
+    use crate::verified_ir::{Constant, InstructionKind};
+
+    fn option(inner: Type) -> Type {
+        Type::Vega {
+            head: "Option".into(),
+            args: vec![inner],
+            ownership: crate::verified_ir::ValueOwnership::Owned,
+        }
+    }
+
+    #[test]
+    fn symbol_inventory_matches_the_only_symbol_lowered_by_resource_asm() {
+        let none = ResourceValue {
+            id: crate::verified_ir::ValueId(0),
+            ty: option(Type::I64),
+            access: ResourceAccess::Own,
+            kind: ResourceValueOperation::Symbol("None".into()),
+        };
+        assert_eq!(classify_resource_value(&none), AsmCapability::Supported);
+
+        let named = ResourceValue {
+            kind: ResourceValueOperation::Symbol("Some".into()),
+            ..none.clone()
+        };
+        assert!(matches!(
+            classify_resource_value(&named),
+            AsmCapability::Unsupported(_)
+        ));
+
+        let unsupported_option = ResourceValue {
+            ty: option(Type::F64),
+            ..none
+        };
+        assert!(matches!(
+            classify_resource_value(&unsupported_option),
+            AsmCapability::Unsupported(_)
+        ));
+    }
+
+    #[test]
+    fn instruction_inventory_rejects_scalar_variants_outside_resource_dispatch() {
+        assert!(matches!(
+            classify_resource_instruction(&InstructionKind::Allocate {
+                allocation: crate::resource_ir::AllocationId(0),
+                value: crate::verified_ir::ValueId(0),
+                owner_slot: None,
+                kind: crate::resource_ir::ContainerKind::List,
+                capacity: 0,
+            }),
+            AsmCapability::Supported
+        ));
+        assert!(matches!(
+            classify_resource_instruction(&InstructionKind::Const {
+                value: Constant::I64(1),
+            }),
+            AsmCapability::Unsupported(_)
+        ));
+    }
+
+    #[test]
+    fn type_inventory_rejects_float_and_accepts_supported_scalars() {
+        let plans = BTreeMap::new();
+        assert_eq!(
+            classify_asm_type(&Type::I64, &plans),
+            AsmCapability::Supported
+        );
+        assert_eq!(
+            classify_asm_type(&Type::Bool, &plans),
+            AsmCapability::Supported
+        );
+        assert!(matches!(
+            classify_asm_type(&Type::F64, &plans),
+            AsmCapability::Unsupported(_)
+        ));
     }
 }

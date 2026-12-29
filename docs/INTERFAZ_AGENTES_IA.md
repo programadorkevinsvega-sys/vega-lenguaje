@@ -30,6 +30,26 @@ No se declaran disponibles todavía. La CLI tradicional conserva comportamiento 
 
 ## 3. Contratos de respuesta
 
+La fuente canónica de schemas está en `docs/schemas/`; los adaptadores CLI/LSP/MCP deben reutilizar estos contratos y no crear envelopes incompatibles:
+
+| Operación | Schema |
+|---|---|
+| `vega check` | `vega-check-result-v1.schema.json` |
+| `vega build` | `vega-build-result-v1.schema.json` |
+| Capacidades | `vega-capabilities-v1.schema.json` |
+| Agent context | `vega-agent-context-v1.schema.json` |
+| Símbolos/firmas | `vega-symbol-signature-v1.schema.json` |
+| Tests | `vega-test-results-v1.schema.json` |
+| Estado formal | `vega-proof-status-v1.schema.json` |
+| MCP tool result | `vega-mcp-tool-result-v1.schema.json` |
+| MCP error Vega | `vega-mcp-error-v1.schema.json` |
+| Diagnóstico | `vega-diagnostic-v1.schema.json` |
+| Registro de códigos | `vega-diagnostic-codes-v1.json` |
+
+Los schemas describen payloads Vega. Handshake, framing, negociación y envelope de errores del transporte MCP obedecen la versión MCP fijada por el adaptador, no un protocolo propietario de Vega.
+
+
+
 ### Check/build
 
 Incluyen `schema`, `ok`, `command`, `compiler`, `language_version`, `project` (si se conoce), `backend`, `target`, `artifacts`/`outputs`, `diagnostics`, `capabilities_used`, `blocked_by` y `timings` opcionales. Un éxito de build significa que el pipeline y toolchain indicados terminaron; no que código matemáticamente esté probado. Formal status se informa solo con certificado VFV comprobado.
@@ -83,6 +103,10 @@ MCP se inspira en integración de tools/contexto para clientes de modelos, mient
 
 Todo JSON tiene `schema` con major version. Adiciones compatibles no cambian los códigos ni el sentido de campos existentes; breaking changes incrementan major. Los consumidores ignoran extensiones namespaced y validan major conocido. Los ejemplos exactos se guardan bajo tests de snapshots/version contract. Códigos diagnósticos tienen registro y lifecycle propio (ver DIAGNOSTICOS_Y_EXPLICACIONES.md).
 
-## 8. Evaluación
+## 8. Política de implementación
+
+Los servicios locales, LSP y MCP se implementarán inicialmente como tooling host en Rust. Self-hosting del compilador no obliga a migrarlos a Vega: pueden permanecer en Rust. La migración de herramientas es selectiva, y requiere equivalencia/gates según [IMPLEMENTATION_LANGUAGE_POLICY.md](IMPLEMENTATION_LANGUAGE_POLICY.md). Lean 4 permanece como kernel formal inicial con su base de confianza explícita.
+
+## 9. Evaluación
 
 MCP solo se implementará en AX4 si los casos de uso multi-cliente justifican mantener el adaptador; esa puerta no cuestiona el compromiso de CLI/JSON y servicios de lenguaje neutrales. LSP se implementa en AX3 con compatibilidad de editor y reutilización de frontend probadas. Protocol versions se revalidan al comenzar cada fase; no se compila el core contra el endpoint web ni una especificación “latest” sin pin.

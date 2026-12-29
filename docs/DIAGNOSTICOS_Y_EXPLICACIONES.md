@@ -70,7 +70,7 @@ Aplicabilidad:
 - `manual`: orientación sin edición automática segura.
 - Sin fix: declarar por qué el compilador no puede sugerir una transformación segura.
 
-Cada fix define uno o más text edits no solapados contra una versión y hash SHA-256 del documento, texto propuesto, precondiciones evaluables, resumen, efectos y un paso de revalidación posterior. El cliente rechaza el fix si el documento cambió desde el snapshot usado para calcularlo. Se vuelve a ejecutar frontend/IR/gates después de editar. Que el nuevo programa compile no demuestra equivalencia con la intención original. Los fixes no eliminan avisos automáticamente ni debilitan pruebas.
+Cada fix define uno o más text edits no solapados contra una versión y hash SHA-256 del documento, texto propuesto, precondiciones evaluables, resumen, efectos y un paso de revalidación posterior. El cliente rechaza el fix si el documento cambió desde el snapshot usado para calcularlo. En el contrato v2, las precondiciones son objetos tipados y comprobables: `range_text_hash_matches`, `symbol_binding_matches`, `compiler_snapshot_matches` y `edit_ranges_do_not_overlap`; no son frases libres que el cliente deba interpretar heurísticamente. Se vuelve a ejecutar frontend/IR/gates después de editar. Que el nuevo programa compile no demuestra equivalencia con la intención original. Los fixes no eliminan avisos automáticamente ni debilitan pruebas.
 
 ## 7. Contratos JSON de máquina
 

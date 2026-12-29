@@ -1,5 +1,8 @@
 # MISIÓN — INCORPORAR VERIFICACIÓN FORMAL MATEMÁTICA A VEGA Y PREPARAR SU IMPLEMENTACIÓN DESPUÉS DEL CIERRE DE P0
 
+> **Archivo de la misión original.** Este documento conserva la solicitud y los criterios iniciales. Las especificaciones canónicas y el estado actual se mantienen en los documentos enlazados desde `AGENTS.md` y en el roadmap correspondiente. Si este texto histórico difiere de una especificación canónica posterior, prevalece la especificación canónica; no se debe tratar este archivo como estado de implementación.
+
+
 ## 1. OBJETIVO GENERAL
 
 Quiero incorporar a Vega un sistema de verificación formal matemática inspirado en las ideas de Rattle, AnTT, Lean y otros asistentes de demostración formal.

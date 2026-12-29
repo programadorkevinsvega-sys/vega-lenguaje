@@ -8,6 +8,10 @@ Verified Bootstrap comprende el núcleo formal, el elaborador/generador de oblig
 
 El bootstrap extiende la misma semántica y Verified IR/Resource SSA. No reemplaza Rust con Vega ni altera el compilador actual. Self-hosting solo se considera tras cumplir las pruebas de equivalencia, reconstrucción y preservación establecidas aquí y en la arquitectura del compilador.
 
+## Lenguajes de implementación y límites de migración
+
+El tooling host de bootstrap, manifiestos, orquestación y servicios auxiliares se implementa inicialmente en Rust cuando corresponda. El kernel formal inicial permanece en Lean 4 fijado; no se reemplaza por uniformidad ni solo para lograr self-hosting. El compilador puede migrarse progresivamente a Vega después de self-hosting, pero LSP/MCP, toolchains, drivers, ensambladores, linkers y otros host tools pueden permanecer en Rust u otra tecnología adecuada. Cada migración requiere equivalencia y una cadena de reconstrucción independiente. Véase [IMPLEMENTATION_LANGUAGE_POLICY.md](IMPLEMENTATION_LANGUAGE_POLICY.md).
+
 ## Escalera propuesta
 
 | Etapa | Entrega | Evidencia para avanzar |

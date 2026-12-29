@@ -21,6 +21,20 @@ VF1 **no inicia** mientras no haya evidencia sobre el commit de cierre que cumpl
 
 Hasta que esto ocurra, el estado es **P0 abierto** y el roadmap VFV solo tiene trabajo documental. No se inicia un núcleo, se cambia el parser ni se agrega sintaxis de contratos como trabajo lateral.
 
+### Registro inicial de obligaciones formales pendientes
+
+Este registro no es un gate adicional de P0: la implementación de las demostraciones comienza después del cierre técnico de P0. Los estados son obligaciones arquitectónicas, no teoremas generados ni certificados.
+
+| Obligación | Estado | Hipótesis/límite actual | Fase objetivo |
+|---|---|---|---|
+| Fuente UTF-8 → tokens → AST | Pendiente | Gramática, lexer/parser y posiciones/spans aún no están conectados a un kernel. | VF1 |
+| Frontend tipado/ownership → Resource SSA | Pendiente | El lowering y los verificadores tienen tests, pero no una prueba matemática de preservación. | VF4/VF5 |
+| Resource SSA → Resource low-level | Pendiente | Hay verificación estructural y reconstrucción determinista; no es un certificado formal. | VF5 |
+| Low-level IR → C/ASM | Pendiente | La auditoría diferencial es evidencia empírica; se limita a los targets/subconjuntos probados. | VF6 |
+| Artefacto → comportamiento ejecutado | Pendiente | Runtime, ABI, toolchain, assembler/linker, CPU y OS conservan hipótesis externas explícitas. | VF7 |
+
+`vega proof status --format=json` informa estas obligaciones como `pending`, kernel `not-integrated` y sin digest de certificado. Ningún test, auditoría, build o respuesta de IA cambia ese estado a `checked`.
+
 ## 2. Fases de implementación
 
 | Fase | Dependencias | Entregables | Criterio de salida |

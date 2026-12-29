@@ -494,6 +494,31 @@ def main() -> None:
                 "ejecutar en C y ASM con la salida esperada; diferencias: "
                 + ", ".join(sorted(required_not_both))
             )
+        inventory = json.loads(
+            (ROOT / "tests/seguridad/asm-supported-execution-v1.json")
+            .read_text(encoding="utf-8")
+        )
+        if inventory.get("schema") != "vega.asm-supported-execution.v1":
+            raise SystemExit("Versión desconocida del inventario de ejecución ASM")
+        expected_variants = {
+            "Allocate.List", "Allocate.Map", "AllocateString", "ConstructStruct",
+            "ConstructResult", "ListInsert", "ListClone", "MapInsert", "MapRead",
+            "ListMutate", "ListRead", "MapMutate", "InitializeOwner", "ReadOwner",
+            "MoveOwner", "BorrowOwner", "EndResourceBorrow", "DropOwner", "AssignOwner",
+            "AssignLocal", "AssignPlace", "BindPattern", "Invoke", "Evaluate", "AssumeVariant",
+        }
+        cases = inventory.get("cases", [])
+        instruction_cases = [case for case in cases if case.get("kind", "instruction") == "instruction"]
+        variants = [case.get("variant") for case in instruction_cases]
+        if set(variants) != expected_variants or len(variants) != len(expected_variants):
+            raise SystemExit("El inventario ASM no cubre exactamente cada variante Supported una sola vez")
+        executed_names = set(accepted_both)
+        missing_execution = sorted({case.get("fixture") for case in cases} - executed_names)
+        if missing_execution:
+            raise SystemExit(
+                "Variantes ASM Supported sin fixture ejecutado en C y ASM: "
+                + ", ".join(missing_execution)
+            )
 
     print(f"Casos escalares generados y ejecutados en ambos backends: "
           f"{scalar_differential_cases} (32 aritméticos + 16 CFG); seed={SEED}")

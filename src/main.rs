@@ -5,12 +5,14 @@ mod checker;
 mod codegen;
 mod contracts;
 pub mod drop_glue;
+mod dxax;
 mod ffi_manifest;
 mod ffi_toolchain;
 #[cfg(test)]
 mod ir;
 mod ir_lowering;
 mod lexer;
+mod mcp_server;
 mod monomorphize;
 pub mod multi_function_drop;
 pub mod owner_model;
@@ -32,7 +34,7 @@ use std::{
     process,
 };
 
-const USO: &str = "uso: lenguaje --rust-toolchain [--rustc COMPILADOR] [--cargo CARGO] | lenguaje [--seal-ffi-manifest borrador.json | --check-ffi-manifest archivo.json] [--cc COMPILADOR] <programa.lang> | lenguaje [--backend=c|asm] [--tokens | --ast | --emit-c | --emit-asm | --emit-rust | --emit-ffi-header | --build] [--cargo-manifest Cargo.toml] [-o salida] [--cc COMPILADOR] [--link-arg ARG ...] <programa.lang>";
+const USO: &str = "uso: lenguaje --rust-toolchain [--rustc COMPILADOR] [--cargo CARGO] | lenguaje --capabilities --format=json | lenguaje --agent-context --format=json <programa.lang> | lenguaje [--format=json] [--seal-ffi-manifest borrador.json | --check-ffi-manifest archivo.json] [--cc COMPILADOR] <programa.lang> | lenguaje [--backend=c|asm] [--tokens | --ast | --emit-c | --emit-asm | --emit-rust | --emit-ffi-header | --build] [--cargo-manifest Cargo.toml] [-o salida] [--cc COMPILADOR] [--link-arg ARG ...] <programa.lang>";
 
 fn main() {
     let mut path: Option<String> = None;
@@ -45,6 +47,8 @@ fn main() {
     let mut emitir_rust = false;
     let mut emitir_ffi_header = false;
     let mut compilar = false;
+    let mut explicit_build = false;
+    let mut test_mode = false;
     let mut link_args: Vec<String> = Vec::new();
     let mut manifest_path: Option<String> = None;
     let mut seal_manifest_path: Option<String> = None;
@@ -53,10 +57,18 @@ fn main() {
     let mut show_rust_toolchain = false;
     let mut rustc_override: Option<String> = None;
     let mut cargo_override: Option<String> = None;
+    let mut json_format = false;
+    let mut show_capabilities = false;
+    let mut show_agent_context = false;
+    let mut show_symbols = false;
+    let mut show_proof_status = false;
+    let mut run_mcp_server = false;
+    let mut diagnostic_schema: Option<u8> = None;
 
     let mut args = env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
+            "--format=json" => json_format = true,
             "--tokens" => solo_tokens = true,
             "--ast" => solo_ast = true,
             "--emit-c" => emitir_c = true,
@@ -65,8 +77,40 @@ fn main() {
             s if s.starts_with("--backend=") => backend = Some(s[10..].to_string()),
             "--emit-rust" => emitir_rust = true,
             "--emit-ffi-header" => emitir_ffi_header = true,
-            "--build" => compilar = true,
+            "--build" => {
+                explicit_build = true;
+                compilar = true;
+            }
+            "--test" => {
+                test_mode = true;
+                compilar = true;
+            }
             "--rust-toolchain" => show_rust_toolchain = true,
+            "--format" => {
+                let format = required_arg(&mut args, "--format");
+                if format != "json" {
+                    eprintln!("formato no soportado: {format}");
+                    process::exit(2);
+                }
+                json_format = true;
+            }
+            "--capabilities" => show_capabilities = true,
+            "--agent-context" => show_agent_context = true,
+            "--symbols" => show_symbols = true,
+            "--proof-status" => show_proof_status = true,
+            "--mcp-server" => run_mcp_server = true,
+            "--diagnostic-schema" => {
+                diagnostic_schema = Some(
+                    match required_arg(&mut args, "--diagnostic-schema").as_str() {
+                        "v1" => 1,
+                        "v2" => 2,
+                        other => {
+                            eprintln!("schema de diagnóstico no soportado: {other}");
+                            process::exit(2);
+                        }
+                    },
+                );
+            }
             "--rustc" => rustc_override = Some(required_arg(&mut args, "--rustc")),
             "--cargo" => cargo_override = Some(required_arg(&mut args, "--cargo")),
             "-o" => salida = args.next(),
@@ -144,6 +188,125 @@ fn main() {
     }
     if rustc_override.is_some() || cargo_override.is_some() {
         eprintln!("--rustc y --cargo solo se usan con --rust-toolchain");
+        process::exit(2);
+    }
+    if test_mode && explicit_build {
+        eprintln!("--test no se combina con --build");
+        process::exit(2);
+    }
+    if test_mode && salida.is_some() {
+        eprintln!("--test administra un ejecutable temporal y no acepta -o");
+        process::exit(2);
+    }
+
+    if run_mcp_server {
+        if path.is_some()
+            || json_format
+            || salida.is_some()
+            || solo_tokens
+            || solo_ast
+            || emitir_c
+            || emitir_asm
+            || backend.is_some()
+            || emitir_rust
+            || emitir_ffi_header
+            || compilar
+            || manifest_path.is_some()
+            || seal_manifest_path.is_some()
+        {
+            eprintln!("--mcp-server no se combina con otros modos");
+            process::exit(2);
+        }
+        if let Err(error) = mcp_server::serve() {
+            eprintln!("Vega MCP: {error}");
+            process::exit(1);
+        }
+        return;
+    }
+
+    if show_capabilities || show_agent_context || show_proof_status {
+        if !json_format
+            || [show_capabilities, show_agent_context, show_proof_status]
+                .into_iter()
+                .filter(|selected| *selected)
+                .count()
+                != 1
+            || salida.is_some()
+            || solo_tokens
+            || solo_ast
+            || emitir_c
+            || emitir_asm
+            || backend.is_some()
+            || emitir_rust
+            || emitir_ffi_header
+            || compilar
+            || manifest_path.is_some()
+            || seal_manifest_path.is_some()
+            || c_compiler.is_some()
+            || cargo_manifest_path.is_some()
+            || !link_args.is_empty()
+        {
+            eprintln!("--capabilities, --agent-context y --proof-status requieren --format=json y no se combinan con otros modos");
+            process::exit(2);
+        }
+        if show_capabilities {
+            if path.is_some() {
+                eprintln!("--capabilities no recibe programa fuente");
+                process::exit(2);
+            }
+            println!("{}", dxax::capabilities());
+        } else if show_agent_context {
+            let Some(source_path) = path.as_deref() else {
+                eprintln!("--agent-context requiere un programa Vega");
+                process::exit(2);
+            };
+            println!("{}", dxax::agent_context(Path::new(source_path)));
+        } else if show_proof_status {
+            if path.is_some() {
+                eprintln!("--proof-status no recibe programa fuente en esta versión");
+                process::exit(2);
+            }
+            println!("{}", dxax::proof_status());
+        }
+        return;
+    }
+
+    if diagnostic_schema.is_some() && !json_format {
+        eprintln!("--diagnostic-schema requiere --format=json");
+        process::exit(2);
+    }
+
+    if json_format
+        && (solo_tokens
+            || solo_ast
+            || emitir_c
+            || emitir_asm
+            || emitir_rust
+            || emitir_ffi_header
+            || (backend.is_some() && !compilar)
+            || manifest_path.is_some()
+            || seal_manifest_path.is_some()
+            || show_rust_toolchain
+            || diagnostic_schema.is_some() && compilar)
+    {
+        eprintln!("--format=json solo se admite para check/build, capabilities, symbols, proof-status y agent-context");
+        process::exit(2);
+    }
+    if show_symbols
+        && (!json_format
+            || salida.is_some()
+            || solo_tokens
+            || solo_ast
+            || emitir_c
+            || emitir_asm
+            || backend.is_some()
+            || emitir_rust
+            || emitir_ffi_header
+            || compilar
+            || manifest_path.is_some()
+            || seal_manifest_path.is_some())
+    {
+        eprintln!("--symbols requiere --format=json y un único archivo fuente");
         process::exit(2);
     }
 
@@ -335,16 +498,51 @@ fn main() {
     let src = match fs::read_to_string(&path) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("no pude leer {}: {}", path, e);
-            process::exit(1);
+            let message = format!("no pude leer {}: {}", path, e);
+            emit_check_failure(
+                json_format,
+                diagnostic_schema,
+                compilar,
+                backend.as_deref().unwrap_or("c"),
+                vec![dxax::diagnostic_v2(
+                    "VEGA-E-PROJECT-001",
+                    "project",
+                    "No se pudo leer el archivo",
+                    &message,
+                    "project",
+                    "source-loading",
+                    None,
+                )],
+                vec![message],
+            );
         }
     };
 
     let tokens = match lexer::Lexer::new(&src).tokenize() {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("{}", e);
-            process::exit(1);
+            let message = e.to_string();
+            emit_check_failure(
+                json_format,
+                diagnostic_schema,
+                compilar,
+                backend.as_deref().unwrap_or("c"),
+                vec![dxax::diagnostic_v2_at(
+                    "VEGA-E-SYNTAX-001",
+                    "syntax",
+                    "Error léxico",
+                    &message,
+                    "lexer",
+                    "tokenization",
+                    dxax::DiagnosticSourceLocation {
+                        file: Path::new(&path),
+                        source: &src,
+                        line: e.line,
+                        column: Some(e.col),
+                    },
+                )],
+                vec![message],
+            );
         }
     };
 
@@ -358,8 +556,28 @@ fn main() {
     let programa = match parser::Parser::new(tokens).parse_program() {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("{}", e);
-            process::exit(1);
+            let message = e.to_string();
+            emit_check_failure(
+                json_format,
+                diagnostic_schema,
+                compilar,
+                backend.as_deref().unwrap_or("c"),
+                vec![dxax::diagnostic_v2_at(
+                    "VEGA-E-SYNTAX-002",
+                    "syntax",
+                    "Error de sintaxis",
+                    &message,
+                    "parser",
+                    "parsing",
+                    dxax::DiagnosticSourceLocation {
+                        file: Path::new(&path),
+                        source: &src,
+                        line: e.line,
+                        column: Some(e.col),
+                    },
+                )],
+                vec![message],
+            );
         }
     };
 
@@ -379,19 +597,67 @@ fn main() {
     // 1) Tipos y contratos (produce los hechos que usa ownership).
     let (errores_tipos, hechos) = typeck::analyze_with_contracts(&programa, contratos);
     if !errores_tipos.is_empty() {
-        for e in &errores_tipos {
-            eprintln!("{}", e);
-        }
-        process::exit(1);
+        let diagnostics = errores_tipos
+            .iter()
+            .map(|error| {
+                dxax::diagnostic_v2_at(
+                    "VEGA-E-TYPE-004",
+                    "type",
+                    "Error de análisis de tipos",
+                    &error.to_string(),
+                    "typeck",
+                    "type-analysis",
+                    dxax::DiagnosticSourceLocation {
+                        file: Path::new(&path),
+                        source: &src,
+                        line: error.line,
+                        column: None,
+                    },
+                )
+            })
+            .collect();
+        let legacy = errores_tipos.iter().map(ToString::to_string).collect();
+        emit_check_failure(
+            json_format,
+            diagnostic_schema,
+            compilar,
+            backend.as_deref().unwrap_or("c"),
+            diagnostics,
+            legacy,
+        );
     }
 
     // 2) Ownership
     let (errores, ownership_facts) = checker::check_program_with_facts(&programa, hechos.clone());
     if !errores.is_empty() {
-        for e in &errores {
-            eprintln!("{}", e);
-        }
-        process::exit(1);
+        let diagnostics = errores
+            .iter()
+            .map(|error| {
+                dxax::diagnostic_v2_at(
+                    "VEGA-E-OWN-003",
+                    "ownership",
+                    "Error de ownership",
+                    &error.to_string(),
+                    "ownership",
+                    "ownership-check",
+                    dxax::DiagnosticSourceLocation {
+                        file: Path::new(&path),
+                        source: &src,
+                        line: error.line,
+                        column: None,
+                    },
+                )
+            })
+            .collect();
+        let legacy = errores.iter().map(ToString::to_string).collect();
+        emit_check_failure(
+            json_format,
+            diagnostic_schema,
+            compilar,
+            backend.as_deref().unwrap_or("c"),
+            diagnostics,
+            legacy,
+        );
     }
 
     // Todas las rutas de generación pasan por el mismo lowering y el mismo
@@ -400,25 +666,78 @@ fn main() {
     let verified_module = match ir_lowering::lower(&programa, &hechos, &ownership_facts) {
         Ok(module) => module,
         Err(errors) => {
-            for error in errors {
-                eprintln!("error al bajar Vega a IR: {}", error.message);
-            }
-            process::exit(1);
+            let diagnostics = errors
+                .iter()
+                .map(|error| {
+                    dxax::diagnostic_v2(
+                        "VEGA-E-IR-001",
+                        "ir",
+                        "Error al bajar a IR",
+                        &error.message,
+                        "ir-lowering",
+                        "lowering",
+                        None,
+                    )
+                })
+                .collect();
+            let legacy = errors
+                .into_iter()
+                .map(|error| format!("error al bajar Vega a IR: {}", error.message))
+                .collect();
+            emit_check_failure(
+                json_format,
+                diagnostic_schema,
+                compilar,
+                backend.as_deref().unwrap_or("c"),
+                diagnostics,
+                legacy,
+            );
         }
     };
     let verified_backend =
         match verified_backend::VerifiedBackendModule::lower_and_verify(verified_module) {
             Ok(module) => module,
             Err(errors) => {
-                for error in errors {
-                    eprintln!("IR de backend no verificada: {error}");
-                }
-                process::exit(1);
+                let diagnostics = errors
+                    .iter()
+                    .map(|error| {
+                        dxax::diagnostic_v2(
+                            "VEGA-E-IR-002",
+                            "ir",
+                            "IR no verificada",
+                            error,
+                            "verified-backend",
+                            "verification",
+                            None,
+                        )
+                    })
+                    .collect();
+                let legacy = errors
+                    .into_iter()
+                    .map(|error| format!("IR de backend no verificada: {error}"))
+                    .collect();
+                emit_check_failure(
+                    json_format,
+                    diagnostic_schema,
+                    compilar,
+                    backend.as_deref().unwrap_or("c"),
+                    diagnostics,
+                    legacy,
+                );
             }
         };
 
+    if show_symbols {
+        println!("{}", dxax::symbols(&programa, Path::new(&path)));
+        return;
+    }
+
     if !emitir_c && !emitir_asm && !emitir_rust && !emitir_ffi_header && !compilar {
-        println!("ok: sin errores de tipos ni de ownership");
+        if json_format {
+            println!("{}", dxax::check_result());
+        } else {
+            println!("ok: sin errores de tipos ni de ownership");
+        }
         return;
     }
 
@@ -475,12 +794,25 @@ fn main() {
             &executable,
             &toolchain,
         ) {
-            Ok(result) => println!(
-                "compilado: {} (Rust nativo; manifiesto {}; fingerprint {})",
-                result.executable.display(),
-                result.manifest.display(),
-                result.fingerprint
-            ),
+            Ok(result) => {
+                if json_format {
+                    let response = dxax::build_result(
+                        "rust-native",
+                        &toolchain.host,
+                        &result.executable,
+                        "executable",
+                    )
+                    .expect("the just-built Rust executable is readable");
+                    println!("{response}");
+                } else {
+                    println!(
+                        "compilado: {} (Rust nativo; manifiesto {}; fingerprint {})",
+                        result.executable.display(),
+                        result.manifest.display(),
+                        result.fingerprint
+                    );
+                }
+            }
             Err(error) => {
                 eprintln!("{}", error);
                 process::exit(1);
@@ -519,7 +851,11 @@ fn main() {
                 process::exit(1);
             }
         };
-        let executable = salida.unwrap_or_else(|| "a.out".to_string());
+        let executable = if test_mode {
+            temporary_test_executable()
+        } else {
+            salida.unwrap_or_else(|| "a.out".to_string())
+        };
         let asm_file = format!("{}.s", executable);
         if let Err(error) = fs::write(&asm_file, &assembly) {
             eprintln!("no pude escribir {}: {}", asm_file, error);
@@ -547,17 +883,42 @@ fn main() {
             .args(&link_args)
             .status();
         match status {
-            Ok(result) if result.success() => println!(
-                "compilado: {} (ensamblador x86-64; fuente {})",
-                executable, asm_file
-            ),
+            Ok(result) if result.success() => {
+                if test_mode {
+                    print_test_result(&executable, &asm_file, "asm", &toolchain.target, &path);
+                } else if json_format {
+                    let response = dxax::build_result(
+                        "asm",
+                        &toolchain.target,
+                        Path::new(&executable),
+                        "executable",
+                    )
+                    .expect("the just-built ASM executable is readable");
+                    println!("{response}");
+                } else {
+                    println!(
+                        "compilado: {} (ensamblador x86-64; fuente {})",
+                        executable, asm_file
+                    );
+                }
+            }
             Ok(_) => {
-                eprintln!("el driver GCC/Clang no pudo ensamblar/enlazar {}", asm_file);
-                process::exit(1);
+                emit_build_failure(
+                    json_format,
+                    "asm",
+                    &toolchain.target,
+                    "VEGA-E-BACKEND-003",
+                    "El driver no pudo ensamblar o enlazar el artefacto ASM.",
+                );
             }
             Err(error) => {
-                eprintln!("no pude ejecutar el driver GCC/Clang: {}", error);
-                process::exit(1);
+                emit_build_failure(
+                    json_format,
+                    "asm",
+                    &toolchain.target,
+                    "VEGA-E-BACKEND-003",
+                    &format!("No pude ejecutar el driver GCC/Clang: {error}"),
+                );
             }
         }
         return;
@@ -594,7 +955,11 @@ fn main() {
         return;
     }
 
-    let exe = salida.unwrap_or_else(|| "a.out".to_string());
+    let exe = if test_mode {
+        temporary_test_executable()
+    } else {
+        salida.unwrap_or_else(|| "a.out".to_string())
+    };
     let cfile = format!("{}.c", exe);
     if let Err(e) = fs::write(&cfile, &c) {
         eprintln!("no pude escribir {}: {}", cfile, e);
@@ -618,16 +983,183 @@ fn main() {
         .args(&link_args)
         .status();
     match estado {
-        Ok(s) if s.success() => println!("compilado: {} (C en {})", exe, cfile),
+        Ok(s) if s.success() => {
+            if test_mode {
+                print_test_result(&exe, &cfile, "c", &resolved_toolchain.target, &path);
+            } else if json_format {
+                let response = dxax::build_result(
+                    "c",
+                    &resolved_toolchain.target,
+                    Path::new(&exe),
+                    "executable",
+                )
+                .expect("the just-built C executable is readable");
+                println!("{response}");
+            } else {
+                println!("compilado: {} (C en {})", exe, cfile);
+            }
+        }
         Ok(_) => {
-            eprintln!("`cc` devolvió un error; revisa {}", cfile);
-            process::exit(1);
+            emit_build_failure(
+                json_format,
+                "c",
+                &resolved_toolchain.target,
+                "VEGA-E-BACKEND-003",
+                &format!("`cc` devolvió un error; revisa {cfile}"),
+            );
         }
         Err(e) => {
-            eprintln!("no pude ejecutar `cc` ({}); el C está en {}", e, cfile);
-            process::exit(1);
+            emit_build_failure(
+                json_format,
+                "c",
+                &resolved_toolchain.target,
+                "VEGA-E-BACKEND-003",
+                &format!("No pude ejecutar `cc` ({e}); el C está en {cfile}"),
+            );
         }
     }
+}
+
+fn emit_check_failure(
+    json_format: bool,
+    diagnostic_schema: Option<u8>,
+    build_mode: bool,
+    build_backend: &str,
+    diagnostics: Vec<serde_json::Value>,
+    legacy_messages: Vec<String>,
+) -> ! {
+    if json_format {
+        if let Some(1) = diagnostic_schema {
+            if let Some(diagnostic) = diagnostics.first() {
+                println!("{}", dxax::diagnostic_v1(diagnostic));
+            } else {
+                eprintln!("no hay diagnóstico para emitir");
+            }
+        } else if build_mode {
+            println!(
+                "{}",
+                dxax::failed_build_result(build_backend, "unresolved", diagnostics)
+            );
+        } else {
+            println!(
+                "{}",
+                dxax::check_result_with_diagnostics(false, diagnostics, 1)
+            );
+        }
+    } else {
+        for message in legacy_messages {
+            eprintln!("{message}");
+        }
+    }
+    process::exit(1)
+}
+
+fn emit_build_failure(
+    json_format: bool,
+    backend: &str,
+    target: &str,
+    code: &str,
+    message: &str,
+) -> ! {
+    if json_format {
+        let diagnostic = dxax::diagnostic_v2(
+            code,
+            "backend",
+            "Falló la construcción del artefacto",
+            message,
+            "backend",
+            "toolchain",
+            None,
+        );
+        println!(
+            "{}",
+            dxax::failed_build_result(backend, target, vec![diagnostic])
+        );
+    } else {
+        eprintln!("{message}");
+    }
+    process::exit(1)
+}
+
+fn temporary_test_executable() -> String {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    std::env::temp_dir()
+        .join(format!("vega-smoke-{}-{nonce}", process::id()))
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn print_test_result(
+    executable: &str,
+    generated_source: &str,
+    backend: &str,
+    target: &str,
+    source: &str,
+) -> ! {
+    use std::process::Stdio;
+    let started = std::time::Instant::now();
+    let mut child = match process::Command::new(executable)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            let response = dxax::test_result(
+                source,
+                "failed",
+                backend,
+                target,
+                started.elapsed().as_millis(),
+                1,
+                &format!("No se pudo iniciar el ejecutable de prueba: {error}"),
+            );
+            println!("{response}");
+            let _ = fs::remove_file(executable);
+            let _ = fs::remove_file(generated_source);
+            process::exit(1);
+        }
+    };
+    let deadline = started + std::time::Duration::from_secs(30);
+    let exit_code = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.code().unwrap_or(1),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break 124;
+            }
+            Err(_) => break 1,
+        }
+    };
+    let passed = exit_code == 0;
+    let message = if passed {
+        "El programa compiló y terminó con código 0 dentro del límite de 30 segundos."
+    } else if exit_code == 124 {
+        "El programa superó el límite de ejecución de 30 segundos."
+    } else {
+        "El programa terminó con un código distinto de cero."
+    };
+    let response = dxax::test_result(
+        source,
+        if passed { "passed" } else { "failed" },
+        backend,
+        target,
+        started.elapsed().as_millis(),
+        exit_code,
+        message,
+    );
+    println!("{response}");
+    let _ = fs::remove_file(executable);
+    let _ = fs::remove_file(generated_source);
+    process::exit(if passed { 0 } else { 1 });
 }
 
 fn required_arg(args: &mut impl Iterator<Item = String>, flag: &str) -> String {

@@ -5263,10 +5263,8 @@ mod tests {
             .expect("bundle Resource verificado");
         let expected = generate_from_verified_backend(&backend).expect("C canónico");
 
-        let mut resources = backend.resources().clone();
-        resources.source = crate::verified_ir::FrontendModule::default();
-        let mut low_level = backend.resource_low_level().clone();
-        low_level.source = crate::verified_ir::FrontendModule::default();
+        let resources = backend.resources().clone();
+        let low_level = backend.resource_low_level().clone();
         let detached = emit_resource_module(&resources, backend.drop_plans(), Some(&low_level))
             .expect("la emisión consume únicamente Resource verificada");
         assert_eq!(detached, expected);

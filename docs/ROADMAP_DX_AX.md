@@ -20,6 +20,7 @@ El gate de P0 es observable sobre un commit concreto y exige simultáneamente:
 6. Ninguna prueba, fixture o criterio reducido/eliminado.
 7. CI verde en el commit exacto: quality/Clippy, tests, ABIs, backends, ejemplos y seguridad según workflows del PR.
 8. Ningún bloqueador del alcance P0 pendiente ni paridad reclamada fuera de evidencia.
+9. Cada schema DX/AX activo tiene al menos un productor real y prueba de compatibilidad sobre su salida. La cobertura ejecutable actual está en `tests/seguridad/validate_dxax_schemas.py`: check success/error, diagnósticos v1/v2, build success/error, tests pass/fail, symbols, capabilities, agent-context, proof-status, y envelopes MCP success/error. Esta evidencia acredita conformidad de formato, no que todas las interfaces DX/AX planeadas existan ni que las obligaciones formales estén probadas.
 
 Hasta cumplir todo, P0 está abierto; no empieza DX1. El estado de cada CI se debe consultar por commit. La incidencia `clippy::items-after-test-module` se corrigió moviendo el módulo de pruebas al final de `src/asm_string_codegen.rs` y Clippy pasó en el run 52463890170; ese run falló `cargo fmt --check`, por lo que los jobs dependientes fueron omitidos. P0 sigue abierto hasta que formato y todas las suites vuelvan a pasar en el mismo commit.
 

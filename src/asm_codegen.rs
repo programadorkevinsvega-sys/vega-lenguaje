@@ -632,18 +632,16 @@ mod tests {
             "fn main():\n    var values: Map[Int, Int] = {1: 2}\n    text = \"owned\"\n    print(text)\n",
         )
         .expect("frontend verificado");
-        let frontend = module.frontend.as_ref().expect("frontend tipado");
-        let mut resources =
-            crate::resource_ir::lower_and_verify(frontend).expect("Resource SSA verificada");
-        for function in &mut resources.source.functions {
-            function.expressions.clear();
-        }
-        let drop_plans = crate::drop_glue::build_module_drop_plans(
-            &resources.source,
+        let resources = module
+            .resource_ssa
+            .as_ref()
+            .expect("Resource SSA autocontenida");
+        let drop_plans = crate::drop_glue::build_resource_module_drop_plans(
+            resources,
             &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
         )
-        .expect("layouts verificados");
-        let assembly = generate_with_resources(&module, &resources, &drop_plans, false)
+        .expect("layouts verificados desde metadata Resource");
+        let assembly = generate_with_resources(&module, resources, &drop_plans, false)
             .expect("dispatch desde instrucciones Resource low-level");
         assert!(assembly.contains(".type lg_map_i64_init"), "{assembly}");
         assert!(assembly.contains(".type lg_string_drop"), "{assembly}");
@@ -665,9 +663,7 @@ mod tests {
         let expected = crate::asm_string_codegen::generate(&low_level, backend.drop_plans())
             .expect("ASM generado desde metadata Resource");
 
-        let mut detached_source = low_level;
-        detached_source.source = crate::verified_ir::FrontendModule::default();
-        let actual = crate::asm_string_codegen::generate(&detached_source, backend.drop_plans())
+        let actual = crate::asm_string_codegen::generate(&low_level, backend.drop_plans())
             .expect("ASM no consulta el frontend");
         assert_eq!(actual, expected);
     }

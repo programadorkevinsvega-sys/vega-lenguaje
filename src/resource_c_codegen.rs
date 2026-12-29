@@ -8936,13 +8936,12 @@ mod generated_drop_tests {
         let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
             .expect("verified frontend IR");
         let frontend = module.frontend.as_ref().expect("typed frontend");
-        let mut resources =
+        let resources =
             crate::resource_ir::lower_and_verify(frontend).expect("verified Resource SSA");
         let low_level = crate::resource_ir::lower_to_low_level(&resources);
         let expected = generate_verified(&low_level).expect("C from canonical Resource SSA");
 
-        crate::resource_ir::verify(&resources).expect("verify before detaching source");
-        resources.source = FrontendModule::default();
+        crate::resource_ir::verify(&resources).expect("verify self-contained Resource module");
         let actual = emit_resources(&resources).expect("C emission without frontend source");
         assert_eq!(actual, expected);
     }

@@ -265,9 +265,9 @@ Estado de integración:
 - `src/verified_ir.rs` contiene el modelo de instrucciones CFG/SSA, el modelo frontend tipado y el verificador independiente.
 - `src/ir_lowering.rs` traduce el AST y los hechos ya calculados de typeck/ownership a `Module.frontend`, y construye el CFG de ownership por función.
 - `src/main.rs` exige lowering y verificación antes de cualquier generación C, ASM, Rust o cabecera FFI.
-- ASM consume SSA escalar low-level desacoplada para el subset Copy; la ruta String/Map usa variantes Resource explícitas de `InstructionKind` y metadata de emisión ligada dentro de `ResourceSsaModule`. C consume las mismas variantes para sus subconjuntos. El bundle verifica que esa metadata corresponde exactamente al frontend validado y que ResourceLowLevel conserva operaciones, identidades y CFG. Cada backend sigue rechazando operaciones que no implemente.
+- ASM consume SSA escalar low-level desacoplada para el subset Copy; su ruta Resource dispone de variantes explícitas de `InstructionKind` para String, Map/List y especializaciones con Struct/Option/Result cuando el clasificador, layout y Drop lo admiten. C consume esas variantes en sus propios subconjuntos. La correspondencia del bundle todavía se valida usando `ResourceSsaModule.source` y hechos frontend; que ResourceLowLevel conserve operaciones, identidades y CFG no significa que el bundle sea independiente del frontend. Cada backend sigue rechazando operaciones que no implemente.
 - C no recibe el AST ni consulta semánticamente `Module.frontend` durante la emisión de producción: su emisor de recursos lee firmas, tipos, contratos y layouts del `ResourceSsaModule` enlazado. El subconjunto actual incluye `String`, `Result` en especializaciones concretas, `List` con elementos admitidos y especializaciones recursivas de Map con claves `Int`/`String` y valores `Int`, `Bool`, `String` o `List`/`Map` admitidos recursivamente, con operaciones y límites documentados en `docs/BACKENDS_C_ASM.md`. Rechaza FFI, claves sin Hash/Eq verificados, otras especializaciones y operaciones sin lowering C completo.
-- La IR low-level SSA existe y tiene verificador independiente, pero el lowering de programas fuente todavía no la llena.
+- El lowering fuente materializa SSA escalar y Resource low-level para los subconjuntos que ya tienen representación y verificación. No convierte todavía toda la semántica del frontend (proyecciones, movimientos parciales, liveness de préstamos y especializaciones genéricas completas) a un bundle autocontenido; el soporte es parcial y por backend/target.
 
 Orden de trabajo posterior:
 
@@ -275,9 +275,9 @@ Orden de trabajo posterior:
 2. Extender las regresiones de orden de eventos/operaciones y las uniones de préstamos persistentes en ramas anidadas, bucles y terminaciones.
 3. Conectar el CFG frontend con la IR low-level SSA o consolidar ambos modelos sin perder proyecciones ni estados por campo.
 4. Integrar los layouts verificados y el Drop glue recursivo en la IR común, completar la especialización genérica y las pruebas de destrucción por camino.
-5. Ampliar ASM más allá del subconjunto escalar y String verificado para `for`, `match` y otros tipos con representación y limpieza demostradas.
+5. Completar y certificar las rutas Resource ASM existentes (String, Map/List y tipos nominales/Option/Result admitidos) mediante fixtures por instrucción, especialización y target; extender `for`, `match`, proyecciones o Drop solo cuando el modelo low-level preserve sus contratos.
 6. Migrar C a la misma IR, conservando su cobertura actual de tipos, colecciones, FFI y destrucción.
-7. Ampliar las pruebas diferenciales más allá de los subconjuntos escalar y String ya comprobados; esto requiere una representación semántica común.
+7. Ampliar y hacer exhaustiva la cobertura diferencial por operación/especialización más allá del corpus actual. Los resultados 23/23 positivos y 11/11 negativos del auditor son relativos a los fixtures de ese commit, no prueban todas las combinaciones.
 
 1. Exportar movimientos, préstamos, fin de préstamos/último uso, inicialización y liberaciones como eventos de ownership en IR.
 2. Bajar el frontend estructurado a CFG/SSA preservando esos eventos y limpiar recursos en todos los caminos.

@@ -60,12 +60,18 @@ OOP correspondiente sea aprobada e implementada. Mientras tanto cada fila es
 | Soundness del control de acceso | Pendiente | Resolución de visibilidad coincide con reglas de módulo, clase y herencia, incluida compilación separada si se soporta. | VF4 |
 | Correctitud de method dispatch | Pendiente | Una llamada dinámica selecciona la implementación verificada y preserva firma/modos del receptor. | VF4/VF6 |
 | Correctitud de interface dispatch | Pendiente | Descriptor/tabla y método satisfacen la interfaz y su firma object-safe. | VF4/VF6 |
+| Herencia de interfaces y defaults | Pendiente | Grafo acíclico, sustituciones, constantes heredadas y resolución inequívoca de defaults respetan el contrato aprobado. | VF4/VF5 |
 | Compatibilidad de overrides | Pendiente | Firma, retorno, visibilidad, genéricos, receiver mode y efectos satisfacen la regla aprobada. | VF4 |
 | Condiciones de substitutability | Pendiente | Conversión derivada→base conserva operaciones permitidas, ownership, errores y comportamiento especificado. | VF4/VF5 |
 | Seguridad de downcast | Pendiente | Cast checked solo tiene éxito para un tipo dinámico compatible y mantiene duración/propiedad. | VF4/VF5 |
+| Refinamiento de pruebas de tipo | Pendiente | La rama exitosa de un type test/pattern establece solo una vista compatible y conserva modo/lifetime; fallo no altera el valor. | VF4/VF5 |
+| Seguridad de atributos/metadata | Pendiente | Metadatos de compile time están validados y no otorgan permisos, confianza, efectos ni cambios ABI no verificados. | VF4 |
+| Seguridad de clases locales/anónimas | Pendiente | Si se aprueban, identidad léxica y capturas no permiten escapes de préstamos ni destrucción inválida. | VF4/VF5 |
+| Semántica de errores OOP | Pendiente | `Result`/`?` o cualquier modelo aprobado conserva errores y ejecuta Drop exactamente una vez; excepciones requieren modelar handler/unwind/finally explícitos. | VF4/VF5/VF6 |
 | Preservación de ownership | Pendiente | Identidad del dueño, movimientos, préstamos, aliases y temporales sobreviven cada llamada/vista OOP. | VF5 |
 | Orden de destrucción de objetos | Pendiente | Campos, clase derivada y bases se destruyen exactamente una vez conforme al orden aprobado. | VF5 |
 | Preservación de identidad de objeto | Pendiente | La identidad lógica elegida no depende de dirección ni se duplica/reutiliza incorrectamente. | VF5 |
+| Contratos de operaciones comunes | Pendiente | Igualdad/hash, formato textual y clonación preservan sus axiomas/effects, ownership, identidad y fallos aprobados. | VF4/VF5/VF6 |
 | Correctitud de especialización genérica | Pendiente | Sustitución de tipos preserva límites, métodos, layouts y planes Drop. | VF4/VF5 |
 | Preservación en cada transformación IR | Pendiente | Cada lowering/refinement conserva jerarquía, dispatch, inicialización, ownership y Drop. | VF4/VF5 |
 | Equivalencia semántica de backends | Pendiente | C y ASM implementan el mismo subset OOP bajo perfiles target/ABI declarados. | VF6 |

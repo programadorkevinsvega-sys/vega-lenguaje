@@ -84,11 +84,13 @@ runtime reflection.
 ### 2.3 PROPOSED, PLANNED, and NOT SUPPORTED
 
 Classes, inheritance, abstract classes, dynamic interface dispatch, class
-visibility, constructor overloading, class statics, nested/inner classes,
-runtime type information, and checked downcasting are **PROPOSED** here and
-**PLANNED** only after approval and the OOP roadmap gates. They are **NOT
-SUPPORTED** in v0. Until approval, this document is a design input and cannot
-be used to claim that programs compile.
+visibility, constructor overloading, class statics, nested/local/anonymous
+classes, runtime type tests and checked downcasting, annotation/metadata
+systems, Java-like `throw`/`catch`/`finally`, and a universal set of object
+methods are **PROPOSED** here and **PLANNED** only after approval and the OOP
+roadmap gates. They are **NOT SUPPORTED** in v0. Existing `Result`/`?`
+semantics are distinct from a proposed exception model. Until approval, this
+document is a design input and cannot be used to claim that programs compile.
 
 ## 3. Paradigm-neutral model
 
@@ -386,7 +388,108 @@ not unrestricted reflection. Base/interface casts are checked. A failed
 downcast returns `Option` or another explicit result; an unchecked cast,
 pointer reinterpretation, or layout guess is not permitted.
 
-### 5.11 Ownership, references, nullability, and memory management
+The design must also decide how a checked runtime type test interacts with
+pattern matching. The preferred semantic direction is a type-test pattern
+that refines the value to a verified base, interface, or concrete view only
+inside the successful branch. It preserves the original borrow/ownership
+mode and lifetime; it does not duplicate or consume an owner unless an
+explicit move pattern says so. Whether Vega needs a standalone boolean
+operator analogous to `instanceof`, or only type-aware patterns, remains open.
+No spelling in examples is approved syntax.
+
+Local classes declared inside a function/block and anonymous classes with no
+source-level name are not in the initial proposed subset. If reconsidered,
+their lexical visibility, type identity, generic environment, capture rules,
+and lifetime/Drop behavior must be explicit. They must not silently capture
+an enclosing `self` or local; named static nested types or existing
+closures/functions are not evidence that local/anonymous class semantics
+already exist.
+
+### 5.11 Error propagation and exception model
+
+The initial design candidate keeps Vega's explicit `Result[T, E]` and `?`
+propagation model and does not add traditional `throw`/`catch`/`finally`
+semantics. This is a proposed design boundary, not a normative decision.
+`panic`/unwind, where defined by a specific runtime, remains distinct from
+recoverable typed errors and must not be relabelled as a caught exception.
+
+With explicit `Result`, error propagation is an ordinary control-flow edge:
+the verified ownership/Drop plan cleans every live value exactly once before
+returning the error. A Java-like `finally` block has no implicit equivalent;
+deterministic scope cleanup is provided only by the approved Drop/cleanup
+semantics. If traditional exceptions are later considered, the proposal must
+specify checked versus unchecked effects, handler nesting, rethrow, unwind
+boundaries, foreign exceptions/panics, destructor panics, and exact cleanup
+order for every exit. `finally` cannot replace or skip Drop, and no exception
+path may bypass ownership verification.
+
+### 5.12 Attributes and metadata
+
+The initial proposal permits considering a small set of compiler-checked,
+compile-time-only attributes. An `Override`-like marker must be validated
+against an actual compatible virtual/interface method; a `Deprecated`-like
+marker may produce a diagnostic but must not change runtime semantics.
+Spellings such as `@Override` and `@Deprecated` are illustrative, not approved
+syntax, and `override` in earlier examples is likewise only a proposal.
+
+The design must distinguish declaration modifiers, compiler attributes, and
+user-defined metadata. It must decide unknown-attribute handling, inheritance
+of metadata, diagnostic severity, versioning, and whether metadata can be
+queried at runtime. Runtime retention/reflection, arbitrary annotation
+processors, and attributes that grant trust, suppress safety checks, alter
+ownership, or silently change ABI are outside the initial proposal. No
+attribute can certify an external implementation or substitute for a
+verifier check.
+
+### 5.13 Interface inheritance and shared contracts
+
+Multiple classes implementing multiple behavioral contracts is distinct from
+one interface inheriting another. The initial proposal leaves interface
+inheritance open and does not imply a multiple-inheritance graph merely
+because a class can implement several interfaces. The design must choose
+between no interface inheritance initially and a restricted acyclic
+superinterface graph, then define generic substitution and inherited member
+lookup.
+
+Interface constants, if admitted, should be immutable compile-time values
+with explicit qualification when inherited names collide; they are not
+per-instance mutable fields. Default methods need deterministic lookup across
+the class, base chain, and every implemented/inherited interface. Unrelated
+defaults with the same applicable signature must either require an explicit
+class override/qualification or be rejected as ambiguous; silently selecting
+by declaration order is not acceptable. The exact conflict-resolution rule,
+constant model, and relationship to existing trait associated items require
+approval.
+
+### 5.14 Common object operations
+
+There is no mandatory root `Object` class in the proposal, so a universal
+inherited method set is not assumed. The design must decide how these
+operations are expressed and whether any are provided by standard traits or
+explicit APIs:
+
+- **Value equality:** type-defined equality remains distinct from logical
+  identity. Any equality contract must state whether it is structural,
+  user-defined, or unavailable for a type.
+- **Identity:** if observable, it is an explicit operation and is not pointer
+  equality; moves preserve it. Storage relocation must not change the result.
+- **Hashing:** only available under an explicit contract consistent with the
+  type's equality. Mutating a value in a way that changes its hash while it
+  resides in a hash collection must follow the collection's existing
+  invariants; no implicit hash from an address is allowed.
+- **Text representation:** formatting is explicit and effect-aware. There is
+  no automatic universal `toString` call, hidden allocation, or recursive
+  formatting of arbitrary object graphs.
+- **Cloning:** cloning is explicit and must distinguish value duplication
+  from cloning an explicit shared handle. Deep/shallow behavior, resource
+  duplication, failure, and identity of the clone require a contract. It
+  cannot duplicate a unique owner or silently alias mutable state.
+
+Names such as `equals`, `hashCode`, `toString`, `clone`, or an identity
+operator are illustrative comparisons, not Vega APIs. The mapping to current
+or future traits and standard-library contracts remains an approval decision.
+
+### 5.15 Ownership, references, nullability, and memory management
 
 Class instances follow the same one-owner model as other Vega-owned values:
 
@@ -406,7 +509,7 @@ If optional shared allocation is approved, it needs explicit APIs, reference
 cycle policy, synchronization, weak-reference behavior, allocation failure,
 and destructor ownership. It cannot change the default class lifecycle.
 
-### 5.12 Drop and failure cleanup
+### 5.16 Drop and failure cleanup
 
 The candidate deterministic destruction order is:
 
@@ -421,7 +524,7 @@ failure. User-defined destruction must not resurrect `self`, retain invalid
 references, double-drop a base subobject, or turn panic/unwind into an
 unmodeled path. The eventual lowering must use the canonical owner/Drop model.
 
-### 5.13 Generics, FFI, and asynchronous features
+### 5.17 Generics, FFI, and asynchronous features
 
 Generic classes and methods should use existing monomorphization unless a
 specific runtime-generic representation is separately approved. The initial
@@ -476,6 +579,20 @@ layers. The test corpus must include:
   ambiguous overloads, and unsupported method hiding.
 - Static/dynamic dispatch, default-method conflicts, multiple interfaces, and
   generic specialization.
+- Error propagation through `Result`/`?`, constructor failures, and cleanup
+  on every error edge; if an exception model is ever approved, handler,
+  unwind, `finally`, and destructor-failure paths.
+- Local/anonymous class scope, type identity, captures, lifetime escape, and
+  exactly-once destruction, if those features are approved.
+- Runtime type tests refined through pattern matching, including failed
+  tests, base/interface views, and preserved receiver ownership modes.
+- Attribute validation, unknown attributes, metadata inheritance, and proof
+  that metadata cannot suppress safety checks or alter runtime behavior
+  silently.
+- Superinterface inheritance graphs, generic contracts, inherited constants,
+  default conflicts, explicit resolution, and ambiguity rejection.
+- Object value equality, stable identity, equal-hash requirements, explicit
+  text formatting, and clone ownership/identity semantics.
 - Invalid upcasts/downcasts, failed checked casts, descriptor mismatches, and
   attempts to forge runtime type information.
 - Moves, reads, mutable borrows, shared handles, partial initialization,
@@ -504,14 +621,19 @@ may infer approval from this document or its examples.
 | Decision | Proposed behavior | Alternatives | Vega compatibility | Ownership implications | Performance implications | IR implications | Backend implications | Security implications | Required tests | Approval |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Class inheritance | Single inheritance only for the initial model. | No class inheritance; multiple inheritance; composition only. | Keep structs/value types distinct and no required root class. | Base and derived subobjects stay under one owner. | One base layout; no multiple-base adjustment thunks. | Explicit base relation and verified projections. | Target-specific base offsets and method lowering; no shared C/ASM fallback. | Reject ambiguous base layouts and forged base views. | Layout, upcast, override, Drop order, invalid hierarchy. | YES |
-| Interface inheritance | Reuse object-safe traits; permit multiple behavioral contracts, but initially no separate complex interface-inheritance graph. | New `interface`; multiple interface inheritance; traits only/static. | Avoid a second contract language. | Interface views borrow or explicitly own; no hidden sharing. | One dispatch view per selected interface. | Verified trait/interface implementation map. | Distinct target lowering for interface metadata. | Reject conflicting defaults and unsupported object-safety. | Multiple implementations, conflict and missing-method negatives. | YES |
+| Interface inheritance and contracts | Class implementations of multiple contracts remain separate from interface-to-interface inheritance; initially prefer no superinterface graph until an acyclic model is approved. Constants are immutable compile-time values if admitted; conflicting inherited defaults require explicit resolution or rejection. | Restricted acyclic superinterface DAG; no interface inheritance; new interface system; traits only/static. | Reuse trait contracts where possible and avoid implicit mutable interface state. | Views borrow or explicitly own; constants create no per-instance owner. | Graph lookup/default resolution costs are compile-time; runtime dispatch remains explicit. | Verified inheritance DAG, generic substitutions, constant lookup, and one selected default method. | Both backends consume the same resolved member and descriptor metadata. | Reject cycles, ambiguous names/defaults, and hidden mutable state. | Cycles, generic inheritance, constant collisions, unrelated defaults, explicit override/qualification. | YES |
 | Root `Object` | No mandatory root class. | Java-style universal root; implicit runtime root. | Free functions and existing nominal types stay independent. | No universal reference/owner conversion. | Avoid per-object root metadata when unused. | No implicit root edge in the type graph. | No mandatory root ABI/runtime symbols. | Fewer implicit casts and dispatch assumptions. | Programs without classes and rejected implicit root casts. | YES |
-| Object identity/equality | Logical identity is explicit and distinct from `==`; address is not identity. | No identity; pointer identity; value-only equality; mandatory runtime ID. | Preserve explicit Vega equality contracts. | Moves preserve identity; clones do not silently duplicate identity. | Identity metadata is needed only if observable. | Stable logical identity and alias relation when required. | Backends implement identity only for the declared subset. | IDs cannot be forged or reused while observable. | Move, borrow, clone, equality, address relocation cases. | YES |
+| Object identity/equality | If identity is observable, use an explicit logical identity operation distinct from type-defined `==`; raw address is not identity. | No identity; pointer identity; value-only equality; mandatory runtime ID. | Preserve explicit Vega equality contracts and avoid a mandatory root class. | Moves preserve identity; clones cannot duplicate a unique owner or silently alias. | Identity metadata is needed only if observable. | Stable logical identity and alias relation when required. | Backends implement identity only for the declared subset. | IDs cannot be forged or reused while observable. | Move, borrow, clone, equality, address relocation cases. | YES |
+| Common object operations | No universal inherited API is assumed. Equality, hashing, text formatting, and cloning use explicit approved contracts; equal values must obey the chosen hash contract, formatting is not implicit, and clone semantics state depth/resource/identity behavior. | Universal `Object` methods; standard traits; explicit free functions; omit unsupported operations. | No mandatory root or invented standard-library signatures. | Clone must preserve unique ownership; shared-handle clone is distinct; formatting cannot extend borrows. | No hidden allocation, dispatch, or recursive graph walk. | Resolved operation IDs and effects; clone/drop and hash/equality obligations explicit. | Only verified operations lower per target; no generic fallback. | Prevent address-based hash, hidden aliasing, recursion/DoS, or clone double-drop. | Equality/hash consistency, mutation in hash collections, formatting cycles/side effects, clone failure/identity. | YES |
 | Reference semantics | Owned value by default; borrowed views for `read`/`mut`; explicit `Shared[T]` for sharing. | Java-style implicit aliases; always-reference class handles; value-only classes. | Preserve Vega mode syntax and explicit sharing. | `mut` stays exclusive; `own` transfers one owner. | No mandatory heap or reference count. | Explicit borrow/owner transitions. | Inline or indirect representation must preserve same semantics. | Prevent dangling aliases and hidden mutable sharing. | Alias, move, use-after-move, Shared/Weak lifecycle. | YES |
 | Nullability | Use `Option[ClassType]`. | Nullable references; sentinel null; non-null-only API. | Aligns with existing Option/Result. | `None` owns no object; `Some` owns/borrows according to its type. | Tagged representation as verified by layout. | Explicit Option payload and active-variant state. | No null pointer assumption without checked lowering. | Reject null dereference/type confusion. | None/Some branches, invalid nullable conversions. | YES |
 | Dynamic dispatch | Explicit dispatch only through an object-safe view; vtable is a candidate. | No dynamic dispatch; tagged-union dispatch; dictionary passing. | Static trait bounds remain static. | Receiver mode is carried through call. | Indirect call and metadata cost only when selected. | Typed dispatch operation with target/method identity. | Independent native C and ASM lowering; unsupported dispatch rejects. | Verify descriptor/signature before indirect call. | Dispatch target, override, invalid table mutation. | YES |
 | Vtable ABI | No stable cross-toolchain ABI initially; internal target-specific metadata only. | Stable ABI; compiler-private table; dictionary passing. | Compatible with target/profile-scoped ABI policy. | Entries cannot manufacture ownership or extend lifetimes. | Table shape and indirection are measurable. | Versioned verified descriptor, not raw pointer semantics. | C/ASM layout per target; FFI requires separate versioning. | Validate slot/type/signature and prohibit forged tables. | Mismatch, stale descriptor, target profile tests. | YES |
 | Constructors/chaining | Constructors establish full invariants; base init precedes derived init; failure returns explicit error and cleans partial fields. | Default zero constructor; factory-only API; Java-like implicit chaining. | Preserve explicit Result and no partially observable `Self`. | Initialize each owner once; reverse cleanup on failure. | No hidden initialization or allocation. | Constructor and partial-init/drop states explicit. | Both backends implement same cleanup graph or reject. | Prevent uninitialized reads/escape and double drop. | Wrong args, delegated/base order, each failure point. | YES |
+| Error and exception model | Prefer `Result`/`?` for recoverable errors; no traditional `throw`/`catch`/`finally` in the initial proposal. Panic/unwind remains distinct, and every propagation/failed construction executes verified Drop cleanup. | Checked or unchecked exceptions; effect-typed exceptions; `finally`; explicit Result only. | Align with current Result/`?` direction without claiming a finalized OOP contract. | Cleanup on every error edge; no handler skips or duplicates Drop. | Result edges are explicit; exception tables/unwinding add runtime and code-size costs. | Error edges, cleanup state, and any future handler/unwind semantics must be represented. | C/ASM must preserve the same error and cleanup semantics or reject. | Prevent unwind across unsupported FFI/ABI and destructor panic from corrupting ownership. | Propagation, constructor failure, nested handlers if approved, Drop/panic interactions. | YES |
+| Local and anonymous classes | Exclude local and anonymous classes from the initial subset; require explicit capture/identity/lifetime rules before any later addition. | Local named classes; anonymous implementations; closures/factories only; no nested declarations. | Keep lexical scope and names deterministic; do not infer Java capture semantics. | Captures must be declared borrows/owners and cannot outlive sources. | Local types may add monomorphization/layout/code-size complexity. | Lexical type identity, generic environment, capture projections, and Drop state. | Per-target lowering only after a concrete representation exists. | Reject hidden captures and escaping borrowed environments. | Scope/name resolution, capture escape, type identity, lifetime and Drop. | YES |
+| Runtime type test and pattern refinement | Prefer a checked type-aware pattern that yields a scoped, verified base/interface/concrete view; decide whether a standalone boolean test is needed. Failure uses explicit `Option`/`Result`-style control, not an unchecked cast. | `instanceof`-like predicate; pattern-only refinement; no runtime tests; full reflection. | Preserve pattern-match semantics and explicit absence; syntax remains open. | Successful refinement preserves receiver mode and source lifetime; no implicit move/clone. | Descriptor lookup cost only when requested. | Verified dynamic type test, branch refinement, and explicit success/failure edge. | C/ASM implement only verified descriptor checks for declared targets. | Reject forged descriptors, type confusion, and unchecked pointer casts. | Positive/negative matches, wrong subtype/interface, moved owner, borrow scope, generics. | YES |
+| Attributes and metadata | Consider only compiler-checked compile-time attributes initially: Override-like validation and Deprecated-like diagnostics. Unknown attributes, inheritance, retention, and user-defined metadata require explicit policy; no attribute suppresses safety checks. | Keyword modifiers; built-in attributes; extensible compile-time attributes; runtime-retained annotations/reflection. | Keep metadata distinct from syntax, semantics, and runtime capabilities. | Attributes cannot grant ownership, lifetime, trust, or alias permissions. | Compile-time-only attributes avoid runtime cost; processors may add build cost. | Validated metadata facts must be attached to declarations and independently checked where safety-relevant. | Emitters receive validated facts; they do not reinterpret annotation names. | Reject forged/safety-suppressing metadata and unsafe processors. | Missing/invalid override, unknown attributes, deprecation diagnostics, inheritance and schema/version cases. | YES |
 | Static initialization | Prefer compile-time constants and static methods; mutable static state requires explicit synchronization. | Arbitrary class initializer; lazy once; no mutable statics. | Avoid hidden startup order and global alias changes. | Shared state requires explicit synchronization/ownership. | Lazy/once guards have runtime cost. | Initialization effects and failure state represented. | Runtime support must be equivalent per target. | Reject cycles, reentrancy hazards, unsynchronized mutation. | Initialization order, races, failure and cycle tests. | YES |
 | Access control | Explicit `public`, `private`, module-level, and a precisely bounded `protected` if retained. | Public/private only; package visibility; no protected. | Must work across modules and future separate compilation. | Visibility cannot grant extra ownership modes. | Compile-time metadata only; no runtime checks by default. | Visibility metadata checked before lowering. | Backends cannot expose private storage as API. | Reject forbidden access, including inherited paths. | Matrix of class/field/method/constructor/nested access. | YES |
 | Covariant returns | Initially require exact return type and receiver-mode compatibility. | Allow verified covariance; no override covariance ever. | Avoid unapproved subtyping/conversion rules. | A narrower borrowed return must preserve source lifetime. | Exact signatures simplify dispatch. | Override verifier checks return and lifetime proof. | Vtable ABI requires compatible return representation. | Prevent unsafe cast or owner-mode widening. | Covariant owner/read/mut positive/negative cases. | YES |

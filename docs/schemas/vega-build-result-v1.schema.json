@@ -65,7 +65,7 @@
     "diagnostics": {
       "type": "array",
       "items": {
-        "$ref": "vega-diagnostic-v1.schema.json"
+        "$ref": "urn:vega:diagnostic:v1"
       }
     },
     "outputs": {

@@ -22,6 +22,20 @@ El modelo tipado debe distinguir memoria host/device y operaciones explícitas d
 
 Matrices, `Tensor`, `NDArray`, tipos de precisión y autodiferenciación dependen del roadmap de tipos y no se vuelven implementados por esta arquitectura. Shape, strides, broadcasting y sparsity requieren contratos independientes en [INVENTARIO_TIPOS.md](INVENTARIO_TIPOS.md).
 
+## Consistencia de memoria y ejecución de dispositivos
+
+El modelo host/device será explícito. La memoria host y device se considera separada y no coherente por defecto; cualquier perfil de hardware que ofrezca coherencia debe declararla y probar sus condiciones. Las transferencias son operaciones visibles con ownership, buffers, offsets, tamaños, errores y lifetimes explícitos. Un puntero host no se convierte implícitamente en puntero device.
+
+Cada cola/stream declarará el orden garantizado dentro de ella. No se presume orden entre colas/streams independientes: la dependencia requiere evento, espera u operación de sincronización definida por el perfil. La finalización del kernel y la visibilidad de escrituras host/device son eventos distintos y explícitos.
+
+Los atomics device exponen únicamente órdenes y scopes que el target soporte y cuya correspondencia semántica esté documentada. No se supone que un atomic host sea automáticamente interoperable con un atomic device. Fallos de enqueue, launch, transferencia o sincronización deben dejar los buffers en estados de ownership/Drop válidos.
+
+### Lanes, alineamiento y límites
+
+Las operaciones vectoriales declaran ancho de vector, alineamiento requerido, tamaño lógico, máscara de lanes activas y semántica de tail. Un load/store no puede leer ni escribir fuera del buffer para completar un vector. El backend debe usar máscaras seguras, un tail escalar probado o rechazar la operación si no existe lowering correcto. El alineamiento no se infiere del allocator sin evidencia; el acceso no alineado solo se usa cuando la ISA y el contrato lo permitan.
+
+Las reducciones y reordenamientos numéricos conservan el orden y la precisión que establezca el tipo. Un cambio por paralelismo, FMA o modo de redondeo requiere regla explícita y perfil de garantía distinto; no se activa como optimización transparente.
+
 ## Pruebas y certificación
 
 Cada target declara compiler/runtime/driver/ABI y subset. La aceptación incluye pruebas positivas/negativas de límites y memoria, errores de asignación/dispositivo, transferencias y Drop, comparación secuencial/paralela donde el contrato lo permita, resultados numéricos dentro de la regla formal exacta, y tests con el toolchain real. Transformaciones cubiertas como formales requieren certificado VFV; de lo contrario quedan etiquetadas como empíricamente validadas o confiadas según el [registro de confianza](VEGA_TRUST_CHAIN.md).

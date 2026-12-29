@@ -7946,7 +7946,6 @@ impl<'a> FunctionEmitter<'a> {
     }
 }
 
-
 #[cfg(test)]
 mod capability_inventory_tests {
     use super::*;

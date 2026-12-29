@@ -17,6 +17,27 @@ La concurrencia se representa progresivamente en Verified IR/Resource SSA: CFG y
 - Tasks deben definir join, propagación de error, cancelación, limpieza, Drop, panic/unwind y efectos de terminación. Los casos no formalizados siguen rechazados.
 - El scheduler puede elegir un orden de intercalado. El contrato especificará si cada operación exige determinismo, orden parcial o permite resultados dependientes del orden; no se afirmará equivalencia secuencial si la especificación no la garantiza.
 
+## Modelo de memoria y orden de ejecución
+
+Antes de introducir sintaxis o runtime, la semántica formal debe definir una relación de orden parcial `happens-before` sobre eventos concurrentes. La especificación debe distinguir:
+
+- `sequenced-before`: orden dentro de una tarea/hilo.
+- `synchronizes-with`: relación inducida por operaciones de sincronización cuya semántica esté definida.
+- `happens-before`: cierre transitivo de las relaciones anteriores.
+- Conflicto: accesos concurrentes al mismo lugar, al menos uno mutable y no atómico.
+
+En código Vega seguro, los conflictos de datos no ordenados deben rechazarse o quedar excluidos por una demostración de partición/exclusividad; no se convierten en comportamiento indefinido que el usuario deba tolerar. Una frontera FFI queda cubierta solo por el contrato y las hipótesis externas declaradas.
+
+La semántica definirá visibilidad de escrituras y lectura de valores a partir de `happens-before`, además de inicialización y publicación de recursos. No se infiere visibilidad por el orden accidental del scheduler ni por el comportamiento habitual del hardware.
+
+### Atomics y órdenes de memoria
+
+La especificación futura debe definir operaciones atómicas por tipo/target y el significado de los órdenes de memoria. Debe contemplar, si se habilitan, `relaxed`, `acquire`, `release`, `acq_rel` y `seq_cst`, con las restricciones aplicables y una relación total compatible para `seq_cst`. Estos nombres no constituyen una API aprobada ni están disponibles actualmente. La primera implementación se limita a un subconjunto explícito y verificable; no se aceptan órdenes que target/runtime no pueda implementar fielmente.
+
+### Seguridad frente a progreso
+
+La ausencia de data races no demuestra ausencia de deadlocks, livelocks o starvation. Son propiedades de progreso separadas. Vega no promete fairness del scheduler, lock-freedom, wait-freedom ni terminación de tareas salvo que el contrato y la evidencia de runtime/target lo sustenten. Las garantías de join, cancelación, panic/unwind, propagación de errores y Drop deben definirse antes de habilitar la API correspondiente.
+
 ## Extensiones que requieren decisión semántica
 
 Un futuro API puede considerar threads, tasks, pools, work stealing, canales tipados, Mutex, sincronización, reducción y cancelación. Nombres, firmas y sintaxis no están aprobados por este catálogo. Cada primitiva necesita contratos de memoria, ownership, error, fairness/terminación cuando se reclame y destrucción.

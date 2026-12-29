@@ -292,7 +292,8 @@ The following are architectural constraints for every refactoring change:
 
 ## Known large-file work remaining
 
-Physical line counts below were measured on the `main` baseline `cb1c801`
+Physical line counts below were measured on the `main` baseline commit
+`cb1c8019a713a5f7cd3d67c972711f07e252c9ab` (`2026-12-29T03:40:31-05:00`)
 before this refactor branch. The 300-line requirement applies to logical code
 lines; physical counts are reported separately by the mandatory test.
 
@@ -309,12 +310,14 @@ lines; physical counts are reported separately by the mandatory test.
 | `typeck.rs` | 2,708 | Preserve type facts and diagnostic behavior. |
 | `checker.rs` | 2,676 | Completed: composed same-module implementation, liveness, analysis-helper, and test fragments under `checker/`; preserves the ownership API and both verification barriers. The current facade is 271 logical / 350 physical lines, and all 61 checker tests pass. |
 
-The initial strict scan checked 148 source/fixture files and found 38 files
-over the logical limit. The latest local responsibility-level scan checks 624
-files and reports 6 remaining violations. The gate reports both logical and
-physical counts. No source or test directory is excluded.
-The scan's explicit non-source classifications and temporary-output/cache
-exclusions are documented next to the test implementation.
+This architecture map does not carry evolving source-scan totals. The dated
+current result, including commit, measurement time, and logical/physical
+maxima, is maintained in
+[REFACTORING_ARCHITECTURE_PROGRESS.md](REFACTORING_ARCHITECTURE_PROGRESS.md).
+The checker reports both logical and physical counts. No source or test
+directory is excluded; explicit non-source classifications and
+temporary-output/cache exclusions are documented next to the test
+implementation.
 
 The complete current milestone status and remaining migration queue are
 maintained in [REFACTORING_ARCHITECTURE_PROGRESS.md](REFACTORING_ARCHITECTURE_PROGRESS.md).

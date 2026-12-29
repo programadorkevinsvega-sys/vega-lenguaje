@@ -46,7 +46,10 @@ code file remains under the inclusive 300-logical-line source limit.
 | Component | Responsibility | Required boundary |
 |---|---|---|
 | Campaign planner | Validate options, select targets/strategies/budgets, compute support intersection, and freeze a reproducible campaign plan. | Unsupported combinations fail explicitly before executing cases. |
-| Target discovery | Find source functions, modules, manual tests, contracts, and corpus targets through existing compiler/project APIs. | Must not treat names or syntax alone as proof that an item is callable or supported. |
+| Test discovery | Discover explicit manual test declarations, categories, parameter cases, tags, and fixtures using one deterministic project convention. | Never infer tests from names/annotations; report stable IDs and reject ambiguous or empty selections. |
+| Test harness | Compile and run selected test cases, evaluate assertion and expected-outcome contracts, and produce per-case results. | Must preserve normal compiler gates, ownership/Drop behavior, and distinctions among assertion failure, returned error, panic, timeout, and harness error. |
+| Fixture lifecycle | Resolve declared fixture dependencies and run setup/cleanup around each test case. | Fresh-per-case is the proposed baseline; cleanup order/failure reporting must not hide the original failure or bypass Drop. |
+| Target discovery | Find source functions, modules, test targets, contracts, and corpus targets through existing compiler/project APIs. | Must not treat names or syntax alone as proof that an item is callable or supported. |
 | Compilation snapshot adapter | Expose immutable, compile-scoped source IDs/spans, `TypeFacts`, `OwnershipFacts`, ownership CFG, verified IR/Resource SSA metadata, Drop plans, and backend capability results when present. | No stale AST expression identities; no semantic decisions inferred from backend output. |
 | Generator coordinator | Request cases from unit, property, grammar, structure, fuzz, symbolic, contract, or mutation strategies. | Each strategy declares domain, validity class, seed behavior, resource bounds, and required oracle. |
 | Oracle registry | Resolve the expected result from user assertions, explicit properties/contracts, independent models, reviewed snapshots, metamorphic relations, differential contracts, or formal certificates. | A missing/ambiguous oracle returns `no_oracle`/`inconclusive`, never pass. |
@@ -66,6 +69,57 @@ responsibility; do not create empty placeholders.
 
 Names below describe future concepts, not existing Rust types or a finalized
 wire schema.
+
+### 3.0 Manual test descriptor
+
+A future test descriptor should contain a stable test ID, project-relative
+source identity/span, qualified name, test category, body or compiler target,
+tags, fixture dependencies, optional named parameter cases, and an explicit
+expected-outcome declaration. The ID includes a parameter-case identity when
+present, so selecting or replaying one case does not implicitly select its
+siblings.
+
+The proposed discovery roots are separate `tests/unit`,
+`tests/integration`, and `tests/e2e` trees. Explicit declarations are required;
+filename or function-name heuristics and implicit annotations are not test
+registration. The exact source grammar and whether all roots are enabled by
+default remain TEST-0 decisions. Discovery must produce a sorted, stable
+inventory and report malformed declarations and unmatched filters as errors.
+
+The proposed initial harness API comprises boolean `assert`, equality
+`assert_eq`, and inequality `assert_ne`. Equality must use an existing checked
+equality contract, must not consume asserted values, and must not rely on
+debug formatting for verdicts. Additional matchers are deferred until their
+type and ownership contracts are specified. Assertion failures are structured
+test results, not Vega panics, returned errors, or compiler diagnostics.
+
+Parameterized cases are finite and typed. Each named case is executed as a
+separate test instance with its own fixture lifecycle and report record.
+Fixture setup runs before the case; cleanup runs when control returns to the
+harness and setup completed, dependencies clean up in reverse initialization
+order, and cleanup errors are retained alongside the primary failure.
+Ordinary Vega Drop remains responsible for resource destruction on supported
+paths. An abrupt process-level panic/trap may prevent cleanup; do not claim
+unwind behavior unless the selected runtime implements and tests it. Shared
+fixtures and parallel sharing are excluded from the initial baseline.
+
+The runner distinguishes three test layers:
+
+| Category | Test boundary | Required observation |
+|---|---|---|
+| Unit | Function/module behavior compiled through the standard pipeline. | Assertions and declared result/error behavior; tests do not widen production visibility implicitly. |
+| Integration | Package/module behavior through supported interfaces and declared dependency wiring. | Public behavior across the selected module boundary. |
+| End-to-end | Built application executed as a process with an explicit environment/profile. | Declared external observations, exit status, and captured output. |
+
+Expected outcomes are typed: a `Result` error expectation identifies the
+expected variant/predicate; compile-rejection cases identify a stage and
+diagnostic identity; panic/trap expectations are explicit process-level cases
+and are supported only when the runner can distinguish the declared
+classification. A generic nonzero exit never satisfies an expected failure.
+Timeout, signal, setup failure, cleanup failure, and harness failure stay
+distinct.
+The existing `vega --test <program>` remains single-program build/run; suite
+discovery belongs to the proposed `vega test` command.
 
 ### 3.1 Campaign plan
 
@@ -321,6 +375,12 @@ questions in the table are the minimum evidence, not an implicit selection.
 
 | Decision | Candidate alternatives and trade-offs | Compiler impact and maintenance question |
 |---|---|---|
+| Manual test declaration and discovery | Explicit declarations in separate test roots; test-only source files with a registration manifest; explicit function attributes. Separate declarations avoid accidental production registration, while attributes require settled metadata semantics. | What syntax fits Vega v0 without changing ordinary program semantics? How are stable IDs, private-item access, malformed declarations, and empty filter results defined? |
+| Assertion API and verdicts | Minimal `Bool`/equality assertions; typed `Option`/`Result` matchers; user-defined assertion helpers. A minimal base limits dependencies, while matchers need precise generic, ownership, and formatting contracts. | Does equality have a verified type contract for every accepted type? How are operands borrowed, evaluated once, and rendered without making formatting a semantic requirement? |
+| Fixture lifecycle | Fresh fixture per case; suite-scoped shared fixtures; explicit setup/cleanup declarations. Fresh instances simplify isolation; sharing can reduce cost but adds state, concurrency, and cleanup complexity. | What happens after partial setup, assertion failure, panic, cleanup failure, or cancellation? How is Drop preserved exactly once? |
+| Parameterized tests | Named finite case tables; generator-backed cases; external data files. Named tables are deterministic and reviewable; generators belong to later property-testing milestones. | How are types checked, case IDs stabilized, fixtures isolated, and case ordering/replay defined? |
+| Test selection and categories | Exact stable IDs plus tags/categories; name patterns; source-path selection. Exact IDs are reproducible; patterns need escaping and unmatched-selection behavior. | How do `vega test` and existing `vega --test <program>` coexist, and how are unit/integration/e2e roots selected without silently running zero tests? |
+| Expected failures | Typed `Result` predicates; expected compiler diagnostic/stage; explicit process panic/trap outcome. These represent distinct semantic layers and must not collapse to generic nonzero exit. | Which outcomes may be matched, how are diagnostics versioned, and how are setup/cleanup/harness failures kept distinct from the expected program result? |
 | Coverage instrumentation | Compiler-emitted counters; GCC/Clang coverage facilities for C; external coverage tools; custom ASM counters. Existing C tooling may be mature, while custom counters can map Vega IR exactly but require support in every emitter. | How will source/IR identities and optimized/native artifacts stay correlated? Can ASM coverage be honest without instrumentation in its real path? |
 | Fuzz engine | Deterministic in-tree Rust/Python harness; libFuzzer; AFL++; Honggfuzz; a strategy adapter over several. In-tree code minimizes mandatory deps; external engines offer scheduling/instrumentation but constrain platforms/builds. | Can a single case format and failure predicate be preserved across engines and CI? Who pins and updates engine versions? |
 | Corpus format | Reviewed source + sidecar manifest; content-addressed files; SQLite/index plus artifacts. Text files are diffable; DBs query well but complicate review and migration. | Can Git review see case and oracle changes? How are large generated artifacts retained and garbage-collected without deleting regressions? |

@@ -127,7 +127,125 @@ diagnostic. `--all` means “run all selected, implemented, supported modes” o
 if the report enumerates every omitted mode and why; it must not imply that
 every proposed capability exists.
 
-### 3.1 Proposed result and exit contract
+### 3.1 Proposed programmer-authored test contract
+
+The engine needs a manual test model before it can generate useful unit-test
+candidates. This subsection records the proposed baseline; it does not add
+test syntax, a standard library API, or a test runner to Vega v0. TEST-0 must
+approve the source representation and exact CLI/API contracts against the
+current grammar and compiler architecture.
+
+#### Declaration and discovery
+
+A test is a test-only declaration with a stable human name and body, kept
+outside production source. The logical record contains its qualified target,
+test kind (`unit`, `integration`, or `e2e`), body, tags, fixture references,
+parameter cases, and expected outcome when applicable. A provisional source
+sketch is:
+
+```text
+test "addition preserves zero":
+    assert_eq(add(0, 7), 7)
+```
+
+This is pseudocode, not valid or approved Vega syntax. The preferred discovery
+convention is separate project test roots such as `tests/unit`,
+`tests/integration`, and `tests/e2e`, with explicit test declarations in
+files found there. Discovery must be deterministic, exclude generated
+artifacts and production files unless explicitly selected, and report every
+discovered test by a stable ID derived from its project-relative source,
+qualified test name, and parameter-case ID. It must not infer tests from
+function names or annotations.
+
+Unit tests exercise a function or module-level behavior with the target
+compiled through the normal pipeline. They must not make private production
+items public merely to reach them; TEST-0 must choose an explicit, checked
+test-access mechanism if private-item testing is supported. Integration tests
+compile and exercise package/module boundaries through supported interfaces,
+including real dependency wiring selected by the test. End-to-end tests build
+and execute the configured application as a process and check only declared
+observable behavior. These categories have separate discovery roots and
+report fields; one category is not silently relabeled as another.
+
+#### Assertion API
+
+The proposed minimum API is `assert(condition)`, `assert_eq(actual,
+expected)`, and `assert_ne(actual, expected)`. It is test-harness behavior,
+not a change to ordinary Vega failure semantics:
+
+- `assert` accepts only `Bool`; no truthiness conversion is introduced.
+- Equality assertions use an available, checked equality contract; they do
+  not invent universal equality, compare object identity by default, or
+  require a debug formatter to determine pass/fail.
+- Assertion operands are evaluated once and are inspected without consuming
+  ownership. Their formatting is diagnostic-only and may be omitted when no
+  safe formatter is available.
+- A failed assertion produces a structured assertion failure with test ID and
+  source span. It is distinct from a compile error, returned `Err`, panic,
+  timeout, or harness failure.
+
+Additional helpers (including approximate floating-point comparisons and
+`Option`/`Result` matchers) require separately specified type, tolerance,
+ownership, and diagnostic contracts; they are not implied by the three
+baseline names. The harness must never implement assertions by swallowing a
+panic or by treating an unsupported comparison as success.
+
+#### Fixtures and lifecycle
+
+A fixture is an explicitly declared test dependency with setup and optional
+cleanup behavior. The proposed default is a fresh fixture instance per test
+case, including each parameterized case. Setup runs before the body; cleanup
+runs after the body when control returns to the harness and setup completed.
+Partially initialized resources follow ordinary Vega initialization and Drop
+rules.
+Multiple fixtures initialize in declared dependency order and clean up in
+reverse order; cleanup failures are reported without erasing the original
+test failure. Resource destruction remains governed by Vega Drop on supported
+paths. A process-level panic/trap or abrupt termination may prevent fixture
+cleanup; the design must not claim Drop/unwinding behavior the selected runtime
+does not implement and test.
+
+Shared fixtures are not part of the baseline. If later approved, they must
+declare their sharing/lifetime model, synchronization requirements, reset
+contract, and behavior under parallel execution. A child process or fixture
+boundary is not described as an OS sandbox.
+
+#### Parameterization, selection, and expected outcomes
+
+A parameterized test is a declared test plus a finite, typed set of named
+cases. Each case runs as an independent test instance with a stable ID,
+separate fixture lifecycle, and separate result. Case order is deterministic;
+randomized generation, if later added, records a seed and derives each case
+independently of worker scheduling.
+
+The proposed suite interface is `vega test`, distinct from the existing
+`vega --test <program>` single-program build/run mode. It must support exact
+test-ID selection, documented name/tag filters, and category selection. The
+default selection and filter syntax are TEST-0 decisions. Listing and running
+use the same discovery rules. A filter matching no tests is an explicit
+configuration error, never a successful empty suite.
+
+Expected outcomes are typed and specific:
+
+- A runtime-error case declares the expected `Result` variant and, when
+  required, a predicate over its typed error value. An unexpected `Ok`, a
+  different error, or an error from setup is not a pass.
+- A compile-rejection case declares the expected compiler stage and stable
+  diagnostic identity; a generic nonzero compiler exit does not satisfy it.
+- A panic/trap expectation is a separate process-level case with an explicit
+  expected failure classification, supported only when the runner can
+  distinguish that classification. It does not add `catch`, convert panic to
+  `Result`, or change Vega's `Drop`/unwinding semantics.
+- Timeouts, signals, harness errors, and infrastructure failures remain
+  distinct from expected program outcomes.
+
+Each case reports its declared expectation and observed result separately.
+Only a matching, explicitly declared expectation passes. The exact test-file
+grammar, helper signatures, fixture syntax, filter grammar, and report schema
+remain TEST-0 decisions. Automatic generation in TEST-1 depends on this
+manual-test contract and may only emit candidates in the same model.
+
+### 3.2 Proposed result and exit contract
 
 The report should use explicit states such as:
 

@@ -9,35 +9,36 @@ that the overall mission is complete. The architectural map is
 ## Branch and baseline
 
 - Working branch: `feature/architecture-modularization`
-- Base commit: `cb1c801` (`main` after PR #12)
+- Base commit: `cb1c8019a713a5f7cd3d67c972711f07e252c9ab`
+  (`2026-12-29T03:40:31-05:00`; `main` after PR #12)
 - Initial working tree: clean.
 - Baseline command: `cargo test --all-targets`
 - Baseline result on `cb1c801`: **385 passed, 0 failed, 0 ignored**.
 - Baseline Rust source size: approximately 67,815 lines.
 - No baseline result is reused as post-refactor validation.
 
-## Continuation snapshot
+## Historical continuation snapshot
 
-- Current branch: `feature/architecture-modularization`.
-- Current HEAD: `0f1e027e2d905ae7467e7aad25532a3e5b412ee6`.
+- Snapshot recorded at commit `0f1e027e2d905ae7467e7aad25532a3e5b412ee6`
+  (`2026-12-29T04:03:59-05:00`); it is historical, not the current HEAD.
 - The worktree was already dirty when this continuation began; inherited
   changes were preserved. No commit, push, merge, or CI lookup was performed.
-- Before the current source batch, the latest local scan checked 332
-  source/fixture files and reported 28 remaining files over the limit.
+- The source-limit counts from this historical continuation are superseded by
+  the dated current measurement in the strict-gate section below.
 
 ## Milestones
 
 | Milestone | Status | Evidence / remaining work |
 |---|---|---|
 | Inspect branch, HEAD, worktree, canonical architecture and security requirements | Done | Started from clean local `main` at `cb1c801`; read compiler architecture, IR contract, and security certification requirements. |
-| Inventory Rust source files and large-file baseline | In progress | The inventory now includes 624 source/fixture files in the line-limit checker. Symbol ownership, dependency graph, tools, fixtures and scripts remain to be inventoried. |
+| Inventory Rust source files and large-file baseline | In progress | Symbol ownership, dependency graph, tools, fixtures and scripts remain to be inventoried. Use the dated strict-gate record below for the current number of scanned files. |
 | Establish concrete backend directory structure | Done for C/ASM | C and ASM source modules moved under `src/backends/{c,asm}`. Root declarations preserve existing logical module names with explicit paths. The actual `include_str!`/`include_bytes!` resource paths were updated and compilation/tests passed. |
 | Extract ASM runtime templates and capability tests | Done | Runtime assembly and parameterized List/Map templates are separate bounded source fragments composed by the runtime facade; capability tests remain split by inventory category without changing assertions. |
-| Enforce 300 logical code lines per file | Gate added; still failing locally by design | The latest local run checks 624 source/fixture files and finds 6 remaining violations. PR must remain unmerged until the count reaches zero. Physical lines are reported separately. |
+| Enforce 300 logical code lines per file | Gate added; current local measurement passes | The dated strict-gate record below is the sole current repository-wide result. Physical lines are reported separately. |
 | Publish architecture map and migration rules | In progress | `ARCHITECTURE.md` documents observed structure and limits; remaining work includes validating all module ownership and dependencies. |
 | Refactor the remaining monoliths | In progress | Verified-backend tests, DX/AX diagnostic/symbol producers, scalar IR lowering, lifecycle plans, Resource C type/layout/collection/operation helpers, ownership checker, AST lowering, ownership CFG, owner model, verified IR, CLI orchestration, CI workflow, resource oracle, accepted-backend audit, and security runner have been extracted. The central C/ASM emitter logic, typeck and other large files remain. |
 | Establish test architecture and dependency evidence | Not started | Preserve and classify all unit, integration, differential, security, schema, CLI, LSP and MCP tests; no cycle-free claim has been established. |
-| Complete acceptance validation and report | In progress | Checker, lowering, ownership-CFG, owner-model, verified-IR, CLI, CI workflow, resource oracle, accepted-backend audit, and security runner tests pass. All 385 Rust tests, format/check/Clippy/build commands, and the security suite pass. The repository-wide source-limit gate still reports 6 unrelated generated-C fixture excesses. |
+| Complete acceptance validation and report | In progress | Checker, lowering, ownership-CFG, owner-model, verified-IR, CLI, CI workflow, resource oracle, accepted-backend audit, and security runner tests pass in their recorded historical runs. The current repository-wide source-limit result is recorded separately below. |
 
 ## Completed structural changes in this branch
 
@@ -195,22 +196,19 @@ that the overall mission is complete. The architectural map is
     analysis-helper, and bounded test fragments under `src/checker/`. The
     public ownership-checker API and verification barriers remain unchanged;
     all 61 checker tests and all 385 Rust tests pass. The facade is 271 logical
-    / 350 physical lines. The latest source-limit scan checks 490 files and
-    reports 15 remaining violations, none in the checker.
+    / 350 physical lines. Historical scan totals are not current status.
 38. Decomposed `ir_lowering.rs` into same-module expression-origin, module
     lowering, declarations, external metadata, layouts, borrow contracts,
     type support, `FunctionLowerer`, and bounded test fragments under
     `src/ir_lowering/`. The original 107 functions and 30 test names are
     preserved; all 30 lowering tests pass. The facade is 138 logical / 161
-    physical lines. The latest source-limit scan checks 509 files and reports
-    14 remaining violations, none in `ir_lowering.rs` or `src/ir_lowering/`.
+    physical lines. Historical scan totals are not current status.
 39. Decomposed `ownership_cfg.rs` into same-module FlowState, Builder,
     expression, control-flow, pattern, liveness, verification, transfer, and
     bounded test fragments under `src/ownership_cfg/`. The public CFG, lowering,
     and verifier APIs remain unchanged; all 82 free functions and 23 test names
     are preserved. The 23 ownership-CFG tests pass. The facade is 270 logical /
-    347 physical lines. The latest source-limit scan checks 541 files and
-    reports 13 remaining violations, none in ownership CFG or its fragments.
+    347 physical lines. Historical scan totals are not current status.
 40. Decomposed `owner_model.rs` into public models plus bounded lowering,
     verification, flow, Event/Operation lowering, identity, and test fragments
     under `src/owner_model/`. Public owner identities and transitions remain
@@ -254,33 +252,32 @@ Following item 24, `cargo fmt --all`, `cargo fmt --all -- --check`,
 `cargo build --verbose`, `cargo test --all-targets` (385 passed),
 `bash tests/seguridad/run-security.sh`, and `git diff --check` passed. The
 line-limit test no longer reports either `src/backends/c/resource.rs` or
-`src/backends/asm/resource.rs`, but still reports 28 other files over the
-limit among 332 checked files.
+`src/backends/asm/resource.rs`. Historical scan totals are omitted here
+because their execution timestamps were not retained.
 
 After item 25, `cargo check --all-targets` and
 `gcc -x c -std=gnu11 -fsyntax-only src/runtime.rs` passed. The 385-test
 post-refactor suite passed with 0 failures. `cargo fmt --all`,
 `cargo fmt --all -- --check`, strict Clippy, verbose build, the security
-suite, and `git diff --check` also passed. The latest line-limit scan checks
-345 files and reports 27 violations; none is one of the four refactored root
-files or their new child modules.
+suite, and `git diff --check` also passed. The line-limit scan at that
+checkpoint did not report the four refactored root files or their new child
+modules as violations.
 
 After item 26, the focused FFI manifest tests passed (19/19), as did the full
 Rust suite (385/385), formatting, all-target check, strict Clippy, verbose
-build, and security suite including the real FFI C integration. The latest
-line-limit scan checks 354 files and reports 26 remaining violations; it no
-longer reports `src/ffi_manifest.rs` or its child modules.
+build, and security suite including the real FFI C integration. The line-limit
+scan at that checkpoint no longer reported `src/ffi_manifest.rs` or its child
+modules.
 
 After item 27, the focused monomorphization tests passed (2/2). The line-limit
-scan checks 360 files and reports 25 remaining violations; it no longer
-reports `src/monomorphize.rs` or its child modules. The full Rust suite passed
+scan at that checkpoint no longer reported `src/monomorphize.rs` or its child
+modules. The full Rust suite passed
 (385/385), as did format check, all-target check, strict Clippy, verbose build,
-the security suite, and `git diff --check`. The repository-wide source gate
-still fails on the other 25 listed files.
+the security suite, and `git diff --check`.
 
-After item 28, all 19 parser tests passed, and the line-limit scan checks 368
-files with 24 remaining violations; it no longer reports `src/parser.rs` or
-its children. The full Rust suite passed (385/385), as did format check,
+After item 28, all 19 parser tests passed, and the line-limit scan at that
+checkpoint no longer reported `src/parser.rs` or its children. The full Rust
+suite passed (385/385), as did format check,
 all-target check, strict Clippy, verbose build, the security suite, and
 `git diff --check`. The repository-wide source gate still fails on the other
 24 listed files.
@@ -290,80 +287,72 @@ After item 32, the C runtime was extracted byte-for-byte into ordered
 C consumers continue to use the `src/runtime.h` umbrella. Formatting, format
 check, all-target check, strict Clippy, verbose build, all 385 Rust tests, the
 security suite (including runtime C under ASan/UBSan), and `git diff --check`
-passed. The source-limit scan checks 408 files and still reports 20 unrelated
-excesses; `runtime.h` and all new fragments are within the logical limit.
+passed. `runtime.h` and all new fragments are within the logical limit.
 
 After item 33, all nine focused multi-function Drop tests and all 385 Rust
 tests passed. Formatting, all-target check, strict Clippy, verbose build, and
-the security suite passed. The source-limit scan checks 423 files and reports
-19 remaining excesses; the executor and its fragments are within the logical
-limit.
+the security suite passed. The executor and its fragments are within the
+logical limit.
 
 After item 34, the ASM Resource runtime facade was reduced to 246 logical /
 251 physical lines. Its fixed assembly and parameterized List/Map templates
 were extracted as 15 ordered fragments without changing their source text;
 all fragments are within the 300-line limit. Formatting, all-target check,
 strict Clippy, verbose build, all 385 Rust tests, and the security suite
-(including differential C/ASM collection execution) passed. The source-limit
-scan checks 438 files and reports 18 remaining excesses.
+(including differential C/ASM collection execution) passed.
 
 After item 35, all 385 Rust tests and the security suite passed with the
-Resource IR modules in place. The source-limit scan checks 455 files and
-reports 17 remaining excesses; no Resource IR source file is among them.
+Resource IR modules in place; no Resource IR source file was reported over
+the logical limit at that checkpoint.
 
-After item 36, all 25 focused Drop glue tests passed. The source-limit scan
-checked 471 files and reported 16 excesses; the Drop glue facade and all its
-fragments were within the 300-logical-line limit.
+After item 36, all 25 focused Drop glue tests passed; the Drop glue facade and
+all its fragments were within the 300-logical-line limit.
 
 After item 37, all 61 checker tests and all 385 Rust tests passed, as did the
 required formatting, check, strict Clippy, verbose build, and security-suite
-commands. The latest source-limit scan checks 490 files and reports 15
-remaining excesses; no checker file is among them.
+commands. No checker file was reported over the logical limit at that
+checkpoint.
 
 After item 38, all 30 focused lowering tests and all 385 Rust tests passed,
 as did formatting, all-target check, strict Clippy, verbose build, and the
 security suite. The original lowering function and test-name inventories are
-preserved. The latest source-limit scan checks 509 files and reports 14
-remaining excesses; no IR-lowering source or child fragment is among them.
+preserved. No IR-lowering source or child fragment was reported over the
+logical limit at that checkpoint.
 
 After item 39, all 23 ownership-CFG tests and all 385 Rust tests passed, as
 did formatting, all-target check, strict Clippy, verbose build, and the security
-suite. The latest source-limit scan checks 541 files and reports 13 remaining
-excesses; no ownership-CFG source or child fragment is among them.
+suite. No ownership-CFG source or child fragment was reported over the
+logical limit at that checkpoint.
 
 After item 40, all 19 owner-model tests and all 385 Rust tests passed. Strict
 Clippy, formatting, all-target check, verbose build, and the security suite also
-passed. The latest source-limit scan checks 570 files and reports 12 remaining
-excesses; no owner-model source or child fragment is among them.
+passed. No owner-model source or child fragment was reported over the logical
+limit at that checkpoint.
 
 After item 41, all 18 verified-IR focalized tests and all 385 Rust tests passed.
 Strict Clippy, formatting, all-target check, verbose build, and the security
-suite passed. The latest source-limit scan checks 598 files and reports 11
-remaining excesses; no verified IR source or child fragment is among them.
+suite passed. No verified IR source or child fragment was reported over the
+logical limit at that checkpoint.
 
 After item 42, all 385 Rust tests, strict Clippy, formatting, all-target check,
-verbose build, and the security suite passed. The latest source-limit scan
-checks 605 files and reports 10 remaining excesses; `src/main.rs` and every
-module under `src/main/` are within the 300-line gate.
+verbose build, and the security suite passed. `src/main.rs` and every module
+under `src/main/` were within the 300-line gate at that checkpoint.
 
 After item 43, the resource oracle and CI workflow split both pass isolated
 validation: the oracle runner prints success, all reusable workflow files parse
 as YAML, and the source-limit gate no longer reports `ci.yml` or
-`oracle_resources.py`. The latest source-limit scan checks 613 files and reports
-8 remaining excesses, all outside the files and workflows decomposed in this
-batch.
+`oracle_resources.py`.
 
 After item 44, `audit_accepted_backends.py` and all four extracted helper
 modules stay within the 300-line limit. The audit completes with C=24,
 ASM=24, 11 negative fixtures rejected by both backends, and all scalar
-differential C/ASM cases matching the oracles. The latest source-limit scan
-checks 616 files and reports 7 remaining excesses; no audit or audit-helper
-source is among them.
+differential C/ASM cases matching the oracles. No audit or audit-helper
+source was reported over the logical limit at that checkpoint.
 
 After item 45, the split `run-security.sh` root and all eight modules pass
-`bash -n`, and the complete security suite passes end-to-end. The latest
-source-limit scan checks 624 files and reports 6 remaining excesses, all
-committed generated-C fixtures. No security runner source or module remains
+`bash -n`, and the complete security suite passes end-to-end. This historical
+checkpoint's source-scan count was recorded without an execution timestamp and
+is not used as current status. No security runner source or module remained
 over the 300-line gate.
 
 ## Migration queue
@@ -392,12 +381,25 @@ over the 300-line gate.
 
 ## Strict 300-line gate
 
-The maximum is **300 logical code lines per file, inclusive**. The initial
-scan checked 148 source/fixture files and found 38 violations. The latest
-scan checks 679 source/fixture files and finds no violations.
+The maximum is **300 logical code lines per file, inclusive**. This section
+is the single authoritative current repository-wide measurement; historical
+scan totals without execution timestamps are intentionally not repeated.
 
-The 300-logical-line source gate passes for the latest scan; there are no
-remaining oversized first-party source or fixture files.
+| Measurement field | Recorded value |
+|---|---|
+| Command | `python3 tests/architecture/test_source_line_limit.py` |
+| Source revision | `cb5ee402529345daeab903e626c22bba3f180205` |
+| Revision timestamp | `2026-12-29T18:28:21-05:00` |
+| Measurement timestamp | `2026-12-29T18:33:56-05:00` |
+| Worktree scope | Source/fixture tree at the revision above; worktree had documentation-only modifications. |
+| Result | 679 source/fixture files checked; 0 logical-line violations. |
+| Largest logical count | `src/backends/asm/scalar/functions.rs`: 300 lines. |
+| Largest physical count | `src/checker.rs`: 350 lines. |
+
+The gate passes for this recorded snapshot. Do not treat this result as proof
+that a later commit passes; rerun the command and update this record with that
+commit and measurement timestamp.
+
 The checker includes first-party source suffixes, source templates, Vega
 fixtures and committed generated C snapshots; nonblank lines in expected-output
 fixtures count as content.

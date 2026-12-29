@@ -33,6 +33,39 @@ VF1 **no inicia** mientras no haya evidencia sobre el commit de cierre que cumpl
 
 Hasta que esto ocurra, el estado es **P0 abierto** y el roadmap VFV solo tiene trabajo documental. No se inicia un núcleo, se cambia el parser ni se agrega sintaxis de contratos como trabajo lateral.
 
+## 1.1 Coordinación de OOP y Automatic Testing con VFV
+
+El orden entre estas fases es:
+
+1. Mientras P0 esté abierto, VF1 no comienza. Pueden mantenerse documentos y
+   diseños de OOP/TEST, pero no se inician sus milestones formales ni su
+   implementación.
+2. Al cerrar P0, VF1 comienza automáticamente. Los milestones de diseño
+   OOP-0 y TEST-0 pueden avanzar en paralelo con VF1 únicamente si ya se
+   cumplen las condiciones de entrada propias de sus roadmaps. Son trabajo de
+   diseño: no modifican código de producción ni la semántica que VF1 formaliza.
+3. La gramática, especificación normativa y fuentes usadas por VF1 quedan
+   fijadas por versión/revisión. Un cambio de diseño que afecte ese alcance no
+   puede incorporarse silenciosamente mientras VF1 lo formaliza; debe esperar
+   a que VF1 cierre su baseline o rebaselinar explícitamente su alcance antes
+   de aceptar la prueba.
+4. OOP-1 y TEST-1, los primeros milestones de implementación de esas fases,
+   pueden comenzar solo después de que VF1 haya cerrado, su respectivo
+   OOP-0/TEST-0 haya salido y las puertas de entrada específicas sigan
+   satisfechas en la revisión de inicio. No es necesario esperar VF2–VF8
+   completos para empezar código; las afirmaciones formales de cada feature
+   siguen bloqueadas hasta completar las fases VF que le correspondan.
+5. Si un cambio posterior de OOP/TEST afecta una frontera que una fase VF
+   activa está probando, se coordina una actualización explícita de alcance y
+   fingerprint; no se considera automáticamente cubierto por un teorema
+   anterior.
+
+Esta regla permite avanzar diseño después del gate común de P0 sin desplazar
+VF1, y evita que implementaciones OOP/TEST alteren a mitad de trabajo el
+baseline formal del lenguaje. Los detalles de entrada y salida permanecen en
+[ROADMAP_OOP.md](ROADMAP_OOP.md) y
+[ROADMAP_AUTOMATIC_TESTING.md](ROADMAP_AUTOMATIC_TESTING.md).
+
 ### Registro inicial de obligaciones formales pendientes
 
 Este registro no es un gate adicional de P0: la implementación de las demostraciones comienza después del cierre técnico de P0. Los estados son obligaciones arquitectónicas, no teoremas generados ni certificados.

@@ -10,6 +10,8 @@ typedef struct lg_list_owned_str_view {
     int64_t len;
 } lg_list_owned_str_view;
 
+/* La comprobación del encabezado es O(1). Cada String se valida al
+ * leerlo/clonarlo, extraerlo o destruirlo; cada ID se valida al retirarlo. */
 static inline void lg_list_owned_str_validate(const lg_list_owned_str *list) {
     if (list == NULL || list->len < 0 || list->cap < 0 || list->len > list->cap) {
         lg_panic("estado lg_list_owned_str invalido");
@@ -22,15 +24,6 @@ static inline void lg_list_owned_str_validate(const lg_list_owned_str *list) {
     }
     if (list->ptr == NULL || list->ids == NULL) {
         lg_panic("buffer lg_list_owned_str ausente");
-    }
-    for (int64_t i = 0; i < list->len; i++) {
-        if (list->ids[i] == 0) {
-            lg_panic("ID de elemento lg_list_owned_str ausente");
-        }
-        lg_owned_str_validate(&list->ptr[i]);
-        if (!list->ptr[i].active) {
-            lg_panic("String inactivo dentro de lg_list_owned_str");
-        }
     }
 }
 
@@ -141,6 +134,10 @@ static inline bool lg_list_owned_str_pop(lg_list_owned_str *list, lg_owned_str *
         return false;
     }
     int64_t index = list->len - 1;
+    lg_owned_str_validate(&list->ptr[index]);
+    if (!list->ptr[index].active) {
+        lg_panic("String inactivo dentro de lg_list_owned_str");
+    }
     *out = list->ptr[index];
     list->ptr[index] = (lg_owned_str){ 0 };
     lg_runtime_retire_id(&list->ids[index]);

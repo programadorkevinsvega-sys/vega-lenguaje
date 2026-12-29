@@ -6,6 +6,12 @@ Las futuras operaciones paralelas y targets de acelerador deben preservar estos 
 
 La decisión aprobada para demostrar posteriormente la preservación de estos backends está en [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md), con semántica en [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md) y gates en [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md). Las pruebas diferenciales actuales siguen siendo evidencia empírica; no equivalen a demostraciones formales ni amplían los subconjuntos descritos aquí.
 
+## Límite actual de procedencia de frontend
+
+La ruta de emisión C consume Resource SSA/low-level, metadata y Drop plans; sin embargo, el bundle de backend todavía deriva Resource SSA y planes Drop desde el frontend, y el verificador Resource contrasta `ResourceSsaModule.source`. Por tanto, la función de emisión sin AST no prueba que la construcción completa del bundle sea independiente del frontend. Ese desacoplamiento integral sigue pendiente hasta que layout/Drop/contratos estén autocontenidos y existan pruebas de independencia del bundle completo.
+
+ASM posee dispatch scalar y Resource con subsets concretos. El inventario de capacidades debe estar conectado a la validación antes de emitir, y cada caso `Supported` necesita fixture que compile y ejecute en su tipo/target. Los resultados 23/23 de una auditoría describen solo el corpus de fixtures de ese commit, no una prueba universal de todas las combinaciones de instrucciones/tipos.
+
 ## Decisión de diseño
 
 Vega tendrá dos backends de generación nativa seleccionables:

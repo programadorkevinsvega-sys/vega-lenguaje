@@ -326,7 +326,6 @@ fn validate_asm_capability_inventory(
     }
 }
 
-
 fn map_runtime_name(ty: &Type) -> Option<String> {
     if is_map_i64_i64(ty) {
         Some("lg_map_i64".into())

@@ -4,7 +4,9 @@
 
 ## 1. Gate P0
 
-No inicia ninguna implementación de esta ampliación hasta que, en el commit exacto: auditoría diferencial termina con código 0; todos los positivos requeridos tienen paridad C/ASM dentro del subset; negativos son rechazados; seguridad y contabilidad de memoria pasan; inventario ASM exhaustivo está conectado y cada `Supported` se ejecuta realmente; ninguna prueba/criterio se debilitó; validaciones y CI están verdes; no hay bloqueadores P0. El estado observado durante esta actualización es P0 **abierto**: en PR #11 los jobs Clippy y `quality` fallaron, mientras los checks listados de ABI, backends, ejemplos, formato/build, tests y seguridad pasaron. No se corrige el fallo de Clippy en esta tarea por instrucción del usuario.
+No inicia ninguna implementación de esta ampliación hasta que, en el commit exacto: auditoría diferencial termina con código 0; todos los positivos requeridos tienen paridad C/ASM dentro del subset; negativos son rechazados; seguridad y contabilidad de memoria pasan; inventario ASM exhaustivo está conectado y cada `Supported` se ejecuta realmente; ninguna prueba/criterio se debilitó; validaciones y CI están verdes; no hay bloqueadores P0. El estado P0 es **abierto** hasta verificar todo el gate en un mismo commit. En el run 52463890170 Clippy pasó después de corregir el orden del módulo de pruebas ASM, pero `cargo fmt --check` falló y `quality`/las suites dependientes fueron omitidas. Esta referencia es una observación de ese run, no un estado permanente.
+
+La política de implementación inicial y migración selectiva está fijada en [IMPLEMENTATION_LANGUAGE_POLICY.md](IMPLEMENTATION_LANGUAGE_POLICY.md): tooling/compiler host en Rust inicialmente, kernel formal Lean 4, y ninguna obligación de migrar LSP/MCP a Vega tras self-hosting.
 
 ## 2. Fases comprometidas
 

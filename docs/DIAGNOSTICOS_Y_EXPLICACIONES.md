@@ -36,7 +36,7 @@ Los ejemplos incorrecto/correcto son versionados junto al registro/doc y se clas
 
 ## 4. Schema JSON v1
 
-La fuente de validación es [`schemas/vega-diagnostic-v1.schema.json`](schemas/vega-diagnostic-v1.schema.json), JSON Schema Draft 2020-12. Los códigos se asignan en [`schemas/vega-diagnostic-codes-v1.json`](schemas/vega-diagnostic-codes-v1.json); no se reutilizan y su estado distingue reservas planificadas de códigos realmente emitidos. Campos top-level desconocidos se rechazan para detectar errores de spelling; extensiones van bajo `extensions`. El schema exige campos de identidad y salida, y permite spans/explicación contextual donde aplican.
+La compatibilidad histórica se conserva en [`schemas/vega-diagnostic-v1.schema.json`](schemas/vega-diagnostic-v1.schema.json). El contrato vigente para nuevos diagnósticos y quick fixes es [`schemas/vega-diagnostic-v2.schema.json`](schemas/vega-diagnostic-v2.schema.json), JSON Schema Draft 2020-12; v2 exige snapshot/hash, precondiciones y revalidación para cada fix. Los códigos se asignan en [`schemas/vega-diagnostic-codes-v1.json`](schemas/vega-diagnostic-codes-v1.json); no se reutilizan y su estado distingue reservas planificadas de códigos realmente emitidos. Campos top-level desconocidos se rechazan para detectar errores de spelling; extensiones van bajo `extensions`. El schema exige campos de identidad y salida, y permite spans/explicación contextual donde aplican.
 
 Política de evolución: `schema` identifica la versión mayor; campos opcionales compatibles pueden añadirse dentro de v1 solo si consumidores ignoran campos desconocidos dentro de `extensions` (los top-level permanecen cerrados). Cambio de tipo, significado o campos obligatorios requiere v2. JSON Schema valida forma, no exactitud semántica; tests comprueban que referencias/códigos/fixes existan y sean válidos.
 
@@ -87,7 +87,8 @@ Los schemas versionados adicionales se encuentran en `docs/schemas/`:
 | Estado de pruebas formales | `vega-proof-status-v1.schema.json` |
 | Resultado estructurado de tool MCP | `vega-mcp-tool-result-v1.schema.json` |
 | Error de herramienta MCP | `vega-mcp-error-v1.schema.json` |
-| Diagnóstico individual | `vega-diagnostic-v1.schema.json` |
+| Diagnóstico individual compatible (histórico) | `vega-diagnostic-v1.schema.json` |
+| Diagnóstico con quick fixes vinculados a snapshot | `vega-diagnostic-v2.schema.json` |
 | Registro de códigos | `vega-diagnostic-codes-v1.json` |
 
 Estos contratos fijan formatos planeados; no declaran implementados comandos, LSP, MCP ni un kernel formal. El envelope de transporte MCP sigue siendo el protocolo MCP versionado por el adaptador; los schemas Vega describen su contenido estructurado.

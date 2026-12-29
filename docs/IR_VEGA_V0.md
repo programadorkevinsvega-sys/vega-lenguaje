@@ -240,7 +240,7 @@ La IR low-level SSA de `Module.functions` todavía no recibe el lowering complet
 
 - Lowering de proyecciones de campos/payloads y movimiento parcial de structs/enums desde el frontend al CFG/SSA low-level.
 - Perfiles físicos completos para targets distintos de x86-64 Linux/System V y AArch64 Linux LP64; los perfiles de layout no implican soporte de codegen ni del runtime para ese target.
-- Glue de producción y ejecución de runtime para todos los contenedores/FFI. String tiene soporte acotado y probado en C/ASM; Map tiene soporte recursivo por especializaciones concretas en C/ASM; List tiene soporte C para `List[Int]` y soporte auxiliar limitado en ASM. Ninguno de estos subconjuntos equivale a soporte genérico universal.
+- Glue de producción y ejecución de runtime para todos los contenedores/FFI. String tiene soporte acotado y probado en C/ASM; Map tiene soporte recursivo por especializaciones concretas en C/ASM; List tiene operaciones Resource ejecutables en subsets concretos de C/ASM (incluida la ruta limitada `List[Int]` en ASM). Struct/Option/Result también tienen lowering acotado cuando layout, payload y Drop están verificados. Ninguno de estos subconjuntos equivale a soporte genérico universal.
 - Integración completa de la monomorfización de funciones con la especialización y verificación de layouts/planes de Drop genéricos.
 - Operaciones de reemplazo a través de parámetros \`mut\` propietarios.
 - Lowering completo de las regiones/liveness de préstamos del CFG frontend a la IR low-level SSA, incluido el fin en último uso y la conservación interprocedimental.

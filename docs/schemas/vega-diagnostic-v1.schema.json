@@ -162,10 +162,7 @@
           "applicability",
           "summary",
           "semantic_effect",
-          "text_edits",
-          "document_guard",
-          "preconditions",
-          "post_validation"
+          "text_edits"
         ],
         "properties": {
           "id": {

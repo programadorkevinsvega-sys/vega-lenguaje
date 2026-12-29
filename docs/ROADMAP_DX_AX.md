@@ -2,7 +2,7 @@
 
 > **Compromiso aprobado.** DX/AX es una fase posterior a P0, no una idea opcional. Mientras P0 permanezca abierto, solo se documenta la arquitectura y se continúa el gate P0. Tras cierre real, el primer incremento de implementación será DX1 sin nueva aprobación de la misión.
 
-Arquitectura: [EXPERIENCIA_DESARROLLADOR_AGENTES.md](EXPERIENCIA_DESARROLLADOR_AGENTES.md). Contratos: [DIAGNOSTICOS_Y_EXPLICACIONES.md](DIAGNOSTICOS_Y_EXPLICACIONES.md) y [INTERFAZ_AGENTES_IA.md](INTERFAZ_AGENTES_IA.md). La misión completa está conservada en [MISION_DX_AX_COMPLETA.md](MISION_DX_AX_COMPLETA.md).
+Arquitectura: [EXPERIENCIA_DESARROLLADOR_AGENTES.md](EXPERIENCIA_DESARROLLADOR_AGENTES.md). Contratos: [DIAGNOSTICOS_Y_EXPLICACIONES.md](DIAGNOSTICOS_Y_EXPLICACIONES.md) y [INTERFAZ_AGENTES_IA.md](INTERFAZ_AGENTES_IA.md). Las misiones completas estan conservadas en [MISION_DX_AX_COMPLETA.md](MISION_DX_AX_COMPLETA.md) y [MISION_I18N_NATIVA_COMPLETA.md](MISION_I18N_NATIVA_COMPLETA.md).
 
 La integración LSP/MCP se amplía en [VEGA_AI_INTEGRATION.md](VEGA_AI_INTEGRATION.md); sus fases IA-1/IA-2/IA-3 no cambian el orden DX1–DX6 definido aquí. El roadmap integrado con paralelismo y Verified Bootstrap es [ROADMAP_AI_PARALLEL_BOOTSTRAP.md](ROADMAP_AI_PARALLEL_BOOTSTRAP.md).
 
@@ -20,6 +20,7 @@ El gate de P0 es observable sobre un commit concreto y exige simultáneamente:
 6. Ninguna prueba, fixture o criterio reducido/eliminado.
 7. CI verde en el commit exacto: quality/Clippy, tests, ABIs, backends, ejemplos y seguridad según workflows del PR.
 8. Ningún bloqueador del alcance P0 pendiente ni paridad reclamada fuera de evidencia.
+9. Cada schema DX/AX activo tiene al menos un productor real y prueba de compatibilidad sobre su salida. La cobertura ejecutable actual está en `tests/seguridad/validate_dxax_schemas.py`: check success/error, diagnósticos v1/v2, build success/error, tests pass/fail, symbols, capabilities, agent-context, proof-status, y envelopes MCP success/error. Esta evidencia acredita conformidad de formato, no que todas las interfaces DX/AX planeadas existan ni que las obligaciones formales estén probadas.
 
 Hasta cumplir todo, P0 está abierto; no empieza DX1. El estado de cada CI se debe consultar por commit. La incidencia `clippy::items-after-test-module` se corrigió moviendo el módulo de pruebas al final de `src/asm_string_codegen.rs` y Clippy pasó en el run 52463890170; ese run falló `cargo fmt --check`, por lo que los jobs dependientes fueron omitidos. P0 sigue abierto hasta que formato y todas las suites vuelvan a pasar en el mismo commit.
 
@@ -37,6 +38,24 @@ Hasta cumplir todo, P0 está abierto; no empieza DX1. El estado de cada CI se de
 | AX4 — MCP opcional | AX2; utilidad confirmada | Adapter de tools/resources read-only inicialmente con schema/permissions. | Spec version pin, transport/security tests, no dependencia del compiler, modelo o MCP. |
 | DX5 — Quick fixes seguros | DX1/DX2 y checker | Edits versionadas, categorías de seguridad, explicación de efectos. | Cada fix tiene positive/negative fixtures, revalidación y no semántica silenciosa. |
 | DX6 — Templates y recetas | DX3/DX4; APIs realmente disponibles | `vega new`, templates para capacidades existentes, recetas y compile/test/deploy guidance. | Cada template funciona en CI y reporta limitaciones; no inventa APIs o pasos de deployment. |
+
+## 2.1 Internacionalizacion nativa
+
+La internacionalización humana forma parte de las superficies DX/AX, no de una ruta paralela ni de una semántica distinta del lenguaje. Su alcance completo se conserva en [MISION_I18N_NATIVA_COMPLETA.md](MISION_I18N_NATIVA_COMPLETA.md).
+
+La implementacion se distribuye sobre las fases existentes:
+
+| Parte i18n | Fase existente | Dependencia y entregable |
+|---|---|---|
+| Registro central, catálogo en inglés/español y fallback | DX1 | P0 cerrado; IDs estables, argumentos tipados, severidad/códigos/spans intactos y validación de catálogo |
+| Explicaciones y textos tutoriales | DX2 | DX1; búsqueda y salida por idioma sin cambiar JSON/códigos técnicos |
+| Capabilities y documentación localizada | DX3/DX4 | Metadata real; texto humano localizado, nombres técnicos y JSON inalterados |
+| Quick fixes localizados | DX5 | Core diagnóstico; edición validada y semántica sin cambios |
+| Configuración, CLI y plantillas | DX6 | DX1; `--lang`, `vega.toml`, preferencia global, precedencia, y plantillas localizadas |
+| LSP localizado | AX3 | Core DX y servicio local; textos humanos respetan proyecto, protocolo y posiciones permanecen estables |
+| MCP/agent-context canónico | IA-3/AX1–AX2 | Inglés como superficie machine-facing; nombres de campos, schemas y contratos no se traducen |
+
+No inicia ninguna PR de i18n antes del cierre P0. No se debe presentar soporte parcial de `--lang`, dos catálogos de ejemplo o traducciones directas dispersas como implementación completa. El cierre de i18n requiere configuración persistente, CLI humana localizada, diagnósticos completos, plantillas, integración LSP donde corresponda, MCP inglés, fallback probado y validador de catálogo en CI.
 
 El orden se puede ajustar por dependencias demostradas; ningún incremento se borra. DX5 puede desarrollarse antes/después de adaptadores únicamente si sus gates pasan.
 

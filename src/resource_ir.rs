@@ -245,11 +245,9 @@ pub struct ResourceSsaModule {
     /// Typed module facts consumed by resource backends. This is deliberately
     /// smaller than FrontendModule: it contains no expressions or statements.
     pub metadata: ResourceModuleMetadata,
-    /// Verified typed facts needed by current resource emitters.
-    pub source: FrontendModule,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ResourceDeclarationKind {
     Import,
     Struct,
@@ -435,10 +433,10 @@ fn substitute_layout_parameters(
 }
 
 fn concrete_struct_field_types(
-    layout: &FrontendTypeLayout,
+    layout: &ResourceTypeLayout,
     ty: &Type,
 ) -> Option<Vec<crate::verified_ir::LayoutType>> {
-    let crate::verified_ir::FrontendTypeLayoutKind::Struct { fields } = &layout.kind else {
+    let ResourceTypeLayoutKind::Struct { fields } = &layout.kind else {
         return None;
     };
     let Type::Vega { head, args, .. } = ty else {
@@ -1369,7 +1367,6 @@ pub fn lower(module: &FrontendModule) -> Result<ResourceSsaModule, Vec<ResourceI
         Ok(ResourceSsaModule {
             functions,
             metadata: module_metadata(module),
-            source: module.clone(),
         })
     } else {
         Err(errors)
@@ -1379,43 +1376,44 @@ pub fn lower(module: &FrontendModule) -> Result<ResourceSsaModule, Vec<ResourceI
 pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
     let mut errors = Vec::new();
     let mut names = BTreeSet::new();
-    if module.metadata != module_metadata(&module.source) {
-        errors.push(ResourceIrError {
-            function: "<módulo>".into(),
-            message: "metadata modular Resource no coincide con los hechos tipados verificados"
-                .into(),
-        });
+    let mut metadata_names = BTreeSet::new();
+    for declaration in &module.metadata.declarations {
+        if declaration.name.trim().is_empty()
+            || !metadata_names.insert((declaration.kind, declaration.name.clone()))
+        {
+            errors.push(ResourceIrError {
+                function: "<módulo>".into(),
+                message: "declaración Resource vacía o duplicada".into(),
+            });
+        }
     }
-    if module.source.functions.len() != module.functions.len()
+    if module
+        .metadata
+        .external_calls
+        .iter()
+        .any(|name| name.trim().is_empty())
         || module
-            .source
-            .functions
+            .metadata
+            .external_calls
             .iter()
-            .zip(&module.functions)
-            .any(|(source, lowered)| {
-                source.name != lowered.name
-                    || source.params != lowered.params
-                    || source.generic_params != lowered.generic_params
-                    || source.generic_bounds != lowered.generic_bounds
-                    || source.attributes != lowered.attributes
-                    || source.is_async != lowered.is_async
-                    || source.return_type != lowered.return_type
-                    || source.return_origin != lowered.return_origin
-                    || source
-                        .locals
-                        .iter()
-                        .map(|local| (local.id, local.ty.clone(), local.parameter))
-                        .collect::<Vec<_>>()
-                        != lowered.locals
-                    || source.temporary_values != lowered.temporary_values
-            })
+            .collect::<BTreeSet<_>>()
+            .len()
+            != module.metadata.external_calls.len()
     {
         errors.push(ResourceIrError {
             function: "<módulo>".into(),
-            message: "metadata tipada y firmas no corresponden al CFG Resource SSA".into(),
+            message: "external calls Resource vacías o duplicadas".into(),
         });
     }
-    for function in &module.functions {
+    if let Err(layout_errors) =
+        crate::drop_glue::verify_resource_type_layouts(&module.metadata.layouts)
+    {
+        errors.extend(layout_errors.into_iter().map(|message| ResourceIrError {
+            function: "<módulo>".into(),
+            message: format!("layout Resource inválido: {message}"),
+        }));
+    }
+    for (function_index, function) in module.functions.iter().enumerate() {
         if !names.insert(function.name.clone()) {
             errors.push(ResourceIrError {
                 function: function.name.clone(),
@@ -1423,6 +1421,27 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
             });
         }
         let local_count = function.locals.len();
+        let parameter_facts = function
+            .params
+            .iter()
+            .filter_map(|parameter| {
+                function
+                    .locals
+                    .get(parameter.local.0 as usize)
+                    .map(|(_, ty, _)| (parameter.local, parameter.mode, ty.clone()))
+            })
+            .collect::<Vec<_>>();
+        if function.owner_model.name != function.name
+            || function.owner_model.function_index as usize != function_index
+            || function.owner_model.return_type != function.return_type
+            || function.owner_model.parameters != parameter_facts
+            || function.owner_model.temporary_values != function.temporary_values
+        {
+            errors.push(ResourceIrError {
+                function: function.name.clone(),
+                message: "firma Resource SSA no coincide con su modelo Owner autocontenido".into(),
+            });
+        }
         for (index, value) in function.values.iter().enumerate() {
             let mut invalid = value.id.0 as usize != index;
             let child_exists = |child: ValueId| {
@@ -1662,7 +1681,7 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                             });
                         }
                         let layout = module
-                            .source
+                            .metadata
                             .layouts
                             .iter()
                             .find(|layout| layout.name == *name);
@@ -2010,7 +2029,6 @@ pub fn lower_to_low_level(
 
     ResourceLowLevelModule {
         metadata: module.metadata.clone(),
-        source: module.source.clone(),
         functions: module
             .functions
             .iter()
@@ -2108,7 +2126,6 @@ pub fn from_low_level(
         .map(|functions| ResourceSsaModule {
             functions,
             metadata: module.metadata.clone(),
-            source: module.source.clone(),
         })
 }
 

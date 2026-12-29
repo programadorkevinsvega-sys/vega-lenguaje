@@ -25,6 +25,8 @@ La especificación normativa sigue siendo [ESPECIFICACION_V0.md](ESPECIFICACION_
 7. **Versionado.** Esquemas, códigos, documentación y catálogo de capacidades tienen versiones y reglas de compatibilidad.
 8. **Alcance honesto.** Especificado, reconocido, representado/verificado, implementado, certificado, parcial, experimental, planificado y no soportado son estados diferentes.
 
+La internacionalización humana sigue una regla adicional: el idioma puede localizar texto presentado al programador, pero no altera identidad del diagnóstico, severidad, span, sintaxis Vega, nombres de APIs, campos JSON, schemas ni contratos. Catálogos, fallback y resolución de idioma se centralizan; no se permiten condicionales ni cadenas traducidas repartidas por los backends. El alcance completo y su distribución por fases están en [MISION_I18N_NATIVA_COMPLETA.md](MISION_I18N_NATIVA_COMPLETA.md) y [ROADMAP_DX_AX.md](ROADMAP_DX_AX.md).
+
 ## 4. Experiencia de diagnóstico
 
 Todos los componentes del compilador producirán diagnósticos a través de un modelo central: lexer, parser, nombres, typeck e inferencia, ownership/loans/lifetimes, traits/generics, monomorfización, Verified IR/Resource SSA/layout/Drop, backends, ABI/FFI, runtime y futuro verificador formal. Cada diagnóstico tendrá origen, código registrado, span principal si existe, ubicaciones relacionadas, explicación y enlaces al contenido oficial.

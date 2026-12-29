@@ -1,6 +1,6 @@
 # Interfaz local para agentes de Vega
 
-> **Diseño aprobado, no disponible todavía.** La interfaz es neutral al proveedor/modelo/editor y opera sobre información del compilador Vega. CLI/JSON es la base local; los adaptadores LSP/MCP no son dependencias del lenguaje.
+> **Arquitectura aprobada; estado mixto de implementación.** La interfaz es neutral al proveedor/modelo/editor y opera sobre servicios locales del compilador Vega. Las rutas listadas como implementadas tienen productores CLI/MCP ejecutables; LSP no está implementado.
 
 La arquitectura de integración con editores y agentes, sus permisos y criterios de aceptación se amplía en [VEGA_AI_INTEGRATION.md](VEGA_AI_INTEGRATION.md). Este documento conserva los contratos JSON, privacidad y fuente canónica; no define un segundo catálogo.
 
@@ -26,7 +26,7 @@ vega explain CODE [--full|--example] [--format=json]
 vega agent-context [--project] [--backend c|asm] [--target TARGET]
 ```
 
-No se declaran disponibles todavía. La CLI tradicional conserva comportamiento compatible; `--format=json` emite solo el envelope JSON por stdout. `check/build` devuelven status de proceso documentado más objeto `result`, no fuerzan al agente a parsear una frase.
+Implementación observada: `lenguaje --format=json <programa.lang>` produce check exitoso o fallido; `--diagnostic-schema v1|v2` conserva el código estable; `--build --format=json` produce build C/ASM exitoso o fallido; `--test --format=json` compila y ejecuta un caso temporal e informa pass/fail; `--symbols --format=json`, `--capabilities --format=json`, `--agent-context --format=json` y `--proof-status --format=json` exponen datos del AST comprobado o de los registros locales. `--mcp-server` sirve `vega.capabilities`, `vega.proof.status`, `vega.check` y `vega.symbols` por stdio MCP con restricción al workspace. `python3 tests/seguridad/validate_dxax_schemas.py` invoca productores reales, valida resultados exitosos y errores, y prueba mutaciones inválidas y compatibilidad diagnóstica v1/v2. LSP, `vega explain`, búsqueda de documentación, quick fixes y un servicio formal real siguen pendientes.
 
 ## 3. Contratos de respuesta
 
@@ -85,7 +85,7 @@ Adaptador opcional que reutiliza el frontend/compilador y expone publish diagnos
 
 ### MCP
 
-Posible adaptador opcional posterior a AX1/AX2. Expondrá herramientas/read-only resources como `vega.check`, `vega.explain`, `vega.capabilities`, `vega.symbol` y `vega.docs.search`, cada una con input/output schema, límites y versión. No crea APIs semánticas paralelas. Build/execute/apply fixes no se exponen automáticamente; requieren opt-in y control de workspace/confirmación. La transport authorization/security depende del transporte y se documenta conforme a versión MCP fijada.
+Adaptador stdio local implementado con revisión MCP `2025-11-25`, separado del CLI y read-only. Expone `vega.capabilities`, `vega.proof.status`, `vega.check` y `vega.symbols`, y usa los mismos productores DX/AX. No expone build, ejecución ni edición de archivos. El servidor canonicaliza rutas y rechaza paths fuera del workspace. La prueba automatizada ejecuta initialize, tools/list y tools/call exitoso/fallido y valida los envelopes contra los schemas Vega. No afirmar soporte para otras revisiones MCP hasta implementar y probar su negociación.
 
 MCP se inspira en integración de tools/contexto para clientes de modelos, mientras LSP busca reutilizar servicios de lenguaje entre editores. Ambos son adaptadores, no requisitos para que el compilador compile.
 
@@ -110,4 +110,4 @@ Los servicios locales, LSP y MCP se implementarán inicialmente como tooling hos
 
 ## 9. Evaluación
 
-MCP solo se implementará en AX4 si los casos de uso multi-cliente justifican mantener el adaptador; esa puerta no cuestiona el compromiso de CLI/JSON y servicios de lenguaje neutrales. LSP se implementa en AX3 con compatibilidad de editor y reutilización de frontend probadas. Protocol versions se revalidan al comenzar cada fase; no se compila el core contra el endpoint web ni una especificación “latest” sin pin.
+MCP stdio ya tiene un adaptador inicial, pero las ampliaciones de herramientas continúan sujetas al roadmap AX4 y a pruebas de seguridad/protocolo. LSP se implementa en AX3 con compatibilidad de editor y reutilización del frontend probadas. Protocol versions se revalidan al iniciar cada ampliación; no se compila el core contra un endpoint web ni una especificación “latest” sin pin.

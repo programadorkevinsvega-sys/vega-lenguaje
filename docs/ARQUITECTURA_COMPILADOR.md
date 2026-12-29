@@ -14,7 +14,7 @@ La implementación actual del compilador y del tooling host permanece en Rust. L
 
 ## Estado real de desacoplamiento
 
-El objetivo arquitectónico es que los backends consuman bundles verificables autocontenidos, sin consultar AST/expresiones frontend para decidir layout, Drop, ownership o soporte. En el código revisado, la creación de Resource SSA y planes Drop aún parte de `Module.frontend`, y `ResourceSsaModule.source` se usa para verificar metadata/firma. La emisión C puede ser frontend-free en su función final, pero eso no significa que todo `VerifiedBackendModule` lo sea. Este punto permanece como trabajo técnico pendiente; no se debe describir como resuelto por una prueba que vacía únicamente la procedencia en el emisor.
+Los backends consumen bundles verificables autocontenidos, sin consultar AST/expresiones frontend para decidir layout, Drop, ownership o soporte. Resource SSA se construye durante lowering a partir del frontend, y luego contiene sus funciones y metadata; no conserva `ResourceSsaModule.source`. Su verificador reconstruye y valida invariantes desde esa representación. `VerifiedBackendModule::lower_and_verify` exige Resource SSA y Resource low-level ya adjuntas, verifica ambas y deriva Drop desde Resource SSA/metadata. El bundle de backend elimina su snapshot frontend antes de quedar disponible a los emisores. Sigue pendiente una demostración formal de la preservación del lowering frontend→Resource SSA; no se debe confundir con una dependencia del verificador Resource.
 
 ## 1. Decisión principal
 

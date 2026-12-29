@@ -321,8 +321,22 @@ pub fn lower(
         monomorphized_instances: Vec::new(),
     };
     let target = crate::drop_glue::TargetDataLayout::x86_64_sysv();
-    let drop_plans =
-        crate::drop_glue::build_module_drop_plans(&frontend, &target).map_err(|messages| {
+    // Resource SSA is the source for target-specific layout/Drop planning.
+    // Do not let Drop planning consume the frontend snapshot: the Resource
+    // module carries the layouts and concrete functions it needs itself.
+    let mut resource_ssa = crate::resource_ir::lower_and_verify(&frontend).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|error| verified_ir::Diagnostic {
+                function: error.function,
+                block: None,
+                instruction: None,
+                message: format!("Resource SSA: {}", error.message),
+            })
+            .collect::<Vec<_>>()
+    })?;
+    let drop_plans = crate::drop_glue::build_resource_module_drop_plans(&resource_ssa, &target)
+        .map_err(|messages| {
             messages
                 .into_iter()
                 .map(|message| verified_ir::Diagnostic {
@@ -350,13 +364,27 @@ pub fn lower(
             })
             .collect::<Vec<_>>()
     })?;
+    resource_ssa.metadata.monomorphized_instances = frontend.monomorphized_instances.clone();
+    crate::resource_ir::verify(&resource_ssa).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|error| verified_ir::Diagnostic {
+                function: error.function,
+                block: None,
+                instruction: None,
+                message: format!("Resource SSA tras especialización: {}", error.message),
+            })
+            .collect::<Vec<_>>()
+    })?;
 
-    let module = verified_ir::Module {
+    let mut module = verified_ir::Module {
         functions: Vec::new(),
         frontend: Some(frontend),
-        resource_ssa: None,
+        resource_ssa: Some(resource_ssa),
         resource_low_level: None,
     };
+    let resource_ssa = module.resource_ssa.as_ref().expect("Resource SSA adjunta");
+    module.resource_low_level = Some(crate::resource_ir::lower_to_low_level(resource_ssa));
     Ok(module)
 }
 

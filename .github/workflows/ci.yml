@@ -51,6 +51,24 @@ jobs:
       - name: Ejecutar pruebas Rust con salida visible
         run: cargo test --all-targets -- --nocapture
 
+  dxax-schemas:
+    name: Productores y schemas DX/AX
+    runs-on: ubuntu-latest
+    needs: prepare
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug
+      - name: Habilitar ejecución del compilador
+        run: chmod +x target/debug/lenguaje
+      - name: Instalar validador JSON Schema
+        run: python3 -m pip install --user -r tests/seguridad/requirements-dxax.txt
+      - name: Validar schemas y productores CLI reales
+        run: python3 tests/seguridad/validate_dxax_schemas.py
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest

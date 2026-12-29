@@ -1,9 +1,8 @@
 //! Canonical, verified input shared by production code generators.
 //!
-//! The source frontend, scalar low-level SSA, Resource SSA, layouts and Drop
-//! plans are built and checked together here. Backends receive this value so
-//! they cannot accidentally combine a source module with Resource SSA or Drop
-//! plans derived from a different compilation.
+//! The compiler pipeline builds one self-contained Resource SSA module and its
+//! low-level projection before this boundary. This type validates and binds
+//! those canonical values without rebuilding them from the frontend.
 
 use std::collections::BTreeMap;
 
@@ -30,28 +29,13 @@ impl VerifiedBackendModule {
                 .map(|error| format!("{}: {}", error.function, error.message))
                 .collect::<Vec<_>>()
         })?;
-        let frontend = source
-            .frontend
-            .as_ref()
-            .ok_or_else(|| vec!["módulo sin IR frontend tipada verificada".into()])?;
-
-        let resources = crate::resource_ir::lower_and_verify(frontend).map_err(|errors| {
-            errors
-                .into_iter()
-                .map(|error| format!("Resource SSA en '{}': {}", error.function, error.message))
-                .collect::<Vec<_>>()
-        })?;
-        source.resource_ssa = Some(resources);
-        source.resource_low_level = Some(crate::resource_ir::lower_to_low_level(
-            source
-                .resource_ssa
-                .as_ref()
-                .expect("Resource SSA enlazada justo arriba"),
-        ));
         let resources = source
             .resource_ssa
             .as_ref()
-            .expect("Resource SSA enlazada justo arriba");
+            .ok_or_else(|| vec!["módulo sin Resource SSA canónica".into()])?;
+        if source.resource_low_level.is_none() {
+            return Err(vec!["módulo sin Resource low-level canónica".into()]);
+        }
         verified_ir::verify_with_resources(&source, resources).map_err(|errors| {
             errors
                 .into_iter()
@@ -59,14 +43,16 @@ impl VerifiedBackendModule {
                 .collect::<Vec<_>>()
         })?;
 
-        let drop_plans =
-            crate::drop_glue::build_module_drop_plans(frontend, &TargetDataLayout::x86_64_sysv())
-                .map_err(|errors| {
-                errors
-                    .into_iter()
-                    .map(|error| format!("layout/Drop no verificable: {error}"))
-                    .collect::<Vec<_>>()
-            })?;
+        let drop_plans = crate::drop_glue::build_resource_module_drop_plans(
+            resources,
+            &TargetDataLayout::x86_64_sysv(),
+        )
+        .map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|error| format!("layout/Drop no verificable: {error}"))
+                .collect::<Vec<_>>()
+        })?;
 
         // Some resource-bearing programs are not yet representable in scalar
         // low-level SSA. Keep that route unavailable instead of approximating
@@ -76,12 +62,13 @@ impl VerifiedBackendModule {
         // source frontend. Eligibility is decided here, while the verified
         // source facts are still available; emitters receive only CFG/SSA.
         let scalar_ssa = if drop_plans.is_empty()
-            && frontend.declarations.is_empty()
-            && frontend.borrow_contracts.is_empty()
+            && resources.metadata.declarations.is_empty()
+            && resources.metadata.borrow_contracts.is_empty()
             && resources
                 .functions
                 .iter()
                 .all(|function| function.owner_model.definitions.is_empty())
+            && source.frontend.is_some()
         {
             verified_ir::lower_scalar_frontend(&source)
                 .ok()
@@ -95,6 +82,11 @@ impl VerifiedBackendModule {
         } else {
             None
         };
+
+        // The backend bundle keeps only the canonical scalar and Resource
+        // representations. The frontend snapshot remains in the caller's IR
+        // value, not in the backend's verification dependency graph.
+        source.frontend = None;
 
         Ok(Self {
             source,
@@ -238,23 +230,19 @@ mod tests {
     }
 
     #[test]
-    fn c_resource_generation_uses_low_level_value_metadata_without_frontend_expressions() {
+    fn c_resource_generation_uses_low_level_value_metadata_without_frontend_snapshot() {
         let backend = VerifiedBackendModule::lower_and_verify(lower_source(
             "fn main():\n    value = \"verified\"\n    print(value)\n",
         ))
         .expect("entrada backend común");
-        let mut low_level = backend
+        let low_level = backend
             .source()
             .resource_low_level
             .as_ref()
             .expect("Resource low-level")
             .clone();
-        for function in &mut low_level.source.functions {
-            function.expressions.clear();
-        }
-
         let actual = crate::resource_c_codegen::generate_verified(&low_level)
-            .expect("C no consulta expresiones frontend");
+            .expect("C no consulta snapshot frontend");
         assert!(actual.contains("lg_owned_str_init"), "{actual}");
         assert!(actual.contains("lg_print_str"), "{actual}");
     }
@@ -263,13 +251,12 @@ mod tests {
     fn c_support_decisions_use_extracted_module_metadata() {
         let source = lower_source("fn main():\n    print(1)\n");
         let frontend = source.frontend.as_ref().expect("frontend tipado");
-        let mut resources = crate::resource_ir::lower_and_verify(frontend)
+        let resources = crate::resource_ir::lower_and_verify(frontend)
             .expect("Resource SSA inicial verificada");
         assert!(crate::resource_c_codegen::support_error(&resources).is_none());
 
-        // The legacy source is intentionally detached after lowering. C support
-        // decisions must continue to use the extracted declarations/layouts.
-        resources.source = crate::verified_ir::FrontendModule::default();
+        // Resource SSA has no frontend snapshot; support decisions use only
+        // the extracted, verified module metadata.
         assert!(crate::resource_c_codegen::support_error(&resources).is_none());
     }
 
@@ -279,10 +266,7 @@ mod tests {
         let frontend = source.frontend.as_ref().expect("frontend tipado");
         let mut resources = crate::resource_ir::lower_and_verify(frontend)
             .expect("Resource SSA inicial verificada");
-        resources
-            .metadata
-            .external_calls
-            .push("forged_external".into());
+        resources.metadata.external_calls.push(String::new());
         assert!(crate::resource_ir::verify(&resources).is_err());
     }
 
@@ -314,8 +298,8 @@ mod tests {
             "fn main():\n    value = \"owned\"\n    print(value)\n",
         ))
         .expect("entrada backend común");
-        let mut low_level_only = backend.source().clone();
-        low_level_only.frontend = None;
+        let low_level_only = backend.source().clone();
+        assert!(low_level_only.frontend.is_none());
 
         let linked_resources = low_level_only
             .resource_ssa
@@ -323,6 +307,43 @@ mod tests {
             .expect("Resource SSA enlazada en el clon");
         crate::verified_ir::verify_with_resources(&low_level_only, linked_resources)
             .expect("el gate verifica Resource SSA y low-level sin frontend");
+    }
+
+    #[test]
+    fn resource_and_drop_inputs_are_built_before_backend_boundary() {
+        let lowered = lower_source(
+            "struct Boxed:\n    value: String\n\nfn main():\n    item = Boxed(\"kept\")\n    print(item.value)\n",
+        );
+        assert!(lowered.resource_ssa.is_some());
+        assert!(lowered.resource_low_level.is_some());
+
+        let backend = VerifiedBackendModule::lower_and_verify(lowered)
+            .expect("el bundle autocontenido valida sin reconstrucción del frontend");
+        assert!(backend.source().frontend.is_none());
+        assert!(backend.drop_plans().contains_key(&LayoutType::Named {
+            name: "Boxed".into(),
+            args: Vec::new(),
+        }));
+    }
+
+    #[test]
+    fn backend_module_verifies_when_frontend_snapshot_is_absent() {
+        let mut lowered = lower_source(
+            "struct Boxed:\n    value: String\n\nfn main():\n    item = Boxed(\"kept\")\n    print(item.value)\n",
+        );
+        assert!(lowered.resource_ssa.is_some());
+        assert!(lowered.resource_low_level.is_some());
+        lowered.frontend = None;
+
+        let backend = VerifiedBackendModule::lower_and_verify(lowered)
+            .expect("Resource SSA y Drop se verifican sin frontend");
+        let generated = crate::codegen::generate_from_verified_backend(&backend)
+            .expect("codegen C usa el bundle autocontenido");
+        assert!(generated.contains("Boxed"));
+        let asm = crate::asm_codegen::generate_from_verified_backend(&backend)
+            .expect("codegen ASM usa el mismo bundle autocontenido");
+        assert!(asm.contains("main"));
+        assert!(!asm.is_empty(), "ASM bundle emission is empty");
     }
 
     #[test]

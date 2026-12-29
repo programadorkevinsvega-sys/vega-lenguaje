@@ -1318,8 +1318,6 @@ pub fn build_module_drop_plans(
     target: &TargetDataLayout,
 ) -> Result<BTreeMap<LayoutType, DropGluePlan>, Vec<String>> {
     let verified_layouts = verify_type_layouts(&module.layouts)?;
-    target.verify().map_err(|error| vec![error])?;
-
     let mut roots = BTreeSet::new();
     for function in &module.functions {
         let mut types = Vec::new();
@@ -1344,10 +1342,85 @@ pub fn build_module_drop_plans(
         }
     }
 
+    build_drop_plans_for_roots(&verified_layouts, roots, target)
+}
+
+/// Validates type-layout facts carried by the self-contained Resource module.
+/// The conversion is structural and does not consult an AST or frontend
+/// snapshot.
+pub fn verify_resource_type_layouts(
+    layouts: &[crate::resource_ir::ResourceTypeLayout],
+) -> Result<VerifiedTypeLayouts, Vec<String>> {
+    let frontend_layouts = layouts
+        .iter()
+        .map(|layout| FrontendTypeLayout {
+            name: layout.name.clone(),
+            generic_params: layout.generic_params.clone(),
+            derives_copy: layout.derives_copy,
+            kind: match &layout.kind {
+                crate::resource_ir::ResourceTypeLayoutKind::Struct { fields } => {
+                    FrontendTypeLayoutKind::Struct {
+                        fields: fields.clone(),
+                    }
+                }
+                crate::resource_ir::ResourceTypeLayoutKind::Enum { variants } => {
+                    FrontendTypeLayoutKind::Enum {
+                        variants: variants.clone(),
+                    }
+                }
+                crate::resource_ir::ResourceTypeLayoutKind::Opaque { destructor } => {
+                    FrontendTypeLayoutKind::Opaque {
+                        destructor: destructor.clone(),
+                    }
+                }
+            },
+        })
+        .collect::<Vec<_>>();
+    verify_type_layouts(&frontend_layouts)
+}
+
+/// Builds concrete Drop plans only from the verified Resource SSA function
+/// signatures/locals/values and its extracted layout metadata.
+pub fn build_resource_module_drop_plans(
+    module: &crate::resource_ir::ResourceSsaModule,
+    target: &TargetDataLayout,
+) -> Result<BTreeMap<LayoutType, DropGluePlan>, Vec<String>> {
+    let verified_layouts = verify_resource_type_layouts(&module.metadata.layouts)?;
+    let mut roots = BTreeSet::new();
+    for function in &module.functions {
+        let types = std::iter::once(&function.return_type)
+            .chain(function.locals.iter().map(|local| &local.1))
+            .chain(function.values.iter().map(|value| &value.ty));
+        for ty in types {
+            if !ty.is_resource() {
+                continue;
+            }
+            let root = layout_type_from_ir_type(ty).map_err(|message| {
+                vec![format!("Drop glue en '{}': {}", function.name, message)]
+            })?;
+            if root == LayoutType::View {
+                return Err(vec![format!(
+                    "Drop glue: '{}' contiene una vista clasificada erróneamente como propietaria",
+                    function.name
+                )]);
+            }
+            roots.insert(root);
+        }
+    }
+    build_drop_plans_for_roots(&verified_layouts, roots, target)
+}
+
+fn build_drop_plans_for_roots(
+    verified_layouts: &VerifiedTypeLayouts,
+    roots: BTreeSet<LayoutType>,
+    target: &TargetDataLayout,
+) -> Result<BTreeMap<LayoutType, DropGluePlan>, Vec<String>> {
+    target.verify().map_err(|error| vec![error])?;
+
     let mut plans = BTreeMap::new();
     let mut errors = Vec::new();
     for root in roots {
-        let plan = match DropGluePlan::build(&verified_layouts, root.clone()) {
+        let plan = match DropGluePlan::build(verified_layouts, root.clone()) {
             Ok(plan) => plan,
             Err(mut plan_errors) => {
                 errors.append(&mut plan_errors);
@@ -1357,10 +1430,10 @@ pub fn build_module_drop_plans(
 
         // Rust-native opaque resources and generated Future state machines are
         // deliberately not assigned a guessed C/ASM physical layout.
-        if !layout_contains_rust_native_abi(&verified_layouts, &root)
-            && !layout_contains_deferred_async(&verified_layouts, &root)
+        if !layout_contains_rust_native_abi(verified_layouts, &root)
+            && !layout_contains_deferred_async(verified_layouts, &root)
         {
-            if let Err(error) = compute_type_layout(&verified_layouts, &root, target) {
+            if let Err(error) = compute_type_layout(verified_layouts, &root, target) {
                 errors.push(format!(
                     "layout físico de {:?} no verificable para el destino: {}",
                     root, error

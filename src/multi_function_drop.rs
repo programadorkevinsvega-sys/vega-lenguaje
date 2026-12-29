@@ -26,6 +26,8 @@ include!("multi_function_drop/state.rs");
 include!("multi_function_drop/place_helpers.rs");
 include!("multi_function_drop/calls.rs");
 include!("multi_function_drop/unwind.rs");
+include!("multi_function_drop/execute_frame/setup.rs");
+include!("multi_function_drop/execute_frame/selected_path.rs");
 include!("multi_function_drop/execute_frame.rs");
 include!("multi_function_drop/entry.rs");
 

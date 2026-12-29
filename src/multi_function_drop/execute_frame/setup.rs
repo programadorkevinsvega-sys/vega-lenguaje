@@ -1,4 +1,8 @@
-{
+fn prepare_selected_path<R: DropRuntime>(
+    context: &mut ExecutionContext<'_, R>,
+    function: &FrontendFunction,
+    depth: usize,
+) -> Result<Vec<u32>, String> {
     if depth > MAX_CALL_DEPTH {
         return Err(format!(
             "la ejecución excedió el límite de profundidad de llamadas ({MAX_CALL_DEPTH})"
@@ -31,9 +35,6 @@
         ));
     }
 
-    let pending_local: Vec<(PlacePath, PendingValue)> = Vec::new();
-    let pending_calls: BTreeMap<ValueId, PendingCallTransfers> = BTreeMap::new();
-    let outgoing = Vec::new();
-    (path, cfg, pending_local, pending_calls, outgoing)
+    Ok(path.clone())
 }
 

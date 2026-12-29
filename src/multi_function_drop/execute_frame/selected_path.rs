@@ -1,4 +1,16 @@
-{
+fn execute_selected_path<R: DropRuntime>(
+    context: &mut ExecutionContext<'_, R>,
+    function: &FrontendFunction,
+    depth: usize,
+    mut slots: DropPathSlots,
+    mut owners: BTreeMap<PlacePath, DropOwnerId>,
+) -> Result<FrameOutcome, String> {
+    let path = prepare_selected_path(context, function, depth)?;
+    let cfg = &function.ownership_cfg;
+    let mut pending_local: Vec<(PlacePath, PendingValue)> = Vec::new();
+    let mut pending_calls: BTreeMap<ValueId, PendingCallTransfers> = BTreeMap::new();
+    let mut outgoing = Vec::new();
+
     for (position, block_id) in path.iter().copied().enumerate() {
         let block = cfg
             .blocks

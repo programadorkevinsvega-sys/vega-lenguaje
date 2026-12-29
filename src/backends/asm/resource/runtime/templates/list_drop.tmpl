@@ -1,0 +1,65 @@
+
+.type {name}_drop, @function
+{name}_drop:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $64, %rsp
+    movq %rdi, -8(%rbp)
+    cmpq $1, 56(%rdi)
+    jne .Lvega_map_runtime_failure
+    movq 16(%rdi), %rax
+    testq %rax, %rax
+    js .Lvega_map_runtime_failure
+    movq %rax, -16(%rbp)
+    movq 24(%rdi), %rax
+    testq %rax, %rax
+    js .Lvega_map_runtime_failure
+    cmpq %rax, -16(%rbp)
+    ja .Lvega_map_runtime_failure
+    movq 0(%rdi), %rax
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq %rax, -24(%rbp)
+    movq 8(%rdi), %rax
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq %rax, -32(%rbp)
+    movq $0, -40(%rbp)
+.L{name}_drop_loop:
+    movq -40(%rbp), %rax
+    cmpq -16(%rbp), %rax
+    jae .L{name}_drop_release
+    imulq ${size}, %rax
+    jo .Lvega_map_runtime_failure
+    addq -24(%rbp), %rax
+{drop_body}    movq -40(%rbp), %rax
+    movq -32(%rbp), %rcx
+    leaq (%rcx,%rax,8), %rdi
+    call lg_map_i64_retire_id
+    movq -40(%rbp), %rax
+    imulq ${size}, %rax
+    jo .Lvega_map_runtime_failure
+    addq -24(%rbp), %rax
+    movq ${words}, %rcx
+    movq %rax, %rdi
+    xorl %eax, %eax
+    rep stosq
+    incq -40(%rbp)
+    jmp .L{name}_drop_loop
+.L{name}_drop_release:
+    movq -24(%rbp), %rdi
+    call free@PLT
+    movq -32(%rbp), %rdi
+    call free@PLT
+    movq -8(%rbp), %rdi
+    movq $0, 0(%rdi)
+    movq $0, 8(%rdi)
+    movq $0, 16(%rdi)
+    movq $0, 24(%rdi)
+    movq $0, 32(%rdi)
+    movq $0, 40(%rdi)
+    movq $0, 48(%rdi)
+    movq $0, 56(%rdi)
+    leave
+    ret
+.size {name}_drop, .-{name}_drop

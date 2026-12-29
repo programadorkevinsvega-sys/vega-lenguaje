@@ -1,0 +1,56 @@
+name: Ci Security
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Formato, comprobación y compilación
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Verificar formato
+        run: cargo fmt --all -- --check
+      - name: Comprobar proyecto
+        run: cargo check --all-targets
+      - name: Compilar compilador Vega
+        run: cargo build --verbose
+      - name: Publicar compilador Vega
+        uses: actions/upload-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug/lenguaje
+          if-no-files-found: error
+          retention-days: 1
+  security:
+    name: Seguridad y regresiones
+    runs-on: ubuntu-latest
+    needs: prepare
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug
+      - name: Habilitar ejecución del compilador
+        run: chmod +x target/debug/lenguaje
+      - name: Ejecutar Seguridad y regresiones
+        shell: bash
+        run: bash tests/seguridad/run-security.sh
+
+      - name: Conservar casos mínimos de fuzzing
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vega-security-regressions
+          path: tests/seguridad/regresiones/
+          if-no-files-found: ignore
+          retention-days: 90

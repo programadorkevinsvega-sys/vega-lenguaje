@@ -1,0 +1,57 @@
+name: Ci Basic
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Formato, comprobación y compilación
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Verificar formato
+        run: cargo fmt --all -- --check
+      - name: Comprobar proyecto
+        run: cargo check --all-targets
+      - name: Compilar compilador Vega
+        run: cargo build --verbose
+      - name: Publicar compilador Vega
+        uses: actions/upload-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug/lenguaje
+          if-no-files-found: error
+          retention-days: 1
+  rust-tests:
+    name: Pruebas Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Ejecutar pruebas Rust con salida visible
+        run: cargo test --all-targets -- --nocapture
+  source-file-size:
+    name: Límite de 300 líneas lógicas por archivo
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exigir máximo de 300 líneas lógicas
+        run: python3 tests/architecture/test_source_line_limit.py
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Analizar todos los targets y features
+        run: cargo clippy --all-targets --all-features -- -D warnings

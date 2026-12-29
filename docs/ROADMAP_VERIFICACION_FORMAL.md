@@ -6,6 +6,18 @@ La arquitectura y los perfiles de garantía están en [VERIFICACION_FORMAL.md](V
 
 La dependencia posterior entre VFV, concurrencia/hardware y Verified Bootstrap está en [ROADMAP_AI_PARALLEL_BOOTSTRAP.md](ROADMAP_AI_PARALLEL_BOOTSTRAP.md). Bootstrap no sustituye este roadmap: depende de su kernel y de certificados operativos.
 
+La propuesta de OOP opcional y sus contratos de compilador están en
+[OOP_VEGA.md](OOP_VEGA.md), [OOP_ARCHITECTURE.md](OOP_ARCHITECTURE.md) y
+[ROADMAP_OOP.md](ROADMAP_OOP.md). OOP no está implementado. Sus obligaciones
+formales se registran abajo sin alterar el gate P0 ni iniciar VFV/OOP antes de
+las dependencias establecidas.
+
+El diseño del [Vega Automatic Testing Engine](AUTOMATIC_TESTING_VEGA.md) y su
+[roadmap](ROADMAP_AUTOMATIC_TESTING.md) registran evidencia ejecutable y
+trazabilidad futura, no un kernel ni certificados. TEST no renumera VF1–VF8:
+un test, fuzzing, cobertura o ejecución diferencial no cambia por sí solo el
+estado de una obligación formal.
+
 ## 1. Puerta de entrada: cierre real de P0
 
 VF1 **no inicia** mientras no haya evidencia sobre el commit de cierre que cumpla todos estos criterios:
@@ -32,6 +44,31 @@ Este registro no es un gate adicional de P0: la implementación de las demostrac
 | Resource SSA → Resource low-level | Pendiente | Hay verificación estructural y reconstrucción determinista; no es un certificado formal. | VF5 |
 | Low-level IR → C/ASM | Pendiente | La auditoría diferencial es evidencia empírica; se limita a los targets/subconjuntos probados. | VF6 |
 | Artefacto → comportamiento ejecutado | Pendiente | Runtime, ABI, toolchain, assembler/linker, CPU y OS conservan hipótesis externas explícitas. | VF7 |
+
+### Registro de obligaciones formales de OOP
+
+Estas obligaciones solo adquieren un dominio y un teorema cuando la semántica
+OOP correspondiente sea aprobada e implementada. Mientras tanto cada fila es
+**pendiente**, no una garantía existente.
+
+| Obligación | Estado | Contrato/hipótesis que deberá formalizarse | Fase objetivo |
+|---|---|---|---|
+| Preservación de layout de clases | Pendiente | Layout especializado por target, tamaño, alineación, campos, padding y metadata. | VF4/VF5 |
+| Correctitud del layout de herencia | Pendiente | Base subobject, offsets y conversiones de vistas preservan representación y acceso. | VF4/VF5 |
+| Inicialización de constructores | Pendiente | Un objeto solo escapa tras satisfacer todos sus invariantes. | VF4/VF5 |
+| Limpieza por fallo de constructor | Pendiente | Cada subobjeto ya inicializado se destruye exactamente una vez en el orden aprobado. | VF5 |
+| Soundness del control de acceso | Pendiente | Resolución de visibilidad coincide con reglas de módulo, clase y herencia, incluida compilación separada si se soporta. | VF4 |
+| Correctitud de method dispatch | Pendiente | Una llamada dinámica selecciona la implementación verificada y preserva firma/modos del receptor. | VF4/VF6 |
+| Correctitud de interface dispatch | Pendiente | Descriptor/tabla y método satisfacen la interfaz y su firma object-safe. | VF4/VF6 |
+| Compatibilidad de overrides | Pendiente | Firma, retorno, visibilidad, genéricos, receiver mode y efectos satisfacen la regla aprobada. | VF4 |
+| Condiciones de substitutability | Pendiente | Conversión derivada→base conserva operaciones permitidas, ownership, errores y comportamiento especificado. | VF4/VF5 |
+| Seguridad de downcast | Pendiente | Cast checked solo tiene éxito para un tipo dinámico compatible y mantiene duración/propiedad. | VF4/VF5 |
+| Preservación de ownership | Pendiente | Identidad del dueño, movimientos, préstamos, aliases y temporales sobreviven cada llamada/vista OOP. | VF5 |
+| Orden de destrucción de objetos | Pendiente | Campos, clase derivada y bases se destruyen exactamente una vez conforme al orden aprobado. | VF5 |
+| Preservación de identidad de objeto | Pendiente | La identidad lógica elegida no depende de dirección ni se duplica/reutiliza incorrectamente. | VF5 |
+| Correctitud de especialización genérica | Pendiente | Sustitución de tipos preserva límites, métodos, layouts y planes Drop. | VF4/VF5 |
+| Preservación en cada transformación IR | Pendiente | Cada lowering/refinement conserva jerarquía, dispatch, inicialización, ownership y Drop. | VF4/VF5 |
+| Equivalencia semántica de backends | Pendiente | C y ASM implementan el mismo subset OOP bajo perfiles target/ABI declarados. | VF6 |
 
 `vega proof status --format=json` informa estas obligaciones como `pending`, kernel `not-integrated` y sin digest de certificado. Ningún test, auditoría, build o respuesta de IA cambia ese estado a `checked`.
 

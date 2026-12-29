@@ -20,6 +20,8 @@ Antes de implementar cambios, consulta la fuente canónica pertinente:
 - [Vega DX/AX](docs/EXPERIENCIA_DESARROLLADOR_AGENTES.md), [diagnósticos](docs/DIAGNOSTICOS_Y_EXPLICACIONES.md), [interfaz de agentes](docs/INTERFAZ_AGENTES_IA.md) y [roadmap DX/AX](docs/ROADMAP_DX_AX.md).
 - [Integración LSP/MCP](docs/VEGA_AI_INTEGRATION.md), [computación paralela](docs/COMPUTACION_PARALELA_VEGA.md), [aceleración por hardware](docs/ACELERACION_HARDWARE_VEGA.md) y [roadmap AI/Parallel/Bootstrap](docs/ROADMAP_AI_PARALLEL_BOOTSTRAP.md).
 - [Verified Bootstrap](docs/VEGA_VERIFIED_BOOTSTRAP.md), [registro de confianza](docs/VEGA_TRUST_CHAIN.md) y [política Rust → Vega](docs/IMPLEMENTATION_LANGUAGE_POLICY.md).
+- Propuesta futura de OOP opcional: [semántica](docs/OOP_VEGA.md), [arquitectura](docs/OOP_ARCHITECTURE.md) y [roadmap](docs/ROADMAP_OOP.md); sus obligaciones formales constan en [ROADMAP_VERIFICACION_FORMAL.md](docs/ROADMAP_VERIFICACION_FORMAL.md).
+- Diseño futuro del [Vega Automatic Testing Engine](docs/AUTOMATIC_TESTING_VEGA.md), [arquitectura](docs/TEST_GENERATION_ARCHITECTURE.md) y [roadmap](docs/ROADMAP_AUTOMATIC_TESTING.md).
 
 Los documentos `MISION_*_COMPLETA.md` conservan las solicitudes originales; no sustituyen las especificaciones canónicas ni sus roadmaps. Ante una diferencia, prevalecen la especificación normativa del lenguaje y los documentos canónicos enlazados arriba. Comprueba el estado real del código y del CI del commit antes de afirmar que una capacidad está implementada o certificada.
 
@@ -109,7 +111,7 @@ Rust es la implementación inicial del compilador y del tooling host según [doc
 
 ## Estado y orden de trabajo
 
-P0 continúa siendo el gate prioritario. Las nuevas fases VFV, DX/AX, LSP/MCP, Parallel/Hardware y Verified Bootstrap están aprobadas como arquitectura, pero no se implementan antes de cumplir sus dependencias. El estado se determina con el commit, la auditoría, la instrumentación y CI actuales; nunca se copia un estado histórico como si fuera actual.
+P0 continúa siendo el gate prioritario. Las nuevas fases VFV, DX/AX, LSP/MCP, Parallel/Hardware y Verified Bootstrap están aprobadas como arquitectura, pero no se implementan antes de cumplir sus dependencias. La propuesta OOP es futura y no normativa: no implementar sintaxis ni semántica OOP antes del gate de entrada completo de [ROADMAP_OOP.md](docs/ROADMAP_OOP.md), incluida la finalización de la modularización PR #13, el límite de 300 líneas sin excesos, la preservación de pruebas, P0/CI y la aprobación explícita de contratos. El Vega Automatic Testing Engine también permanece en documentación/diseño: no implementar la fase TEST antes de cerrar la refactorización arquitectónica y P0 según [ROADMAP_AUTOMATIC_TESTING.md](docs/ROADMAP_AUTOMATIC_TESTING.md), ni sustituir o debilitar la suite manual/de seguridad existente; tests y fuzzing no son pruebas formales. El estado se determina con el commit, la auditoría, la instrumentación y CI actuales; nunca se copia un estado histórico como si fuera actual.
 
 ## Entrega
 

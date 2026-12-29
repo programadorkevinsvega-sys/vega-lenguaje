@@ -1,0 +1,56 @@
+
+.type {name}_clear, @function
+{name}_clear:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $64, %rsp
+    movq %rdi, -8(%rbp)
+    cmpq $1, 56(%rdi)
+    jne .Lvega_map_runtime_failure
+    movq 16(%rdi), %rax
+    testq %rax, %rax
+    js .Lvega_map_runtime_failure
+    movq %rax, -16(%rbp)
+    movq 24(%rdi), %rcx
+    testq %rcx, %rcx
+    je .Lvega_map_runtime_failure
+    cmpq %rcx, %rax
+    ja .Lvega_map_runtime_failure
+    movq 0(%rdi), %rax
+    movq %rax, -24(%rbp)
+    movq 8(%rdi), %rax
+    movq %rax, -32(%rbp)
+    cmpq $0, -16(%rbp)
+    je .L{name}_clear_done
+    cmpq $0, -24(%rbp)
+    je .Lvega_map_runtime_failure
+    cmpq $0, -32(%rbp)
+    je .Lvega_map_runtime_failure
+    movq $0, -40(%rbp)
+.L{name}_clear_loop:
+    movq -40(%rbp), %rax
+    cmpq -16(%rbp), %rax
+    jae .L{name}_clear_done
+    imulq ${size}, %rax
+    jo .Lvega_map_runtime_failure
+    addq -24(%rbp), %rax
+{clear_element_drop}    movq -40(%rbp), %rax
+    movq -32(%rbp), %rcx
+    leaq (%rcx,%rax,8), %rdi
+    call lg_map_i64_retire_id
+    movq -40(%rbp), %rax
+    imulq ${size}, %rax
+    jo .Lvega_map_runtime_failure
+    addq -24(%rbp), %rax
+    movq ${words}, %rcx
+    movq %rax, %rdi
+    xorl %eax, %eax
+    rep stosq
+    incq -40(%rbp)
+    jmp .L{name}_clear_loop
+.L{name}_clear_done:
+    movq -8(%rbp), %rax
+    movq $0, 16(%rax)
+    leave
+    ret
+.size {name}_clear, .-{name}_clear

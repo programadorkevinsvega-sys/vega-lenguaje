@@ -9,13 +9,15 @@ verified IR contract remains in [IR_VEGA_V0.md](IR_VEGA_V0.md).
 ## Current crate boundary
 
 The repository currently builds one Rust binary crate, `lenguaje`, from
-`src/main.rs`. The compiler modules are declared by that root. They are not yet
-independent library crates or a Cargo workspace. Refactoring should first
+`src/main.rs`. The compiler modules and CLI responsibilities are declared
+through bounded modules under `src/`; they are not yet independent library
+crates or a Cargo workspace. Refactoring should first
 establish meaningful module boundaries; crate extraction requires separate
 evidence of an independently useful API and controlled dependencies.
 
-`main.rs` currently owns command-line parsing and compilation orchestration.
-The source files still declared there under their existing logical names may
+`main.rs` preserves the binary entry point and module declarations. Command-line
+parsing, compilation orchestration, source analysis, and backend dispatch live
+in bounded modules under `src/main/`. The source files still declared there under their existing logical names may
 use explicit `#[path]` attributes to live in responsibility-based
 directories. This preserves current `crate::module` references while files
 are moved; it does not by itself establish a new semantic layer.
@@ -24,16 +26,16 @@ are moved; it does not by itself establish a new semantic layer.
 
 | Area | Current modules and ownership |
 |---|---|
-| CLI and orchestration | `main.rs` parses command modes, validates options, loads source/contracts, and sequences compiler work. |
-| Frontend | `ast.rs`, `lexer.rs`, `parser.rs`; `typeck.rs` resolves/checks types and `checker.rs` checks ownership-related source facts. |
-| Contracts and native toolchains | `contracts.rs`, `ffi_manifest.rs`, `ffi_toolchain.rs`, `rust_manifest.rs`, `rust_toolchain.rs`. |
-| Ownership and destruction | `ownership_cfg.rs`, `owner_model.rs` (with `owner_model/identity.rs`), `drop_glue.rs`, `multi_function_drop.rs`. |
-| IR and verification | `ir.rs`, `ir_lowering.rs`, `verified_ir.rs`, `resource_ir.rs`, `verified_backend.rs`. These are distinct representations and must not be collapsed into one presumed lowering. |
-| C backend | `backends/c/scalar.rs` (formerly `codegen.rs`) and `backends/c/resource.rs` (formerly `resource_c_codegen.rs`). |
-| ASM backend | `backends/asm/scalar.rs` (formerly `asm_codegen.rs`) and `backends/asm/resource.rs` (formerly `asm_string_codegen.rs`), with ASM resource runtime templates and capability tests in child modules. |
-| Native Rust backend | `rust_codegen.rs`, using the separate Cargo/rustc route. |
-| Developer/agent tooling | `dxax.rs` and `mcp_server.rs`. |
-| Runtime models | `runtime.rs` and `runtime_semantics.rs`. |
+| CLI and orchestration | `main.rs` preserves the binary entry point and module declarations; CLI options, special modes, source orchestration, and C/ASM/Rust dispatch are composed in bounded modules under `main/`. |
+| Frontend | `ast.rs` re-exports program/declaration/statement/expression models from `ast/`; `lexer.rs` delegates tokens, scanning, and indentation to `lexer/`; `parser.rs` preserves the parser API and delegates declaration, signature, external, nominal-type, statement, pattern, and expression methods to same-scope implementations under `parser/`, with tests in `parser/tests.rs`. `typeck.rs` preserves its type/facts APIs and delegates unification, facts, FFI checks, declaration registration, statements, patterns, inference, calls, and tests to focused modules under `typeck/`; `checker.rs` preserves the ownership-checker API and composes same-module implementation, liveness, analysis-helper, and test fragments under `checker/`. |
+| Contracts and native toolchains | `contracts.rs` owns the registry API and delegates parsing/tests to `contracts/`; `ffi_manifest.rs` is the facade for the manifest model, operations, validation, and AST interface derivation, with bounded tests under `ffi_manifest/`; `rust_manifest.rs` preserves Rust-native manifest discovery/build APIs and delegates Cargo context, metadata, descriptors, fingerprints, sealed-manifest writing, build orchestration, and tests to `rust_manifest/`; `ffi_toolchain.rs`, `rust_toolchain.rs`. |
+| Ownership and destruction | `ownership_cfg.rs` preserves the public CFG API and composes same-module FlowState, Builder, liveness, verification, transfer, and test fragments under `ownership_cfg/`; `owner_model.rs` preserves public owner identities/actions/models and composes models, lowering, verification, action, flow, and test fragments under `owner_model/`, with `owner_model/identity.rs` for dynamic identity allocation. `drop_glue.rs` preserves its public API with bounded responsibility fragments. CFG path execution and layout verification remain in `drop_glue/verified_path.rs` and `drop_glue/layout_verifier.rs`, with bounded tests under `drop_glue/tests/`. `multi_function_drop.rs` includes same-scope execution and focused test fragments under `multi_function_drop/`. |
+| IR and verification | `ir.rs` exposes scalar IR models; `ir/lowering.rs` owns lowering with separate statement/expression visitors. `monomorphize.rs` preserves the specialization API and delegates inference, substitution, runtime instances, and type identity helpers to `monomorphize/`. `verified_ir.rs` preserves the model/verifier/scalar-lowering APIs and composes bounded models, CFG, frontend, flow, instruction, call-expression, scalar lowering, and test fragments under `verified_ir/`. `resource_ir.rs` preserves the Resource SSA API and delegates its model, support utilities, lowering, verification, low-level conversions, and tests to `resource_ir/`. `ir_lowering.rs` preserves the AST-to-verified-frontend facade and composes same-module expression-origin, module metadata/layout, `FunctionLowerer`, and test fragments under `ir_lowering/`; Resource SSA and `verified_backend.rs` remain distinct representations and must not be collapsed into one presumed lowering. |
+| C backend | `backends/c/scalar.rs` (formerly `codegen.rs`) remains the compatibility facade for focused generator, SSA, Drop/FFI, expression, collection, method, statement, and test modules under `backends/c/scalar/`. `backends/c/resource.rs` (formerly `resource_c_codegen.rs`) has focused type/layout/runtime, collection, expression, and control-flow children under `backends/c/resource/`; the Resource SSA emitter is still being decomposed. |
+| ASM backend | `backends/asm/scalar.rs` (formerly `asm_codegen.rs`) remains the scalar compatibility facade; validation, function/frame emission, terminators, and preserved tests live under `backends/asm/scalar/`. `backends/asm/resource.rs` (formerly `asm_string_codegen.rs`) delegates input validation/module planning and bounded same-scope instruction, call, terminator, and function-emitter fragments under `backends/asm/resource/`. Its runtime generator in `resource/runtime.rs` composes fixed assembly fragments (`.s`) and parameterized List/Map templates (`.tmpl`) from `resource/runtime/templates/`; the source fragments retain their original ordering and are individually bounded. Capability-inventory classification and tests also live in child files. |
+| Native Rust backend | `rust_codegen.rs` preserves the generation API and delegates validation, scope/type tracking, statement emission, expression/call emission, and Rust type/path helpers to focused modules under `rust_codegen/`; the separate Cargo/rustc route remains independent of C. |
+| Developer/agent tooling | `dxax.rs` re-exports capability, diagnostic and symbol producers from focused children; `mcp_server.rs` remains separate. |
+| Runtime | `runtime.rs` composes the legacy C runtime sections under `runtime/`; `runtime.h` is a compatibility umbrella over the ordered C runtime fragments under `runtime_c/`, which the scalar backend concatenates into generated programs. `runtime_semantics.rs` re-exports separate Rust dynamic-container, monomorphization, unwind, async-cancellation, and ABI-profile models. |
 | Tests | Rust unit tests are currently mostly colocated in source modules; end-to-end and security checks live under `tests/`, especially `tests/seguridad/`. |
 
 These are observed ownership groupings by file and existing documentation.
@@ -44,19 +46,196 @@ does not claim that all cycles or excessive coupling have been eliminated.
 
 ```text
 src/
+├── ast.rs
+├── ast/
+│   ├── declarations.rs
+│   ├── expressions.rs
+│   ├── program.rs
+│   └── statements.rs
 ├── backends/
 │   ├── asm/
 │   │   ├── scalar.rs
+│   │   ├── scalar/
+│   │   │   ├── emission.rs
+│   │   │   ├── functions.rs
+│   │   │   ├── function_output.rs
+│   │   │   ├── frame_layout.rs
+│   │   │   ├── terminators.rs
+│   │   │   ├── validation.rs
+│   │   │   ├── tests.rs
+│   │   │   └── tests/
+│   │   │       ├── dispatch.rs
+│   │   │       ├── owner_parity.rs
+│   │   │       ├── rejections.rs
+│   │   │       ├── scalar_ssa.rs
+│   │   │       ├── resource_maps.rs
+│   │   │       └── specialized_maps.rs
 │   │   ├── resource.rs
 │   │   └── resource/
+│   │       ├── capability_inventory.rs
 │   │       ├── capability_inventory_tests.rs
-│   │       └── runtime.rs
+│   │       ├── capability_inventory_tests/
+│   │       │   ├── symbol_and_type.rs
+│   │       │   ├── instruction_matrix.rs
+│   │       │   ├── supported_cases.rs
+│   │       │   └── unsupported_values.rs
+│   │       ├── validation.rs
+│   │       ├── module_plan.rs
+│   │       ├── type_helpers.rs
+│   │       ├── layout_helpers.rs
+│   │       ├── resource_type_support.rs
+│   │       ├── frame_support.rs
+│   │       ├── module_emission.rs
+│   │       ├── function_emitter/
+│   │       │   ├── frame_setup_01.rs
+│   │       │   ├── module_emission_01.rs
+│   │       │   ├── allocation_collection_instructions.rs
+│   │       │   ├── assignment_instructions.rs
+│   │       │   ├── owner_instructions.rs
+│   │       │   ├── call_*.rs
+│   │       │   ├── terminator_*.rs
+│   │       │   ├── ownership_*.rs
+│   │       │   ├── collections_*.rs
+│   │       │   └── expressions_*.rs
+│   │       ├── runtime.rs
+│       └── runtime/
+│           └── templates/
+│               ├── map_i64_*.s
+│               ├── map_i64_projection_*.s
+│               ├── string_runtime.s
+│               └── List/Map template fragments
 │   └── c/
 │       ├── resource.rs
-│       └── scalar.rs
+│       ├── resource/
+│       │   ├── api.rs
+│       │   ├── call_expression.rs
+│       │   ├── direct_call.rs
+│       │   ├── external_call.rs
+│       │   ├── expression_dispatch.rs
+│       │   ├── platform_calls.rs
+│       │   ├── generated_drop_tests.rs
+│       │   ├── shared_helpers.rs
+│       │   ├── support_context.rs
+│       │   ├── support_error.rs
+│       │   ├── named_call_support.rs
+│       │   ├── method_call_support.rs
+│       │   ├── map_method_support.rs
+│       │   ├── value_support.rs
+│       │   ├── type_support.rs
+│       │   ├── layout_declarations.rs
+│       │   ├── layout_drop.rs
+│       │   ├── specialized_layouts.rs
+│       │   ├── specialized_resource_layouts.rs
+│       │   ├── emit_resources.rs
+│       │   ├── validate_resource_metadata.rs
+│       │   ├── terminator_support.rs
+│       │   ├── instruction_support.rs
+│       │   ├── owner_construction.rs
+│       │   ├── pattern_assignment.rs
+│       │   ├── owner_reads.rs
+│       │   ├── owner_moves.rs
+│       │   ├── owner_drop_assign.rs
+│       │   ├── allocation_instructions.rs
+│       │   ├── instruction_emitter.rs
+│       │   ├── function_emitter_new.rs
+│       │   ├── function_emit.rs
+│       │   ├── ownership_runtime.rs
+│       │   ├── runtime_helpers.rs
+│       │   ├── list and Map operation modules
+│       │   ├── Option/Result operation modules
+│       │   ├── value_access.rs
+│       │   ├── field/local/binary/index expression modules
+│       │   ├── value_expressions.rs
+│       │   ├── method_call.rs
+│       │   ├── match_terminator.rs
+│       │   ├── option_i64_match.rs
+│       │   └── ForNext/Try/Propagate/Return terminator modules
+│       ├── scalar.rs
+│       └── scalar/
+│           ├── api.rs
+│           ├── model.rs
+│           ├── program_run.rs
+│           ├── scalar_ssa.rs
+│           ├── verified_scalar_functions.rs
+│           ├── verified_scalar_instruction.rs
+│           ├── type/layout/Drop/FFI modules
+│           ├── expression/method/collection modules
+│           └── tests/
+├── dxax/
+│   ├── diagnostics.rs
+│   └── symbols.rs
+├── ir/
+│   └── lowering/
+│       ├── expressions.rs
+│       ├── statements.rs
+│       └── tests.rs
 ├── owner_model/
 │   └── identity.rs
+├── drop_glue/
+│   ├── layout_verifier.rs
+│   ├── verified_path.rs
+│   ├── tests.rs
+│   └── tests/
+│       └── cases_*.rs
+├── runtime_semantics/
+│   ├── async_lifecycle.rs
+│   ├── dynamic_container.rs
+│   ├── monomorphization.rs
+│   ├── target_abi.rs
+│   ├── unwind.rs
+│   └── tests.rs
+├── runtime.rs
+├── runtime/
+│   ├── core.h
+│   ├── filesystem.h
+│   ├── network.h
+│   ├── http_request.h
+│   └── http_response.h
+├── monomorphize.rs
+├── monomorphize/
+│   ├── inference.rs
+│   ├── runtime_instances.rs
+│   ├── specialization.rs
+│   ├── substitution.rs
+│   ├── tests.rs
+│   └── type_helpers.rs
+├── ffi_manifest.rs
+├── ffi_manifest/
+│   ├── interface.rs
+│   ├── interface_types.rs
+│   ├── interface_validation.rs
+│   ├── manifest_validation.rs
+│   ├── model.rs
+│   ├── operations.rs
+│   ├── tests.rs
+│   └── tests/
+├── verified_backend/
+│   └── tests.rs
+├── verified_ir/
+│   ├── tests.rs
+│   └── tests/
+│       └── cases_*.rs
 ├── [frontend, semantic, IR, ownership, tooling, runtime and FFI modules]
+├── contracts.rs
+├── contracts/
+│   ├── parser.rs
+│   └── tests.rs
+├── lexer.rs
+├── lexer/
+│   ├── indentation.rs
+│   ├── scanner.rs
+│   ├── tests.rs
+│   └── token.rs
+├── parser.rs
+├── parser/
+│   ├── expressions.rs
+│   ├── extern_items.rs
+│   ├── items.rs
+│   ├── nominal_types.rs
+│   ├── patterns.rs
+│   ├── signatures.rs
+│   ├── statements.rs
+│   └── tests.rs
 └── main.rs
 ```
 
@@ -121,20 +300,21 @@ lines; physical counts are reported separately by the mandatory test.
 |---|---:|---|
 | `resource_c_codegen.rs` | 9,005 | Separate concrete C resource-emission responsibilities while preserving dispatch and outputs. |
 | `asm_string_codegen.rs` | 8,900 | Initial runtime and test extractions are underway; split the remaining emitter by cohesive responsibilities. |
-| `codegen.rs` | 6,264 | Separate scalar C emission responsibilities after mapping shared helpers. |
-| `verified_ir.rs` | 5,014 | Inventory model, verifier, and test ownership before extraction; preserve the independent verifier. |
+| `codegen.rs` | 6,264 | Initial scalar C emission split is complete; review coupling and continue extracting only where a concrete responsibility remains. |
+| `verified_ir.rs` | 5,014 | Completed: preserved models, independent verifier, and scalar lowering APIs while composing bounded fragments under `verified_ir/`. The root facade is 37 physical/logical lines; all 18 verified-IR focalized tests pass. |
 | `drop_glue.rs` | 4,964 | Separate plan/model/verification responsibilities without changing Drop contracts. |
-| `owner_model.rs` | 3,718 | Preserve canonical owner identities and verified transitions. |
-| `ownership_cfg.rs` | 3,700 | Separate CFG construction and verification only after mapping shared state. |
-| `ir_lowering.rs` | 3,084 | Identify lowering responsibilities without changing frontend facts or IR semantics. |
+| `owner_model.rs` | 3,718 | Completed: preserved public owner identities/actions/models and split model definitions, lowering, verification, flow, Event/Operation lowering, and test fragments under `owner_model/`. The current facade is 205 physical / 205 logical in the latest observed split; all 19 owner-model tests pass. |
+| `ownership_cfg.rs` | 3,700 | Completed: preserved models and public CFG/lowering/verifier APIs while composing FlowState, Builder, liveness, verification, transfer, and test fragments under `ownership_cfg/`. The current facade is 270 logical / 347 physical lines; all 23 ownership CFG tests pass. |
+| `ir_lowering.rs` | 3,084 | Completed: preserved the lowering facade and split metadata, layout, expression, statement, ownership-fact, and test responsibilities under `ir_lowering/`. The current facade is 138 logical / 161 physical lines; all 30 lowering tests pass. |
 | `typeck.rs` | 2,708 | Preserve type facts and diagnostic behavior. |
-| `checker.rs` | 2,676 | Preserve ownership checker behavior and both existing verification barriers. |
+| `checker.rs` | 2,676 | Completed: composed same-module implementation, liveness, analysis-helper, and test fragments under `checker/`; preserves the ownership API and both verification barriers. The current facade is 271 logical / 350 physical lines, and all 61 checker tests pass. |
 
-The initial strict scan checks 148 source/fixture files. It found 38 files
-over the logical limit; CI prints both logical and physical counts for every
-violation. No source or test directory is excluded. The scan's explicit
-non-source classifications and temporary-output/cache exclusions are
-documented next to the test implementation.
+The initial strict scan checked 148 source/fixture files and found 38 files
+over the logical limit. The latest local responsibility-level scan checks 624
+files and reports 6 remaining violations. The gate reports both logical and
+physical counts. No source or test directory is excluded.
+The scan's explicit non-source classifications and temporary-output/cache
+exclusions are documented next to the test implementation.
 
 The complete current milestone status and remaining migration queue are
 maintained in [REFACTORING_ARCHITECTURE_PROGRESS.md](REFACTORING_ARCHITECTURE_PROGRESS.md).

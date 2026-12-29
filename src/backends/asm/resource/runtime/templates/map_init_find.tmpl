@@ -1,0 +1,159 @@
+
+.type {name}_hash_key, @function
+{name}_hash_key:
+{hash_body}
+.size {name}_hash_key, .-{name}_hash_key
+
+.type {name}_key_eq, @function
+{name}_key_eq:
+{eq_body}
+.size {name}_key_eq, .-{name}_key_eq
+
+.type {name}_init, @function
+{name}_init:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $64, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    movq %rdx, -24(%rbp)
+    movq %rcx, -32(%rbp)
+    movq %r8, -40(%rbp)
+    cmpq $0, 56(%rdi)
+    jne .Lvega_map_runtime_failure
+    movq $8, %rax
+.L@NAME@_init_capacity:
+    cmpq -16(%rbp), %rax
+    jae .L@NAME@_init_allocate
+    shlq $1, %rax
+    jo .Lvega_map_runtime_failure
+    jmp .L@NAME@_init_capacity
+.L@NAME@_init_allocate:
+    movabsq $0x07ffffffffffffff, %rcx
+    cmpq %rcx, %rax
+    ja .Lvega_map_runtime_failure
+    movq %rax, -48(%rbp)
+    movq %rax, %rdi
+    movq $64, %rsi
+    call calloc@PLT
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq -8(%rbp), %r10
+    movq %rax, 0(%r10)
+    movq $0, 8(%r10)
+    movq -48(%rbp), %rax
+    movq %rax, 16(%r10)
+    movq -24(%rbp), %rax
+    movq %rax, 32(%r10)
+    movq -32(%rbp), %rax
+    movq %rax, 40(%r10)
+    movq -40(%rbp), %rax
+    movq %rax, 48(%r10)
+    movq $1, 56(%r10)
+    movq $0, 64(%r10)
+    leaq 24(%r10), %rdi
+    movq $8, %rsi
+    xorl %edx, %edx
+    call getrandom@PLT
+    cmpq $8, %rax
+    jne .Lvega_map_runtime_failure
+    movq -8(%rbp), %r10
+    movq $1, 56(%r10)
+    leave
+    ret
+.size {name}_init, .-{name}_init
+
+.type {name}_find, @function
+{name}_find:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $80, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    cmpq $1, 56(%rdi)
+    jne .Lvega_map_runtime_failure
+    movq 0(%rdi), %rax
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq 16(%rdi), %rax
+    testq %rax, %rax
+    je .Lvega_map_runtime_failure
+    movq %rax, -24(%rbp)
+    movq -16(%rbp), %rdi
+    movq -8(%rbp), %r10
+    movq 24(%r10), %rsi
+    call {name}_hash_key
+    movq %rax, -32(%rbp)
+    movq -24(%rbp), %rcx
+    decq %rcx
+    andq %rcx, %rax
+    movq %rax, -40(%rbp)
+    movq $0, -48(%rbp)
+    movq $0, -56(%rbp)
+.L@NAME@_find_loop:
+    movq -8(%rbp), %rdi
+    movq -40(%rbp), %rax
+    shlq $6, %rax
+    addq 0(%rdi), %rax
+    movq %rax, -64(%rbp)
+    movq 0(%rax), %rdx
+    testq %rdx, %rdx
+    je .L@NAME@_find_empty
+    cmpq $2, %rdx
+    je .L@NAME@_find_tombstone
+    cmpq $1, %rdx
+    jne .Lvega_map_runtime_failure
+    movq -64(%rbp), %r10
+    movq 8(%r10), %rax
+    cmpq -32(%rbp), %rax
+    jne .L@NAME@_find_next
+    movq 40(%r10), %rdi
+    movq -16(%rbp), %rsi
+    call {name}_key_eq
+    testq %rax, %rax
+    jne .L@NAME@_find_found
+    movq -8(%rbp), %rdi
+    jmp .L@NAME@_find_next
+.L@NAME@_find_empty:
+    movq -48(%rbp), %rax
+    testq %rax, %rax
+    jne .L@NAME@_find_return_empty
+    movq -64(%rbp), %rax
+.L@NAME@_find_return_empty:
+    xorl %edx, %edx
+    leave
+    ret
+.L@NAME@_find_tombstone:
+    cmpq $0, -48(%rbp)
+    jne .L@NAME@_find_next
+    movq -64(%rbp), %rax
+    movq %rax, -48(%rbp)
+.L@NAME@_find_next:
+    incq -56(%rbp)
+    movq -56(%rbp), %rax
+    cmpq -24(%rbp), %rax
+    jae .L@NAME@_find_exhausted
+    incq -40(%rbp)
+    movq -24(%rbp), %rax
+    decq %rax
+    andq %rax, -40(%rbp)
+    movq -8(%rbp), %rdi
+    jmp .L@NAME@_find_loop
+.L@NAME@_find_found:
+    movq -64(%rbp), %rax
+    movq $1, %rdx
+    leave
+    ret
+.L@NAME@_find_exhausted:
+    movq -48(%rbp), %rax
+    testq %rax, %rax
+    jne .L@NAME@_find_exhausted_return
+    xorl %eax, %eax
+    xorl %edx, %edx
+    leave
+    ret
+.L@NAME@_find_exhausted_return:
+    xorl %edx, %edx
+    leave
+    ret
+.size {name}_find, .-{name}_find

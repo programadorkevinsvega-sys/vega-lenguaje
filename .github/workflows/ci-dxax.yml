@@ -1,0 +1,48 @@
+name: Ci Dxax
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Formato, comprobación y compilación
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Verificar formato
+        run: cargo fmt --all -- --check
+      - name: Comprobar proyecto
+        run: cargo check --all-targets
+      - name: Compilar compilador Vega
+        run: cargo build --verbose
+      - name: Publicar compilador Vega
+        uses: actions/upload-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug/lenguaje
+          if-no-files-found: error
+          retention-days: 1
+  dxax-schemas:
+    name: Productores y schemas DX/AX
+    runs-on: ubuntu-latest
+    needs: prepare
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug
+      - name: Habilitar ejecución del compilador
+        run: chmod +x target/debug/lenguaje
+      - name: Instalar validador JSON Schema
+        run: python3 -m pip install --user -r tests/seguridad/requirements-dxax.txt
+      - name: Validar schemas y productores CLI reales
+        run: python3 tests/seguridad/validate_dxax_schemas.py

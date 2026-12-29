@@ -1,0 +1,114 @@
+name: Ci Backends
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Formato, comprobación y compilación
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Verificar formato
+        run: cargo fmt --all -- --check
+      - name: Comprobar proyecto
+        run: cargo check --all-targets
+      - name: Compilar compilador Vega
+        run: cargo build --verbose
+      - name: Publicar compilador Vega
+        uses: actions/upload-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug/lenguaje
+          if-no-files-found: error
+          retention-days: 1
+  backends:
+    name: Backends C y ASM
+    runs-on: ubuntu-latest
+    needs: prepare
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vega-compiler
+          path: target/debug
+      - name: Habilitar ejecución del compilador
+        run: chmod +x target/debug/lenguaje
+      - name: Ejecutar Backends C y ASM
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler="./target/debug/lenguaje"
+          source="tests/fixtures/asm/scalars.lang"
+          c_executable="/tmp/vega-scalar-c"
+          asm_executable="/tmp/vega-scalar-asm"
+          expected="$(printf '%s\n' 42 1 0 1 2)"
+
+          "$compiler" --build --backend=c -o "$c_executable" "$source"
+          "$compiler" --build --backend=asm -o "$asm_executable" "$source"
+
+          c_output="$("$c_executable")"
+          asm_output="$("$asm_executable")"
+          if [[ "$c_output" != "$expected" ]]; then
+            echo "::error::Salida inesperada del backend C"
+            printf 'Esperado:\n%s\nObtenido:\n%s\n' "$expected" "$c_output"
+            exit 1
+          fi
+          if [[ "$asm_output" != "$expected" ]]; then
+            echo "::error::Salida inesperada del backend ASM"
+            printf 'Esperado:\n%s\nObtenido:\n%s\n' "$expected" "$asm_output"
+            exit 1
+          fi
+          if [[ "$c_output" != "$asm_output" ]]; then
+            echo "::error::Los backends C y ASM no producen el mismo resultado"
+            exit 1
+          fi
+
+          "$compiler" --emit-asm "$source" > /tmp/vega-scalar-generated.s
+          grep -Fq '.globl main' /tmp/vega-scalar-generated.s
+          grep -Fq 'call printf@PLT' /tmp/vega-scalar-generated.s
+
+          string_source="tests/seguridad/positivos/resource_ssa_string_transfer.lang"
+          string_expected="tests/seguridad/positivos/resource_ssa_string_transfer.expected"
+          string_c_executable="/tmp/vega-string-c"
+          string_asm_executable="/tmp/vega-string-asm"
+          string_c_output="/tmp/vega-string-c.out"
+          string_asm_output="/tmp/vega-string-asm.out"
+
+          "$compiler" --build --backend=c -o "$string_c_executable" "$string_source"
+          "$compiler" --build --backend=asm -o "$string_asm_executable" "$string_source"
+          "$string_c_executable" > "$string_c_output"
+          "$string_asm_executable" > "$string_asm_output"
+
+          if ! diff -u "$string_expected" "$string_c_output"; then
+            echo "::error::El backend C produjo una salida String inesperada"
+            exit 1
+          fi
+          if ! diff -u "$string_expected" "$string_asm_output"; then
+            echo "::error::El backend ASM produjo una salida String inesperada"
+            exit 1
+          fi
+          if ! diff -u "$string_c_output" "$string_asm_output"; then
+            echo "::error::C y ASM divergen en el fixture String"
+            exit 1
+          fi
+
+          if "$compiler" --emit-asm tests/fixtures/rust-native/main.lang > /dev/null 2> /tmp/vega-asm-ffi-reject.txt; then
+            echo "::error::El backend ASM aceptó contratos FFI Rust"
+            exit 1
+          fi
+          if ! grep -Fq "no se admite FFI" /tmp/vega-asm-ffi-reject.txt; then
+            echo "::error::ASM no rechazó explícitamente FFI"
+            cat /tmp/vega-asm-ffi-reject.txt
+            exit 1
+          fi
+
+          echo "Backends C y ASM: fixtures escalar y String equivalentes; rechazo ASM de FFI explícito comprobado."

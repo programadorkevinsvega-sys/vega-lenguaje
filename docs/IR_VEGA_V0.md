@@ -1,10 +1,16 @@
 # IR intermedia verificada de Vega — especificación v0
 
-> > Estado: el modelo y verificador low-level CFG/SSA están implementados en `src/verified_ir.rs`; la entrada backend conserva una SSA escalar independiente para el subset Copy y Resource SSA con sus hechos tipados ligados para los subsets propietarios. Cada operación de recursos se baja a una variante propia de `InstructionKind`; el verificador comprueba igualdad completa con Resource SSA, incluidos bloques, identidades, tipos y payloads. C y ASM consumen ese bundle verificado: la ruta escalar usa SSA común y String/Map usan instrucciones Resource low-level junto a firmas, tipos, contratos y layouts ligados desde `ResourceSsaModule.source`. Los backends mantienen rechazos por subset; esta representación no declara que toda operación tenga lowering nativo en cada backend. Rust usa su ruta Cargo/rustc.
+> Estado: el modelo/verificador low-level CFG/SSA está implementado en `src/verified_ir.rs`; las rutas escalares y Resource mantienen subconjuntos y dispatch específicos por backend. `ResourceSsaModule.source` conserva el `FrontendModule` y el verificador Resource lo usa para contrastar metadata y firmas. Además, `VerifiedBackendModule::lower_and_verify` deriva Resource SSA, layouts y planes Drop desde hechos/frontend. La función final de emisión C recibe Resource SSA/metadata/planes sin AST directo, pero el bundle completo todavía no es independiente del frontend. No afirmar desacoplamiento integral hasta que firmas, contratos, layouts y Drop sean autocontenidos y el verificador del bundle no consulte expresiones/CFG frontend. Los backends rechazan por subset; esta representación no declara que toda operación tenga lowering nativo en cada backend. Rust usa su ruta Cargo/rustc.
 
 La etapa posterior de demostración formal se define en [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md). La formalización probará relaciones de preservación sobre esta IR y Resource SSA canónicas; no introduce una IR formal ejecutable paralela ni cambia sus límites actuales. Véase [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md) y el gate de inicio en [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md).
 
 Las futuras operaciones paralelas/vectoriales y de acelerador deberán incorporarse a esta arquitectura común con efectos, memoria, ownership, layouts y relación de preservación explícitos; el diseño está en [COMPUTACION_PARALELA_VEGA.md](COMPUTACION_PARALELA_VEGA.md) y [ACELERACION_HARDWARE_VEGA.md](ACELERACION_HARDWARE_VEGA.md). No se declara que estas instrucciones estén actualmente modeladas.
+
+## Límite actual de procedencia y desacoplamiento
+
+La procedencia frontend puede conservarse para diagnóstico/auditoría, pero no debe ser fuente de decisiones semánticas del generador. En el código descrito en esta revisión, `ResourceSsaModule.source` participa en la verificación de metadata y firmas, y la construcción del bundle deriva layouts/Drop desde `FrontendModule`. Por tanto, las pruebas que vacían `source` solo en la función final de emisión no certifican independencia del pipeline completo.
+
+La finalización exige un bundle autocontenido con declaraciones tipadas, firmas, layouts, contratos externos/borrow y planes Drop verificados. Los tests deben mutar o eliminar la procedencia frontend y demostrar que verificación/emisión no dependen de ella, o rechazar de forma explícita una inconsistencia semántica. Hasta entonces queda como dependencia pendiente del gate P0.
 
 ## 1. Objetivo y reglas
 

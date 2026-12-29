@@ -88,7 +88,7 @@
           "diagnostics": {
             "type": "array",
             "items": {
-              "$ref": "urn:vega:diagnostic:v1"
+              "$ref": "urn:vega:diagnostic:v2"
             }
           }
         }

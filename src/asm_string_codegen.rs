@@ -8035,8 +8035,7 @@ mod capability_inventory_tests {
             ListReadOperation, ListReadSignature, MapOperation, MapReadOperation,
         };
         use crate::verified_ir::{
-            BinarySemantics, BorrowKind, FrontendPattern, FrontendBinaryOp, OverflowMode,
-            ParamMode, UnaryOp, ValueId,
+            BinarySemantics, BorrowKind, FrontendPattern, OverflowMode, UnaryOp, ValueId,
         };
         use crate::verified_ir::InstructionKind as I;
 
@@ -8068,17 +8067,12 @@ mod capability_inventory_tests {
             args: vec![Type::I64],
             ownership: crate::verified_ir::ValueOwnership::Owned,
         };
-        let map_type = Type::Vega {
-            head: "Map".into(),
-            args: vec![Type::String, Type::I64],
-            ownership: crate::verified_ir::ValueOwnership::Owned,
-        };
         let result_signature = ListReadSignature {
             container_type: list_type,
             argument_types: vec![Type::I64],
             result_type: option(Type::I64),
         };
-        let supported = vec![
+        let supported = [
             I::Allocate {
                 allocation: AllocationId(0), value, owner_slot: Some(local),
                 kind: ContainerKind::List, capacity: 4,
@@ -8149,7 +8143,7 @@ mod capability_inventory_tests {
             AsmCapability::Unsupported(_)
         ));
 
-        let scalar_unsupported = vec![
+        let scalar_unsupported = [
             I::Const { value: Constant::I64(1) },
             I::LoadCopy { local },
             I::Store { local, value },
@@ -8172,7 +8166,6 @@ mod capability_inventory_tests {
             );
         }
 
-        let _ = (map_type, ParamMode::Read, FrontendPattern::Wildcard, FrontendBinaryOp::Add);
         let terminators = [
             OwnershipTerminator::Jump(0),
             OwnershipTerminator::Branch { condition: value, then_block: 0, else_block: 1 },

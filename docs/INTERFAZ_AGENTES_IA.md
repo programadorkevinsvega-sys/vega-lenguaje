@@ -43,7 +43,8 @@ La fuente canónica de schemas está en `docs/schemas/`; los adaptadores CLI/LSP
 | Estado formal | `vega-proof-status-v1.schema.json` |
 | MCP tool result | `vega-mcp-tool-result-v1.schema.json` |
 | MCP error Vega | `vega-mcp-error-v1.schema.json` |
-| Diagnóstico | `vega-diagnostic-v1.schema.json` |
+| Diagnóstico vigente | `vega-diagnostic-v2.schema.json` |
+| Diagnóstico compatible histórico | `vega-diagnostic-v1.schema.json` |
 | Registro de códigos | `vega-diagnostic-codes-v1.json` |
 
 Los schemas describen payloads Vega. Handshake, framing, negociación y envelope de errores del transporte MCP obedecen la versión MCP fijada por el adaptador, no un protocolo propietario de Vega.

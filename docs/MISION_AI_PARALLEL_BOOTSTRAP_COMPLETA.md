@@ -1,5 +1,8 @@
 # MISIÓN ARQUITECTÓNICA — VEGA AI ECOSYSTEM, PARALLEL COMPUTING & VERIFIED BOOTSTRAP
 
+> **Archivo de la misión original.** Este documento conserva la solicitud y los criterios iniciales. Las especificaciones canónicas y el estado actual se mantienen en los documentos enlazados desde `AGENTS.md` y en el roadmap correspondiente. Si este texto histórico difiere de una especificación canónica posterior, prevalece la especificación canónica; no se debe tratar este archivo como estado de implementación.
+
+
 # TERCERA AMPLIACIÓN: HERRAMIENTAS PARA AGENTES IA, ACELERACIÓN POR HARDWARE Y CADENA DE CONFIANZA FORMAL
 
 ## 1. VISIÓN GENERAL

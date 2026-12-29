@@ -2,6 +2,8 @@
 
 > **Decisión arquitectónica aprobada.** Este documento define la arquitectura objetivo y sus invariantes. Distingue expresamente el diseño aprobado de las partes que ya están implementadas.
 
+La decisión formal aprobada y diferida hasta el cierre real de P0 está en [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md); su semántica y roadmap son [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md) y [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md). VFV se conectará a las IR y transformaciones existentes; no agrega otra semántica ni reemplaza la arquitectura descrita aquí.
+
 ## 1. Decisión principal
 
 Vega tendrá **un solo lenguaje, una sola semántica y un solo frontend**, que producirá una **IR intermedia verificada de Vega**. Los backends C y ASM serán independientes entre sí y consumirán esa IR.

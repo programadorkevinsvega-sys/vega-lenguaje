@@ -2,6 +2,8 @@
 
 > > Estado: el modelo y verificador low-level CFG/SSA están implementados en `src/verified_ir.rs`; la entrada backend conserva una SSA escalar independiente para el subset Copy y Resource SSA con sus hechos tipados ligados para los subsets propietarios. Cada operación de recursos se baja a una variante propia de `InstructionKind`; el verificador comprueba igualdad completa con Resource SSA, incluidos bloques, identidades, tipos y payloads. C y ASM consumen ese bundle verificado: la ruta escalar usa SSA común y String/Map usan instrucciones Resource low-level junto a firmas, tipos, contratos y layouts ligados desde `ResourceSsaModule.source`. Los backends mantienen rechazos por subset; esta representación no declara que toda operación tenga lowering nativo en cada backend. Rust usa su ruta Cargo/rustc.
 
+La etapa posterior de demostración formal se define en [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md). La formalización probará relaciones de preservación sobre esta IR y Resource SSA canónicas; no introduce una IR formal ejecutable paralela ni cambia sus límites actuales. Véase [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md) y el gate de inicio en [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md).
+
 ## 1. Objetivo y reglas
 
 La IR es una representación semántica independiente de la CPU, del ABI y de los lenguajes de salida. No es C, no es ensamblador y no es una copia del AST.

@@ -1,5 +1,7 @@
 # Modelo de propietarios de Resource SSA
 
+La futura demostración matemática del modelo y sus transformaciones se rige por [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md), [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md) y [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md). Ese trabajo formalizará este contrato canónico; no añade un segundo modelo de identidades.
+
 ## Alcance
 
 Este documento define el contrato de la Fase 1.1. El modelo de propietarios es parte de Resource SSA y se construye desde el CFG de ownership del frontend. No sustituye al verificador semántico del frontend: añade identidades explícitas para poder seguir cada propietario a través de asignaciones, llamadas, retornos, campos y variantes.

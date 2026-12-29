@@ -2,6 +2,8 @@
 
 La arquitectura normativa del compilador está definida en [ARQUITECTURA_COMPILADOR.md](ARQUITECTURA_COMPILADOR.md). Este documento concreta el comportamiento, límites y estado de los backends C y ASM.
 
+La decisión aprobada para demostrar posteriormente la preservación de estos backends está en [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md), con semántica en [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md) y gates en [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md). Las pruebas diferenciales actuales siguen siendo evidencia empírica; no equivalen a demostraciones formales ni amplían los subconjuntos descritos aquí.
+
 ## Decisión de diseño
 
 Vega tendrá dos backends de generación nativa seleccionables:

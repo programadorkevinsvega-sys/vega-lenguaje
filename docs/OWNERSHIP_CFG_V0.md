@@ -1,5 +1,7 @@
 # CFG de ownership del frontend Vega — v0
 
+La ruta comprometida para demostrar matemáticamente las reglas de este CFG está en [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md) y [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md). El objetivo semántico correspondiente es [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md); la formalización se hará sobre el CFG existente y no lo sustituye.
+
 ## Estado
 
 El frontend genera un CFG explícito por función en `FrontendFunction.ownership_cfg`, implementado en `src/ownership_cfg.rs`. Cada bloque contiene una única secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`, seguida de un terminador de control. El lowering lo construye después de typeck y del checker AST; `verified_ir::verify` vuelve a construir el CFG esperado desde el frontend estructurado, compara ambas representaciones y ejecuta el análisis de flujo.

@@ -1,0 +1,49 @@
+# Roadmap de Vega Formal Verification
+
+> **Compromiso de secuencia aprobado:** Vega Formal Verification (VFV) es una fase de implementación comprometida. Mientras P0 esté abierto, se trabaja solo en su arquitectura/documentación y se continúa P0. Al satisfacer íntegramente el gate de cierre de P0, la siguiente fase comienza automáticamente en VF1; no requiere volver a decidir si se implementa.
+
+La arquitectura y los perfiles de garantía están en [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md). La base matemática está en [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md). La especificación normativa de lenguaje continúa siendo [ESPECIFICACION_V0.md](ESPECIFICACION_V0.md).
+
+## 1. Puerta de entrada: cierre real de P0
+
+VF1 **no inicia** mientras no haya evidencia sobre el commit de cierre que cumpla todos estos criterios:
+
+1. Todos los fixtures positivos obligatorios de la auditoría se compilan y ejecutan con paridad C/ASM en su subconjunto declarado.
+2. `python3 tests/seguridad/audit_accepted_backends.py` termina con código 0, sin casos aceptados por un solo backend ni etiquetas positivas falsas.
+3. `bash tests/seguridad/run-security.sh` termina con código 0.
+4. El inventario ASM es exhaustivo respecto de Resource instructions/values/terminators/types, se ejecuta antes de emitir y toda entrada `Supported` corresponde a un lowering real; todo lo demás se rechaza.
+5. Instrumentación de memoria cumple los umbrales del script: cero recursos vivos y cero operaciones inválidas, con contadores balanceados en ambos backends donde aplique.
+6. No se quitaron ni relajaron fixtures, pruebas, gates o criterios de aceptación.
+7. CI está verde en el commit concreto: gates quality, ABI, ejemplos y seguridad requeridos por la configuración vigente del PR #11.
+8. No quedan bloqueadores del alcance P0 ni afirmaciones de paridad fuera de evidencia diferencial.
+
+Hasta que esto ocurra, el estado es **P0 abierto** y el roadmap VFV solo tiene trabajo documental. No se inicia un núcleo, se cambia el parser ni se agrega sintaxis de contratos como trabajo lateral.
+
+## 2. Fases de implementación
+
+| Fase | Dependencias | Entregables | Criterio de salida |
+|---|---|---|---|
+| VF1 — Semántica formal mínima | Gate P0; versión de ESPECIFICACION_V0 identificada. | Teoría Lean reproducible del subconjunto real: literales, variables, funciones, tipos escalares, condicionales, retornos, aritmética y errores; juicios y semántica pequeña-paso; teoremas básicos de determinismo/progreso/preservación donde correspondan. | Enunciados ligados a reglas Vega, imports/axiomas auditados, pruebas reproducibles; tests positivos y negativos del pipeline de formalización. No se reclama cobertura de características fuera del subconjunto. |
+| VF2 — Núcleo y bundles | VF1. | Integración de kernel Lean 4 fijado; formato/versionado de bundle, raíz theorem, lock/imports, fingerprint de fuentes/artefactos, política de axiomas; CLI/CI de rechecking. | Certificado válido aceptado; certificados mal tipados, editados, con huecos o axiomas fuera de allowlist rechazados; repetición limpia sin depender de caché no validada. |
+| VF3 — Contratos de funciones | VF2 y semántica de contratos aprobada en SEMANTICA_FORMAL_VEGA. | Diseño final de `requires`, `ensures`, `result`, invariantes y variantes; traducción a obligations y evidencia de llamada/callee. | Casos positivos y negativos, precondiciones de callers, postcondiciones en retornos, invariantes preservados y terminación solo con variante probada; integración frontend/IR común sin checker paralelo. |
+| VF4 — Preservación de lowering | VF1/VF2. | Correspondencia formal del AST/representación tipada con Verified IR; pruebas de nombres, tipos, flujo, retornos, errores y operaciones del subset. | Teoremas comprobados y ligados al lowering real/versionado; alteraciones deliberadas del lowering hacen fallar las obligaciones. |
+| VF5 — Resource SSA y ownership | VF4 y modelo de ownership vigente. | Modelo de estado formal y teoremas de ValueId/OwnerId/AllocationId/LoanId, move, préstamos, alias, inicialización, proyecciones, Option/Result, Drop y colecciones por subset. | Propiedades demostradas para subset explícito y contraejemplos rechazados; correspondencia con el CFG/Resource SSA canónicos. Las áreas no implementadas permanecen fuera del dominio. |
+| VF6 — Backend C y ASM | VF5; perfiles ABI/target enumerados. | Simulación/equivalencia formal de subconjuntos de C y ASM contra IR, incluyendo layouts, operaciones, control, ABI, errores y destrucción. | Teoremas por perfil/subset con hipótesis de toolchain/runtime explícitas; no se usa comparación diferencial como sustituto. |
+| VF7 — Cadena integral | VF4–VF6 y modelo de runtime/toolchains/fronteras. | Cadena conectada fuente → ejecutable, registro de trust base, límites FFI/externos y certificados por commit/artefacto. | Cada borde relevante reclamado tiene preservación probada o hipótesis visible; el reporte no etiqueta integralmente un programa si queda un borde sin demostrar. |
+| VF8 — Backend nativo y self-hosting formal | VF7; backend propio existente y certificado por su etapa. | Semántica de instrucciones/formato de ejecutable, prueba del backend nativo y evolución hacia bootstrap/self-host de verificador/documentación. | Preservación hasta instrucciones/bytes bajo un modelo de CPU/OS/ABI; etapas de bootstrap reproducibles y confianza documentada. |
+
+## 3. Reglas de trabajo entre fases
+
+- Cada fase conserva la semántica de Vega; cualquier cambio de diseño debe aprobarse y actualizar la especificación normativa en la misma serie.
+- No se implementa la sintaxis de contratos antes de definir su semántica y forma de obligaciones. Una anotación parseada no es una demostración.
+- El mismo bundle verificado alimenta los backends. No se agregan AST/IR/lógicas paralelas de conveniencia.
+- Cada claim tiene alcance exacto, raíz theorem, perfil y dependencias reproducibles.
+- La ausencia de prueba, axioma permitido no declarado, import inconsistente o mismatch de fingerprint no puede dar estado verde.
+- IA y automatizadores son generadores de candidatos; el kernel comprueba los términos finales.
+- Tests, fuzzing, sanitizers y auditorías diferenciales siguen siendo obligatorios como evidencia empírica, pero no se presentan como teoremas.
+- Se conserva el registro de estados de la base de confianza de VERIFICACION_FORMAL.md, incluyendo runtime, biblioteca estándar, asignadores, FFI, toolchains, assembler, linker, CPU y OS.
+- Vega Web, Data, RPC, ciencia, tipos numéricos nuevos, concurrencia y self-hosting entran solo mediante la semántica común y sus pruebas, no con verificadores lógicos separados.
+
+## 4. Reporte de estado
+
+En el estado actual de documentación, todos los objetivos de VF1–VF8 permanecen pendientes de implementación. Las verificaciones actuales y el estado de CI se informan en sus términos propios. Cerrar P0 habilita inmediatamente VF1, pero no convierte automáticamente los niveles 1/2/3 de garantía: cada nuevo nivel requiere sus certificados conectados y comprobados.

@@ -51,6 +51,15 @@ jobs:
       - name: Ejecutar pruebas Rust con salida visible
         run: cargo test --all-targets -- --nocapture
 
+  source-file-size:
+    name: Límite de 300 líneas lógicas por archivo
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exigir máximo de 300 líneas lógicas
+        run: python3 tests/architecture/test_source_line_limit.py
+
   dxax-schemas:
     name: Productores y schemas DX/AX
     runs-on: ubuntu-latest
@@ -491,6 +500,7 @@ jobs:
     needs:
       - prepare
       - rust-tests
+      - source-file-size
       - clippy
       - abi-c
       - abi-rust

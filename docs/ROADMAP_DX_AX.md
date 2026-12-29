@@ -6,6 +6,8 @@ Arquitectura: [EXPERIENCIA_DESARROLLADOR_AGENTES.md](EXPERIENCIA_DESARROLLADOR_A
 
 La integración LSP/MCP se amplía en [VEGA_AI_INTEGRATION.md](VEGA_AI_INTEGRATION.md); sus fases IA-1/IA-2/IA-3 no cambian el orden DX1–DX6 definido aquí. El roadmap integrado con paralelismo y Verified Bootstrap es [ROADMAP_AI_PARALLEL_BOOTSTRAP.md](ROADMAP_AI_PARALLEL_BOOTSTRAP.md).
 
+La implementación host inicial en Rust y la política de migración selectiva tras self-hosting están en [IMPLEMENTATION_LANGUAGE_POLICY.md](IMPLEMENTATION_LANGUAGE_POLICY.md). LSP/MCP pueden permanecer en Rust y MCP es opcional.
+
 ## 1. Gate para iniciar implementación DX1
 
 El gate de P0 es observable sobre un commit concreto y exige simultáneamente:
@@ -19,7 +21,7 @@ El gate de P0 es observable sobre un commit concreto y exige simultáneamente:
 7. CI verde en el commit exacto: quality/Clippy, tests, ABIs, backends, ejemplos y seguridad según workflows del PR.
 8. Ningún bloqueador del alcance P0 pendiente ni paridad reclamada fuera de evidencia.
 
-Hasta cumplir todo, P0 está abierto; no empieza DX1. En el estado consultado para este documento, los runs asociados al P0 fallaron Clippy/quality por `clippy::items-after-test-module` con toolchain CI Rust 1.101 en `src/asm_string_codegen.rs`; los otros jobs listados pasaron. La corrección de ese bloque está explícitamente pospuesta por instrucción del usuario. No se afirma P0 cerrado ni se inicia DX.
+Hasta cumplir todo, P0 está abierto; no empieza DX1. El estado de cada CI se debe consultar por commit. La incidencia `clippy::items-after-test-module` se corrigió moviendo el módulo de pruebas al final de `src/asm_string_codegen.rs` y Clippy pasó en el run 52463890170; ese run falló `cargo fmt --check`, por lo que los jobs dependientes fueron omitidos. P0 sigue abierto hasta que formato y todas las suites vuelvan a pasar en el mismo commit.
 
 ## 2. Fases
 

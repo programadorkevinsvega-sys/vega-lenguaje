@@ -8398,4 +8398,3 @@ mod capability_inventory_tests {
         }
     }
 }
-}

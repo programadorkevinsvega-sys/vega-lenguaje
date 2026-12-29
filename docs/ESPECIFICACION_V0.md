@@ -6,6 +6,8 @@
 
 La decisión transversal aprobada para la etapa posterior al cierre P0 es [Vega Formal Verification](VERIFICACION_FORMAL.md). Su objetivo de semántica está en [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md) y su orden de fases en [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md). Estos documentos no alteran la gramática v0, no introducen aún `requires`/`ensures` y no reclaman demostraciones que Vega todavía no tiene.
 
+La decisión DX/AX —diagnósticos tutoriales, capacidades consultables y herramientas neutrales para humanos/agentes— se documenta en [EXPERIENCIA_DESARROLLADOR_AGENTES.md](EXPERIENCIA_DESARROLLADOR_AGENTES.md), [DIAGNOSTICOS_Y_EXPLICACIONES.md](DIAGNOSTICOS_Y_EXPLICACIONES.md), [INTERFAZ_AGENTES_IA.md](INTERFAZ_AGENTES_IA.md) y [ROADMAP_DX_AX.md](ROADMAP_DX_AX.md). Es un diseño futuro: no cambia la sintaxis ni convierte capacidades planificadas en APIs disponibles.
+
 ## 1. Objetivo
 
 Vega busca combinar la seguridad de memoria y ownership de Rust con una sintaxis sencilla y legible, cercana a Python. Se compila a código nativo mediante backends seleccionables de C o ensamblador y está orientado especialmente a backend, APIs y librerías.

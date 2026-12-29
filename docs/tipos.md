@@ -1,4 +1,6 @@
 Roadmap maestro de implementación completa de tipos en Vega
+
+La futura experiencia DX/AX consultará las firmas, ownership, restricciones y estado backend descritos aquí junto a los metadatos efectivos del compilador; no tratará este roadmap como API implementada. Véanse [EXPERIENCIA_DESARROLLADOR_AGENTES.md](EXPERIENCIA_DESARROLLADOR_AGENTES.md) y [INTERFAZ_AGENTES_IA.md](INTERFAZ_AGENTES_IA.md).
 Objetivo: que todos los tipos incorporados de Vega estén completamente soportados por Resource SSA, backend C y backend ASM, manteniendo una sola semántica, propiedad segura y destrucción determinista.
 
 ## Contratos funcionales completos

@@ -146,3 +146,5 @@ VFV se ampliará usando la misma semántica y los mismos tipos canónicos de Veg
 En el estado de esta decisión, Vega tiene análisis y verificadores implementados con evidencia de tests y CI, Verified IR y Resource SSA en los subconjuntos documentados, y backends con límites propios. No hay sintaxis `requires`/`ensures`, núcleo VFV integrado, certificados formales de usuario ni cadena de preservación demostrada de frontend a ejecutable. Por tanto, Vega está en el nivel 1 para las capacidades observadas y pendientes de alcance; no debe presentarse como nivel 2 o 3.
 
 La implementación de VFV está bloqueada por orden de trabajo hasta el cierre real de P0 según [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md). Cerrado P0, el siguiente trabajo inicia automáticamente por VF1; la decisión arquitectónica no vuelve a quedar a aprobación discrecional.
+
+Las interfaces DX/AX deben mostrar la diferencia entre análisis, tests y certificados de VFV; no deben elevar un test a demostración. Esa integración de resultados se describe en [EXPERIENCIA_DESARROLLADOR_AGENTES.md](EXPERIENCIA_DESARROLLADOR_AGENTES.md).

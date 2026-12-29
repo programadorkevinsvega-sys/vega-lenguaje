@@ -4,6 +4,8 @@
 >
 > **Autoridad:** los contratos normativos y las reglas de composición están en [contratos_tipos.md](contratos_tipos.md). La especificación general está en [ESPECIFICACION_V0.md](ESPECIFICACION_V0.md). Este archivo indexa el catálogo completo y distingue tipos de lenguaje, tipos de biblioteca, tipos externos y representaciones internas. Si hay discrepancia, prevalece el contrato normativo; la implementación se describe con evidencia de código y backend.
 
+La futura consulta de capacidad por tipo/backend reutilizará este catálogo junto con metadata real de compilador, lowering y runtime; este Markdown no es por sí solo evidencia de soporte. El diseño DX/AX está en [INTERFAZ_AGENTES_IA.md](INTERFAZ_AGENTES_IA.md) y [ROADMAP_DX_AX.md](ROADMAP_DX_AX.md).
+
 ## 1. Criterio de clasificación
 
 Cada nombre debe pertenecer a una categoría principal y puede tener roles secundarios:

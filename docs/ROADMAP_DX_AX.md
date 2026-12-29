@@ -1,0 +1,53 @@
+# Roadmap de Vega Developer & Agent Experience
+
+> **Compromiso aprobado.** DX/AX es una fase posterior a P0, no una idea opcional. Mientras P0 permanezca abierto, solo se documenta la arquitectura y se continúa el gate P0. Tras cierre real, el primer incremento de implementación será DX1 sin nueva aprobación de la misión.
+
+Arquitectura: [EXPERIENCIA_DESARROLLADOR_AGENTES.md](EXPERIENCIA_DESARROLLADOR_AGENTES.md). Contratos: [DIAGNOSTICOS_Y_EXPLICACIONES.md](DIAGNOSTICOS_Y_EXPLICACIONES.md) y [INTERFAZ_AGENTES_IA.md](INTERFAZ_AGENTES_IA.md). La misión completa está conservada en [MISION_DX_AX_COMPLETA.md](MISION_DX_AX_COMPLETA.md).
+
+## 1. Gate para iniciar implementación DX1
+
+El gate de P0 es observable sobre un commit concreto y exige simultáneamente:
+
+1. Fixtures positivos obligatorios con paridad C/ASM en el subset declarado.
+2. Auditoría diferencial `tests/seguridad/audit_accepted_backends.py` con código 0 y sin etiquetas positivas falsas ni aceptación unilateral.
+3. `tests/seguridad/run-security.sh` con código 0.
+4. Inventario ASM exhaustivo conectado a generación, con todo Supported bajado realmente y rechazo explícito de lo no soportado.
+5. Contabilidad de memoria en los criterios exigidos: balance y cero recursos/punteros inválidos.
+6. Ninguna prueba, fixture o criterio reducido/eliminado.
+7. CI verde en el commit exacto: quality/Clippy, tests, ABIs, backends, ejemplos y seguridad según workflows del PR.
+8. Ningún bloqueador del alcance P0 pendiente ni paridad reclamada fuera de evidencia.
+
+Hasta cumplir todo, P0 está abierto; no empieza DX1. En el estado consultado para este documento, los runs asociados al P0 fallaron Clippy/quality por `clippy::items-after-test-module` con toolchain CI Rust 1.101 en `src/asm_string_codegen.rs`; los otros jobs listados pasaron. La corrección de ese bloque está explícitamente pospuesta por instrucción del usuario. No se afirma P0 cerrado ni se inicia DX.
+
+## 2. Fases
+
+| Fase | Dependencias | Entregables | Salida verificable |
+|---|---|---|---|
+| DX1 — Diagnóstico canónico y schema | P0 cerrado | Modelo/registry central usado por componentes, IDs estables, JSON Schema v1, renderers texto/JSON y compat tests. | Cero colisiones; todos los diagnósticos públicos del scope tienen schema válido y fixtures; legacy output compatible según decisión explícita. |
+| DX2 — `vega explain` | DX1 | Registro local de explicaciones, búsqueda por código, `--full`, `--example`, JSON y ejemplos/versiones. | Sin red; código desconocido honesto; cada código público tiene regla, explicación y docs. |
+| DX3 — Registro real de capacidades | DX1 | Queries de tipo/op/trait/backend/target, estados y restricciones de metadata. | Capabilities coinciden con pipeline y dispatch; pruebas detectan overclaim; no duplicación de fuente. |
+| DX4 — Docs canónicas y fixtures | DX2/DX3 | Docs/API catalog generado/validado, ejemplos completos/positivos/negativos por feature. | Ejemplos implementados compilan o rechazan como se declara; docs offline/versionadas y sin capacidad fantasma. |
+| AX1 — `agent-context` y JSON | DX1–DX4 | Contexto acotado, proyecto, target/backend, capacidades, bloqueos, paginación. | Fixtures deterministas, bounded output, privacidad/secret tests y schema validation. |
+| AX2 — Semántica consultable | AX1/DX3 | Símbolos, firmas, tipos, documentación, dependencia y contratos a través de API local neutral. | Resultados ligados a snapshot/commit y test de queries/ambigüedades. |
+| AX3 — LSP | AX1/AX2 | Adaptador LSP con versión fijada, negotiation, diagnósticos, hover y consultas/fixes soportadas. | Interop tests con cliente de referencia; misma regla/message/code/metadata del core. |
+| AX4 — MCP opcional | AX2; utilidad confirmada | Adapter de tools/resources read-only inicialmente con schema/permissions. | Spec version pin, transport/security tests, no dependencia del compiler, modelo o MCP. |
+| DX5 — Quick fixes seguros | DX1/DX2 y checker | Edits versionadas, categorías de seguridad, explicación de efectos. | Cada fix tiene positive/negative fixtures, revalidación y no semántica silenciosa. |
+| DX6 — Templates y recetas | DX3/DX4; APIs realmente disponibles | `vega new`, templates para capacidades existentes, recetas y compile/test/deploy guidance. | Cada template funciona en CI y reporta limitaciones; no inventa APIs o pasos de deployment. |
+
+El orden se puede ajustar por dependencias demostradas; ningún incremento se borra. DX5 puede desarrollarse antes/después de adaptadores únicamente si sus gates pasan.
+
+## 3. Gate de calidad continuo
+
+- Cada code público tiene un owner y explicación estable.
+- JSON native valida contra su schema en tests; breaking changes requieren versión mayor y migration.
+- SARIF se deriva del diagnóstico nativo y nunca pasa a ser la fuente de verdad.
+- LSP/MCP usan consultas y diagnósticos del core, no mapean reglas aparte.
+- Registry de capabilities refleja ejecución/dispatch reales y exactitud por target.
+- Correcciones automáticas enumeran diff/efectos y revalidan.
+- Docs/example versions y capabilities no contradictorios se comprueban por CI.
+- No afirmar resultados formales salvo certificado verificado; no usar test como prueba matemática.
+- P0 regressions siguen en el CI de toda fase DX/AX y nunca se relajan por UX.
+
+## 4. Expansión del ecosistema
+
+Plantillas Backend/API/gRPC/CLI/Fullstack, Vega Web/Data/RPC/Runtime, Protobuf, bases de datos, IA y ciencia entran por paquetes/APIs reales con contrato, ownership, backend compatibility y testing. La UX informa planificado/no soportado sin declarar APIs disponibles. La interfaz no incorpora lógica específica de modelos/proveedores.

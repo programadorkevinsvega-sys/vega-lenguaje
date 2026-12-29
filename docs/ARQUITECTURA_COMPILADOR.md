@@ -4,6 +4,8 @@
 
 La decisión formal aprobada y diferida hasta el cierre real de P0 está en [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md); su semántica y roadmap son [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md) y [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md). VFV se conectará a las IR y transformaciones existentes; no agrega otra semántica ni reemplaza la arquitectura descrita aquí.
 
+La experiencia de diagnóstico y consulta para humanos/agentes está aprobada como extensión transversal posterior a P0. Su diseño, schema y roadmap están en [EXPERIENCIA_DESARROLLADOR_AGENTES.md](EXPERIENCIA_DESARROLLADOR_AGENTES.md), [DIAGNOSTICOS_Y_EXPLICACIONES.md](DIAGNOSTICOS_Y_EXPLICACIONES.md), [INTERFAZ_AGENTES_IA.md](INTERFAZ_AGENTES_IA.md) y [ROADMAP_DX_AX.md](ROADMAP_DX_AX.md). Todos los adaptadores reutilizarán la arquitectura y semántica de este compilador; no agregan otro frontend.
+
 ## 1. Decisión principal
 
 Vega tendrá **un solo lenguaje, una sola semántica y un solo frontend**, que producirá una **IR intermedia verificada de Vega**. Los backends C y ASM serán independientes entre sí y consumirán esa IR.

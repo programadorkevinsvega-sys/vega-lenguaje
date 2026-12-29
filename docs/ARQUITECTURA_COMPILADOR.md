@@ -8,6 +8,14 @@ La experiencia de diagnóstico y consulta para humanos/agentes está aprobada co
 
 Las ampliaciones aprobadas para servicios IA/LSP/MCP, paralelismo y hardware, y Verified Bootstrap se conectan a esta arquitectura en [VEGA_AI_INTEGRATION.md](VEGA_AI_INTEGRATION.md), [COMPUTACION_PARALELA_VEGA.md](COMPUTACION_PARALELA_VEGA.md), [ACELERACION_HARDWARE_VEGA.md](ACELERACION_HARDWARE_VEGA.md), [VEGA_VERIFIED_BOOTSTRAP.md](VEGA_VERIFIED_BOOTSTRAP.md) y [VEGA_TRUST_CHAIN.md](VEGA_TRUST_CHAIN.md). Usan el frontend y las IR canónicas; no agregan un pipeline semántico paralelo.
 
+## Política de implementación inicial
+
+La implementación actual del compilador y del tooling host permanece en Rust. La migración progresiva a Vega es una meta posterior condicionada por equivalencia, pruebas y Verified Bootstrap; LSP/MCP pueden permanecer en Rust y Lean 4 es el kernel inicial de VFV. La política completa está en [IMPLEMENTATION_LANGUAGE_POLICY.md](IMPLEMENTATION_LANGUAGE_POLICY.md).
+
+## Estado real de desacoplamiento
+
+El objetivo arquitectónico es que los backends consuman bundles verificables autocontenidos, sin consultar AST/expresiones frontend para decidir layout, Drop, ownership o soporte. En el código revisado, la creación de Resource SSA y planes Drop aún parte de `Module.frontend`, y `ResourceSsaModule.source` se usa para verificar metadata/firma. La emisión C puede ser frontend-free en su función final, pero eso no significa que todo `VerifiedBackendModule` lo sea. Este punto permanece como trabajo técnico pendiente; no se debe describir como resuelto por una prueba que vacía únicamente la procedencia en el emisor.
+
 ## 1. Decisión principal
 
 Vega tendrá **un solo lenguaje, una sola semántica y un solo frontend**, que producirá una **IR intermedia verificada de Vega**. Los backends C y ASM serán independientes entre sí y consumirán esa IR.

@@ -289,9 +289,10 @@ pub fn generate_verified_with_resources(
         crate::drop_glue::DropGluePlan,
     >,
 ) -> Result<String, Vec<CodegenError>> {
-    generate_with_resources(module, resources, plans, true)
+    generate_with_resources(module, resources, plans)
 }
 
+#[cfg(test)]
 fn generate_with_resources(
     module: &crate::verified_ir::Module,
     resources: &crate::resource_ir::ResourceSsaModule,
@@ -299,27 +300,8 @@ fn generate_with_resources(
         crate::verified_ir::LayoutType,
         crate::drop_glue::DropGluePlan,
     >,
-    verify_binding: bool,
 ) -> Result<String, Vec<CodegenError>> {
-    let frontend = &resources.source;
-    let binding_errors = if verify_binding {
-        crate::verified_ir::verify_with_resources(module, resources)
-    } else {
-        crate::verified_ir::verify(module).and_then(|()| {
-            crate::resource_ir::verify(resources).map_err(|errors| {
-                errors
-                    .into_iter()
-                    .map(|error| crate::verified_ir::Diagnostic {
-                        function: error.function,
-                        block: None,
-                        instruction: None,
-                        message: format!("Resource SSA inválida: {}", error.message),
-                    })
-                    .collect()
-            })
-        })
-    };
-    if let Err(errors) = binding_errors {
+    if let Err(errors) = crate::verified_ir::verify_with_resources(module, resources) {
         return Err(errors
             .into_iter()
             .map(|error| CodegenError {
@@ -329,8 +311,53 @@ fn generate_with_resources(
             .collect());
     }
 
+    emit_resource_module(resources, plans, module.resource_low_level.as_ref())
+}
+
+/// Emit production C from the already verified Resource bundle. This function
+/// deliberately has no frontend or source-module input: all decisions must be
+/// derivable from Resource SSA, its module metadata, and the verified Drop
+/// plans attached to the canonical backend bundle.
+fn emit_resource_module(
+    resources: &crate::resource_ir::ResourceSsaModule,
+    plans: &std::collections::BTreeMap<
+        crate::verified_ir::LayoutType,
+        crate::drop_glue::DropGluePlan,
+    >,
+    prelowered: Option<&crate::verified_ir::ResourceLowLevelModule>,
+) -> Result<String, Vec<CodegenError>> {
+    use crate::resource_ir::ResourceTypeLayoutKind;
+
+    let frontend_layouts = resources
+        .metadata
+        .layouts
+        .iter()
+        .map(|layout| crate::verified_ir::FrontendTypeLayout {
+            name: layout.name.clone(),
+            generic_params: layout.generic_params.clone(),
+            derives_copy: layout.derives_copy,
+            kind: match &layout.kind {
+                ResourceTypeLayoutKind::Struct { fields } => {
+                    crate::verified_ir::FrontendTypeLayoutKind::Struct {
+                        fields: fields.clone(),
+                    }
+                }
+                ResourceTypeLayoutKind::Enum { variants } => {
+                    crate::verified_ir::FrontendTypeLayoutKind::Enum {
+                        variants: variants.clone(),
+                    }
+                }
+                ResourceTypeLayoutKind::Opaque { destructor } => {
+                    crate::verified_ir::FrontendTypeLayoutKind::Opaque {
+                        destructor: destructor.clone(),
+                    }
+                }
+            },
+        })
+        .collect::<Vec<_>>();
+
     let verified_layouts =
-        crate::drop_glue::verify_type_layouts(&frontend.layouts).map_err(|errors| {
+        crate::drop_glue::verify_type_layouts(&frontend_layouts).map_err(|errors| {
             errors
                 .into_iter()
                 .map(|message| CodegenError {
@@ -397,10 +424,10 @@ fn generate_with_resources(
         }
     }
 
-    for function in &frontend.functions {
-        for block in &function.ownership_cfg.blocks {
-            for event in block.events() {
-                if let crate::ownership_cfg::OwnershipEvent::Drop { ty, .. } = event {
+    for function in &resources.functions {
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                if let crate::resource_ir::ResourceInstruction::DropOwner { ty, .. } = instruction {
                     if !ty.is_resource() {
                         continue;
                     }
@@ -461,7 +488,7 @@ fn generate_with_resources(
     }
 
     let lowered_for_emission;
-    let low_level = if let Some(low_level) = module.resource_low_level.as_ref() {
+    let low_level = if let Some(low_level) = prelowered {
         low_level
     } else {
         // Test-only compatibility APIs may pass a verified Resource SSA
@@ -469,18 +496,18 @@ fn generate_with_resources(
         lowered_for_emission = crate::resource_ir::lower_to_low_level(resources);
         &lowered_for_emission
     };
-    let body = crate::resource_c_codegen::generate_verified(low_level).map_err(|error| {
+    let body = crate::resource_c_codegen::generate_bound(low_level).map_err(|error| {
         vec![CodegenError {
             func: error.function,
             msg: error.message,
         }]
     })?;
-    let has_option_i64 = frontend.functions.iter().any(|function| {
+    let has_option_i64 = resources.functions.iter().any(|function| {
         let is_option_i64 = |ty: &crate::verified_ir::Type| {
             matches!(ty, crate::verified_ir::Type::Vega { head, args, .. } if head == "Option" && args.as_slice() == [crate::verified_ir::Type::I64])
         };
-        function.expressions.iter().any(|expression| is_option_i64(&expression.ty))
-            || function.locals.iter().any(|local| is_option_i64(&local.ty))
+        function.values.iter().any(|value| is_option_i64(&value.ty))
+            || function.locals.iter().any(|(_, ty, _)| is_option_i64(ty))
             || is_option_i64(&function.return_type)
     });
     let has_list_i64 = has_option_i64
@@ -531,15 +558,15 @@ fn generate_with_resources(
             _ => false,
         }
     }
-    let has_list_owned_str = frontend.functions.iter().any(|function| {
+    let has_list_owned_str = resources.functions.iter().any(|function| {
         function
-            .expressions
+            .values
             .iter()
-            .any(|expression| needs_owned_string_list(&expression.ty))
+            .any(|value| needs_owned_string_list(&value.ty))
             || function
                 .locals
                 .iter()
-                .any(|local| needs_owned_string_list(&local.ty))
+                .any(|(_, ty, _)| needs_owned_string_list(ty))
             || needs_owned_string_list(&function.return_type)
     });
     let mut generated = String::new();
@@ -560,14 +587,15 @@ fn generate_with_resources(
     }
     generated.push_str("\n/* C generado directamente desde Resource SSA verificada. */\n");
     generated.push_str(&body);
-    let external_c_records = frontend
+    let external_c_records = resources
+        .metadata
         .layouts
         .iter()
         .filter(|layout| {
             layout.name.contains('.')
                 && matches!(
                     layout.kind,
-                    crate::verified_ir::FrontendTypeLayoutKind::Struct { .. }
+                    crate::resource_ir::ResourceTypeLayoutKind::Struct { .. }
                 )
         })
         .filter_map(|layout| {
@@ -591,11 +619,10 @@ pub fn generate_from_verified_backend(
     if let Some(scalar_ssa) = backend.scalar_ssa() {
         return generate_low_level_verified(scalar_ssa);
     }
-    generate_with_resources(
-        backend.source(),
+    emit_resource_module(
         backend.resources(),
         backend.drop_plans(),
-        false,
+        Some(backend.resource_low_level()),
     )
 }
 
@@ -5194,6 +5221,31 @@ mod tests {
 
     fn genera(src: &str) -> Result<String, Vec<CodegenError>> {
         generate(&parse(src))
+    }
+
+    #[test]
+    fn verified_resource_emission_does_not_consult_provenance_frontend() {
+        let program = parse(
+            "struct Item:\n    value: String\n\nfn main():\n    item = Item(\"kept\")\n    print(item.value)\n",
+        );
+        let (type_errors, type_facts) = crate::typeck::analyze(&program);
+        assert!(type_errors.is_empty(), "{type_errors:#?}");
+        let (ownership_errors, ownership_facts) =
+            crate::checker::check_program_with_facts(&program, type_facts.clone());
+        assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+        let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
+            .expect("frontend verificado");
+        let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
+            .expect("bundle Resource verificado");
+        let expected = generate_from_verified_backend(&backend).expect("C canónico");
+
+        let mut resources = backend.resources().clone();
+        resources.source = crate::verified_ir::FrontendModule::default();
+        let mut low_level = backend.resource_low_level().clone();
+        low_level.source = crate::verified_ir::FrontendModule::default();
+        let detached = emit_resource_module(&resources, backend.drop_plans(), Some(&low_level))
+            .expect("la emisión consume únicamente Resource verificada");
+        assert_eq!(detached, expected);
     }
 
     /// Verifica, genera, compila con `cc` y ejecuta. `None` si no hay `cc`.

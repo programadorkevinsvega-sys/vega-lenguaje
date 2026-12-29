@@ -1116,6 +1116,97 @@ lg_list_i64_at:
     ret
 .size lg_list_i64_at, .-lg_list_i64_at
 
+.type lg_list_i64_clear, @function
+lg_list_i64_clear:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $48, %rsp
+    movq %rdi, -8(%rbp)
+    cmpq $1, 56(%rdi)
+    jne .Lvega_map_runtime_failure
+    movq 16(%rdi), %rax
+    testq %rax, %rax
+    js .Lvega_map_runtime_failure
+    movq %rax, -16(%rbp)
+    cmpq 24(%rdi), %rax
+    ja .Lvega_map_runtime_failure
+    movq 0(%rdi), %rax
+    movq %rax, -24(%rbp)
+    movq 8(%rdi), %rax
+    movq %rax, -32(%rbp)
+    cmpq $0, -16(%rbp)
+    je .Lvega_list_i64_clear_done
+    cmpq $0, -24(%rbp)
+    je .Lvega_map_runtime_failure
+    cmpq $0, -32(%rbp)
+    je .Lvega_map_runtime_failure
+    movq $0, -40(%rbp)
+.Lvega_list_i64_clear_loop:
+    movq -40(%rbp), %rax
+    cmpq -16(%rbp), %rax
+    jae .Lvega_list_i64_clear_done
+    movq -32(%rbp), %rcx
+    leaq (%rcx,%rax,8), %rdi
+    call lg_map_i64_retire_id
+    movq -40(%rbp), %rax
+    movq -24(%rbp), %rcx
+    movq $0, (%rcx,%rax,8)
+    incq -40(%rbp)
+    jmp .Lvega_list_i64_clear_loop
+.Lvega_list_i64_clear_done:
+    movq -8(%rbp), %rax
+    movq $0, 16(%rax)
+    leave
+    ret
+.size lg_list_i64_clear, .-lg_list_i64_clear
+
+.type lg_list_i64_pop, @function
+lg_list_i64_pop:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $48, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    cmpq $1, 56(%rdi)
+    jne .Lvega_map_runtime_failure
+    movq 16(%rdi), %rax
+    testq %rax, %rax
+    js .Lvega_map_runtime_failure
+    cmpq 24(%rdi), %rax
+    ja .Lvega_map_runtime_failure
+    testq %rax, %rax
+    je .Lvega_list_i64_pop_none
+    decq %rax
+    movq %rax, -24(%rbp)
+    movq 0(%rdi), %rcx
+    testq %rcx, %rcx
+    je .Lvega_map_runtime_failure
+    movq 8(%rdi), %rdx
+    testq %rdx, %rdx
+    je .Lvega_map_runtime_failure
+    movq (%rcx,%rax,8), %r8
+    movq %r8, -32(%rbp)
+    leaq (%rdx,%rax,8), %rdi
+    call lg_map_i64_retire_id
+    movq -8(%rbp), %rcx
+    movq -24(%rbp), %rax
+    movq 0(%rcx), %rdx
+    movq $0, (%rdx,%rax,8)
+    movq %rax, 16(%rcx)
+    movq -16(%rbp), %rdx
+    movq $1, 0(%rdx)
+    movq -32(%rbp), %rax
+    movq %rax, 8(%rdx)
+    leave
+    ret
+.Lvega_list_i64_pop_none:
+    movq -16(%rbp), %rdx
+    movq $0, 0(%rdx)
+    movq $0, 8(%rdx)
+    leave
+    ret
+.size lg_list_i64_pop, .-lg_list_i64_pop
+
 .type lg_list_i64_drop, @function
 lg_list_i64_drop:
     pushq %rbp
@@ -1396,6 +1487,10 @@ fn list_runtime_for(ty: &Type) -> Option<String> {
             "    movq -16(%rbp), %rsi\n    leaq -{temp_offset}(%rbp), %rdi\n    movq ${size}, %rcx\n    rep movsb\n"
         )
     };
+    let clear_element_drop = drop_runtime_name(element)
+        .filter(|_| is_owner_type(element))
+        .map(|symbol| format!("    movq %rax, %rdi\n    call {symbol}\n"))
+        .unwrap_or_default();
     let mut output = format!(
         r#"
 .type {name}_init, @function
@@ -1584,6 +1679,68 @@ fn list_runtime_for(ty: &Type) -> Option<String> {
         temp_offset = temp_offset,
     );
     if *element != Type::I64 {
+        let clear_body = format!(
+            r#"
+.type {name}_clear, @function
+{name}_clear:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $64, %rsp
+    movq %rdi, -8(%rbp)
+    cmpq $1, 56(%rdi)
+    jne .Lvega_map_runtime_failure
+    movq 16(%rdi), %rax
+    testq %rax, %rax
+    js .Lvega_map_runtime_failure
+    movq %rax, -16(%rbp)
+    movq 24(%rdi), %rcx
+    testq %rcx, %rcx
+    je .Lvega_map_runtime_failure
+    cmpq %rcx, %rax
+    ja .Lvega_map_runtime_failure
+    movq 0(%rdi), %rax
+    movq %rax, -24(%rbp)
+    movq 8(%rdi), %rax
+    movq %rax, -32(%rbp)
+    cmpq $0, -16(%rbp)
+    je .L{name}_clear_done
+    cmpq $0, -24(%rbp)
+    je .Lvega_map_runtime_failure
+    cmpq $0, -32(%rbp)
+    je .Lvega_map_runtime_failure
+    movq $0, -40(%rbp)
+.L{name}_clear_loop:
+    movq -40(%rbp), %rax
+    cmpq -16(%rbp), %rax
+    jae .L{name}_clear_done
+    imulq ${size}, %rax
+    jo .Lvega_map_runtime_failure
+    addq -24(%rbp), %rax
+{clear_element_drop}    movq -40(%rbp), %rax
+    movq -32(%rbp), %rcx
+    leaq (%rcx,%rax,8), %rdi
+    call lg_map_i64_retire_id
+    movq -40(%rbp), %rax
+    imulq ${size}, %rax
+    jo .Lvega_map_runtime_failure
+    addq -24(%rbp), %rax
+    movq ${words}, %rcx
+    movq %rax, %rdi
+    xorl %eax, %eax
+    rep stosq
+    incq -40(%rbp)
+    jmp .L{name}_clear_loop
+.L{name}_clear_done:
+    movq -8(%rbp), %rax
+    movq $0, 16(%rax)
+    leave
+    ret
+.size {name}_clear, .-{name}_clear
+"#,
+            size = size,
+            words = words,
+        );
+        output.push_str(&clear_body);
         let drop_body = format!(
             r#"
 .type {name}_drop, @function
@@ -2547,8 +2704,10 @@ struct Frame {
     string_return_pointer: Option<isize>,
     map_return_pointer: Option<isize>,
     list_return_pointer: Option<isize>,
+    option_return_pointer: Option<isize>,
     struct_return_pointer: Option<isize>,
     result_return_pointer: Option<isize>,
+    for_indices: BTreeMap<u32, isize>,
     frame_bytes: usize,
 }
 
@@ -2575,6 +2734,12 @@ impl Frame {
         for expression in &function.values {
             values.push(allocate(frame_width(&expression.ty, None, drop_plans))?);
         }
+        let mut for_indices = BTreeMap::new();
+        for block in &function.blocks {
+            if matches!(block.terminator, OwnershipTerminator::ForNext { .. }) {
+                for_indices.insert(block.id, allocate(1)?);
+            }
+        }
         let string_return_pointer = if function.return_type == Type::String {
             Some(allocate(1)?)
         } else {
@@ -2586,6 +2751,11 @@ impl Frame {
             None
         };
         let list_return_pointer = if is_supported_list_type(&function.return_type) {
+            Some(allocate(1)?)
+        } else {
+            None
+        };
+        let option_return_pointer = if is_supported_option_type(&function.return_type) {
             Some(allocate(1)?)
         } else {
             None
@@ -2610,8 +2780,10 @@ impl Frame {
             string_return_pointer,
             map_return_pointer,
             list_return_pointer,
+            option_return_pointer,
             struct_return_pointer,
             result_return_pointer,
+            for_indices,
             frame_bytes,
         })
     }
@@ -2734,6 +2906,7 @@ pub(crate) fn generate(
             Type::Unit | Type::Bool | Type::I64 | Type::String
         ) && !is_supported_map_type(&function.return_type)
             && !is_supported_list_type(&function.return_type)
+            && !is_supported_option_type(&function.return_type)
             && !is_supported_struct_type(&function.return_type, drop_plans)
             && !is_supported_result_type(&function.return_type, drop_plans)
             && !is_error_type(&function.return_type)
@@ -2982,6 +3155,19 @@ pub(crate) fn generate(
             }
             output.push_str("    .byte 0\n");
         }
+    }
+    if resources.functions.iter().any(|function| {
+        function.values.iter().any(|value| {
+            matches!(
+                &value.kind,
+                crate::resource_ir::ResourceValueOperation::Call {
+                    callee: crate::resource_ir::ResourceCallable::Method { name, .. },
+                    ..
+                } if name == "to_int"
+            )
+        })
+    }) {
+        output.push_str(".Lvega_parse_error:\n    .string \"texto no es un entero valido\"\n");
     }
     output.push_str(".text\n");
 
@@ -3346,7 +3532,7 @@ impl<'a> FunctionEmitter<'a> {
                     instruction_index,
                 )?;
             }
-            self.emit_terminator(&block.terminator, &mut pending_moves)?;
+            self.emit_terminator(block.id, &block.terminator, &mut pending_moves)?;
         }
         let return_label = format!(".Lvega_{}_return", self.function_index);
         self.label(return_label);
@@ -3388,6 +3574,10 @@ impl<'a> FunctionEmitter<'a> {
                 }
             }
         }
+        let for_index_slots = self.frame.for_indices.values().copied().collect::<Vec<_>>();
+        for index_slot in for_index_slots {
+            self.line(format!("movq $-1, {}", field(index_slot, 0)));
+        }
         for expression in &self.resources.values {
             if expression.ty == Type::String {
                 let base = self.frame.value(expression.id)?;
@@ -3426,6 +3616,13 @@ impl<'a> FunctionEmitter<'a> {
                 .frame
                 .list_return_pointer
                 .ok_or_else(|| fail(self.function, "falta slot de retorno List"))?;
+            self.line(format!("movq %rdi, {}", field(return_slot, 0)));
+            register = 1;
+        } else if is_supported_option_type(&self.resources.return_type) {
+            let return_slot = self
+                .frame
+                .option_return_pointer
+                .ok_or_else(|| fail(self.function, "falta slot sret Option"))?;
             self.line(format!("movq %rdi, {}", field(return_slot, 0)));
             register = 1;
         } else if is_supported_struct_type(&self.resources.return_type, self.drop_plans) {
@@ -4414,6 +4611,11 @@ impl<'a> FunctionEmitter<'a> {
                 arguments,
                 signature,
             } => self.emit_list_read(*call, *container, *operation, arguments, signature)?,
+            ResourceInstruction::ListClone {
+                call,
+                source,
+                owner_slot,
+            } => self.emit_list_clone(*call, *source, *owner_slot)?,
             ResourceInstruction::MapMutate {
                 call,
                 container,
@@ -4706,6 +4908,47 @@ impl<'a> FunctionEmitter<'a> {
             }
             ResourceInstruction::AssignPlace { target, value } => {
                 let target_expression = self.expression(*target)?.clone();
+                if let crate::resource_ir::ResourceValueOperation::Index { base, index } =
+                    target_expression.kind
+                {
+                    let list_type = self.expression(base)?.ty.clone();
+                    let value_type = self.expression(*value)?.ty.clone();
+                    if !is_list_i64(&list_type)
+                        || target_expression.ty != Type::I64
+                        || value_type != Type::I64
+                    {
+                        return Err(fail(
+                            self.function,
+                            "AssignPlace indexado ASM solo admite List[Int] con valor Int",
+                        ));
+                    }
+                    self.emit_expression(index, pending_moves)?;
+                    self.emit_expression(*value, pending_moves)?;
+                    let list = self.list_storage(base)?;
+                    let index_slot = self.value_storage(index)?;
+                    self.line(format!("cmpq $1, {}", field(list, LIST_I64_ACTIVE)));
+                    self.line("jne .Lvega_string_invalid_owner");
+                    self.line(format!("movq {}, %rcx", field(index_slot, 0)));
+                    self.line("testq %rcx, %rcx");
+                    self.line("js .Lvega_string_invalid_owner");
+                    self.line(format!("cmpq {}, %rcx", field(list, LIST_I64_LEN)));
+                    self.line("jae .Lvega_string_invalid_owner");
+                    self.line(format!("movq {}, %rax", field(list, LIST_I64_LEN)));
+                    self.line("testq %rax, %rax");
+                    self.line("js .Lvega_string_invalid_owner");
+                    self.line(format!("cmpq {}, %rax", field(list, LIST_I64_CAP)));
+                    self.line("ja .Lvega_string_invalid_owner");
+                    self.line(format!("movq {}, %r10", field(list, 0)));
+                    self.line("testq %r10, %r10");
+                    self.line("je .Lvega_string_invalid_owner");
+                    self.line(format!(
+                        "movq {}, %rax",
+                        field(self.value_storage(*value)?, 0)
+                    ));
+                    self.line("movq %rax, (%r10,%rcx,8)");
+                    self.emitted.insert(*target);
+                    return Ok(());
+                }
                 let crate::resource_ir::ResourceValueOperation::Field { .. } =
                     target_expression.kind
                 else {
@@ -5200,6 +5443,47 @@ impl<'a> FunctionEmitter<'a> {
         Ok(())
     }
 
+    fn emit_list_clone(
+        &mut self,
+        call: ValueId,
+        source: ValueId,
+        owner_slot: Option<LocalId>,
+    ) -> Result<(), String> {
+        let list_type = self.expression(call)?.ty.clone();
+        let call_is_verified_clone = matches!(
+            &self.expression(call)?.kind,
+            crate::resource_ir::ResourceValueOperation::Call {
+                callee: crate::resource_ir::ResourceCallable::Method { receiver, name },
+                arguments,
+                receiver_mode: Some(ParamMode::Read),
+                ..
+            } if *receiver == source && name == "clone" && arguments.is_empty()
+        );
+        if !is_supported_list_type(&list_type)
+            || self.expression(source)?.ty != list_type
+            || !call_is_verified_clone
+        {
+            return Err(fail(
+                self.function,
+                "ListClone requiere una llamada clone read de la misma especialización List",
+            ));
+        }
+        let runtime = list_runtime_name(&list_type).expect("supported List runtime");
+        let destination = owner_slot
+            .map(|local| self.frame.local(local))
+            .transpose()?
+            .unwrap_or(self.value_storage(call)?);
+        let owner = self.owner_for(call)?;
+        self.line(format!("leaq {}(%rbp), %rdi", self.list_storage(source)?));
+        self.line(format!("leaq {}(%rbp), %rsi", destination));
+        self.line(format!("movq ${}, %rdx", owner.function));
+        self.line(format!("movq ${}, %rcx", owner.index));
+        self.line(format!("movq ${}, %r8", owner_kind(owner.kind)));
+        self.line(format!("call {runtime}_clone"));
+        self.emitted.insert(call);
+        Ok(())
+    }
+
     fn emit_list_read(
         &mut self,
         call: ValueId,
@@ -5226,6 +5510,8 @@ impl<'a> FunctionEmitter<'a> {
                     && option_payload_type(&signature.result_type) == Some(&Type::I64) =>
             {
                 let index = arguments[0];
+                let none = self.fresh_label("list_get_none");
+                let done = self.fresh_label("list_get_done");
                 self.emit_expression(index, &mut BTreeSet::new())?;
                 self.line(format!("cmpq $1, {}", field(list, LIST_I64_ACTIVE)));
                 self.line("jne .Lvega_string_invalid_owner");
@@ -5234,9 +5520,9 @@ impl<'a> FunctionEmitter<'a> {
                     field(self.value_storage(index)?, 0)
                 ));
                 self.line("testq %rax, %rax");
-                self.line(format!("js .Lvega_list_get_none_{}", call.0));
+                self.line(format!("js {none}"));
                 self.line(format!("cmpq {}, %rax", field(list, LIST_I64_LEN)));
-                self.line(format!("jae .Lvega_list_get_none_{}", call.0));
+                self.line(format!("jae {none}"));
                 self.line(format!("leaq {}(%rbp), %rdi", list));
                 self.line(format!(
                     "movq {}, %rsi",
@@ -5245,11 +5531,11 @@ impl<'a> FunctionEmitter<'a> {
                 self.line("call lg_list_i64_at");
                 self.line(format!("movq %rax, {}", field(destination, 1)));
                 self.line(format!("movq $1, {}", field(destination, 0)));
-                self.line(format!("jmp .Lvega_list_get_done_{}", call.0));
-                self.label(format!(".Lvega_list_get_none_{}", call.0));
+                self.line(format!("jmp {done}"));
+                self.label(none);
                 self.line(format!("movq $0, {}", field(destination, 1)));
                 self.line(format!("movq $0, {}", field(destination, 0)));
-                self.label(format!(".Lvega_list_get_done_{}", call.0));
+                self.label(done);
             }
             _ => {
                 return Err(fail(
@@ -5287,6 +5573,8 @@ impl<'a> FunctionEmitter<'a> {
         let list_type = self.expression(container)?.ty.clone();
         let element_type = list_element_type(&list_type)
             .ok_or_else(|| fail(self.function, "ListMutate no contiene una List tipada"))?;
+        let runtime = list_runtime_name(&list_type)
+            .ok_or_else(|| fail(self.function, "ListMutate sin runtime de List verificado"))?;
         if receiver != container
             || call_arguments != arguments
             || !is_supported_list_type(&list_type)
@@ -5297,6 +5585,34 @@ impl<'a> FunctionEmitter<'a> {
             ));
         }
         match operation {
+            crate::resource_ir::ListOperation::Pop
+                if name == "pop"
+                    && is_list_i64(&list_type)
+                    && arguments.is_empty()
+                    && option_payload_type(&expression.ty) == Some(&Type::I64)
+                    && argument_modes.is_empty()
+                    && inserted_id.is_none() =>
+            {
+                self.line(format!(
+                    "leaq {}(%rbp), %rdi",
+                    self.list_storage(container)?
+                ));
+                self.line(format!("leaq {}(%rbp), %rsi", self.value_storage(call)?));
+                self.line("call lg_list_i64_pop");
+            }
+            crate::resource_ir::ListOperation::Clear
+                if name == "clear"
+                    && arguments.is_empty()
+                    && expression.ty == Type::Unit
+                    && argument_modes.is_empty()
+                    && inserted_id.is_none() =>
+            {
+                self.line(format!(
+                    "leaq {}(%rbp), %rdi",
+                    self.list_storage(container)?
+                ));
+                self.line(format!("call {runtime}_clear"));
+            }
             crate::resource_ir::ListOperation::Push
                 if name == "push"
                     && arguments.len() == 1
@@ -5496,6 +5812,13 @@ impl<'a> FunctionEmitter<'a> {
                             format!("lectura de campo Struct ASM no soportada: {other:?}"),
                         ));
                     }
+                }
+            }
+            crate::resource_ir::ResourceValueOperation::Symbol(name)
+                if name == "None" && is_supported_option_type(&expression.ty) =>
+            {
+                for index in 0..frame_width(&expression.ty, None, self.drop_plans) {
+                    self.line(format!("movq $0, {}", field(destination, index)));
                 }
             }
             crate::resource_ir::ResourceValueOperation::Symbol(_)
@@ -5913,6 +6236,106 @@ impl<'a> FunctionEmitter<'a> {
         Ok(())
     }
 
+    fn emit_string_to_int(
+        &mut self,
+        call: ValueId,
+        receiver: ValueId,
+        arguments: &[ValueId],
+        pending_moves: &mut BTreeSet<LocalId>,
+    ) -> Result<(), String> {
+        let result_type = self.expression(call)?.ty.clone();
+        let receiver_type = self.expression(receiver)?.ty.clone();
+        if receiver_type != Type::String
+            || !arguments.is_empty()
+            || !matches!(
+                result_types(&result_type),
+                Some((Type::I64, error)) if is_error_type(error)
+            )
+            || !is_supported_result_type(&result_type, self.drop_plans)
+        {
+            return Err(fail(
+                self.function,
+                "String.to_int requiere Result[Int, Error] con Drop ASM verificado",
+            ));
+        }
+        self.emit_expression(receiver, pending_moves)?;
+        let source = self.value_storage(receiver)?;
+        let destination = self.value_storage(call)?;
+        let parse_ok = self.fresh_label("to_int_ok");
+        let parse_failed = self.fresh_label("to_int_failed");
+        let complete = self.fresh_label("to_int_complete");
+        let error_len = "texto no es un entero valido".len();
+        self.line("subq $64, %rsp");
+        self.line(format!("leaq {}(%rbp), %rax", destination));
+        self.line("movq %rax, 0(%rsp)");
+        self.line(format!("movq {}, %rax", field(source, STRING_PTR)));
+        self.line("movq %rax, 24(%rsp)");
+        self.line(format!("movq {}, %rax", field(source, STRING_LEN)));
+        self.line("testq %rax, %rax");
+        self.line("js .Lvega_string_invalid_owner");
+        self.line("movq %rax, 32(%rsp)");
+        self.line("addq $1, %rax");
+        self.line("jo .Lvega_string_overflow");
+        self.line("movq %rax, %rdi");
+        self.line("call malloc@PLT");
+        self.line("testq %rax, %rax");
+        self.line("je .Lvega_string_alloc_failure");
+        self.line("movq %rax, 8(%rsp)");
+        self.line("movq 32(%rsp), %rdx");
+        self.line("testq %rdx, %rdx");
+        let copy_done = self.fresh_label("to_int_copy_done");
+        self.line(format!("je {copy_done}"));
+        self.line("movq 8(%rsp), %rdi");
+        self.line("movq 24(%rsp), %rsi");
+        self.line("call memcpy@PLT");
+        self.label(copy_done);
+        self.line("movq 8(%rsp), %rax");
+        self.line("movq 32(%rsp), %rcx");
+        self.line("movb $0, (%rax,%rcx)");
+        self.line("call __errno_location@PLT");
+        self.line("movl $0, (%rax)");
+        self.line("movq 8(%rsp), %rdi");
+        self.line("leaq 40(%rsp), %rsi");
+        self.line("movl $10, %edx");
+        self.line("call strtoll@PLT");
+        self.line("movq %rax, 16(%rsp)");
+        self.line("movq 40(%rsp), %rcx");
+        self.line("cmpq 8(%rsp), %rcx");
+        self.line(format!("je {parse_failed}"));
+        self.line("cmpb $0, (%rcx)");
+        self.line(format!("jne {parse_failed}"));
+        self.line("call __errno_location@PLT");
+        self.line("cmpl $34, (%rax)");
+        self.line(format!("jne {parse_ok}"));
+        self.line(format!("jmp {parse_failed}"));
+        self.label(parse_ok);
+        self.line("movq 0(%rsp), %r10");
+        self.line("movq $1, 0(%r10)");
+        self.line("movq 16(%rsp), %rax");
+        self.line("movq %rax, 8(%r10)");
+        self.line(format!("jmp {complete}"));
+        self.label(parse_failed);
+        self.line("movq 0(%rsp), %r10");
+        for index in 0..frame_width(&result_type, None, self.drop_plans) {
+            self.line(format!("movq $0, {}(%r10)", index * 8));
+        }
+        self.line("movq $0, 0(%r10)");
+        self.line("leaq .Lvega_parse_error(%rip), %rax");
+        self.line("movq %rax, 8(%r10)");
+        self.line(format!("movq ${error_len}, 16(%r10)"));
+        self.line("movq $0, 24(%r10)");
+        self.line("movq $0, 32(%r10)");
+        self.line("movq $0, 40(%r10)");
+        self.line("movq $0, 48(%r10)");
+        self.line("movq $1, 56(%r10)");
+        self.label(complete);
+        self.line("movq 8(%rsp), %rdi");
+        self.line("call free@PLT");
+        self.line("addq $64, %rsp");
+        self.emitted.insert(call);
+        Ok(())
+    }
+
     fn emit_call(
         &mut self,
         call: ValueId,
@@ -5948,7 +6371,50 @@ impl<'a> FunctionEmitter<'a> {
         if matches!(&callee, crate::resource_ir::ResourceCallable::Named(name) if name == "error") {
             return self.emit_error_value(call, arguments, pending_moves);
         }
+        if let crate::resource_ir::ResourceCallable::Named(name) = &callee {
+            if name == "Some" {
+                let payload = option_payload_type(&expression.ty)
+                    .filter(|_| is_supported_option_type(&expression.ty))
+                    .ok_or_else(|| fail(self.function, "Some requiere Option con payload ASM"))?;
+                if arguments.len() != 1 || self.expression(arguments[0])?.ty != *payload {
+                    return Err(fail(
+                        self.function,
+                        "Some no coincide con el payload Option",
+                    ));
+                }
+                let argument = arguments[0];
+                self.emit_expression(argument, pending_moves)?;
+                let destination = self.value_storage(call)?;
+                self.line(format!("movq $1, {}", field(destination, 0)));
+                for index in 0..record_words(payload)
+                    .ok_or_else(|| fail(self.function, "payload Some sin layout"))?
+                {
+                    self.line(format!(
+                        "movq {}, %rax",
+                        field(self.value_storage(argument)?, index)
+                    ));
+                    self.line(format!("movq %rax, {}", field(destination, index + 1)));
+                }
+                return Ok(());
+            }
+            if name == "None" {
+                if !arguments.is_empty()
+                    || option_payload_type(&expression.ty)
+                        .is_none_or(|_| !is_supported_option_type(&expression.ty))
+                {
+                    return Err(fail(self.function, "None requiere Option sin argumentos"));
+                }
+                let destination = self.value_storage(call)?;
+                for index in 0..frame_width(&expression.ty, None, self.drop_plans) {
+                    self.line(format!("movq $0, {}", field(destination, index)));
+                }
+                return Ok(());
+            }
+        }
         if let crate::resource_ir::ResourceCallable::Method { receiver, name } = &callee {
+            if name == "to_int" {
+                return self.emit_string_to_int(call, *receiver, arguments, pending_moves);
+            }
             if name == "len"
                 && arguments.is_empty()
                 && self.expression(*receiver)?.ty == Type::String
@@ -5961,6 +6427,98 @@ impl<'a> FunctionEmitter<'a> {
                 self.line("testq %rax, %rax");
                 self.line("js .Lvega_string_invalid_owner");
                 self.line(format!("movq %rax, {}", field(destination, 0)));
+                return Ok(());
+            }
+            let receiver_type = self.expression(*receiver)?.ty.clone();
+            if matches!(name.as_str(), "is_some" | "is_none")
+                && arguments.is_empty()
+                && is_supported_option_type(&receiver_type)
+                && expression.ty == Type::Bool
+            {
+                self.emit_expression(*receiver, pending_moves)?;
+                let source = self.value_storage(*receiver)?;
+                let destination = self.value_storage(call)?;
+                self.line(format!("cmpq $0, {}", field(source, 0)));
+                let none = self.fresh_label("option_predicate_none");
+                let done = self.fresh_label("option_predicate_done");
+                self.line(format!("je {none}"));
+                self.line(format!("cmpq $1, {}", field(source, 0)));
+                self.line("jne .Lvega_string_invalid_owner");
+                self.line(format!(
+                    "movq ${}, {}",
+                    i32::from(name == "is_some"),
+                    field(destination, 0)
+                ));
+                self.line(format!("jmp {done}"));
+                self.label(none);
+                self.line(format!(
+                    "movq ${}, {}",
+                    i32::from(name == "is_none"),
+                    field(destination, 0)
+                ));
+                self.label(done);
+                return Ok(());
+            }
+            if name == "is_empty"
+                && arguments.is_empty()
+                && is_supported_list_type(&receiver_type)
+                && expression.ty == Type::Bool
+            {
+                let list = self.list_storage(*receiver)?;
+                self.line(format!("cmpq $1, {}", field(list, LIST_I64_ACTIVE)));
+                self.line("jne .Lvega_string_invalid_owner");
+                self.line(format!("movq {}, %rax", field(list, LIST_I64_LEN)));
+                self.line("testq %rax, %rax");
+                self.line("js .Lvega_string_invalid_owner");
+                self.line(format!("cmpq {}, %rax", field(list, LIST_I64_CAP)));
+                self.line("ja .Lvega_string_invalid_owner");
+                self.line("testq %rax, %rax");
+                self.line("sete %al");
+                self.line("movzbq %al, %rax");
+                self.line(format!(
+                    "movq %rax, {}",
+                    field(self.value_storage(call)?, 0)
+                ));
+                return Ok(());
+            }
+            if name == "contains"
+                && arguments.len() == 1
+                && is_list_i64(&receiver_type)
+                && self.expression(arguments[0])?.ty == Type::I64
+                && expression.ty == Type::Bool
+            {
+                let list = self.list_storage(*receiver)?;
+                let argument = arguments[0];
+                self.emit_expression(argument, pending_moves)?;
+                let needle = field(self.value_storage(argument)?, 0);
+                let found = self.fresh_label("list_contains_found");
+                let next = self.fresh_label("list_contains_next");
+                let done = self.fresh_label("list_contains_done");
+                self.line(format!("cmpq $1, {}", field(list, LIST_I64_ACTIVE)));
+                self.line("jne .Lvega_string_invalid_owner");
+                self.line(format!("movq {}, %rcx", field(list, LIST_I64_LEN)));
+                self.line("testq %rcx, %rcx");
+                self.line("js .Lvega_string_invalid_owner");
+                self.line(format!("cmpq {}, %rcx", field(list, LIST_I64_CAP)));
+                self.line("ja .Lvega_string_invalid_owner");
+                self.line(format!("movq {}, %rsi", needle));
+                self.line("xorq %rdx, %rdx");
+                self.label(next.clone());
+                self.line("cmpq %rcx, %rdx");
+                self.line(format!("jae {done}"));
+                self.line(format!("movq {}, %r10", field(list, 0)));
+                self.line("testq %r10, %r10");
+                self.line("je .Lvega_string_invalid_owner");
+                self.line("cmpq (%r10,%rdx,8), %rsi");
+                self.line(format!("je {found}"));
+                self.line("incq %rdx");
+                self.line(format!("jmp {next}"));
+                self.label(found);
+                self.line(format!("movq $1, {}", field(self.value_storage(call)?, 0)));
+                self.line(format!("jmp {done}_store"));
+                self.label(done.clone());
+                self.line(format!("movq $0, {}", field(self.value_storage(call)?, 0)));
+                self.label(format!("{done}_store"));
                 return Ok(());
             }
             if matches!(name.as_str(), "is_ok" | "is_err")
@@ -6040,10 +6598,14 @@ impl<'a> FunctionEmitter<'a> {
                     for index in 0..record_words(&expression.ty).unwrap_or(1) {
                         self.line(format!("movq {}, %rax", field(source, index + 1)));
                         self.line(format!("movq %rax, {}", field(destination, index)));
-                        self.line(format!("movq $0, {}", field(source, index + 1)));
+                        if !self.expression(receiver)?.ty.is_copy() {
+                            self.line(format!("movq $0, {}", field(source, index + 1)));
+                        }
                     }
-                    self.line(format!("movq $0, {}", field(source, 0)));
-                    pending_moves.remove(&local);
+                    if !self.expression(receiver)?.ty.is_copy() {
+                        self.line(format!("movq $0, {}", field(source, 0)));
+                        pending_moves.remove(&local);
+                    }
                     self.emitted.insert(receiver);
                 } else {
                     self.emit_expression(receiver, pending_moves)?;
@@ -6054,9 +6616,13 @@ impl<'a> FunctionEmitter<'a> {
                     for index in 0..record_words(&expression.ty).unwrap_or(1) {
                         self.line(format!("movq {}, %rax", field(source, index + 1)));
                         self.line(format!("movq %rax, {}", field(destination, index)));
-                        self.line(format!("movq $0, {}", field(source, index + 1)));
+                        if !self.expression(receiver)?.ty.is_copy() {
+                            self.line(format!("movq $0, {}", field(source, index + 1)));
+                        }
                     }
-                    self.line(format!("movq $0, {}", field(source, 0)));
+                    if !self.expression(receiver)?.ty.is_copy() {
+                        self.line(format!("movq $0, {}", field(source, 0)));
+                    }
                 }
                 return Ok(());
             }
@@ -6191,6 +6757,14 @@ impl<'a> FunctionEmitter<'a> {
             }
             self.line(format!("leaq {}(%rbp), %rdi", self.value_storage(call)?));
             register = 1;
+        } else if is_supported_option_type(&callee_function.return_type) {
+            if !is_supported_option_type(&expression.ty)
+                || callee_function.return_type != expression.ty
+            {
+                return Err(fail(self.function, "tipo de retorno Option incoherente"));
+            }
+            self.line(format!("leaq {}(%rbp), %rdi", self.value_storage(call)?));
+            register = 1;
         } else if is_supported_struct_type(&callee_function.return_type, self.drop_plans) {
             if !is_supported_struct_type(&expression.ty, self.drop_plans) {
                 return Err(fail(self.function, "tipo de retorno Struct incoherente"));
@@ -6317,9 +6891,14 @@ impl<'a> FunctionEmitter<'a> {
                 if parameter.mode == ParamMode::Mut {
                     return Err(fail(self.function, "parámetro List mut no soportado"));
                 }
+                let source = if parameter.mode == ParamMode::Own {
+                    self.value_storage(*argument)?
+                } else {
+                    self.list_storage(*argument)?
+                };
                 self.line(format!(
                     "leaq {}(%rbp), {}",
-                    self.value_storage(*argument)?,
+                    source,
                     crate::asm_codegen::ARG_REGS[register]
                 ));
                 register += 1;
@@ -6419,6 +6998,12 @@ impl<'a> FunctionEmitter<'a> {
             if !is_supported_list_type(&callee_function.return_type) {
                 return Err(fail(self.function, "retorno List incompatible"));
             }
+        } else if is_supported_option_type(&expression.ty) {
+            if !is_supported_option_type(&callee_function.return_type)
+                || callee_function.return_type != expression.ty
+            {
+                return Err(fail(self.function, "retorno Option incompatible"));
+            }
         } else if is_supported_struct_type(&expression.ty, self.drop_plans) {
             if !is_supported_struct_type(&callee_function.return_type, self.drop_plans) {
                 return Err(fail(self.function, "retorno Struct incompatible"));
@@ -6438,6 +7023,7 @@ impl<'a> FunctionEmitter<'a> {
 
     fn emit_terminator(
         &mut self,
+        block_id: u32,
         terminator: &OwnershipTerminator,
         pending_moves: &mut BTreeSet<LocalId>,
     ) -> Result<(), String> {
@@ -6457,6 +7043,76 @@ impl<'a> FunctionEmitter<'a> {
                 ));
                 self.line(format!("jne {}", self.block_label(*then_block)));
                 self.line(format!("jmp {}", self.block_label(*else_block)));
+            }
+            OwnershipTerminator::ForNext {
+                iterable,
+                pattern,
+                mutable,
+                body,
+                exit,
+            } => {
+                let list_type = self.expression(*iterable)?.ty.clone();
+                if !is_list_i64(&list_type) || *mutable {
+                    return Err(fail(
+                        self.function,
+                        format!("ForNext ASM solo admite iteración read sobre List[Int], recibió {list_type:?}"),
+                    ));
+                }
+                let binding = match pattern {
+                    crate::verified_ir::FrontendPattern::Bind(local)
+                        if self.local_type(*local)?.1 == Type::I64 =>
+                    {
+                        Some(*local)
+                    }
+                    crate::verified_ir::FrontendPattern::Wildcard => None,
+                    _ => {
+                        return Err(fail(
+                            self.function,
+                            "patrón ForNext ASM incompatible con List[Int]",
+                        ))
+                    }
+                };
+                let list = self.list_storage(*iterable)?;
+                let index_slot = *self.frame.for_indices.get(&block_id).ok_or_else(|| {
+                    fail(
+                        self.function,
+                        "ForNext no tiene estado de iterador en el frame",
+                    )
+                })?;
+                let initialize = self.fresh_label("for_next_initialize");
+                let ready = self.fresh_label("for_next_ready");
+                let done = self.fresh_label("for_next_done");
+                self.line(format!("cmpq $1, {}", field(list, LIST_I64_ACTIVE)));
+                self.line("jne .Lvega_string_invalid_owner");
+                self.line(format!("movq {}, %rax", field(index_slot, 0)));
+                self.line("testq %rax, %rax");
+                self.line(format!("js {initialize}"));
+                self.line(format!("jmp {ready}"));
+                self.label(initialize);
+                self.line(format!("movq $0, {}", field(index_slot, 0)));
+                self.label(ready);
+                self.line(format!("movq {}, %rax", field(index_slot, 0)));
+                self.line("testq %rax, %rax");
+                self.line("js .Lvega_string_invalid_owner");
+                self.line(format!("movq {}, %rcx", field(list, LIST_I64_LEN)));
+                self.line("testq %rcx, %rcx");
+                self.line("js .Lvega_string_invalid_owner");
+                self.line(format!("cmpq {}, %rcx", field(list, LIST_I64_CAP)));
+                self.line("ja .Lvega_string_invalid_owner");
+                self.line("cmpq %rcx, %rax");
+                self.line(format!("jae {done}"));
+                if let Some(local) = binding {
+                    self.line(format!("movq {}, %rcx", field(list, 0)));
+                    self.line("testq %rcx, %rcx");
+                    self.line("je .Lvega_string_invalid_owner");
+                    self.line("movq (%rcx,%rax,8), %rdx");
+                    self.line(format!("movq %rdx, {}", field(self.frame.local(local)?, 0)));
+                }
+                self.line(format!("incq {}", field(index_slot, 0)));
+                self.line(format!("jmp {}", self.block_label(*body)));
+                self.label(done);
+                self.line(format!("movq $-1, {}", field(index_slot, 0)));
+                self.line(format!("jmp {}", self.block_label(*exit)));
             }
             OwnershipTerminator::Match {
                 scrutinee,
@@ -6482,6 +7138,55 @@ impl<'a> FunctionEmitter<'a> {
                             "Match Result ASM requiere patrones Ok/Err",
                         ));
                     };
+                    let option_i64 = matches!(
+                        &ty,
+                        Type::Vega { head, args, .. }
+                            if head == "Option" && args.as_slice() == [Type::I64]
+                    );
+                    if option_i64 && name == "Some" && args.len() == 1 {
+                        let binding = match &args[0] {
+                            crate::verified_ir::FrontendPattern::Bind(local)
+                                if self.local_type(*local)?.1 == Type::I64 =>
+                            {
+                                Some(*local)
+                            }
+                            crate::verified_ir::FrontendPattern::Wildcard => None,
+                            _ => {
+                                return Err(fail(
+                                    self.function,
+                                    "Some de Option[Int] requiere binding Int o wildcard",
+                                ))
+                            }
+                        };
+                        let some = self.fresh_label("match_option_some");
+                        let after_some = self.fresh_label("match_option_after_some");
+                        self.line(format!("cmpq $1, {}", field(source, 0)));
+                        self.line(format!("je {some}"));
+                        self.line(format!("cmpq $0, {}", field(source, 0)));
+                        self.line("jne .Lvega_string_invalid_owner");
+                        self.line(format!("jmp {after_some}"));
+                        self.label(some);
+                        if let Some(local) = binding {
+                            self.line(format!("movq {}, %rax", field(source, 1)));
+                            self.line(format!("movq %rax, {}", field(self.frame.local(local)?, 0)));
+                        }
+                        self.line(format!("jmp {}", self.block_label(*target)));
+                        self.label(after_some);
+                        continue;
+                    }
+                    if option_i64 && name == "None" && args.is_empty() {
+                        self.line(format!("cmpq $0, {}", field(source, 0)));
+                        self.line(format!("je {}", self.block_label(*target)));
+                        self.line(format!("cmpq $1, {}", field(source, 0)));
+                        self.line("jne .Lvega_string_invalid_owner");
+                        continue;
+                    }
+                    if option_i64 {
+                        return Err(fail(
+                            self.function,
+                            "Match Option[Int] ASM solo admite Some(payload) y None",
+                        ));
+                    }
                     let expected = if result_match {
                         if args.len() > 1 || !matches!(name.as_str(), "Ok" | "Err") {
                             return Err(fail(self.function, "patrón Result ASM inválido"));
@@ -6494,7 +7199,49 @@ impl<'a> FunctionEmitter<'a> {
                         i32::from(name == "Some")
                     };
                     self.line(format!("cmpq ${}, {}", expected, field(source, 0)));
-                    self.line(format!("je {}", self.block_label(*target)));
+                    if result_match {
+                        let matched = self.fresh_label("match_result_payload");
+                        let next_arm = self.fresh_label("match_result_next");
+                        self.line(format!("je {matched}"));
+                        self.line(format!("jmp {next_arm}"));
+                        self.label(matched);
+                        if let Some(crate::verified_ir::FrontendPattern::Bind(local)) = args.first()
+                        {
+                            let (ok_ty, err_ty) = result_types(&ty)
+                                .ok_or_else(|| fail(self.function, "Result sin payloads"))?;
+                            let payload_ty = if name == "Ok" { ok_ty } else { err_ty };
+                            let binding_ty = &self.local_type(*local)?.1;
+                            if binding_ty != payload_ty || payload_ty == &Type::Unit {
+                                return Err(fail(
+                                    self.function,
+                                    "binding de variante Result no coincide con su payload",
+                                ));
+                            }
+                            if payload_ty.is_copy() {
+                                let width = result_payload_words(payload_ty, self.drop_plans)
+                                    .ok_or_else(|| {
+                                        fail(self.function, "payload Result sin layout verificado")
+                                    })?;
+                                let destination = self.frame.local(*local)?;
+                                for index in 0..width {
+                                    self.line(format!("movq {}, %rax", field(source + 8, index)));
+                                    self.line(format!("movq %rax, {}", field(destination, index)));
+                                }
+                            }
+                        } else if !matches!(
+                            args.as_slice(),
+                            [crate::verified_ir::FrontendPattern::Wildcard] | []
+                        ) {
+                            return Err(fail(
+                                self.function,
+                                "patrón Result ASM requiere binding o wildcard",
+                            ));
+                        }
+                        self.line(format!("jmp {}", self.block_label(*target)));
+                        self.label(next_arm);
+                    } else {
+                        self.line(format!("je {}", self.block_label(*target)));
+                    }
                 }
                 self.line(format!("jmp {}", self.block_label(*otherwise)));
             }
@@ -6506,6 +7253,44 @@ impl<'a> FunctionEmitter<'a> {
                 error_conversion,
             } => {
                 let operand_ty = self.expression(*operand)?.ty.clone();
+                if let Some(payload_ty) = option_payload_type(&operand_ty)
+                    .filter(|_| is_supported_option_type(&operand_ty))
+                {
+                    let return_payload = option_payload_type(&self.resources.return_type)
+                        .filter(|_| is_supported_option_type(&self.resources.return_type))
+                        .ok_or_else(|| {
+                            fail(self.function, "? de Option requiere retorno Option")
+                        })?;
+                    if payload_ty != return_payload
+                        || self.expression(*try_value)?.ty != *payload_ty
+                    {
+                        return Err(fail(
+                            self.function,
+                            "? de Option requiere payload y retorno compatibles",
+                        ));
+                    }
+                    self.emit_owned_expression(*operand, pending_moves)?;
+                    let source = self.value_storage(*operand)?;
+                    let success_label = self.fresh_label("try_option_some");
+                    self.line(format!("cmpq $1, {}", field(source, 0)));
+                    self.line(format!("je {success_label}"));
+                    self.line(format!("cmpq $0, {}", field(source, 0)));
+                    self.line("jne .Lvega_string_invalid_owner");
+                    self.line(format!("jmp {}", self.block_label(*error)));
+                    self.label(success_label);
+                    let payload_width = record_words(payload_ty)
+                        .ok_or_else(|| fail(self.function, "payload Option sin layout"))?;
+                    let destination = self.value_storage(*try_value)?;
+                    for index in 0..payload_width {
+                        self.line(format!("movq {}, %rax", field(source + 8, index)));
+                        self.line(format!("movq %rax, {}", field(destination, index)));
+                        self.line(format!("movq $0, {}", field(source + 8, index)));
+                    }
+                    self.line(format!("movq $0, {}", field(source, 0)));
+                    self.emitted.insert(*try_value);
+                    self.line(format!("jmp {}", self.block_label(*success)));
+                    return Ok(());
+                }
                 let (ok_ty, err_ty) = result_types(&operand_ty)
                     .filter(|_| is_supported_result_type(&operand_ty, self.drop_plans))
                     .ok_or_else(|| fail(self.function, "? requiere Result con layout/Drop ASM"))?;
@@ -6558,6 +7343,33 @@ impl<'a> FunctionEmitter<'a> {
                 error_conversion,
             } => {
                 let operand_ty = self.expression(*operand)?.ty.clone();
+                if let Some(payload_ty) = option_payload_type(&operand_ty)
+                    .filter(|_| is_supported_option_type(&operand_ty))
+                {
+                    if option_payload_type(&self.resources.return_type)
+                        .filter(|_| is_supported_option_type(&self.resources.return_type))
+                        != Some(payload_ty)
+                        || error_conversion.is_some()
+                    {
+                        return Err(fail(
+                            self.function,
+                            "propagación de Option requiere retorno Option del mismo payload",
+                        ));
+                    }
+                    let return_slot = self
+                        .frame
+                        .option_return_pointer
+                        .ok_or_else(|| fail(self.function, "falta slot sret Option"))?;
+                    let width = frame_width(&self.resources.return_type, None, self.drop_plans);
+                    self.line(format!("movq {}, %r10", field(return_slot, 0)));
+                    self.line("testq %r10, %r10");
+                    self.line("je .Lvega_string_invalid_owner");
+                    for index in 0..width {
+                        self.line(format!("movq $0, {}(%r10)", index * 8));
+                    }
+                    self.line(format!("jmp .Lvega_{}_return", self.function_index));
+                    return Ok(());
+                }
                 let (_, err_ty) = result_types(&operand_ty)
                     .filter(|_| is_supported_result_type(&operand_ty, self.drop_plans))
                     .ok_or_else(|| fail(self.function, "propagación requiere Result"))?;
@@ -6677,6 +7489,22 @@ impl<'a> FunctionEmitter<'a> {
                                 })?,
                             );
                         }
+                        ty if is_supported_option_type(ty) => {
+                            self.emit_expression(*value, pending_moves)?;
+                            let source = self.value_storage(*value)?;
+                            let return_slot = self
+                                .frame
+                                .option_return_pointer
+                                .ok_or_else(|| fail(self.function, "falta slot sret Option"))?;
+                            self.line(format!("movq {}, %r10", field(return_slot, 0)));
+                            self.line("testq %r10, %r10");
+                            self.line("je .Lvega_string_invalid_owner");
+                            for index in 0..frame_width(ty, None, self.drop_plans) {
+                                self.line(format!("movq {}, %rax", field(source, index)));
+                                self.line(format!("movq %rax, {}(%r10)", index * 8));
+                                self.line(format!("movq $0, {}", field(source, index)));
+                            }
+                        }
                         ty if is_supported_struct_type(ty, self.drop_plans) => {
                             self.emit_owned_expression(*value, pending_moves)?;
                             self.move_aggregate_to_pointer(
@@ -6729,12 +7557,6 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!("jmp .Lvega_{}_return", self.function_index));
             }
             OwnershipTerminator::Unreachable => self.line("ud2"),
-            other => {
-                return Err(fail(
-                    self.function,
-                    format!("terminador CFG sin lowering ASM String: {other:?}"),
-                ))
-            }
         }
         Ok(())
     }

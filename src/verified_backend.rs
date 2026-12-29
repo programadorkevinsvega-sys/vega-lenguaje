@@ -118,6 +118,16 @@ impl VerifiedBackendModule {
             .expect("VerifiedBackendModule siempre contiene Resource SSA")
     }
 
+    /// Canonical low-level projection of `resources()`, built and verified
+    /// together with this bundle. Backends use this instead of reconstructing
+    /// resource instructions from frontend data.
+    pub fn resource_low_level(&self) -> &crate::verified_ir::ResourceLowLevelModule {
+        self.source
+            .resource_low_level
+            .as_ref()
+            .expect("VerifiedBackendModule siempre contiene Resource low-level")
+    }
+
     pub fn drop_plans(&self) -> &BTreeMap<LayoutType, DropGluePlan> {
         &self.drop_plans
     }

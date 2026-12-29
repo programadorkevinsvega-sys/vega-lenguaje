@@ -29,6 +29,12 @@ P0_REQUIRED_FIXTURES = {
 }
 
 
+def is_p0_required_fixture(name: str) -> bool:
+    return name in P0_REQUIRED_FIXTURES or name.startswith(
+        "generated-struct-collections-"
+    )
+
+
 def run(command: list[str], cwd: Path) -> str:
     result = subprocess.run(
         command, cwd=cwd, capture_output=True, text=True,
@@ -424,7 +430,7 @@ def main() -> None:
                 accepted_c_only.append(fixture.name)
                 reason = " ".join(asm.stderr.split())
                 c_only_details.append((fixture.name, repr(expected), reason))
-            if fixture.name not in P0_REQUIRED_FIXTURES:
+            if not is_p0_required_fixture(fixture.name):
                 outside_p0.append(fixture.name)
         print(f"Fixtures aceptados auditados: C={c_checked}; ASM={asm_checked}; "
               f"semilla={SEED}; ASM restante rechazado explícitamente.")
@@ -475,6 +481,19 @@ def main() -> None:
         print(f"  rechazados por ambos ({len(rejected_both)}): {', '.join(rejected_both)}")
         print(f"  etiqueta superpuesta fuera del subconjunto obligatorio P0 ({len(outside_p0)}): "
               f"{', '.join(outside_p0)}")
+        required_not_both = [
+            name for name in sorted(P0_REQUIRED_FIXTURES)
+            if name in accepted_c_only or name in accepted_asm_only
+        ] + [
+            name for name in accepted_c_only + accepted_asm_only
+            if name.startswith("generated-struct-collections-")
+        ]
+        if required_not_both:
+            raise SystemExit(
+                "Auditoría P0 fallida: cada fixture requerido debe compilar y "
+                "ejecutar en C y ASM con la salida esperada; diferencias: "
+                + ", ".join(sorted(required_not_both))
+            )
 
     print(f"Casos escalares generados y ejecutados en ambos backends: "
           f"{scalar_differential_cases} (32 aritméticos + 16 CFG); seed={SEED}")

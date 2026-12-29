@@ -34,6 +34,10 @@ La semántica definirá visibilidad de escrituras y lectura de valores a partir 
 
 La especificación futura debe definir operaciones atómicas por tipo/target y el significado de los órdenes de memoria. Debe contemplar, si se habilitan, `relaxed`, `acquire`, `release`, `acq_rel` y `seq_cst`, con las restricciones aplicables y una relación total compatible para `seq_cst`. Estos nombres no constituyen una API aprobada ni están disponibles actualmente. La primera implementación se limita a un subconjunto explícito y verificable; no se aceptan órdenes que target/runtime no pueda implementar fielmente.
 
+### Barreras y fases de sincronización
+
+Una barrera debe declarar el conjunto/contador de participantes, su generación/fase, la condición de liberación y el comportamiento cuando una tarea falla, se cancela o nunca llega. La regla de visibilidad debe especificar qué escrituras previas a la barrera quedan visibles después de ella, a qué participantes y bajo qué memoria. No se admite un barrier que pueda quedar bloqueado indefinidamente sin que ese resultado forme parte explícita del contrato. Canales, eventos, join y locks tendrán igualmente reglas de orden/visibilidad concretas.
+
 ### Seguridad frente a progreso
 
 La ausencia de data races no demuestra ausencia de deadlocks, livelocks o starvation. Son propiedades de progreso separadas. Vega no promete fairness del scheduler, lock-freedom, wait-freedom ni terminación de tareas salvo que el contrato y la evidencia de runtime/target lo sustenten. Las garantías de join, cancelación, panic/unwind, propagación de errores y Drop deben definirse antes de habilitar la API correspondiente.

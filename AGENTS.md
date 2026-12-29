@@ -2,6 +2,16 @@
 
 ## Fuentes normativas y arquitectura aprobada
 
+La refactorización arquitectónica en curso se registra en
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) y
+[docs/REFACTORING_ARCHITECTURE_PROGRESS.md](docs/REFACTORING_ARCHITECTURE_PROGRESS.md).
+Trata esos documentos como mapa de estructura observada y estado de trabajo,
+no como afirmación de que la arquitectura objetivo esté completa. Las
+refactorizaciones deben priorizar movimientos y extracciones exactos, con
+commits pequeños; informa por separado cualquier línea reescrita y justifica
+por qué era imprescindible. No elimines ni debilites pruebas para facilitar
+una separación.
+
 Antes de implementar cambios, consulta la fuente canónica pertinente:
 
 - [Especificación normativa v0](docs/ESPECIFICACION_V0.md).

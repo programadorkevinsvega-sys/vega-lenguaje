@@ -390,11 +390,18 @@ impl Checker {
                     }
                 }
                 Item::Impl(i) => {
-                    let head = i.for_type.as_ref().unwrap_or(&i.target).name.clone();
                     for f in &i.fns {
+                        if i.for_type.is_some() && i.target.name == "From" && f.name == "from" {
+                            continue;
+                        }
                         let sig = c.sig_of(f);
-                        c.methods_by_type
-                            .insert((head.clone(), f.name.clone()), sig);
+                        c.methods_by_type.insert(
+                            (
+                                i.for_type.as_ref().unwrap_or(&i.target).name.clone(),
+                                f.name.clone(),
+                            ),
+                            sig,
+                        );
                     }
                 }
                 Item::Trait(t) => {
@@ -462,10 +469,9 @@ impl Checker {
             match item {
                 Item::Fn(f) => self.check_fn(f, Ty::Unknown, f.name.clone()),
                 Item::Impl(i) => {
-                    let head = i.for_type.as_ref().unwrap_or(&i.target).name.clone();
                     let self_ty = self.ty_of(i.for_type.as_ref().unwrap_or(&i.target));
                     for f in &i.fns {
-                        let label = format!("{}.{}", head, f.name);
+                        let label = i.method_identity(f);
                         self.check_fn(f, self_ty, label);
                     }
                     if let Some(concrete_type) = &i.for_type {

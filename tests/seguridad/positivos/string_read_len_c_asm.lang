@@ -1,0 +1,7 @@
+fn length(text: read String) -> Int:
+    return text.len()
+
+fn main():
+    var text = "read parameter keeps this owner alive" + " through the call"
+    print(length(text))
+    print(text)

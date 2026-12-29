@@ -1,0 +1,56 @@
+{
+  "schema": "vega.diagnostic-codes.v1",
+  "policy": {
+    "pattern": "VEGA-[EWI]-<FAMILY>-<NNN>",
+    "immutable_code_meaning": true,
+    "codes_never_recycled": true,
+    "statuses": [
+      "planned_not_emitted",
+      "implemented",
+      "deprecated"
+    ],
+    "owner_required": true,
+    "fixture_required_for_implemented": true
+  },
+  "entries": [
+    {
+      "code": "VEGA-E-OWN-001",
+      "category": "ownership",
+      "severity": "error",
+      "title": "Use of moved value",
+      "rule": "A non-Copy value cannot be read after ownership has moved.",
+      "documentation_topic": "ownership.moves",
+      "owner": "ownership",
+      "status": "planned_not_emitted",
+      "introduced_in": null,
+      "deprecated_in": null,
+      "fixtures": []
+    },
+    {
+      "code": "VEGA-E-BORROW-002",
+      "category": "borrow",
+      "severity": "error",
+      "title": "Incompatible active borrow",
+      "rule": "A mutable borrow must be exclusive with incompatible reads and borrows.",
+      "documentation_topic": "ownership.borrows",
+      "owner": "ownership",
+      "status": "planned_not_emitted",
+      "introduced_in": null,
+      "deprecated_in": null,
+      "fixtures": []
+    },
+    {
+      "code": "VEGA-E-TYPE-003",
+      "category": "type",
+      "severity": "error",
+      "title": "Type mismatch",
+      "rule": "An expression must satisfy the expected type and explicit conversion rules.",
+      "documentation_topic": "types.compatibility",
+      "owner": "typeck",
+      "status": "planned_not_emitted",
+      "introduced_in": null,
+      "deprecated_in": null,
+      "fixtures": []
+    }
+  ]
+}

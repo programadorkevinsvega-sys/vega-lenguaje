@@ -306,6 +306,13 @@ pub enum InstructionKind {
         arguments: Vec<ValueId>,
         inserted_id: Option<crate::resource_ir::DynamicElementId>,
     },
+    ListRead {
+        call: ValueId,
+        container: ValueId,
+        operation: crate::resource_ir::ListReadOperation,
+        arguments: Vec<ValueId>,
+        signature: crate::resource_ir::ListReadSignature,
+    },
     MapMutate {
         call: ValueId,
         container: ValueId,
@@ -376,6 +383,7 @@ impl InstructionKind {
                 | Self::MapInsert { .. }
                 | Self::MapRead { .. }
                 | Self::ListMutate { .. }
+                | Self::ListRead { .. }
                 | Self::MapMutate { .. }
                 | Self::InitializeOwner { .. }
                 | Self::ReadOwner { .. }
@@ -448,14 +456,24 @@ pub struct Module {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResourceLowLevelModule {
     pub functions: Vec<ResourceLowLevelFunction>,
+    pub metadata: crate::resource_ir::ResourceModuleMetadata,
     pub source: FrontendModule,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceLowLevelFunction {
     pub name: String,
+    pub params: Vec<FrontendParameter>,
+    pub generic_params: Vec<String>,
+    pub generic_bounds: Vec<(String, Vec<String>)>,
+    pub attributes: Vec<(String, Vec<String>)>,
+    pub is_async: bool,
+    pub return_type: Type,
+    pub return_origin: Option<String>,
     pub owner_model: crate::owner_model::OwnerFunction,
     pub locals: Vec<(LocalId, Type, Option<ParamMode>)>,
+    pub values: Vec<crate::resource_ir::ResourceValue>,
+    pub temporary_values: Vec<(ValueId, LocalId)>,
     pub blocks: Vec<ResourceLowLevelBlock>,
     pub entry: BlockId,
 }
@@ -515,9 +533,22 @@ pub struct FrontendModule {
     /// Firmas genéricas externas verificadas, conservadas para resolver la
     /// monomorfización C desde los tipos concretos de cada llamada.
     pub external_generics: Vec<FrontendExternalGeneric>,
+    /// Concrete non-generic From implementations selected by semantic analysis.
+    pub from_conversions: Vec<FrontendFromConversion>,
     /// Identidad concreta y fingerprints de layout/Drop para cada función genérica
     /// especializada que forma parte de este módulo.
     pub monomorphized_instances: Vec<crate::runtime_semantics::MonomorphizedInstance>,
+}
+
+/// A From implementation already selected and signature-checked by typeck.
+/// Backend lowering may invoke this exact function but must not search trait
+/// implementations or infer a conversion from type names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontendFromConversion {
+    pub source: Type,
+    pub destination: Type,
+    pub function: String,
+    pub parameter_mode: ParamMode,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -929,6 +960,14 @@ pub fn verify(module: &Module) -> Result<(), Vec<Diagnostic>> {
 
 /// Verifies and preserves the exact Resource SSA instance consumed by backends.
 /// A backend cannot substitute, mutate, or independently reconstruct owner IDs.
+///
+/// Resource SSA is validated from its own typed operations and owner model.
+/// Re-lowering `Module.frontend` here used to repeat semantic analysis and
+/// rebuild OwnerIds merely to check that the already-bound module came from
+/// the same compilation. The gate now checks the immutable source snapshot for
+/// exact equality when one is present, then validates Resource SSA and its
+/// exact low-level lowering. A backend bundle can therefore be verified after
+/// dropping the frontend from its scalar module.
 pub fn verify_with_resources(
     module: &Module,
     resources: &crate::resource_ir::ResourceSsaModule,
@@ -946,15 +985,7 @@ pub fn verify_with_resources(
             message: "Resource SSA suministrada no es la instancia enlazada al módulo".into(),
         }]);
     }
-    let frontend = module.frontend.as_ref().ok_or_else(|| {
-        vec![Diagnostic {
-            function: "<módulo>".into(),
-            block: None,
-            instruction: None,
-            message: "Resource SSA requiere el módulo frontend verificado".into(),
-        }]
-    })?;
-    let expected = crate::resource_ir::lower_and_verify(frontend).map_err(|errors| {
+    crate::resource_ir::verify(resources).map_err(|errors| {
         errors
             .into_iter()
             .map(|error| Diagnostic {
@@ -965,14 +996,15 @@ pub fn verify_with_resources(
             })
             .collect::<Vec<_>>()
     })?;
-    if &expected != resources {
-        return Err(vec![Diagnostic {
-            function: "<módulo>".into(),
-            block: None,
-            instruction: None,
-            message: "Resource SSA/OwnerId no corresponde exactamente al frontend verificado"
-                .into(),
-        }]);
+    if let Some(frontend) = module.frontend.as_ref() {
+        if &resources.source != frontend {
+            return Err(vec![Diagnostic {
+                function: "<módulo>".into(),
+                block: None,
+                instruction: None,
+                message: "Resource SSA no conserva el snapshot frontend enlazado".into(),
+            }]);
+        }
     }
     Ok(())
 }
@@ -2017,16 +2049,52 @@ fn verify_frontend_module(
         }
     }
 
+    for (index, conversion) in module.from_conversions.iter().enumerate() {
+        let duplicate = module.from_conversions[..index].iter().any(|previous| {
+            previous.source == conversion.source && previous.destination == conversion.destination
+        });
+        let function = module
+            .functions
+            .iter()
+            .find(|function| function.name == conversion.function);
+        let valid_signature = function.is_some_and(|function| {
+            !function.is_async
+                && function.generic_params.is_empty()
+                && function.params.len() == 1
+                && function.params[0].mode == conversion.parameter_mode
+                && conversion.parameter_mode != ParamMode::Mut
+                && function
+                    .locals
+                    .get(function.params[0].local.0 as usize)
+                    .is_some_and(|local| local.ty == conversion.source)
+                && function.return_type == conversion.destination
+        });
+        if duplicate
+            || !valid_signature
+            || !conversion.source.is_resource()
+            || !conversion.destination.is_resource()
+        {
+            diagnostics.push(Diagnostic {
+                function: conversion.function.clone(),
+                block: None,
+                instruction: None,
+                message: "implementación From duplicada o firma fuente/destino no verificable"
+                    .into(),
+            });
+        }
+    }
+
     let mut names = BTreeSet::new();
     for function in &module.functions {
         if !names.insert(function.name.clone()) {
             diagnostics.push(frontend_error(function, "función frontend duplicada"));
         }
         verify_frontend_function(function, diagnostics);
-        match crate::ownership_cfg::lower_function(
+        match crate::ownership_cfg::lower_function_with_conversions(
             function,
             &module.functions,
             &module.borrow_contracts,
+            &module.from_conversions,
         ) {
             Ok(expected) if expected != function.ownership_cfg => {
                 diagnostics.push(frontend_error(
@@ -4318,6 +4386,7 @@ mod tests {
                 borrow_contracts: Vec::new(),
                 external_calls: Vec::new(),
                 external_generics: Vec::new(),
+                from_conversions: Vec::new(),
                 monomorphized_instances: Vec::new(),
             }),
             resource_ssa: None,

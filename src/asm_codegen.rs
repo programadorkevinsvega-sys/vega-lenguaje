@@ -74,19 +74,32 @@ fn generate_with_resources(
     >,
     verify_binding: bool,
 ) -> Result<String, Vec<String>> {
-    let source = &resources.source;
+    let metadata = &resources.metadata;
     {
-        if source.declarations.iter().any(|declaration| {
-            declaration.kind == crate::verified_ir::FrontendDeclarationKind::Extern
+        if metadata.declarations.iter().any(|declaration| {
+            declaration.kind == crate::resource_ir::ResourceDeclarationKind::Extern
         }) {
             return Err(vec![
                 "backend ASM: no se admite FFI ni bloques extern en esta etapa".into(),
             ]);
         }
-        if !source.declarations.is_empty() {
-            return Err(source
+        if metadata.declarations.iter().any(|declaration| {
+            !matches!(
+                declaration.kind,
+                crate::resource_ir::ResourceDeclarationKind::Struct
+                    | crate::resource_ir::ResourceDeclarationKind::Impl
+            )
+        }) {
+            return Err(metadata
                 .declarations
                 .iter()
+                .filter(|declaration| {
+                    !matches!(
+                        declaration.kind,
+                        crate::resource_ir::ResourceDeclarationKind::Struct
+                            | crate::resource_ir::ResourceDeclarationKind::Impl
+                    )
+                })
                 .map(|declaration| {
                     format!(
                     "backend ASM: {:?} '{}' todavía no tiene representación en la IR scalar SSA",
@@ -95,7 +108,7 @@ fn generate_with_resources(
                 })
                 .collect());
         }
-        if !source.borrow_contracts.is_empty() {
+        if !metadata.borrow_contracts.is_empty() {
             return Err(vec![
                 "backend ASM: los contratos de retorno prestado requieren metadatos de préstamo low-level".into(),
             ]);
@@ -129,36 +142,22 @@ fn generate_with_resources(
             })
             .collect::<Vec<_>>()
     })?;
-    let has_string = source.functions.iter().any(|function| {
-        function.return_type == crate::verified_ir::Type::String
-            || function
-                .locals
-                .iter()
-                .any(|local| local.ty == crate::verified_ir::Type::String)
-            || function
-                .expressions
-                .iter()
-                .any(|expression| expression.ty == crate::verified_ir::Type::String)
+    let lowered_for_emission;
+    let low_level = if let Some(low_level) = module.resource_low_level.as_ref() {
+        low_level
+    } else {
+        lowered_for_emission = crate::resource_ir::lower_to_low_level(resources);
+        &lowered_for_emission
+    };
+    // Resource SSA also carries scalar evaluation/assignment instructions.
+    // Their presence alone does not select the Resource runtime emitter: doing
+    // so routed ordinary scalar programs to a backend that correctly requires
+    // at least one owned resource representation.
+    let has_resource_values = resources.functions.iter().any(|function| {
+        function.values.iter().any(|value| value.ty.is_resource())
+            || !function.owner_model.definitions.is_empty()
     });
-    let has_map = source.functions.iter().any(|function| {
-            function
-                .locals
-                .iter()
-                .any(|local| matches!(&local.ty, crate::verified_ir::Type::Vega { head, .. } if head == "Map"))
-                || function.expressions.iter().any(|expression| {
-                    matches!(&expression.ty, crate::verified_ir::Type::Vega { head, .. } if head == "Map")
-                })
-    });
-    if has_string || has_map {
-        let lowered_for_emission;
-        let low_level = if let Some(low_level) = module.resource_low_level.as_ref() {
-            low_level
-        } else {
-            // Test-only compatibility APIs may pass verified Resource SSA
-            // directly. The production bundle binds this transformation.
-            lowered_for_emission = crate::resource_ir::lower_to_low_level(resources);
-            &lowered_for_emission
-        };
+    if has_resource_values || !drop_plans.is_empty() {
         return crate::asm_string_codegen::generate(low_level, drop_plans);
     }
     if resources
@@ -626,6 +625,316 @@ mod tests {
     use super::*;
     use crate::{lexer::Lexer, parser::Parser};
     use std::process::Command;
+
+    #[test]
+    fn resource_dispatch_uses_verified_resource_types_without_frontend_expressions() {
+        let module = lower_verified_source(
+            "fn main():\n    var values: Map[Int, Int] = {1: 2}\n    text = \"owned\"\n    print(text)\n",
+        )
+        .expect("frontend verificado");
+        let frontend = module.frontend.as_ref().expect("frontend tipado");
+        let mut resources =
+            crate::resource_ir::lower_and_verify(frontend).expect("Resource SSA verificada");
+        for function in &mut resources.source.functions {
+            function.expressions.clear();
+        }
+        let drop_plans = crate::drop_glue::build_module_drop_plans(
+            &resources.source,
+            &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
+        )
+        .expect("layouts verificados");
+        let assembly = generate_with_resources(&module, &resources, &drop_plans, false)
+            .expect("dispatch desde instrucciones Resource low-level");
+        assert!(assembly.contains(".type lg_map_i64_init"), "{assembly}");
+        assert!(assembly.contains(".type lg_string_drop"), "{assembly}");
+    }
+
+    #[test]
+    fn asm_resource_generation_uses_low_level_value_metadata_without_frontend_expressions() {
+        let module =
+            lower_verified_source("fn main():\n    value = \"verified\"\n    print(value)\n")
+                .expect("frontend verificado");
+        let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
+            .expect("bundle Resource verificado");
+        let low_level = backend
+            .source()
+            .resource_low_level
+            .as_ref()
+            .expect("Resource low-level")
+            .clone();
+        let expected = crate::asm_string_codegen::generate(&low_level, backend.drop_plans())
+            .expect("ASM generado desde metadata Resource");
+
+        let mut detached_source = low_level;
+        detached_source.source = crate::verified_ir::FrontendModule::default();
+        let actual = crate::asm_string_codegen::generate(&detached_source, backend.drop_plans())
+            .expect("ASM no consulta el frontend");
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn owned_string_from_i64_executes_equivalently_in_c_and_asm() {
+        let source = r#"
+fn longitud(s: String) -> Int:
+    return s.len()
+
+fn main():
+    texto = "prestamo de lectura"
+    n = longitud(texto)
+    print(to_string(n))
+    print(to_string(n > 0))
+    print(texto)
+"#;
+        let module = lower_verified_source(source).expect("frontend verificado");
+        let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
+            .expect("bundle verificado");
+        let assembly = generate_from_verified_backend(&backend).expect("lowering ASM nativo");
+        let c_source = crate::codegen::generate_from_verified_backend(&backend)
+            .expect("generación C desde bundle verificado");
+
+        static NEXT_TEMP_ID: std::sync::atomic::AtomicUsize =
+            std::sync::atomic::AtomicUsize::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "vega_asm_to_string_{}_{}",
+            std::process::id(),
+            NEXT_TEMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&directory).expect("crear directorio temporal");
+        let result = (|| -> Result<(), String> {
+            let assembly_path = directory.join("generated.s");
+            let c_path = directory.join("generated.c");
+            let accounting_path = directory.join("accounting.c");
+            let asm_executable = directory.join("generated_asm");
+            let c_executable = directory.join("generated_c");
+            std::fs::write(&assembly_path, assembly).map_err(|error| error.to_string())?;
+            std::fs::write(&c_path, c_source).map_err(|error| error.to_string())?;
+            std::fs::write(
+                &accounting_path,
+                r#"
+#include <stddef.h>
+#include <stdlib.h>
+extern void *__real_malloc(size_t);
+extern void __real_free(void *);
+static size_t allocations;
+static size_t frees;
+void *__wrap_malloc(size_t size) {
+    void *value = __real_malloc(size);
+    if (value) allocations++;
+    return value;
+}
+void __wrap_free(void *value) {
+    if (value) frees++;
+    __real_free(value);
+}
+__attribute__((destructor)) static void verify_memory_balance(void) {
+    if (allocations != frees) _Exit(93);
+}
+"#,
+            )
+            .map_err(|error| error.to_string())?;
+            for (source_path, executable, language) in [
+                (&assembly_path, &asm_executable, "ASM"),
+                (&c_path, &c_executable, "C"),
+            ] {
+                let mut command = Command::new("cc");
+                if language == "C" {
+                    command.args(["-std=gnu11"]);
+                }
+                let compiled = command
+                    .args(["-Wl,--wrap=malloc", "-Wl,--wrap=free"])
+                    .arg("-o")
+                    .arg(executable)
+                    .arg(source_path)
+                    .arg(&accounting_path)
+                    .output()
+                    .map_err(|error| error.to_string())?;
+                if !compiled.status.success() {
+                    return Err(format!(
+                        "{language} no compiló:\n{}",
+                        String::from_utf8_lossy(&compiled.stderr)
+                    ));
+                }
+            }
+            let run_asm = Command::new(&asm_executable)
+                .output()
+                .map_err(|error| error.to_string())?;
+            let run_c = Command::new(&c_executable)
+                .output()
+                .map_err(|error| error.to_string())?;
+            if !run_asm.status.success() || !run_c.status.success() {
+                return Err(format!(
+                    "ejecución fallida: ASM={} C={}",
+                    run_asm.status, run_c.status
+                ));
+            }
+            if run_asm.stdout != run_c.stdout
+                || run_asm.stdout != b"19\ntrue\nprestamo de lectura\n"
+            {
+                return Err(format!(
+                    "salida inesperada: C={:?}, ASM={:?}",
+                    run_c.stdout, run_asm.stdout
+                ));
+            }
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_dir_all(&directory).map_err(|error| error.to_string());
+        match (result, cleanup) {
+            (Ok(()), Ok(())) => {}
+            (Err(error), Ok(())) => panic!("{error}"),
+            (Ok(()), Err(error)) => panic!("no se pudo limpiar {}: {error}", directory.display()),
+            (Err(error), Err(cleanup_error)) => panic!(
+                "{error}; además, no se pudo limpiar {}: {cleanup_error}",
+                directory.display()
+            ),
+        }
+    }
+
+    #[test]
+    fn option_result_negative_branches_execute_equivalently_in_c_and_asm() {
+        let source = include_str!("../tests/seguridad/positivos/option_result.lang");
+        let module = lower_verified_source(source).expect("fixture frontend verificado");
+        let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
+            .expect("fixture Resource verificado");
+        let assembly = generate_from_verified_backend(&backend).expect("ASM nativo generado");
+        let c_source = crate::codegen::generate_from_verified_backend(&backend)
+            .expect("C generado desde Resource verificada");
+
+        static NEXT_TEMP_ID: std::sync::atomic::AtomicUsize =
+            std::sync::atomic::AtomicUsize::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "vega_option_result_{}_{}",
+            std::process::id(),
+            NEXT_TEMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&directory).expect("directorio temporal");
+        let assembly_path = directory.join("fixture.s");
+        let c_path = directory.join("fixture.c");
+        let asm_executable = directory.join("fixture_asm");
+        let c_executable = directory.join("fixture_c");
+        std::fs::write(&assembly_path, assembly).expect("escribir ASM");
+        std::fs::write(&c_path, c_source).expect("escribir C");
+        for (path, executable, c_backend) in [
+            (&assembly_path, &asm_executable, false),
+            (&c_path, &c_executable, true),
+        ] {
+            let mut command = Command::new("cc");
+            if c_backend {
+                command.args(["-std=gnu11"]);
+            }
+            let compiled = command
+                .arg("-o")
+                .arg(executable)
+                .arg(path)
+                .output()
+                .unwrap();
+            assert!(
+                compiled.status.success(),
+                "{} compile failed: {}",
+                if c_backend { "C" } else { "ASM" },
+                String::from_utf8_lossy(&compiled.stderr)
+            );
+        }
+        let run_asm = Command::new(&asm_executable)
+            .output()
+            .expect("ejecutar ASM");
+        let run_c = Command::new(&c_executable).output().expect("ejecutar C");
+        let expected = b"8\n9\npredicados positivos\npredicados negativos\n7\noption ausente\noption propagado\n42\nerror de conversion\n42\nerror propagado\n";
+        assert!(run_asm.status.success(), "ASM: {:?}", run_asm);
+        assert!(run_c.status.success(), "C: {:?}", run_c);
+        assert_eq!(run_asm.stdout, expected);
+        assert_eq!(run_c.stdout, expected);
+        assert_eq!(run_asm.stdout, run_c.stdout);
+        std::fs::remove_dir_all(directory).expect("limpiar directorio temporal");
+    }
+
+    fn assert_owner_fixture_parity(source: &str, expected: &[u8], label: &str) {
+        let module = lower_verified_source(source).expect("fixture frontend verificado");
+        let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
+            .expect("fixture Resource verificado");
+        let assembly = generate_from_verified_backend(&backend).expect("ASM nativo generado");
+        let c_source = crate::codegen::generate_from_verified_backend(&backend)
+            .expect("C generado desde Resource verificada");
+        static NEXT_TEMP_ID: std::sync::atomic::AtomicUsize =
+            std::sync::atomic::AtomicUsize::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "vega_owner_parity_{}_{}_{}",
+            label,
+            std::process::id(),
+            NEXT_TEMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&directory).expect("directorio temporal");
+        let assembly_path = directory.join("fixture.s");
+        let c_path = directory.join("fixture.c");
+        let asm_executable = directory.join("fixture_asm");
+        let c_executable = directory.join("fixture_c");
+        std::fs::write(&assembly_path, assembly).expect("escribir ASM");
+        std::fs::write(&c_path, c_source).expect("escribir C");
+        for (path, executable, c_backend) in [
+            (&assembly_path, &asm_executable, false),
+            (&c_path, &c_executable, true),
+        ] {
+            let mut command = Command::new("cc");
+            if c_backend {
+                command.args(["-std=gnu11"]);
+            }
+            let compiled = command
+                .arg("-o")
+                .arg(executable)
+                .arg(path)
+                .output()
+                .unwrap();
+            assert!(
+                compiled.status.success(),
+                "{} compile failed: {}",
+                if c_backend { "C" } else { "ASM" },
+                String::from_utf8_lossy(&compiled.stderr)
+            );
+        }
+        let run_asm = Command::new(&asm_executable)
+            .output()
+            .expect("ejecutar ASM");
+        let run_c = Command::new(&c_executable).output().expect("ejecutar C");
+        assert!(run_asm.status.success(), "ASM: {:?}", run_asm);
+        assert!(run_c.status.success(), "C: {:?}", run_c);
+        assert_eq!(run_asm.stdout, expected);
+        assert_eq!(run_c.stdout, expected);
+        assert_eq!(run_asm.stdout, run_c.stdout);
+        std::fs::remove_dir_all(directory).expect("limpiar directorio temporal");
+    }
+
+    #[test]
+    fn list_of_nested_owner_structs_has_c_asm_parity() {
+        assert_owner_fixture_parity(
+            include_str!("../tests/seguridad/positivos/destruccion_caminos.lang"),
+            include_bytes!("../tests/seguridad/positivos/destruccion_caminos.expected"),
+            "list_envelope",
+        );
+    }
+
+    #[test]
+    fn specialized_generic_struct_and_resizing_string_map_have_c_asm_parity() {
+        assert_owner_fixture_parity(
+            include_str!("../tests/seguridad/positivos/estres_colecciones.lang"),
+            include_bytes!("../tests/seguridad/positivos/estres_colecciones.expected"),
+            "caja_int",
+        );
+    }
+
+    #[test]
+    fn asm_rejects_unimplemented_to_string_before_emitting_code() {
+        let module = lower_verified_source("fn main():\n    print(to_string(1.5))\n")
+            .expect("frontend verificado");
+        let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
+            .expect("bundle verificado");
+        let error = generate_from_verified_backend(&backend)
+            .expect_err("to_string Bool carece de lowering ASM");
+        assert!(
+            error.iter().any(|message| {
+                message.contains("to_string solo tiene lowering verificado para Int y Bool")
+            }),
+            "{error:#?}"
+        );
+    }
 
     fn lower_verified_source(source: &str) -> Result<crate::verified_ir::Module, Vec<String>> {
         let tokens = Lexer::new(source)

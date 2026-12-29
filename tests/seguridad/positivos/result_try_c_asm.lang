@@ -1,0 +1,65 @@
+struct Bundle:
+    left: String
+    right: String
+
+fn maybe(ok: Bool) -> Result[Int, Error]:
+    if ok:
+        return Ok(17)
+    return Err(error("bad"))
+
+fn identity_result(value: own Result[Int, Error]) -> Result[Int, Error]:
+    return value
+
+fn show_failure(value: own Result[Int, Error]):
+    match value:
+        Ok(number) -> print("false")
+        Err(problem) -> print("true")
+
+fn combine(first: Bool, second: Bool) -> Result[Int, Error]:
+    var marker = "mark" + "er"
+    var bundle = Bundle("left" + " owner", "right" + " owner")
+    left = maybe(first)?
+    right = maybe(second)?
+    return Ok(left + right)
+
+fn maybe_bundle(ok: Bool) -> Result[Bundle, Error]:
+    if ok:
+        return Ok(Bundle("payload" + " left", "payload" + " right"))
+    return Err(error("bundle error"))
+
+fn relay_bundle(ok: Bool) -> Result[Bundle, Error]:
+    bundle = maybe_bundle(ok)?
+    return Ok(bundle)
+
+fn show_bundle(result: own Result[Bundle, Error]):
+    match result:
+        Ok(bundle) -> print(bundle.left)
+        Err(problem) -> print("bundle failed")
+
+fn unit_result(ok: Bool) -> Result[Unit, Error]:
+    if ok:
+        return Ok(unit)
+    return Err(error("unit error"))
+
+fn propagate_unit(ok: Bool) -> Result[Unit, Error]:
+    var marker = "unit" + " local"
+    unit_result(ok)?
+    return Ok(unit)
+
+fn main():
+    var success = combine(true, true)
+    var relayed_success = identity_result(success)
+    print(relayed_success.unwrap())
+    var early = combine(true, false)
+    var relayed_early = identity_result(early)
+    show_failure(relayed_early)
+    var first_error = combine(false, true)
+    show_failure(first_error)
+    var bundled_success = relay_bundle(true)
+    show_bundle(bundled_success)
+    var bundled_error = relay_bundle(false)
+    show_bundle(bundled_error)
+    var unit_error = propagate_unit(false)
+    print(unit_error.is_err())
+    var unit_ok = propagate_unit(true)
+    print(unit_ok.is_ok())

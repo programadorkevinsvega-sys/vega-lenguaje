@@ -48,7 +48,7 @@ const STD_TRAITS: [&str; 9] = [
     "Clone", "Eq", "Copy", "Send", "Json", "Error", "From", "Hash", "Ord",
 ];
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
     Con(String, Vec<Type>),
     Fn(Vec<Type>, Box<Type>),
@@ -110,6 +110,11 @@ pub struct TypeFacts {
     pub expression_kinds: HashMap<usize, VarKind>,
     /// Clasificación del tipo de retorno de cada función/método.
     pub return_kinds: HashMap<String, VarKind>,
+    /// Implementaciones From concretas resueltas por el análisis semántico:
+    /// (head del origen, head del destino) -> etiqueta verificada del método.
+    /// Las claves son nombres de tipos Vega, no decisiones reconstruidas por
+    /// los backends.
+    pub from_conversions: HashMap<(Type, Type), String>,
     /// Tipos esperados y su clasificación Copy/Owned, resueltos por typeck.
     pub expected_argument_types: HashMap<usize, Type>,
     pub expected_argument_kinds: HashMap<usize, VarKind>,
@@ -129,6 +134,7 @@ pub fn analyze_with_contracts(
     tc.run(program);
     tc.resolve_expression_facts();
     tc.facts.contracts = tc.contracts.clone();
+    tc.facts.from_conversions = tc.from_impls.clone();
     (tc.errors, tc.facts)
 }
 
@@ -262,7 +268,7 @@ struct Tc {
     /// tipo -> método -> firma (impls propios y de traits)
     methods: HashMap<String, HashMap<String, FnInfo>>,
     trait_impls: HashSet<(String, String)>,
-    from_impls: HashSet<(String, String)>,
+    from_impls: HashMap<(Type, Type), String>,
     modules: HashSet<String>,
     errors: Vec<TypeError>,
     cur_fn: String,
@@ -293,7 +299,7 @@ impl Tc {
             traits: HashMap::new(),
             methods: HashMap::new(),
             trait_impls: HashSet::new(),
-            from_impls: HashSet::new(),
+            from_impls: HashMap::new(),
             modules: HashSet::new(),
             errors: Vec::new(),
             cur_fn: String::new(),
@@ -1001,13 +1007,55 @@ impl Tc {
                         self.trait_impls.insert((tname.clone(), head.clone()));
                         if tname == "From" {
                             if let Some(a) = i.target.args.first() {
-                                if let Type::Con(src, _) = self.lower(a, &[]) {
-                                    self.from_impls.insert((src, head.clone()));
+                                let source_type = self.lower(a, &[]);
+                                if matches!(source_type, Type::Con(_, _)) {
+                                    let conversions = i
+                                        .fns
+                                        .iter()
+                                        .filter(|function| function.name == "from")
+                                        .collect::<Vec<_>>();
+                                    match conversions.as_slice() {
+                                        [function]
+                                            if function.generics.is_empty()
+                                                && function.params.len() == 1 =>
+                                        {
+                                            let info = self.fn_info(function);
+                                            let valid = info.params.first()
+                                                == Some(&source_type)
+                                                && info.ret == self_ty
+                                                && function.params[0].mode != Mode::Mut;
+                                            if !valid {
+                                                self.err(format!(
+                                                    "`impl From[{:?}] for {}` requiere `fn from({:?}) -> {:?}`",
+                                                    source_type, head, source_type, self_ty
+                                                ));
+                                            } else if self
+                                                .from_impls
+                                                .insert(
+                                                    (source_type.clone(), self_ty.clone()),
+                                                    i.method_identity(function),
+                                                )
+                                                .is_some()
+                                            {
+                                                self.err(format!(
+                                                    "implementación From ambigua para `{:?}` -> `{:?}`",
+                                                    source_type, self_ty
+                                                ));
+                                            }
+                                        }
+                                        _ => self.err(format!(
+                                            "`impl From[{:?}] for {}` requiere un único `fn from` no genérico con un parámetro",
+                                            source_type, head
+                                        )),
+                                    }
                                 }
                             }
                         }
                     }
                     for f in &i.fns {
+                        if i.for_type.is_some() && i.target.name == "From" && f.name == "from" {
+                            continue;
+                        }
                         let info = self.fn_info(f);
                         self.methods
                             .entry(head.clone())
@@ -1115,7 +1163,7 @@ impl Tc {
                     let self_ref = i.for_type.as_ref().unwrap_or(&i.target);
                     let st = self.lower(self_ref, &[]);
                     for f in &i.fns {
-                        let label = format!("{}.{}", self_ref.name, f.name);
+                        let label = i.method_identity(f);
                         self.check_fn(f, Some(st.clone()), label);
                     }
                     if let Some(trait_type) = &i.for_type {
@@ -1777,7 +1825,11 @@ impl Tc {
                         let dst = self.head(&ra[1]);
                         let rustc_must_verify_from = self.external_rust_types.contains(&src)
                             && self.external_rust_types.contains(&dst);
-                        if !self.from_impls.contains(&(src.clone(), dst.clone()))
+                        let source_type = self.resolve(&a[1]);
+                        let destination_type = self.resolve(&ra[1]);
+                        if !self
+                            .from_impls
+                            .contains_key(&(source_type, destination_type))
                             && !rustc_must_verify_from
                         {
                             self.err(format!(
@@ -2429,6 +2481,41 @@ mod tests {
         );
         let bien = tipos(&con_from);
         assert!(bien.is_empty(), "{:?}", bien);
+    }
+
+    #[test]
+    fn from_incompatible_se_rechaza_antes_de_codegen() {
+        let source = "struct Source:\n    value: String\n\nstruct Destination:\n    value: String\n\nimpl From[Source] for Destination:\n    fn from(value: Int) -> Destination:\n        return Destination(\"wrong source\")\n";
+        let errors = tipos(source);
+        assert!(
+            contiene(&errors, "requiere `fn from"),
+            "una firma From con origen incompatible debe rechazarse: {:?}",
+            errors
+        );
+
+        let wrong_destination = "struct Source:\n    value: String\n\nstruct Destination:\n    value: String\n\nstruct Other:\n    value: String\n\nimpl From[Source] for Destination:\n    fn from(value: Source) -> Other:\n        return Other(\"wrong destination\")\n";
+        let errors = tipos(wrong_destination);
+        assert!(
+            contiene(&errors, "requiere `fn from"),
+            "una firma From con destino incompatible debe rechazarse: {:?}",
+            errors
+        );
+
+        let missing_method = "struct Source:\n    value: String\n\nstruct Destination:\n    value: String\n\nimpl From[Source] for Destination:\n    fn other(value: Source) -> Destination:\n        return Destination(\"missing from\")\n";
+        let errors = tipos(missing_method);
+        assert!(
+            contiene(&errors, "requiere un único `fn from` no genérico"),
+            "una impl From sin el método from debe rechazarse: {:?}",
+            errors
+        );
+
+        let generic_method = "struct Source:\n    value: String\n\nstruct Destination:\n    value: String\n\nimpl From[Source] for Destination:\n    fn from[T](value: Source) -> Destination:\n        return Destination(\"generic from unsupported\")\n";
+        let errors = tipos(generic_method);
+        assert!(
+            contiene(&errors, "requiere un único `fn from` no genérico"),
+            "un método From genérico debe rechazarse mientras impls genéricas no estén soportadas: {:?}",
+            errors
+        );
     }
 
     #[test]

@@ -15,6 +15,9 @@ typedef struct lg_option_i64 {
     int64_t value;
 } lg_option_i64;
 
+/* Validación estructural O(1): los IDs de cada slot se verifican al
+ * retirarlos mediante lg_runtime_retire_id. No se recorre la lista en cada
+ * push/reserve, lo que convertiría el crecimiento amortizado en O(n²). */
 static inline void lg_list_i64_validate(const lg_list_i64 *list) {
     if (list == NULL || list->len < 0 || list->cap < 0 || list->len > list->cap) {
         lg_panic("estado lg_list_i64 invalido");
@@ -27,11 +30,6 @@ static inline void lg_list_i64_validate(const lg_list_i64 *list) {
     }
     if (list->ptr == NULL || list->ids == NULL) {
         lg_panic("buffer lg_list_i64 ausente");
-    }
-    for (int64_t i = 0; i < list->len; i++) {
-        if (list->ids[i] == 0) {
-            lg_panic("ID de elemento lg_list_i64 ausente");
-        }
     }
 }
 

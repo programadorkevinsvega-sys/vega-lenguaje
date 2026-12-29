@@ -176,6 +176,11 @@ pub enum OwnershipTerminator {
     },
     Try {
         operand: ValueId,
+        /// ValueId produced by this `?` expression. Keeping the result identity
+        /// on the verified CFG edge prevents backends from rescanning frontend
+        /// expressions to rediscover which value belongs to this terminator.
+        result: ValueId,
+        error_conversion: Option<crate::verified_ir::FrontendFromConversion>,
         success: u32,
         error: u32,
     },
@@ -183,6 +188,10 @@ pub enum OwnershipTerminator {
     /// La ruta de error de ? sale después de completar la limpieza de ownership.
     Propagate {
         operand: ValueId,
+        /// Result value whose Err payload is transferred by this early return.
+        /// This is paired with `Try::result` by CFG verification.
+        result: ValueId,
+        error_conversion: Option<crate::verified_ir::FrontendFromConversion>,
     },
     Unreachable,
 }
@@ -401,6 +410,7 @@ struct Builder<'a> {
     function: &'a FrontendFunction,
     functions: &'a [FrontendFunction],
     borrow_contracts: &'a [FrontendBorrowContract],
+    from_conversions: &'a [crate::verified_ir::FrontendFromConversion],
     cfg: OwnershipCfg,
     current: Option<u32>,
     scopes: Vec<Vec<LocalId>>,
@@ -437,11 +447,13 @@ impl<'a> Builder<'a> {
         function: &'a FrontendFunction,
         functions: &'a [FrontendFunction],
         borrow_contracts: &'a [FrontendBorrowContract],
+        from_conversions: &'a [crate::verified_ir::FrontendFromConversion],
     ) -> Self {
         let mut builder = Self {
             function,
             functions,
             borrow_contracts,
+            from_conversions,
             cfg: OwnershipCfg::default(),
             current: None,
             scopes: vec![Vec::new()],
@@ -476,6 +488,28 @@ impl<'a> Builder<'a> {
             terminator: OwnershipTerminator::Unreachable,
         });
         id
+    }
+
+    fn error_conversion_for(
+        &self,
+        operand: ValueId,
+    ) -> Option<crate::verified_ir::FrontendFromConversion> {
+        let source = match &self.expression(operand)?.ty {
+            Type::Vega { head, args, .. } if head == "Result" => args.get(1)?,
+            _ => return None,
+        };
+        let destination = match &self.function.return_type {
+            Type::Vega { head, args, .. } if head == "Result" => args.get(1)?,
+            _ => return None,
+        };
+        if source == destination {
+            return None;
+        }
+        let mut matching = self.from_conversions.iter().filter(|conversion| {
+            &conversion.source == source && &conversion.destination == destination
+        });
+        let conversion = matching.next()?.clone();
+        matching.next().is_none().then_some(conversion)
     }
 
     fn emit(&mut self, event: OwnershipEvent) {
@@ -1107,10 +1141,13 @@ impl<'a> Builder<'a> {
             }
             FrontendExpressionKind::Try(operand) => {
                 self.eval_expression_inner(*operand, temporary_loans, temporary_drops, None);
+                let error_conversion = self.error_conversion_for(*operand);
                 let success = self.new_block();
                 let error = self.new_block();
                 self.terminate(OwnershipTerminator::Try {
                     operand: *operand,
+                    result: id,
+                    error_conversion: error_conversion.clone(),
                     success,
                     error,
                 });
@@ -1130,7 +1167,11 @@ impl<'a> Builder<'a> {
                     });
                 }
                 self.cleanup_from(0);
-                self.terminate(OwnershipTerminator::Propagate { operand: *operand });
+                self.terminate(OwnershipTerminator::Propagate {
+                    operand: *operand,
+                    result: id,
+                    error_conversion,
+                });
                 self.current = Some(success);
             }
             FrontendExpressionKind::Binary { left, right, .. } => {
@@ -1796,7 +1837,16 @@ pub fn lower_function(
     functions: &[FrontendFunction],
     borrow_contracts: &[FrontendBorrowContract],
 ) -> Result<OwnershipCfg, Vec<String>> {
-    Builder::new(function, functions, borrow_contracts).lower()
+    lower_function_with_conversions(function, functions, borrow_contracts, &[])
+}
+
+pub fn lower_function_with_conversions(
+    function: &FrontendFunction,
+    functions: &[FrontendFunction],
+    borrow_contracts: &[FrontendBorrowContract],
+    from_conversions: &[crate::verified_ir::FrontendFromConversion],
+) -> Result<OwnershipCfg, Vec<String>> {
+    Builder::new(function, functions, borrow_contracts, from_conversions).lower()
 }
 
 pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec<String>> {
@@ -1908,9 +1958,25 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
                     block.id
                 ));
             }
-            OwnershipTerminator::Propagate { operand }
+            OwnershipTerminator::Try {
+                operand, result, ..
+            } if function.expressions.get(result.0 as usize).is_none_or(|expression| {
+                expression.id != *result
+                    || !matches!(expression.kind, FrontendExpressionKind::Try(value) if value == *operand)
+            }) => {
+                errors.push(format!(
+                    "ownership CFG: Try no conserva el ValueId resultado correspondiente en bloque {}",
+                    block.id
+                ));
+            }
+            OwnershipTerminator::Propagate {
+                operand, result, ..
+            }
                 if function.expressions.get(operand.0 as usize).is_none_or(|expression| {
                     !matches!(&expression.ty, Type::Vega { head, .. } if head == "Option" || head == "Result")
+                }) || function.expressions.get(result.0 as usize).is_none_or(|expression| {
+                    expression.id != *result
+                        || !matches!(expression.kind, FrontendExpressionKind::Try(value) if value == *operand)
                 }) =>
             {
                 errors.push(format!(
@@ -1919,6 +1985,36 @@ pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec
                 ));
             }
             _ => {}
+        }
+    }
+    for block in &cfg.blocks {
+        if let OwnershipTerminator::Propagate {
+            operand,
+            result,
+            error_conversion,
+        } = &block.terminator
+        {
+            let has_matching_try = cfg.blocks.iter().any(|candidate| {
+                matches!(
+                    &candidate.terminator,
+                    OwnershipTerminator::Try {
+                        operand: try_operand,
+                        result: try_result,
+                        error_conversion: try_conversion,
+                        error,
+                        ..
+                    } if try_operand == operand
+                        && try_result == result
+                        && try_conversion == error_conversion
+                        && *error == block.id
+                )
+            });
+            if !has_matching_try {
+                errors.push(format!(
+                    "ownership CFG: Propagate de ValueId {} no corresponde a la rama error de un Try en bloque {}",
+                    result.0, block.id
+                ));
+            }
         }
     }
     if !errors.is_empty() {
@@ -2767,7 +2863,7 @@ mod tests {
     #[test]
     fn ownership_block_preserves_event_operation_interleaving() {
         let function = cfg_fixture();
-        let mut builder = Builder::new(&function, &[], &[]);
+        let mut builder = Builder::new(&function, &[], &[], &[]);
         let entry = builder.new_block();
         builder.current = Some(entry);
 
@@ -3536,10 +3632,32 @@ mod tests {
             .iter()
             .find(|block| matches!(&block.terminator, OwnershipTerminator::Propagate { .. }))
             .unwrap();
+        assert!(matches!(
+            error_block.terminator,
+            OwnershipTerminator::Propagate {
+                operand: ValueId(2),
+                result: ValueId(3),
+                ..
+            }
+        ));
         assert!(error_block
             .events()
             .any(|event| matches!(event, OwnershipEvent::EndBorrow { .. })));
         verify(&function, &cfg).unwrap_or_else(|errors| panic!("{errors:#?}"));
+
+        let mut mismatched = cfg.clone();
+        let try_block = mismatched
+            .blocks
+            .iter_mut()
+            .find(|block| matches!(block.terminator, OwnershipTerminator::Try { .. }))
+            .unwrap();
+        if let OwnershipTerminator::Try { result, .. } = &mut try_block.terminator {
+            *result = ValueId(99);
+        }
+        assert!(verify(&function, &mismatched)
+            .unwrap_err()
+            .iter()
+            .any(|error| error.contains("ValueId resultado")));
     }
 
     #[test]

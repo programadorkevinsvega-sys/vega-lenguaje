@@ -1,6 +1,16 @@
 # IR intermedia verificada de Vega — especificación v0
 
-> > Estado: el modelo y verificador low-level CFG/SSA están implementados en `src/verified_ir.rs`; la entrada backend conserva una SSA escalar independiente para el subset Copy y Resource SSA con sus hechos tipados ligados para los subsets propietarios. Cada operación de recursos se baja a una variante propia de `InstructionKind`; el verificador comprueba igualdad completa con Resource SSA, incluidos bloques, identidades, tipos y payloads. C y ASM consumen ese bundle verificado: la ruta escalar usa SSA común y String/Map usan instrucciones Resource low-level junto a firmas, tipos, contratos y layouts ligados desde `ResourceSsaModule.source`. Los backends mantienen rechazos por subset; esta representación no declara que toda operación tenga lowering nativo en cada backend. Rust usa su ruta Cargo/rustc.
+> Estado: el modelo/verificador low-level CFG/SSA está implementado en `src/verified_ir.rs`; las rutas escalares y Resource mantienen subconjuntos y dispatch específicos por backend. `ResourceSsaModule.source` conserva el `FrontendModule` y el verificador Resource lo usa para contrastar metadata y firmas. Además, `VerifiedBackendModule::lower_and_verify` deriva Resource SSA, layouts y planes Drop desde hechos/frontend. La función final de emisión C recibe Resource SSA/metadata/planes sin AST directo, pero el bundle completo todavía no es independiente del frontend. No afirmar desacoplamiento integral hasta que firmas, contratos, layouts y Drop sean autocontenidos y el verificador del bundle no consulte expresiones/CFG frontend. Los backends rechazan por subset; esta representación no declara que toda operación tenga lowering nativo en cada backend. Rust usa su ruta Cargo/rustc.
+
+La etapa posterior de demostración formal se define en [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md). La formalización probará relaciones de preservación sobre esta IR y Resource SSA canónicas; no introduce una IR formal ejecutable paralela ni cambia sus límites actuales. Véase [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md) y el gate de inicio en [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md).
+
+Las futuras operaciones paralelas/vectoriales y de acelerador deberán incorporarse a esta arquitectura común con efectos, memoria, ownership, layouts y relación de preservación explícitos; el diseño está en [COMPUTACION_PARALELA_VEGA.md](COMPUTACION_PARALELA_VEGA.md) y [ACELERACION_HARDWARE_VEGA.md](ACELERACION_HARDWARE_VEGA.md). No se declara que estas instrucciones estén actualmente modeladas.
+
+## Límite actual de procedencia y desacoplamiento
+
+La procedencia frontend puede conservarse para diagnóstico/auditoría, pero no debe ser fuente de decisiones semánticas del generador. En el código descrito en esta revisión, `ResourceSsaModule.source` participa en la verificación de metadata y firmas, y la construcción del bundle deriva layouts/Drop desde `FrontendModule`. Por tanto, las pruebas que vacían `source` solo en la función final de emisión no certifican independencia del pipeline completo.
+
+La finalización exige un bundle autocontenido con declaraciones tipadas, firmas, layouts, contratos externos/borrow y planes Drop verificados. Los tests deben mutar o eliminar la procedencia frontend y demostrar que verificación/emisión no dependen de ella, o rechazar de forma explícita una inconsistencia semántica. Hasta entonces queda como dependencia pendiente del gate P0.
 
 ## 1. Objetivo y reglas
 
@@ -230,7 +240,7 @@ La IR low-level SSA de `Module.functions` todavía no recibe el lowering complet
 
 - Lowering de proyecciones de campos/payloads y movimiento parcial de structs/enums desde el frontend al CFG/SSA low-level.
 - Perfiles físicos completos para targets distintos de x86-64 Linux/System V y AArch64 Linux LP64; los perfiles de layout no implican soporte de codegen ni del runtime para ese target.
-- Glue de producción y ejecución de runtime para todos los contenedores/FFI. String tiene soporte acotado y probado en C/ASM; Map tiene soporte recursivo por especializaciones concretas en C/ASM; List tiene soporte C para `List[Int]` y soporte auxiliar limitado en ASM. Ninguno de estos subconjuntos equivale a soporte genérico universal.
+- Glue de producción y ejecución de runtime para todos los contenedores/FFI. String tiene soporte acotado y probado en C/ASM; Map tiene soporte recursivo por especializaciones concretas en C/ASM; List tiene operaciones Resource ejecutables en subsets concretos de C/ASM (incluida la ruta limitada `List[Int]` en ASM). Struct/Option/Result también tienen lowering acotado cuando layout, payload y Drop están verificados. Ninguno de estos subconjuntos equivale a soporte genérico universal.
 - Integración completa de la monomorfización de funciones con la especialización y verificación de layouts/planes de Drop genéricos.
 - Operaciones de reemplazo a través de parámetros \`mut\` propietarios.
 - Lowering completo de las regiones/liveness de préstamos del CFG frontend a la IR low-level SSA, incluido el fin en último uso y la conservación interprocedimental.
@@ -255,9 +265,9 @@ Estado de integración:
 - `src/verified_ir.rs` contiene el modelo de instrucciones CFG/SSA, el modelo frontend tipado y el verificador independiente.
 - `src/ir_lowering.rs` traduce el AST y los hechos ya calculados de typeck/ownership a `Module.frontend`, y construye el CFG de ownership por función.
 - `src/main.rs` exige lowering y verificación antes de cualquier generación C, ASM, Rust o cabecera FFI.
-- ASM consume SSA escalar low-level desacoplada para el subset Copy; la ruta String/Map usa variantes Resource explícitas de `InstructionKind` y metadata de emisión ligada dentro de `ResourceSsaModule`. C consume las mismas variantes para sus subconjuntos. El bundle verifica que esa metadata corresponde exactamente al frontend validado y que ResourceLowLevel conserva operaciones, identidades y CFG. Cada backend sigue rechazando operaciones que no implemente.
+- ASM consume SSA escalar low-level desacoplada para el subset Copy; su ruta Resource dispone de variantes explícitas de `InstructionKind` para String, Map/List y especializaciones con Struct/Option/Result cuando el clasificador, layout y Drop lo admiten. C consume esas variantes en sus propios subconjuntos. La correspondencia del bundle todavía se valida usando `ResourceSsaModule.source` y hechos frontend; que ResourceLowLevel conserve operaciones, identidades y CFG no significa que el bundle sea independiente del frontend. Cada backend sigue rechazando operaciones que no implemente.
 - C no recibe el AST ni consulta semánticamente `Module.frontend` durante la emisión de producción: su emisor de recursos lee firmas, tipos, contratos y layouts del `ResourceSsaModule` enlazado. El subconjunto actual incluye `String`, `Result` en especializaciones concretas, `List` con elementos admitidos y especializaciones recursivas de Map con claves `Int`/`String` y valores `Int`, `Bool`, `String` o `List`/`Map` admitidos recursivamente, con operaciones y límites documentados en `docs/BACKENDS_C_ASM.md`. Rechaza FFI, claves sin Hash/Eq verificados, otras especializaciones y operaciones sin lowering C completo.
-- La IR low-level SSA existe y tiene verificador independiente, pero el lowering de programas fuente todavía no la llena.
+- El lowering fuente materializa SSA escalar y Resource low-level para los subconjuntos que ya tienen representación y verificación. No convierte todavía toda la semántica del frontend (proyecciones, movimientos parciales, liveness de préstamos y especializaciones genéricas completas) a un bundle autocontenido; el soporte es parcial y por backend/target.
 
 Orden de trabajo posterior:
 
@@ -265,9 +275,9 @@ Orden de trabajo posterior:
 2. Extender las regresiones de orden de eventos/operaciones y las uniones de préstamos persistentes en ramas anidadas, bucles y terminaciones.
 3. Conectar el CFG frontend con la IR low-level SSA o consolidar ambos modelos sin perder proyecciones ni estados por campo.
 4. Integrar los layouts verificados y el Drop glue recursivo en la IR común, completar la especialización genérica y las pruebas de destrucción por camino.
-5. Ampliar ASM más allá del subconjunto escalar y String verificado para `for`, `match` y otros tipos con representación y limpieza demostradas.
+5. Completar y certificar las rutas Resource ASM existentes (String, Map/List y tipos nominales/Option/Result admitidos) mediante fixtures por instrucción, especialización y target; extender `for`, `match`, proyecciones o Drop solo cuando el modelo low-level preserve sus contratos.
 6. Migrar C a la misma IR, conservando su cobertura actual de tipos, colecciones, FFI y destrucción.
-7. Ampliar las pruebas diferenciales más allá de los subconjuntos escalar y String ya comprobados; esto requiere una representación semántica común.
+7. Ampliar y hacer exhaustiva la cobertura diferencial por operación/especialización más allá del corpus actual. Los resultados 23/23 positivos y 11/11 negativos del auditor son relativos a los fixtures de ese commit, no prueban todas las combinaciones.
 
 1. Exportar movimientos, préstamos, fin de préstamos/último uso, inicialización y liberaciones como eventos de ownership en IR.
 2. Bajar el frontend estructurado a CFG/SSA preservando esos eventos y limpiar recursos en todos los caminos.

@@ -1,5 +1,6 @@
 #define LG_TEST_MEMORY_ACCOUNTING
 #include "../../src/runtime.h"
+#include "../../src/runtime_list_i64.h"
 #include <assert.h>
 
 int main(void) {
@@ -78,6 +79,25 @@ int main(void) {
     assert(lg_try_str_concat(lg_lit("ok", 2), lg_lit("!", 1), &successful_result));
     assert(successful_result.heap == 1 && lg_str_eq(successful_result, lg_lit("ok!", 3)));
     lg_drop_str(&successful_result);
+
+    /* El validador estructural de List[Int] debe ser O(1) en push:
+     * 50.000 inserciones ejercitan el crecimiento amortizado bajo ASan/UBSan. */
+    lg_list_i64 stress_list = { 0 };
+    uint64_t created_before = lg_test_dynamic_ids_created;
+    uint64_t retired_before = lg_test_dynamic_ids_retired;
+    for (int64_t i = 0; i < 50000; i++) {
+        lg_list_i64_push(&stress_list, i);
+    }
+    assert(stress_list.len == 50000);
+    lg_list_i64_view stress_view = lg_list_i64_borrow(&stress_list);
+    assert(lg_list_i64_at(stress_view, 0) == 0);
+    assert(lg_list_i64_at(stress_view, 49999) == 49999);
+    lg_list_i64_clear(&stress_list);
+    assert(stress_list.len == 0);
+    assert(lg_test_dynamic_ids_created - created_before == 50000);
+    assert(lg_test_dynamic_ids_retired - retired_before == 50000);
+    lg_list_i64_drop(&stress_list);
+    assert(stress_list.ptr == NULL && stress_list.ids == NULL);
 
     assert(lg_idiv(21, 3) == 7);
     assert(lg_imod(22, 5) == 2);

@@ -46,6 +46,18 @@ pub enum ListOperation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ListReadOperation {
+    Get,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListReadSignature {
+    pub container_type: Type,
+    pub argument_types: Vec<Type>,
+    pub result_type: Type,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MapOperation {
     Insert,
     Remove,
@@ -76,20 +88,310 @@ pub struct ResourceBlock {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceSsaFunction {
     pub name: String,
+    pub params: Vec<crate::verified_ir::FrontendParameter>,
+    pub generic_params: Vec<String>,
+    pub generic_bounds: Vec<(String, Vec<String>)>,
+    pub attributes: Vec<(String, Vec<String>)>,
+    pub is_async: bool,
+    pub return_type: Type,
+    pub return_origin: Option<String>,
     pub owner_model: crate::owner_model::OwnerFunction,
     pub locals: Vec<(LocalId, Type, Option<ParamMode>)>,
+    pub values: Vec<ResourceValue>,
+    pub temporary_values: Vec<(ValueId, LocalId)>,
     pub blocks: Vec<ResourceBlock>,
     pub entry: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceAccess {
+    Read,
+    Mut,
+    Own,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResourceCallable {
+    Named(String),
+    Value(ValueId),
+    Method { receiver: ValueId, name: String },
+}
+
+/// Typed SSA value operation consumed by resource backends. This is lowered
+/// from frontend expressions once and verified with the Resource CFG; codegen
+/// never needs parser or AST nodes to rediscover the operation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResourceValueOperation {
+    Bool(bool),
+    I64(i64),
+    F64Bits(u64),
+    String(String),
+    Local(LocalId),
+    Symbol(String),
+    Unary {
+        op: crate::verified_ir::UnaryOp,
+        operand: ValueId,
+    },
+    Binary {
+        op: crate::verified_ir::FrontendBinaryOp,
+        left: ValueId,
+        right: ValueId,
+    },
+    Call {
+        callee: ResourceCallable,
+        arguments: Vec<ValueId>,
+        argument_modes: Vec<ParamMode>,
+        expected_argument_types: Vec<Type>,
+        receiver_mode: Option<ParamMode>,
+    },
+    Field {
+        base: ValueId,
+        name: String,
+    },
+    Index {
+        base: ValueId,
+        index: ValueId,
+    },
+    Try(ValueId),
+    Await(ValueId),
+    Lambda {
+        parameters: Vec<String>,
+        body: ValueId,
+    },
+    List(Vec<ValueId>),
+    Map(Vec<(ValueId, ValueId)>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceValue {
+    pub id: ValueId,
+    pub ty: Type,
+    pub access: ResourceAccess,
+    pub kind: ResourceValueOperation,
+}
+
+impl ResourceValue {
+    pub fn from_frontend(expression: &crate::verified_ir::FrontendExpression) -> Self {
+        use crate::verified_ir::{FrontendAccess, FrontendCallable, FrontendExpressionKind};
+        let operation = match &expression.kind {
+            FrontendExpressionKind::Bool(value) => ResourceValueOperation::Bool(*value),
+            FrontendExpressionKind::I64(value) => ResourceValueOperation::I64(*value),
+            FrontendExpressionKind::F64Bits(value) => ResourceValueOperation::F64Bits(*value),
+            FrontendExpressionKind::String(value) => ResourceValueOperation::String(value.clone()),
+            FrontendExpressionKind::Local(local) => ResourceValueOperation::Local(*local),
+            FrontendExpressionKind::Symbol(name) => ResourceValueOperation::Symbol(name.clone()),
+            FrontendExpressionKind::Unary { op, operand } => ResourceValueOperation::Unary {
+                op: *op,
+                operand: *operand,
+            },
+            FrontendExpressionKind::Binary { op, left, right } => ResourceValueOperation::Binary {
+                op: *op,
+                left: *left,
+                right: *right,
+            },
+            FrontendExpressionKind::Call {
+                callee,
+                arguments,
+                argument_modes,
+                expected_argument_types,
+                receiver_mode,
+            } => ResourceValueOperation::Call {
+                callee: match callee {
+                    FrontendCallable::Named(name) => ResourceCallable::Named(name.clone()),
+                    FrontendCallable::Value(value) => ResourceCallable::Value(*value),
+                    FrontendCallable::Method { receiver, name } => ResourceCallable::Method {
+                        receiver: *receiver,
+                        name: name.clone(),
+                    },
+                },
+                arguments: arguments.clone(),
+                argument_modes: argument_modes.clone(),
+                expected_argument_types: expected_argument_types.clone(),
+                receiver_mode: *receiver_mode,
+            },
+            FrontendExpressionKind::Field { base, name } => ResourceValueOperation::Field {
+                base: *base,
+                name: name.clone(),
+            },
+            FrontendExpressionKind::Index { base, index } => ResourceValueOperation::Index {
+                base: *base,
+                index: *index,
+            },
+            FrontendExpressionKind::Try(value) => ResourceValueOperation::Try(*value),
+            FrontendExpressionKind::Await(value) => ResourceValueOperation::Await(*value),
+            FrontendExpressionKind::Lambda { parameters, body } => ResourceValueOperation::Lambda {
+                parameters: parameters.clone(),
+                body: *body,
+            },
+            FrontendExpressionKind::List(values) => ResourceValueOperation::List(values.clone()),
+            FrontendExpressionKind::Map(entries) => ResourceValueOperation::Map(entries.clone()),
+        };
+        Self {
+            id: expression.id,
+            ty: expression.ty.clone(),
+            access: match expression.access {
+                FrontendAccess::Read => ResourceAccess::Read,
+                FrontendAccess::Mut => ResourceAccess::Mut,
+                FrontendAccess::Own => ResourceAccess::Own,
+            },
+            kind: operation,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResourceSsaModule {
     pub functions: Vec<ResourceSsaFunction>,
-    /// Verified typed source facts required by the current resource emitters:
-    /// signatures, expression types/access, contracts, declarations and layouts.
-    /// This is bound into the common backend input so emitters do not reach
-    /// through `Module.frontend` and cannot pair it with another compilation.
+    /// Typed module facts consumed by resource backends. This is deliberately
+    /// smaller than FrontendModule: it contains no expressions or statements.
+    pub metadata: ResourceModuleMetadata,
+    /// Verified typed facts needed by current resource emitters.
     pub source: FrontendModule,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceDeclarationKind {
+    Import,
+    Struct,
+    Enum,
+    Trait,
+    Impl,
+    Extern,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceDeclaration {
+    pub kind: ResourceDeclarationKind,
+    pub name: String,
+    pub abi: Option<crate::verified_ir::FrontendAbi>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResourceTypeLayoutKind {
+    Struct {
+        fields: Vec<crate::verified_ir::LayoutField>,
+    },
+    Enum {
+        variants: Vec<crate::verified_ir::LayoutVariant>,
+    },
+    Opaque {
+        destructor: crate::verified_ir::DestructorContract,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceTypeLayout {
+    pub name: String,
+    pub generic_params: Vec<crate::verified_ir::LayoutGenericParameter>,
+    pub derives_copy: bool,
+    pub kind: ResourceTypeLayoutKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceExternalGeneric {
+    pub name: String,
+    pub generic_params: Vec<String>,
+    pub parameter_types: Vec<Type>,
+    pub return_type: Type,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceFromConversion {
+    pub source: Type,
+    pub destination: Type,
+    pub function: String,
+    pub parameter_mode: ParamMode,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceBorrowContract {
+    pub callee: String,
+    pub params: Vec<String>,
+    pub return_origin: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResourceModuleMetadata {
+    pub declarations: Vec<ResourceDeclaration>,
+    pub layouts: Vec<ResourceTypeLayout>,
+    pub external_calls: Vec<String>,
+    pub external_generics: Vec<ResourceExternalGeneric>,
+    pub from_conversions: Vec<ResourceFromConversion>,
+    pub borrow_contracts: Vec<ResourceBorrowContract>,
+    pub monomorphized_instances: Vec<crate::runtime_semantics::MonomorphizedInstance>,
+}
+
+fn module_metadata(source: &FrontendModule) -> ResourceModuleMetadata {
+    use crate::verified_ir::{FrontendDeclarationKind as Decl, FrontendTypeLayoutKind as Layout};
+    ResourceModuleMetadata {
+        declarations: source
+            .declarations
+            .iter()
+            .map(|item| ResourceDeclaration {
+                kind: match item.kind {
+                    Decl::Import => ResourceDeclarationKind::Import,
+                    Decl::Struct => ResourceDeclarationKind::Struct,
+                    Decl::Enum => ResourceDeclarationKind::Enum,
+                    Decl::Trait => ResourceDeclarationKind::Trait,
+                    Decl::Impl => ResourceDeclarationKind::Impl,
+                    Decl::Extern => ResourceDeclarationKind::Extern,
+                },
+                name: item.name.clone(),
+                abi: item.abi,
+            })
+            .collect(),
+        layouts: source
+            .layouts
+            .iter()
+            .map(|layout| ResourceTypeLayout {
+                name: layout.name.clone(),
+                generic_params: layout.generic_params.clone(),
+                derives_copy: layout.derives_copy,
+                kind: match &layout.kind {
+                    Layout::Struct { fields } => ResourceTypeLayoutKind::Struct {
+                        fields: fields.clone(),
+                    },
+                    Layout::Enum { variants } => ResourceTypeLayoutKind::Enum {
+                        variants: variants.clone(),
+                    },
+                    Layout::Opaque { destructor } => ResourceTypeLayoutKind::Opaque {
+                        destructor: destructor.clone(),
+                    },
+                },
+            })
+            .collect(),
+        external_calls: source.external_calls.clone(),
+        external_generics: source
+            .external_generics
+            .iter()
+            .map(|item| ResourceExternalGeneric {
+                name: item.name.clone(),
+                generic_params: item.generic_params.clone(),
+                parameter_types: item.parameter_types.clone(),
+                return_type: item.return_type.clone(),
+            })
+            .collect(),
+        from_conversions: source
+            .from_conversions
+            .iter()
+            .map(|item| ResourceFromConversion {
+                source: item.source.clone(),
+                destination: item.destination.clone(),
+                function: item.function.clone(),
+                parameter_mode: item.parameter_mode,
+            })
+            .collect(),
+        borrow_contracts: source
+            .borrow_contracts
+            .iter()
+            .map(|item| ResourceBorrowContract {
+                callee: item.callee.clone(),
+                params: item.params.clone(),
+                return_origin: item.return_origin.clone(),
+            })
+            .collect(),
+        monomorphized_instances: source.monomorphized_instances.clone(),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +414,54 @@ fn resource_owner(ty: &Type) -> bool {
             type_head(ty),
             Some("List" | "Map" | "Option" | "Result" | "Shared" | "Weak" | "Mutex")
         )
+}
+
+fn substitute_layout_parameters(
+    ty: &crate::verified_ir::LayoutType,
+    substitutions: &std::collections::BTreeMap<String, crate::verified_ir::LayoutType>,
+) -> Option<crate::verified_ir::LayoutType> {
+    use crate::verified_ir::LayoutType;
+    match ty {
+        LayoutType::Parameter(name) => substitutions.get(name).cloned(),
+        LayoutType::Named { name, args } => Some(LayoutType::Named {
+            name: name.clone(),
+            args: args
+                .iter()
+                .map(|argument| substitute_layout_parameters(argument, substitutions))
+                .collect::<Option<Vec<_>>>()?,
+        }),
+        other => Some(other.clone()),
+    }
+}
+
+fn concrete_struct_field_types(
+    layout: &FrontendTypeLayout,
+    ty: &Type,
+) -> Option<Vec<crate::verified_ir::LayoutType>> {
+    let crate::verified_ir::FrontendTypeLayoutKind::Struct { fields } = &layout.kind else {
+        return None;
+    };
+    let Type::Vega { head, args, .. } = ty else {
+        return None;
+    };
+    if head != &layout.name || args.len() != layout.generic_params.len() {
+        return None;
+    }
+    let substitutions = layout
+        .generic_params
+        .iter()
+        .zip(args)
+        .map(|(parameter, argument)| {
+            Some((
+                parameter.name.clone(),
+                crate::drop_glue::layout_type_from_ir_type(argument).ok()?,
+            ))
+        })
+        .collect::<Option<std::collections::BTreeMap<_, _>>>()?;
+    fields
+        .iter()
+        .map(|field| substitute_layout_parameters(&field.ty, &substitutions))
+        .collect()
 }
 
 fn allocation_id(function_index: usize, value: ValueId) -> AllocationId {
@@ -528,6 +878,27 @@ fn emit_value(
                         inserted_id: None,
                     });
                 }
+                (Some("List"), Some(ParamMode::Read), "get")
+                    if matches!(receiver_type, Type::Vega { head, args, .. }
+                        if head == "List" && args.as_slice() == [Type::I64]) =>
+                {
+                    output.push(ResourceInstruction::ListRead {
+                        call: id,
+                        container: *receiver,
+                        operation: ListReadOperation::Get,
+                        arguments: arguments.clone(),
+                        signature: ListReadSignature {
+                            container_type: receiver_type.clone(),
+                            argument_types: arguments
+                                .iter()
+                                .map(|argument| {
+                                    expression(function, *argument).map(|value| value.ty.clone())
+                                })
+                                .collect::<Result<_, _>>()?,
+                            result_type: expression(function, id)?.ty.clone(),
+                        },
+                    });
+                }
                 (Some("Map"), Some(ParamMode::Mut | ParamMode::Own), "insert") => {
                     let ids = (arguments.len() == 2).then_some((
                         mutation_element_id(*receiver, id, ElementRole::MapKey),
@@ -926,7 +1297,7 @@ fn lower_function(
                 )?;
             }
             crate::ownership_cfg::OwnershipTerminator::Try { operand, .. }
-            | crate::ownership_cfg::OwnershipTerminator::Propagate { operand } => {
+            | crate::ownership_cfg::OwnershipTerminator::Propagate { operand, .. } => {
                 emit_value(
                     function,
                     function_index,
@@ -958,12 +1329,25 @@ fn lower_function(
     }
     Ok(ResourceSsaFunction {
         name: function.name.clone(),
+        params: function.params.clone(),
+        generic_params: function.generic_params.clone(),
+        generic_bounds: function.generic_bounds.clone(),
+        attributes: function.attributes.clone(),
+        is_async: function.is_async,
+        return_type: function.return_type.clone(),
+        return_origin: function.return_origin.clone(),
         owner_model,
         locals: function
             .locals
             .iter()
             .map(|local| (local.id, local.ty.clone(), local.parameter))
             .collect(),
+        values: function
+            .expressions
+            .iter()
+            .map(ResourceValue::from_frontend)
+            .collect(),
+        temporary_values: function.temporary_values.clone(),
         blocks,
         entry: function.ownership_cfg.entry,
     })
@@ -984,6 +1368,7 @@ pub fn lower(module: &FrontendModule) -> Result<ResourceSsaModule, Vec<ResourceI
     if errors.is_empty() {
         Ok(ResourceSsaModule {
             functions,
+            metadata: module_metadata(module),
             source: module.clone(),
         })
     } else {
@@ -994,13 +1379,36 @@ pub fn lower(module: &FrontendModule) -> Result<ResourceSsaModule, Vec<ResourceI
 pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
     let mut errors = Vec::new();
     let mut names = BTreeSet::new();
+    if module.metadata != module_metadata(&module.source) {
+        errors.push(ResourceIrError {
+            function: "<módulo>".into(),
+            message: "metadata modular Resource no coincide con los hechos tipados verificados"
+                .into(),
+        });
+    }
     if module.source.functions.len() != module.functions.len()
         || module
             .source
             .functions
             .iter()
             .zip(&module.functions)
-            .any(|(source, lowered)| source.name != lowered.name)
+            .any(|(source, lowered)| {
+                source.name != lowered.name
+                    || source.params != lowered.params
+                    || source.generic_params != lowered.generic_params
+                    || source.generic_bounds != lowered.generic_bounds
+                    || source.attributes != lowered.attributes
+                    || source.is_async != lowered.is_async
+                    || source.return_type != lowered.return_type
+                    || source.return_origin != lowered.return_origin
+                    || source
+                        .locals
+                        .iter()
+                        .map(|local| (local.id, local.ty.clone(), local.parameter))
+                        .collect::<Vec<_>>()
+                        != lowered.locals
+                    || source.temporary_values != lowered.temporary_values
+            })
     {
         errors.push(ResourceIrError {
             function: "<módulo>".into(),
@@ -1015,6 +1423,80 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
             });
         }
         let local_count = function.locals.len();
+        for (index, value) in function.values.iter().enumerate() {
+            let mut invalid = value.id.0 as usize != index;
+            let child_exists = |child: ValueId| {
+                function
+                    .values
+                    .get(child.0 as usize)
+                    .is_some_and(|candidate| candidate.id == child)
+            };
+            let valid_kind = match &value.kind {
+                ResourceValueOperation::Bool(_) => value.ty == Type::Bool,
+                ResourceValueOperation::I64(_) => value.ty == Type::I64,
+                ResourceValueOperation::F64Bits(_) => value.ty == Type::F64,
+                ResourceValueOperation::String(_) => value.ty == Type::String,
+                ResourceValueOperation::Local(local) => function
+                    .locals
+                    .get(local.0 as usize)
+                    .is_some_and(|(id, ty, _)| id == local && ty == &value.ty),
+                ResourceValueOperation::Symbol(_) => true,
+                ResourceValueOperation::Unary { operand, .. }
+                | ResourceValueOperation::Try(operand)
+                | ResourceValueOperation::Await(operand) => child_exists(*operand),
+                ResourceValueOperation::Binary { left, right, .. } => {
+                    child_exists(*left) && child_exists(*right)
+                }
+                ResourceValueOperation::Call {
+                    callee,
+                    arguments,
+                    argument_modes,
+                    expected_argument_types,
+                    ..
+                } => {
+                    let receiver_exists = match callee {
+                        ResourceCallable::Method { receiver, .. } => child_exists(*receiver),
+                        ResourceCallable::Value(callee) => child_exists(*callee),
+                        ResourceCallable::Named(_) => true,
+                    };
+                    receiver_exists
+                        && arguments.iter().all(|argument| child_exists(*argument))
+                        && arguments.len() == argument_modes.len()
+                        && arguments.len() == expected_argument_types.len()
+                        && arguments
+                            .iter()
+                            .zip(argument_modes.iter().zip(expected_argument_types))
+                            .all(|(argument, (mode, expected))| {
+                                (*mode == ParamMode::Read && *expected == Type::AnyRead)
+                                    || function.values[argument.0 as usize].ty == *expected
+                            })
+                }
+                ResourceValueOperation::Field { base, .. } => child_exists(*base),
+                ResourceValueOperation::Index { base, index } => {
+                    child_exists(*base) && child_exists(*index)
+                }
+                ResourceValueOperation::Lambda { body, .. } => child_exists(*body),
+                ResourceValueOperation::List(items) => items.iter().all(|item| child_exists(*item)),
+                ResourceValueOperation::Map(entries) => entries
+                    .iter()
+                    .all(|(key, value)| child_exists(*key) && child_exists(*value)),
+            };
+            invalid |= !valid_kind;
+            if invalid {
+                errors.push(ResourceIrError {
+                    function: function.name.clone(),
+                    message: format!(
+                        "Resource ValueId {} tiene tipo, identidad o referencias inconsistentes: {:?} {:?}",
+                        value.id.0, value.ty, value.kind
+                    ),
+                });
+            }
+        }
+        let expression_types = function
+            .values
+            .iter()
+            .map(|value| (value.id, &value.ty))
+            .collect::<std::collections::BTreeMap<_, _>>();
         let mut allocation_ids = BTreeSet::new();
         let mut dynamic_ids = BTreeSet::new();
         let mut value_ids = BTreeSet::new();
@@ -1034,6 +1516,43 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                     continue;
                 }
                 match instruction {
+                    ResourceInstruction::ListRead {
+                        call,
+                        container,
+                        operation,
+                        arguments,
+                        signature,
+                    } => {
+                        let signature_matches = expression_types
+                            .get(container)
+                            .is_some_and(|ty| *ty == &signature.container_type)
+                            && expression_types
+                                .get(call)
+                                .is_some_and(|ty| *ty == &signature.result_type)
+                            && arguments.len() == signature.argument_types.len()
+                            && arguments.iter().zip(&signature.argument_types).all(
+                                |(argument, ty)| {
+                                    expression_types
+                                        .get(argument)
+                                        .is_some_and(|actual| *actual == ty)
+                                },
+                            );
+                        let operation_matches = matches!(operation, ListReadOperation::Get)
+                            && matches!(&signature.container_type, Type::Vega { head, args, .. }
+                                if head == "List" && args.as_slice() == [Type::I64])
+                            && signature.argument_types.as_slice() == [Type::I64]
+                            && matches!(&signature.result_type, Type::Vega { head, args, .. }
+                                if head == "Option" && args.as_slice() == [Type::I64]);
+                        if !signature_matches || !operation_matches {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message: format!(
+                                    "ListRead {:?} no conserva tipos de argumentos/receptor/retorno verificados",
+                                    operation
+                                ),
+                            });
+                        }
+                    }
                     ResourceInstruction::Allocate {
                         allocation,
                         value,
@@ -1110,7 +1629,9 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                     } => {
                         if !value_ids.insert(*value)
                             || owner_slot.is_some_and(|slot| slot.0 as usize >= local_count)
-                            || arguments.iter().any(|argument| argument == value)
+                            || arguments.iter().any(|argument| {
+                                argument == value || !expression_types.contains_key(argument)
+                            })
                         {
                             errors.push(ResourceIrError {
                                 function: function.name.clone(),
@@ -1137,6 +1658,37 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                                 message: format!(
                                     "ConstructStruct '{}' no conserva el OwnerId tipado de ValueId {}",
                                     name, value.0
+                                ),
+                            });
+                        }
+                        let layout = module
+                            .source
+                            .layouts
+                            .iter()
+                            .find(|layout| layout.name == *name);
+                        let fields_match = layout
+                            .and_then(|layout| {
+                                binding.and_then(|binding| {
+                                    concrete_struct_field_types(layout, &binding.ty)
+                                })
+                            })
+                            .is_some_and(|fields| {
+                                fields.len() == arguments.len()
+                                    && fields.iter().zip(arguments).all(|(field, argument)| {
+                                        expression_types
+                                            .get(argument)
+                                            .and_then(|ty| {
+                                                crate::drop_glue::layout_type_from_ir_type(ty).ok()
+                                            })
+                                            .is_some_and(|actual| actual == *field)
+                                    })
+                            });
+                        if !fields_match {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message: format!(
+                                    "ConstructStruct '{}' no coincide con el layout concreto y los tipos de sus campos",
+                                    name
                                 ),
                             });
                         }
@@ -1296,6 +1848,35 @@ pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
                             });
                         }
                     }
+                    ResourceInstruction::MapRead {
+                        call,
+                        container,
+                        arguments,
+                        ..
+                    } => {
+                        let container_is_map = expression_types.get(container).is_some_and(|ty| {
+                            matches!(
+                                ty,
+                                Type::Vega {
+                                    head,
+                                    ownership: crate::verified_ir::ValueOwnership::Owned,
+                                    ..
+                                } if head == "Map"
+                            )
+                        });
+                        if !expression_types.contains_key(call)
+                            || !expression_types.contains_key(container)
+                            || arguments
+                                .iter()
+                                .any(|argument| !expression_types.contains_key(argument))
+                            || !container_is_map
+                        {
+                            errors.push(ResourceIrError {
+                                function: function.name.clone(),
+                                message: "MapRead referencia ValueId inexistente o un contenedor que no es Map propietario".into(),
+                            });
+                        }
+                    }
                     ResourceInstruction::ListMutate {
                         container,
                         inserted_id,
@@ -1428,14 +2009,24 @@ pub fn lower_to_low_level(
     };
 
     ResourceLowLevelModule {
+        metadata: module.metadata.clone(),
         source: module.source.clone(),
         functions: module
             .functions
             .iter()
             .map(|function| ResourceLowLevelFunction {
                 name: function.name.clone(),
+                params: function.params.clone(),
+                generic_params: function.generic_params.clone(),
+                generic_bounds: function.generic_bounds.clone(),
+                attributes: function.attributes.clone(),
+                is_async: function.is_async,
+                return_type: function.return_type.clone(),
+                return_origin: function.return_origin.clone(),
                 owner_model: function.owner_model.clone(),
                 locals: function.locals.clone(),
+                values: function.values.clone(),
+                temporary_values: function.temporary_values.clone(),
                 entry: crate::verified_ir::BlockId(function.entry),
                 blocks: function
                     .blocks
@@ -1498,8 +2089,17 @@ pub fn from_low_level(
                 .collect::<Result<Vec<_>, String>>()?;
             Ok(ResourceSsaFunction {
                 name: function.name.clone(),
+                params: function.params.clone(),
+                generic_params: function.generic_params.clone(),
+                generic_bounds: function.generic_bounds.clone(),
+                attributes: function.attributes.clone(),
+                is_async: function.is_async,
+                return_type: function.return_type.clone(),
+                return_origin: function.return_origin.clone(),
                 owner_model: function.owner_model.clone(),
                 locals: function.locals.clone(),
+                values: function.values.clone(),
+                temporary_values: function.temporary_values.clone(),
                 blocks,
                 entry: function.entry.0,
             })
@@ -1507,6 +2107,7 @@ pub fn from_low_level(
         .collect::<Result<Vec<_>, String>>()
         .map(|functions| ResourceSsaModule {
             functions,
+            metadata: module.metadata.clone(),
             source: module.source.clone(),
         })
 }
@@ -1526,6 +2127,13 @@ mod tests {
         let location = crate::owner_model::OwnerLocation::Temporary(value);
         let mut function = ResourceSsaFunction {
             name: "main".into(),
+            params: Vec::new(),
+            generic_params: Vec::new(),
+            generic_bounds: Vec::new(),
+            attributes: Vec::new(),
+            is_async: false,
+            return_type: Type::Unit,
+            return_origin: None,
             owner_model: crate::owner_model::OwnerFunction {
                 name: "main".into(),
                 function_index: 0,
@@ -1551,6 +2159,8 @@ mod tests {
                 entry: 0,
             },
             locals: Vec::new(),
+            values: Vec::new(),
+            temporary_values: Vec::new(),
             blocks: Vec::new(),
             entry: 0,
         };
@@ -1573,6 +2183,13 @@ mod tests {
         let location = crate::owner_model::OwnerLocation::Temporary(value);
         let function = ResourceSsaFunction {
             name: "main".into(),
+            params: Vec::new(),
+            generic_params: Vec::new(),
+            generic_bounds: Vec::new(),
+            attributes: Vec::new(),
+            is_async: false,
+            return_type: Type::Unit,
+            return_origin: None,
             owner_model: crate::owner_model::OwnerFunction {
                 name: "main".into(),
                 function_index: 0,
@@ -1598,6 +2215,8 @@ mod tests {
                 entry: 0,
             },
             locals: Vec::new(),
+            values: Vec::new(),
+            temporary_values: Vec::new(),
             blocks: Vec::new(),
             entry: 0,
         };
@@ -1609,6 +2228,13 @@ mod tests {
         let value = ValueId(4);
         let mut function = ResourceSsaFunction {
             name: "main".into(),
+            params: Vec::new(),
+            generic_params: Vec::new(),
+            generic_bounds: Vec::new(),
+            attributes: Vec::new(),
+            is_async: false,
+            return_type: Type::Unit,
+            return_origin: None,
             owner_model: crate::owner_model::OwnerFunction {
                 name: "main".into(),
                 function_index: 0,
@@ -1624,6 +2250,8 @@ mod tests {
                 entry: 0,
             },
             locals: Vec::new(),
+            values: Vec::new(),
+            temporary_values: Vec::new(),
             blocks: Vec::new(),
             entry: 0,
         };

@@ -1,0 +1,7 @@
+{
+  "label": "fixture-resource_ssa_list_int-asm",
+  "mode": "backend-audit",
+  "seed": 50266,
+  "reason": "backend ASM String: main: AssignPlace ASM requiere un campo Struct\n",
+  "expected_accept": true
+}

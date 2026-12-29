@@ -1,0 +1,39 @@
+fn relay(values: own List[Int]) -> List[Int]:
+    values
+
+fn main():
+    var values: List[Int] = relay([10, 20, 30])
+    print(values.len())
+    print(values.is_empty())
+    print(values.contains(20))
+    print(values.contains(99))
+
+    match values.get(0):
+        Some(value) -> print(value)
+        None -> print(-1)
+
+    values.push(40)
+    values[1] = 25
+    print(values.contains(25))
+
+    match values.get(3):
+        Some(value) -> print(value)
+        None -> print(-2)
+
+    match values.get(-1):
+        Some(value) -> print(-3)
+        None -> print(100)
+
+    match values.pop():
+        Some(value) -> print(value)
+        None -> print(-4)
+
+    var copied: List[Int] = values.clone()
+    for value in copied:
+        print(value)
+
+    values.clear()
+    print(values.is_empty())
+    match values.pop():
+        Some(value) -> print(value)
+        None -> print(-5)

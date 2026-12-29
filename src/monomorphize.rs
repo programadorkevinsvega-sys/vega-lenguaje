@@ -536,7 +536,16 @@ pub fn build_runtime_instances(
             match crate::drop_glue::layout_type_from_ir_type(ty) {
                 Ok(root) => {
                     if let Some(plan) = drop_plans.get(&root) {
-                        function_drop_plans.push((root, plan.clone()));
+                        // Aggregate layout-only plans exist for concrete
+                        // structs whose fields have no destructor. They are
+                        // useful to backend layout consumers, but must not be
+                        // included in the monomorphized Drop fingerprint.
+                        match crate::drop_glue::DropGluePlan::build(&verified_layouts, root.clone())
+                        {
+                            Ok(Some(_)) => function_drop_plans.push((root, plan.clone())),
+                            Ok(None) => {}
+                            Err(plan_errors) => errors.extend(plan_errors),
+                        }
                     } else {
                         match crate::drop_glue::DropGluePlan::build(&verified_layouts, root.clone()) {
                             Ok(None) => {}

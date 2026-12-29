@@ -1,0 +1,53 @@
+struct SourceError:
+    message: String
+    detail: String
+
+struct ApiError:
+    message: String
+
+impl From[SourceError] for ApiError:
+    fn from(error: own SourceError) -> ApiError:
+        return ApiError(error.message)
+
+impl From[String] for ApiError:
+    fn from(error: read String) -> ApiError:
+        print(error)
+        return ApiError("converted from a borrowed source error")
+
+fn maybe(ok: Bool, message: own String) -> Result[Unit, SourceError]:
+    if ok:
+        return Ok(unit)
+    return Err(SourceError(message + " with converted heap storage", "secondary detail also owns heap storage" + " and it is dropped"))
+
+fn maybe_borrowed(ok: Bool) -> Result[Unit, String]:
+    if ok:
+        return Ok(unit)
+    return Err("borrowed source owns this heap buffer" + " and is later dropped")
+
+fn propagate(first: Bool, second: Bool) -> Result[Unit, ApiError]:
+    var local = "local value kept alive before conversion" + " using an owned buffer"
+    maybe(first, "first failure with a heap allocated payload")?
+    maybe(second, "second failure with another heap payload")?
+    print(local)
+    return Ok(unit)
+
+fn propagate_borrowed(ok: Bool) -> Result[Unit, ApiError]:
+    maybe_borrowed(ok)?
+    return Ok(unit)
+
+fn show(result: own Result[Unit, ApiError]):
+    match result:
+        Ok(_) -> print("ok")
+        Err(error) -> print(error.message)
+
+fn show_borrowed(result: own Result[Unit, ApiError]):
+    match result:
+        Ok(_) -> print("borrowed ok")
+        Err(error) -> print(error.message)
+
+fn main():
+    show(propagate(true, true))
+    show(propagate(false, true))
+    show(propagate(true, false))
+    show_borrowed(propagate_borrowed(true))
+    show_borrowed(propagate_borrowed(false))

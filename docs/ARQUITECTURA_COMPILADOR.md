@@ -2,6 +2,20 @@
 
 > **Decisión arquitectónica aprobada.** Este documento define la arquitectura objetivo y sus invariantes. Distingue expresamente el diseño aprobado de las partes que ya están implementadas.
 
+La decisión formal aprobada y diferida hasta el cierre real de P0 está en [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md); su semántica y roadmap son [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md) y [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md). VFV se conectará a las IR y transformaciones existentes; no agrega otra semántica ni reemplaza la arquitectura descrita aquí.
+
+La experiencia de diagnóstico y consulta para humanos/agentes está aprobada como extensión transversal posterior a P0. Su diseño, schema y roadmap están en [EXPERIENCIA_DESARROLLADOR_AGENTES.md](EXPERIENCIA_DESARROLLADOR_AGENTES.md), [DIAGNOSTICOS_Y_EXPLICACIONES.md](DIAGNOSTICOS_Y_EXPLICACIONES.md), [INTERFAZ_AGENTES_IA.md](INTERFAZ_AGENTES_IA.md) y [ROADMAP_DX_AX.md](ROADMAP_DX_AX.md). Todos los adaptadores reutilizarán la arquitectura y semántica de este compilador; no agregan otro frontend.
+
+Las ampliaciones aprobadas para servicios IA/LSP/MCP, paralelismo y hardware, y Verified Bootstrap se conectan a esta arquitectura en [VEGA_AI_INTEGRATION.md](VEGA_AI_INTEGRATION.md), [COMPUTACION_PARALELA_VEGA.md](COMPUTACION_PARALELA_VEGA.md), [ACELERACION_HARDWARE_VEGA.md](ACELERACION_HARDWARE_VEGA.md), [VEGA_VERIFIED_BOOTSTRAP.md](VEGA_VERIFIED_BOOTSTRAP.md) y [VEGA_TRUST_CHAIN.md](VEGA_TRUST_CHAIN.md). Usan el frontend y las IR canónicas; no agregan un pipeline semántico paralelo.
+
+## Política de implementación inicial
+
+La implementación actual del compilador y del tooling host permanece en Rust. La migración progresiva a Vega es una meta posterior condicionada por equivalencia, pruebas y Verified Bootstrap; LSP/MCP pueden permanecer en Rust y Lean 4 es el kernel inicial de VFV. La política completa está en [IMPLEMENTATION_LANGUAGE_POLICY.md](IMPLEMENTATION_LANGUAGE_POLICY.md).
+
+## Estado real de desacoplamiento
+
+El objetivo arquitectónico es que los backends consuman bundles verificables autocontenidos, sin consultar AST/expresiones frontend para decidir layout, Drop, ownership o soporte. En el código revisado, la creación de Resource SSA y planes Drop aún parte de `Module.frontend`, y `ResourceSsaModule.source` se usa para verificar metadata/firma. La emisión C puede ser frontend-free en su función final, pero eso no significa que todo `VerifiedBackendModule` lo sea. Este punto permanece como trabajo técnico pendiente; no se debe describir como resuelto por una prueba que vacía únicamente la procedencia en el emisor.
+
 ## 1. Decisión principal
 
 Vega tendrá **un solo lenguaje, una sola semántica y un solo frontend**, que producirá una **IR intermedia verificada de Vega**. Los backends C y ASM serán independientes entre sí y consumirán esa IR.

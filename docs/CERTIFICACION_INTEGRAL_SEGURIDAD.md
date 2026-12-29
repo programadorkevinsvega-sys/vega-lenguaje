@@ -2,6 +2,8 @@
 
 Este documento define el objetivo de aceptación para cerrar la seguridad de memoria y concurrencia de Vega. Complementa `ESPECIFICACION_V0.md`; no cambia la sintaxis ni convierte una capacidad planificada en una garantía implementada.
 
+La futura verificación matemática de propiedades y transformaciones se define en [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md). No sustituye este gate de seguridad: tests, sanitizers y auditorías de este documento no son pruebas matemáticas, y certificados formales tampoco eliminan hipótesis sobre bibliotecas FFI, toolchains, runtime o hardware. El inicio de implementación VFV depende del cierre P0 y está fijado en [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md).
+
 ## Regla de aceptación global
 
 El compilador solo acepta una operación si puede demostrar su semántica mediante:

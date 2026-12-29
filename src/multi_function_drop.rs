@@ -1489,6 +1489,7 @@ mod tests {
             borrow_contracts: Vec::new(),
             external_calls: Vec::new(),
             external_generics: Vec::new(),
+            from_conversions: Vec::new(),
             monomorphized_instances: Vec::new(),
         }
     }
@@ -1914,6 +1915,7 @@ mod tests {
             borrow_contracts: Vec::new(),
             external_calls: Vec::new(),
             external_generics: Vec::new(),
+            from_conversions: Vec::new(),
             monomorphized_instances: Vec::new(),
         };
         let paths = selected_paths(&module.functions);

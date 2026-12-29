@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:vega:check-result:v1",
+  "title": "Vega Check Result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "ok",
+    "command",
+    "compiler",
+    "language_version",
+    "diagnostics"
+  ],
+  "properties": {
+    "schema": {
+      "const": "vega.check.v1"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "command": {
+      "const": "check"
+    },
+    "compiler": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commit": {
+          "type": "string"
+        },
+        "build_id": {
+          "type": "string"
+        }
+      }
+    },
+    "language_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "project": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "backend": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "target": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:vega:diagnostic:v2"
+      }
+    },
+    "capabilities_used": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": [
+              "specified",
+              "frontend_recognized",
+              "ir_represented",
+              "verified",
+              "implemented",
+              "certified",
+              "partial",
+              "experimental",
+              "planned",
+              "unsupported"
+            ]
+          },
+          "evidence_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "blocked_by": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "documentation_topic": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "exit_code": {
+      "type": "integer"
+    },
+    "timings_ms": {
+      "type": "number",
+      "minimum": 0
+    },
+    "source_revision": {
+      "type": "string"
+    }
+  }
+}

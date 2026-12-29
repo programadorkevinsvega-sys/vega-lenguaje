@@ -905,6 +905,9 @@ typedef struct lg_option_i64 {
     int64_t value;
 } lg_option_i64;
 
+/* Validación estructural O(1): los IDs de cada slot se verifican al
+ * retirarlos mediante lg_runtime_retire_id. No se recorre la lista en cada
+ * push/reserve, lo que convertiría el crecimiento amortizado en O(n²). */
 static inline void lg_list_i64_validate(const lg_list_i64 *list) {
     if (list == NULL || list->len < 0 || list->cap < 0 || list->len > list->cap) {
         lg_panic("estado lg_list_i64 invalido");
@@ -917,11 +920,6 @@ static inline void lg_list_i64_validate(const lg_list_i64 *list) {
     }
     if (list->ptr == NULL || list->ids == NULL) {
         lg_panic("buffer lg_list_i64 ausente");
-    }
-    for (int64_t i = 0; i < list->len; i++) {
-        if (list->ids[i] == 0) {
-            lg_panic("ID de elemento lg_list_i64 ausente");
-        }
     }
 }
 
@@ -1152,6 +1150,8 @@ typedef struct lg_list_owned_str_view {
     int64_t len;
 } lg_list_owned_str_view;
 
+/* La comprobación del encabezado es O(1). Cada String se valida al
+ * leerlo/clonarlo, extraerlo o destruirlo; cada ID se valida al retirarlo. */
 static inline void lg_list_owned_str_validate(const lg_list_owned_str *list) {
     if (list == NULL || list->len < 0 || list->cap < 0 || list->len > list->cap) {
         lg_panic("estado lg_list_owned_str invalido");
@@ -1164,15 +1164,6 @@ static inline void lg_list_owned_str_validate(const lg_list_owned_str *list) {
     }
     if (list->ptr == NULL || list->ids == NULL) {
         lg_panic("buffer lg_list_owned_str ausente");
-    }
-    for (int64_t i = 0; i < list->len; i++) {
-        if (list->ids[i] == 0) {
-            lg_panic("ID de elemento lg_list_owned_str ausente");
-        }
-        lg_owned_str_validate(&list->ptr[i]);
-        if (!list->ptr[i].active) {
-            lg_panic("String inactivo dentro de lg_list_owned_str");
-        }
     }
 }
 
@@ -1283,6 +1274,10 @@ static inline bool lg_list_owned_str_pop(lg_list_owned_str *list, lg_owned_str *
         return false;
     }
     int64_t index = list->len - 1;
+    lg_owned_str_validate(&list->ptr[index]);
+    if (!list->ptr[index].active) {
+        lg_panic("String inactivo dentro de lg_list_owned_str");
+    }
     *out = list->ptr[index];
     list->ptr[index] = (lg_owned_str){ 0 };
     lg_runtime_retire_id(&list->ids[index]);
@@ -2031,7 +2026,7 @@ if (source->is_some) lg_owned_str_drop(&source->value);
 }
 }
 static inline lg_owned_str lg_option_Str_unwrap(lg_option_Str *source) {
-if (source == NULL || source->active != 1 || !source->is_some) lg_panic("unwrap de Option vacía");
+if (source == NULL || source->active != 1 || !source->is_some) lg_panic("unwrap sobre None");
 lg_owned_str result = lg_owned_str_move(&source->value);
 source->is_some = false;
 return result;
@@ -2040,9 +2035,6 @@ static inline void lg_drop_Caja_Int(lg_Caja_Int *value);
 static inline void lg_drop_Caja_Str(lg_Caja_Str *value);
 static inline void lg_drop_Request(lg_Request *value);
 static inline void lg_drop_Caja_Int(lg_Caja_Int *value) {
-    if (value == NULL) return;
-    lg_Caja_Int remaining = *value;
-    memset(value, 0, sizeof(*value));
 }
 static inline void lg_drop_Caja_Str(lg_Caja_Str *value) {
     lg_owned_str_drop(&value->f_valor);
@@ -2051,6 +2043,7 @@ static inline void lg_drop_Request(lg_Request *value) {
     if (value == NULL) return;
     lg_Request remaining = *value;
     memset(value, 0, sizeof(*value));
+    (void)remaining;
     lg_owned_str_drop(&remaining.f_headers);
     lg_owned_str_drop(&remaining.f_body);
     lg_owned_str_drop(&remaining.f_path);

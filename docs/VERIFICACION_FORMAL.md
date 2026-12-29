@@ -141,6 +141,8 @@ La IA puede sugerir fórmulas, invariantes, lemas o términos de prueba. No pued
 
 VFV se ampliará usando la misma semántica y los mismos tipos canónicos de Vega. Las futuras familias numéricas (`Float16`, `BFloat16`, `Complex`, `Rational`, `Decimal`, `Quantity`, vectores, matrices, tensores y NDArray), autodiferenciación, colecciones, concurrencia, FFI, Web, Data, RPC, Protobuf/gRPC, contratos de APIs, backend nativo y self-hosting requieren definir sus dominios, operaciones y efectos en la semántica común y probar las transformaciones que los consumen. No se crean dialectos o lógicas por área.
 
+El ecosistema de adaptadores LSP/MCP se conecta mediante [VEGA_AI_INTEGRATION.md](VEGA_AI_INTEGRATION.md); paralelismo y hardware mediante [COMPUTACION_PARALELA_VEGA.md](COMPUTACION_PARALELA_VEGA.md) y [ACELERACION_HARDWARE_VEGA.md](ACELERACION_HARDWARE_VEGA.md); la extensión hacia la confianza de las herramientas mediante [VEGA_VERIFIED_BOOTSTRAP.md](VEGA_VERIFIED_BOOTSTRAP.md) y [VEGA_TRUST_CHAIN.md](VEGA_TRUST_CHAIN.md). Estas áreas no crean un kernel o una semántica adicional.
+
 ## 9. Estado actual
 
 En el estado de esta decisión, Vega tiene análisis y verificadores implementados con evidencia de tests y CI, Verified IR y Resource SSA en los subconjuntos documentados, y backends con límites propios. No hay sintaxis `requires`/`ensures`, núcleo VFV integrado, certificados formales de usuario ni cadena de preservación demostrada de frontend a ejecutable. Por tanto, Vega está en el nivel 1 para las capacidades observadas y pendientes de alcance; no debe presentarse como nivel 2 o 3.

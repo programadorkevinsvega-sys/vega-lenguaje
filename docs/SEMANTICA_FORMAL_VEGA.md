@@ -8,6 +8,8 @@ La formalización explica las reglas normativas que Vega ya tiene. No resuelve u
 
 La semántica formal será un modelo matemático de referencia para pruebas y teoremas. El pipeline ejecutable sigue usando una sola AST, una sola Verified IR/Resource SSA canónica y los hechos tipados/ownership ya verificados. Una representación matemática auxiliar de estados no se usa para generar código ni introduce una ruta de compilación.
 
+La semántica de concurrencia, aceleradores y reconstrucción de herramientas se formaliza por extensiones dependientes dentro de este mismo modelo: [COMPUTACION_PARALELA_VEGA.md](COMPUTACION_PARALELA_VEGA.md), [ACELERACION_HARDWARE_VEGA.md](ACELERACION_HARDWARE_VEGA.md) y [VEGA_VERIFIED_BOOTSTRAP.md](VEGA_VERIFIED_BOOTSTRAP.md). Sus operaciones siguen pendientes de reglas y teoremas, y no se incorporan por esta referencia.
+
 ## 2. Juicios y contextos
 
 La primera formalización (VF1) definirá juicios para un subconjunto existente, por ejemplo:

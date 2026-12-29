@@ -8,6 +8,8 @@ La decisión transversal aprobada para la etapa posterior al cierre P0 es [Vega 
 
 La decisión DX/AX —diagnósticos tutoriales, capacidades consultables y herramientas neutrales para humanos/agentes— se documenta en [EXPERIENCIA_DESARROLLADOR_AGENTES.md](EXPERIENCIA_DESARROLLADOR_AGENTES.md), [DIAGNOSTICOS_Y_EXPLICACIONES.md](DIAGNOSTICOS_Y_EXPLICACIONES.md), [INTERFAZ_AGENTES_IA.md](INTERFAZ_AGENTES_IA.md) y [ROADMAP_DX_AX.md](ROADMAP_DX_AX.md). Es un diseño futuro: no cambia la sintaxis ni convierte capacidades planificadas en APIs disponibles.
 
+La ampliación transversal AI/LSP/MCP, paralelismo/aceleración y Verified Bootstrap está especificada en [VEGA_AI_INTEGRATION.md](VEGA_AI_INTEGRATION.md), [COMPUTACION_PARALELA_VEGA.md](COMPUTACION_PARALELA_VEGA.md), [ACELERACION_HARDWARE_VEGA.md](ACELERACION_HARDWARE_VEGA.md), [VEGA_VERIFIED_BOOTSTRAP.md](VEGA_VERIFIED_BOOTSTRAP.md) y [ROADMAP_AI_PARALLEL_BOOTSTRAP.md](ROADMAP_AI_PARALLEL_BOOTSTRAP.md). Son decisiones arquitectónicas futuras; no habilitan sintaxis, API, target o backend aún no implementados.
+
 ## 1. Objetivo
 
 Vega busca combinar la seguridad de memoria y ownership de Rust con una sintaxis sencilla y legible, cercana a Python. Se compila a código nativo mediante backends seleccionables de C o ensamblador y está orientado especialmente a backend, APIs y librerías.

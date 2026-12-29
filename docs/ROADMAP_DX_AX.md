@@ -4,6 +4,8 @@
 
 Arquitectura: [EXPERIENCIA_DESARROLLADOR_AGENTES.md](EXPERIENCIA_DESARROLLADOR_AGENTES.md). Contratos: [DIAGNOSTICOS_Y_EXPLICACIONES.md](DIAGNOSTICOS_Y_EXPLICACIONES.md) y [INTERFAZ_AGENTES_IA.md](INTERFAZ_AGENTES_IA.md). La misión completa está conservada en [MISION_DX_AX_COMPLETA.md](MISION_DX_AX_COMPLETA.md).
 
+La integración LSP/MCP se amplía en [VEGA_AI_INTEGRATION.md](VEGA_AI_INTEGRATION.md); sus fases IA-1/IA-2/IA-3 no cambian el orden DX1–DX6 definido aquí. El roadmap integrado con paralelismo y Verified Bootstrap es [ROADMAP_AI_PARALLEL_BOOTSTRAP.md](ROADMAP_AI_PARALLEL_BOOTSTRAP.md).
+
 ## 1. Gate para iniciar implementación DX1
 
 El gate de P0 es observable sobre un commit concreto y exige simultáneamente:

@@ -4,6 +4,8 @@
 
 La etapa posterior de demostración formal se define en [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md). La formalización probará relaciones de preservación sobre esta IR y Resource SSA canónicas; no introduce una IR formal ejecutable paralela ni cambia sus límites actuales. Véase [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md) y el gate de inicio en [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md).
 
+Las futuras operaciones paralelas/vectoriales y de acelerador deberán incorporarse a esta arquitectura común con efectos, memoria, ownership, layouts y relación de preservación explícitos; el diseño está en [COMPUTACION_PARALELA_VEGA.md](COMPUTACION_PARALELA_VEGA.md) y [ACELERACION_HARDWARE_VEGA.md](ACELERACION_HARDWARE_VEGA.md). No se declara que estas instrucciones estén actualmente modeladas.
+
 ## 1. Objetivo y reglas
 
 La IR es una representación semántica independiente de la CPU, del ABI y de los lenguajes de salida. No es C, no es ensamblador y no es una copia del AST.

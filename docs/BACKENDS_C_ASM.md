@@ -2,6 +2,8 @@
 
 La arquitectura normativa del compilador está definida en [ARQUITECTURA_COMPILADOR.md](ARQUITECTURA_COMPILADOR.md). Este documento concreta el comportamiento, límites y estado de los backends C y ASM.
 
+Las futuras operaciones paralelas y targets de acelerador deben preservar estos límites de backend y compartir los contratos semánticos; véase [ACELERACION_HARDWARE_VEGA.md](ACELERACION_HARDWARE_VEGA.md) y [ROADMAP_AI_PARALLEL_BOOTSTRAP.md](ROADMAP_AI_PARALLEL_BOOTSTRAP.md). La documentación no habilita lowering nuevo en C/ASM ni cambia el alcance de P0.
+
 La decisión aprobada para demostrar posteriormente la preservación de estos backends está en [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md), con semántica en [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md) y gates en [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md). Las pruebas diferenciales actuales siguen siendo evidencia empírica; no equivalen a demostraciones formales ni amplían los subconjuntos descritos aquí.
 
 ## Decisión de diseño

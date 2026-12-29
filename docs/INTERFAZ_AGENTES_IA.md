@@ -2,6 +2,8 @@
 
 > **Diseño aprobado, no disponible todavía.** La interfaz es neutral al proveedor/modelo/editor y opera sobre información del compilador Vega. CLI/JSON es la base local; los adaptadores LSP/MCP no son dependencias del lenguaje.
 
+La arquitectura de integración con editores y agentes, sus permisos y criterios de aceptación se amplía en [VEGA_AI_INTEGRATION.md](VEGA_AI_INTEGRATION.md). Este documento conserva los contratos JSON, privacidad y fuente canónica; no define un segundo catálogo.
+
 ## 1. Reglas
 
 - Las respuestas proceden de compilación, registro de capacidades, símbolos y documentación de la versión instalada.

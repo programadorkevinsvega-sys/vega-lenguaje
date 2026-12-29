@@ -4,6 +4,8 @@
 
 La arquitectura y los perfiles de garantía están en [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md). La base matemática está en [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md). La especificación normativa de lenguaje continúa siendo [ESPECIFICACION_V0.md](ESPECIFICACION_V0.md).
 
+La dependencia posterior entre VFV, concurrencia/hardware y Verified Bootstrap está en [ROADMAP_AI_PARALLEL_BOOTSTRAP.md](ROADMAP_AI_PARALLEL_BOOTSTRAP.md). Bootstrap no sustituye este roadmap: depende de su kernel y de certificados operativos.
+
 ## 1. Puerta de entrada: cierre real de P0
 
 VF1 **no inicia** mientras no haya evidencia sobre el commit de cierre que cumpla todos estos criterios:

@@ -242,9 +242,82 @@
             "type": "array",
             "minItems": 1,
             "items": {
-              "type": "string",
-              "minLength": 1
-            }
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "span",
+                    "expected_text_sha256"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "range_text_hash_matches"
+                    },
+                    "span": {
+                      "$ref": "#/$defs/span"
+                    },
+                    "expected_text_sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "symbol_id",
+                    "signature_sha256"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "symbol_binding_matches"
+                    },
+                    "symbol_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "signature_sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "snapshot_id"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "compiler_snapshot_matches"
+                    },
+                    "snapshot_id": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "edit_ranges_do_not_overlap"
+                    }
+                  }
+                }
+              ]
+            },
+            "description": "Predicados de máquina evaluables contra el mismo documento/snapshot. Se rechaza el fix si alguna precondición falla."
           },
           "post_validation": {
             "type": "string",

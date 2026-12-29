@@ -36,7 +36,7 @@ Los ejemplos incorrecto/correcto son versionados junto al registro/doc y se clas
 
 ## 4. Schema JSON v1
 
-La fuente de validación es [`schemas/vega-diagnostic-v1.schema.json`](schemas/vega-diagnostic-v1.schema.json), JSON Schema Draft 2020-12. Campos top-level desconocidos se rechazan para detectar errores de spelling; extensiones van bajo `extensions`. El schema exige campos de identidad y salida, y permite spans/explicación contextual donde aplican.
+La fuente de validación es [`schemas/vega-diagnostic-v1.schema.json`](schemas/vega-diagnostic-v1.schema.json), JSON Schema Draft 2020-12. Los códigos se asignan en [`schemas/vega-diagnostic-codes-v1.json`](schemas/vega-diagnostic-codes-v1.json); no se reutilizan y su estado distingue reservas planificadas de códigos realmente emitidos. Campos top-level desconocidos se rechazan para detectar errores de spelling; extensiones van bajo `extensions`. El schema exige campos de identidad y salida, y permite spans/explicación contextual donde aplican.
 
 Política de evolución: `schema` identifica la versión mayor; campos opcionales compatibles pueden añadirse dentro de v1 solo si consumidores ignoran campos desconocidos dentro de `extensions` (los top-level permanecen cerrados). Cambio de tipo, significado o campos obligatorios requiere v2. JSON Schema valida forma, no exactitud semántica; tests comprueban que referencias/códigos/fixes existan y sean válidos.
 
@@ -70,15 +70,35 @@ Aplicabilidad:
 - `manual`: orientación sin edición automática segura.
 - Sin fix: declarar por qué el compilador no puede sugerir una transformación segura.
 
-Cada fix define uno o más text edits no solapados contra una versión/hash de archivo, texto propuesto, resumen, precondiciones y efectos. Se vuelve a ejecutar frontend/IR/gates después de editar. Que el nuevo programa compile no demuestra equivalencia con la intención original. Los fixes no eliminan avisos automáticamente ni debilitan pruebas.
+Cada fix define uno o más text edits no solapados contra una versión y hash SHA-256 del documento, texto propuesto, precondiciones evaluables, resumen, efectos y un paso de revalidación posterior. El cliente rechaza el fix si el documento cambió desde el snapshot usado para calcularlo. Se vuelve a ejecutar frontend/IR/gates después de editar. Que el nuevo programa compile no demuestra equivalencia con la intención original. Los fixes no eliminan avisos automáticamente ni debilitan pruebas.
 
-## 7. Cobertura y pruebas futuras
+## 7. Contratos JSON de máquina
+
+Los schemas versionados adicionales se encuentran en `docs/schemas/`:
+
+| Contrato | Schema |
+|---|---|
+| Resultado de `vega check` | `vega-check-result-v1.schema.json` |
+| Resultado de `vega build` | `vega-build-result-v1.schema.json` |
+| Consulta de capacidades | `vega-capabilities-v1.schema.json` |
+| Contexto de proyecto para agentes | `vega-agent-context-v1.schema.json` |
+| Símbolos y firmas | `vega-symbol-signature-v1.schema.json` |
+| Resultados de pruebas | `vega-test-results-v1.schema.json` |
+| Estado de pruebas formales | `vega-proof-status-v1.schema.json` |
+| Resultado estructurado de tool MCP | `vega-mcp-tool-result-v1.schema.json` |
+| Error de herramienta MCP | `vega-mcp-error-v1.schema.json` |
+| Diagnóstico individual | `vega-diagnostic-v1.schema.json` |
+| Registro de códigos | `vega-diagnostic-codes-v1.json` |
+
+Estos contratos fijan formatos planeados; no declaran implementados comandos, LSP, MCP ni un kernel formal. El envelope de transporte MCP sigue siendo el protocolo MCP versionado por el adaptador; los schemas Vega describen su contenido estructurado.
+
+## 8. Cobertura y pruebas futuras
 
 Un diagnóstico público solo se considera cubierto si tiene código en el registro, fixture que lo dispara, schema válido, mensaje/salida humana, explicación offline y al menos una expectativa de span. Cada sugerencia tiene fixtures positivos y negativos que prueban el código resultante. Se detectan códigos duplicados, docs faltantes, links inválidos, `explain` ausente, JSON inválido y cambios incompatibles de schema.
 
 Fuentes por componente: lexer/parser/names/typeck/ownership/traits/generics/monomorphization; Verified IR, Resource SSA, layouts/Drop; codegen C/ASM/Rust; toolchain/ABI/FFI; runtime; paquetes/dependencies; VFV futuro. El origen conserva phase/producer para explicar hasta dónde llegó el pipeline. Un rechazo de backend no se reetiqueta como error de tipo ni como falta de semántica del lenguaje.
 
-## 8. SARIF y LSP
+## 9. SARIF y LSP
 
 SARIF se deriva del diagnóstico canónico y mapea reglas, ubicaciones, severidad y artefactos; campos Vega extra se preservan como propiedades SARIF. No es el almacenamiento fuente ni la única interfaz. LSP publica diagnósticos como complemento de editor y los custom data preservan code/diagnostic ID; los clientes que no entiendan extensiones mantienen una ubicación/mensaje útil.
 

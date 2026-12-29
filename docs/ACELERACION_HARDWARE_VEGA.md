@@ -30,6 +30,10 @@ Cada cola/stream declarará el orden garantizado dentro de ella. No se presume o
 
 Los atomics device exponen únicamente órdenes y scopes que el target soporte y cuya correspondencia semántica esté documentada. No se supone que un atomic host sea automáticamente interoperable con un atomic device. Fallos de enqueue, launch, transferencia o sincronización deben dejar los buffers en estados de ownership/Drop válidos.
 
+### Modelo de fallos de dispositivo
+
+El contrato de dispositivo debe distinguir al menos: fallo de asignación, transferencia parcial/fallida, error de enqueue/launch, excepción o fault del kernel cuando el runtime la exponga, timeout, cancelación, pérdida/reset del dispositivo y fallo de sincronización. Debe definir qué operaciones pueden haber producido efectos antes del error, cómo se informa el error y cómo se recuperan o destruyen buffers y eventos sin doble liberación ni uso posterior. Si un target no permite conocer el estado de finalización de manera suficiente, Vega no promete rollback ni ejecución atómica; el resultado se expone como estado indeterminado solo si la semántica lo permite, o se rechaza el perfil.
+
 ### Lanes, alineamiento y límites
 
 Las operaciones vectoriales declaran ancho de vector, alineamiento requerido, tamaño lógico, máscara de lanes activas y semántica de tail. Un load/store no puede leer ni escribir fuera del buffer para completar un vector. El backend debe usar máscaras seguras, un tail escalar probado o rechazar la operación si no existe lowering correcto. El alineamiento no se infiere del allocator sin evidencia; el acceso no alineado solo se usa cuando la ISA y el contrato lo permitan.

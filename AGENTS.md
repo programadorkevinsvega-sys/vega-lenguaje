@@ -1,5 +1,19 @@
 # Instrucciones para agentes de código
 
+## Fuentes normativas y arquitectura aprobada
+
+Antes de implementar cambios, consulta la fuente canónica pertinente:
+
+- [Especificación normativa v0](docs/ESPECIFICACION_V0.md).
+- [Arquitectura del compilador](docs/ARQUITECTURA_COMPILADOR.md), [IR](docs/IR_VEGA_V0.md), [modelo de ownership](docs/RESOURCE_SSA_OWNER_MODEL.md) y [backends](docs/BACKENDS_C_ASM.md).
+- [Vega Formal Verification](docs/VERIFICACION_FORMAL.md), [semántica formal](docs/SEMANTICA_FORMAL_VEGA.md) y [roadmap VFV](docs/ROADMAP_VERIFICACION_FORMAL.md).
+- [Vega DX/AX](docs/EXPERIENCIA_DESARROLLADOR_AGENTES.md), [diagnósticos](docs/DIAGNOSTICOS_Y_EXPLICACIONES.md), [interfaz de agentes](docs/INTERFAZ_AGENTES_IA.md) y [roadmap DX/AX](docs/ROADMAP_DX_AX.md).
+- [Integración LSP/MCP](docs/VEGA_AI_INTEGRATION.md), [computación paralela](docs/COMPUTACION_PARALELA_VEGA.md), [aceleración por hardware](docs/ACELERACION_HARDWARE_VEGA.md) y [roadmap AI/Parallel/Bootstrap](docs/ROADMAP_AI_PARALLEL_BOOTSTRAP.md).
+- [Verified Bootstrap](docs/VEGA_VERIFIED_BOOTSTRAP.md), [registro de confianza](docs/VEGA_TRUST_CHAIN.md) y [política Rust → Vega](docs/IMPLEMENTATION_LANGUAGE_POLICY.md).
+
+Los documentos `MISION_*_COMPLETA.md` conservan las solicitudes originales; no sustituyen las especificaciones canónicas ni sus roadmaps. Ante una diferencia, prevalecen la especificación normativa del lenguaje y los documentos canónicos enlazados arriba. Comprueba el estado real del código y del CI del commit antes de afirmar que una capacidad está implementada o certificada.
+
+
 ## Calidad obligatoria para cambios Rust
 
 Antes de considerar terminado cualquier cambio en Rust:
@@ -26,23 +40,23 @@ Todos los comandos deben terminar correctamente. No afirmes que una comprobació
 - Vega ofrece backends de generación independientes seleccionados con `--backend=c` o `--backend=asm`. C sigue siendo el predeterminado; `--emit-c` y `--emit-asm` solo imprimen sus respectivos fuentes.
 - El frontend común debe ejecutar lexer, parser, type checker, contratos y ownership antes de cualquier backend. Ningún backend puede saltarse o debilitar esos análisis.
 - ASM no puede convertirse en una traducción C ni usar el C generado como paso oculto. Si una construcción no tiene lowering ASM verificado, debe producir un error y nunca hacer fallback automático a C.
-- Lee y respeta [docs/BACKENDS_C_ASM.md](docs/BACKENDS_C_ASM.md). La implementación inicial ASM es exclusivamente x86-64 Linux/System V/GNU AT&T y un subconjunto escalar. No declarar paridad con todo el backend C.
-- ASM consume `Module.frontend` para su subconjunto escalar. El backend C de producción consume la `ResourceSsaModule` canónica y verificada; su API no recibe el AST y no existe fallback a `generate(program)`. El generador AST histórico solo puede compilarse para pruebas de regresión. La generación de cabeceras FFI es una ruta separada. C y ASM todavía no consumen la misma IR low-level: no afirmar paridad hasta unificar y probar sus contratos semánticos.
-- La IR no puede perder efectos semánticos de ownership, préstamos, movimiento, destrucción, límites o contratos. Los tipos propietarios y vistas se rechazan en ASM hasta disponer de una representación correcta y pruebas de destrucción/aliasing.
+- Lee y respeta [docs/BACKENDS_C_ASM.md](docs/BACKENDS_C_ASM.md). La plataforma ASM actualmente declarada es x86-64 Linux/System V/GNU AT&T. Su soporte no es solo escalar: existe un subconjunto de instrucciones, valores, terminadores y tipos Resource clasificado por el inventario de `src/asm_string_codegen.rs`; cada tipo/operación debe consultarse contra el lowering real y los fixtures ejecutados. No declarar paridad general con C ni soporte por el mero hecho de que una variante aparezca en el clasificador.
+- La construcción de las entradas de backend todavía utiliza hechos del frontend: `VerifiedBackendModule::lower_and_verify` deriva Resource SSA y los planes Drop desde el frontend; `ResourceSsaModule.source` se conserva y `resource_ir::verify` lo usa para contrastar metadata y firmas. La función de emisión C recibe Resource SSA/metadata/planes sin AST directo, pero el bundle completo aún no es frontend-independiente. No afirmes desacoplamiento integral hasta retirar esa dependencia semántica/provenance del bundle y añadir pruebas que vacíen o eliminen la fuente sin cambiar la emisión. ASM tiene rutas scalar y Resource con límites distintos; consulta el dispatcher y sus pruebas reales. C y ASM no deben describirse como si compartieran actualmente un único lowering low-level completo.
+- La IR no puede perder efectos semánticos de ownership, préstamos, movimiento, destrucción, límites o contratos. No extrapoles soporte a todo el backend: habilita únicamente las construcciones cuyo lowering, layout y Drop estén implementados y probados para el backend/target exactos.
 - Lee [docs/IR_VEGA_V0.md](docs/IR_VEGA_V0.md) antes de cambiar o consumir la IR. `src/verified_ir.rs` contiene el modelo v0 y su verificador independiente; sus invariantes y límites son explícitos.
 - La compilación normal debe ejecutar `ir_lowering::lower` y `verified_ir::verify` después de typeck/ownership y antes de cualquier generador. No añadas una ruta de codegen que omita este gate.
 - `TypeFacts` y `OwnershipFacts` son las fuentes de tipos y accesos comprobados del lowering. No deduzcas modos por nombres de funciones, no asumas `read` para contratos desconocidos y no conviertas `Unknown/dyn` a un tipo concreto salvo el `AnyRead` explícito de parámetros polimórficos read.
 - Las claves por identidad de Expr en los hechos del frontend son efímeras y solo válidas mientras se utiliza el mismo AST inmutable en esa compilación. No serializarlas ni almacenarlas fuera de ese ámbito.
 - El frontend genera `FrontendFunction.ownership_cfg` en `src/ownership_cfg.rs`: CFG real para ramas, bucles, match, break/continue y return; una única secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`; eventos Init/Read/Move/BorrowShared/BorrowMut/EndBorrow/Drop; préstamos con LoanId, origen, titular y IDs alias al unir ramas compatibles; proyecciones Field/VariantField y análisis de caminos a punto fijo. El verificador reconstruye el CFG esperado y valida el orden y el contenido. Este CFG sigue siendo parte de `Module.frontend`, no la IR low-level SSA consumida por los backends.
-- `FrontendModule.layouts` y `src/drop_glue.rs` contienen layouts verificados y planes recursivos de Drop. El gate valida layouts concretos x86-64 Linux/System V; los genéricos no especializados no reciben tamaños supuestos y los opacos `extern \"Rust\"` no reciben layout C inventado. `Future[T]` solo conserva un plan `DeferredAsyncFuture` no ejecutable dentro de funciones async hasta que exista el lowering de su state machine; los backends actuales deben seguir rechazándolo. El ejecutor/probe C son tests de conformidad, no codegen de producción. No habilitar structs, enums ni recursos en C/ASM hasta conectar los planes a esos backends y validar liberación exactamente una vez por todos los caminos.
+- `FrontendModule.layouts` y `src/drop_glue.rs` participan actualmente en la creación/verificación de layouts y planes recursivos Drop del bundle de backend. Algunos structs, enums y recursos sí tienen lowering y ejecución en subconjuntos C/ASM; no los rechaces globalmente por instrucciones antiguas, pero tampoco generalices su soporte. Habilita únicamente las combinaciones probadas de tipo, operación, layout, Drop, backend y target. `Future[T]` conserva el límite `DeferredAsyncFuture` hasta implementar y probar su state machine.
 - Cada expresión propietaria que no sea un lugar obtiene un slot temporal oculto `ValueId -> LocalId`. El CFG registra su inicialización, el movimiento hacia el binding/retorno o el `Drop` al finalizar la expresión/ámbito. Las expresiones `?` sobre `Option`/`Result` generan bloques `Try(success,error)` y una salida `Propagate` en la rama de error, con préstamos temporales finalizados y limpieza explícita antes de salir.
 - La nueva verificación complementa, no sustituye, al checker de ownership AST. Mantén las dos barreras hasta que la IR low-level y ambos backends consuman el mismo contrato probado.
-- Los backends C/ASM/Rust siguen consumiendo sus entradas históricas después del gate; no afirmar que ya generan desde la IR común. No retirar ni modificar el codegen C como parte de cada ampliación del backend ASM.
+- La ruta de producción C utiliza `VerifiedBackendModule` y emite desde Resource SSA/Resource low-level más metadata y planes Drop; la construcción del bundle aún parte de hechos frontend y no está completamente desacoplada. ASM dispone de rutas escalar y Resource con subsets distintos. La ruta Rust continúa siendo Cargo/rustc y separada. No afirmes que los tres backends consumen exactamente la misma IR low-level ni que la cadena frontend→ejecutable esté formalmente demostrada.
 - No ampliar el lowering para campos, movimientos parciales, vistas retornadas, genéricos o recursos complejos sin extender antes la IR, su verificador y las pruebas positivas/negativas correspondientes.
 - No representar tipos Vega desconocidos, referencias ni recursos mediante enteros o punteros genéricos para evitar un rechazo. No omitir destructores ni comprobaciones.
 - Añadir fixtures diferenciales que compilen y ejecuten el mismo subconjunto en C y ASM y comparen salida/código de salida. Añadir negativos por cada tipo/operación que el ASM no implemente.
 - La integración Rust nativa continúa como ruta Cargo/rustc independiente. Sin selección explícita C/ASM, `extern "Rust"` mantiene su ruta actual. No crear programas mixtos C/Rust ni wrappers C para invocar Rust.
-- C++ y self-hosting están fuera de esta etapa; no iniciarlos sin una petición explícita.
+- C++ sigue sujeto a su roadmap FFI y no debe implementarse sin completar sus contratos y gates. Self-hosting es una meta arquitectónica aprobada: no se inicia durante P0; se aborda después mediante [ROADMAP_VERIFICACION_FORMAL.md](docs/ROADMAP_VERIFICACION_FORMAL.md), [VEGA_VERIFIED_BOOTSTRAP.md](docs/VEGA_VERIFIED_BOOTSTRAP.md) y [IMPLEMENTATION_LANGUAGE_POLICY.md](docs/IMPLEMENTATION_LANGUAGE_POLICY.md). No requiere migrar todo LSP/MCP/Lean/tooling a Vega.
 
 ## Interoperabilidad nativa multi-ABI: reglas no negociables
 
@@ -77,6 +91,14 @@ Obligaciones para todo cambio FFI:
 - No afirmar que sanitizadores o tests prueban que una biblioteca C, Rust o C++ arbitraria sea segura.
 - Si una biblioteca no confiable necesita aislamiento, usar una frontera de proceso; no presentar FFI in-process como sandbox.
 - Marcar como pendiente cualquier regla que todavía no esté implementada. No documentar una capacidad futura como existente.
+
+## Política de implementación Rust → Vega
+
+Rust es la implementación inicial del compilador y del tooling host según [docs/IMPLEMENTATION_LANGUAGE_POLICY.md](docs/IMPLEMENTATION_LANGUAGE_POLICY.md). LSP y MCP pueden permanecer en Rust después del self-hosting. Lean 4 es el kernel inicial seleccionado para VFV; no se sustituye sin una ruta independiente de confianza. No iniciar migraciones durante P0 ni imponer que todas las herramientas se escriban en Vega.
+
+## Estado y orden de trabajo
+
+P0 continúa siendo el gate prioritario. Las nuevas fases VFV, DX/AX, LSP/MCP, Parallel/Hardware y Verified Bootstrap están aprobadas como arquitectura, pero no se implementan antes de cumplir sus dependencias. El estado se determina con el commit, la auditoría, la instrumentación y CI actuales; nunca se copia un estado histórico como si fuera actual.
 
 ## Entrega
 

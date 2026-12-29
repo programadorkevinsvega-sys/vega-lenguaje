@@ -6,6 +6,8 @@
 
 Esta ampliación conecta la interfaz DX/AX con editores y agentes. Los contratos de diagnósticos, capacidades, JSON, privacidad y consultas permanecen en [INTERFAZ_AGENTES_IA.md](INTERFAZ_AGENTES_IA.md), [DIAGNOSTICOS_Y_EXPLICACIONES.md](DIAGNOSTICOS_Y_EXPLICACIONES.md) y [EXPERIENCIA_DESARROLLADOR_AGENTES.md](EXPERIENCIA_DESARROLLADOR_AGENTES.md). Este documento fija sus adaptadores LSP/MCP y su relación con Formal Verification.
 
+La decisión de internacionalización humana está en [MISION_I18N_NATIVA_COMPLETA.md](MISION_I18N_NATIVA_COMPLETA.md) y se integra en las fases DX/AX de [ROADMAP_DX_AX.md](ROADMAP_DX_AX.md). LSP puede presentar texto localizado al programador, mientras MCP, agent-context, descripciones de herramientas, parámetros y respuestas estructuradas permanecen en inglés. Esta separación no altera el protocolo, los códigos, los spans ni los nombres de campos.
+
 La cadena es: compilador y metadata canónica → servicios locales versionados → CLI, LSP y MCP. Las consultas se derivan de símbolos, firmas, contratos, diagnósticos, capacidades y artefactos reales de la compilación. El adaptador no inventa una capacidad ausente ni vuelve a analizar ownership de forma independiente.
 
 Los agentes pueden proponer código, pruebas, lemas y certificados. El compilador ejecuta sus gates normales y el núcleo formal decide si un certificado es válido. Una respuesta plausible del modelo, un `build` exitoso, una prueba unitaria o una llamada MCP no constituye demostración matemática.

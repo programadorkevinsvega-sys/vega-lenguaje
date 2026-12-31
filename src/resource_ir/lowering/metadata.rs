@@ -71,6 +71,14 @@ pub(super) fn module_metadata(source: &FrontendModule) -> ResourceModuleMetadata
                 return_origin: item.return_origin.clone(),
             })
             .collect(),
+        specializations: source
+            .specializations
+            .iter()
+            .map(|item| ResourceSpecialization {
+                function: item.function.clone(),
+                type_args: item.type_args.clone(),
+            })
+            .collect(),
         monomorphized_instances: source.monomorphized_instances.clone(),
     }
 }

@@ -19,6 +19,17 @@ pub(crate) fn attach_runtime_instances(
             })
             .collect::<Vec<_>>()
     })?;
+    crate::resource_ir::verify_frontend_relation(frontend, resources).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|error| Diagnostic {
+                function: error.function,
+                block: None,
+                instruction: None,
+                message: format!("Resource SSA no preserva el frontend: {}", error.message),
+            })
+            .collect::<Vec<_>>()
+    })?;
 
     let target = crate::drop_glue::TargetDataLayout::x86_64_sysv();
     let drop_plans = crate::drop_glue::build_resource_module_drop_plans(resources, &target)

@@ -8,6 +8,7 @@ mod low_level;
 mod low_level_model;
 mod lowering;
 mod model;
+mod preservation;
 mod resource_instruction;
 mod value_graph;
 pub(crate) use resource_instruction::*;
@@ -25,6 +26,7 @@ pub(crate) use low_level_model::{
 };
 pub(crate) use lowering::lower;
 pub(crate) use model::*;
+pub(crate) use preservation::verify_frontend_relation;
 use support::*;
 pub(crate) use verification::verify;
 
@@ -33,5 +35,6 @@ pub(crate) fn lower_and_verify(
 ) -> Result<ResourceSsaModule, Vec<ResourceIrError>> {
     let lowered = lower(module)?;
     verify(&lowered)?;
+    verify_frontend_relation(module, &lowered)?;
     Ok(lowered)
 }

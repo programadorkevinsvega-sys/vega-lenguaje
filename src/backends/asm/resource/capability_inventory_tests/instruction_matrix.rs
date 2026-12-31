@@ -145,9 +145,14 @@ fn every_resource_instruction_variant_has_an_explicit_inventory_decision() {
         },
         I::BorrowOwner {
             place: place.clone(),
+            loan: LoanId(0),
+            holder: None,
             mutable: true,
         },
-        I::EndResourceBorrow { loan: LoanId(0) },
+        I::EndResourceBorrow {
+            loan: LoanId(0),
+            conditional: false,
+        },
         I::DropOwner {
             place: place.clone(),
             ty: Type::String,

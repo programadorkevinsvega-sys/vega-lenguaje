@@ -23,7 +23,9 @@ Lexer → Parser → typeck/contratos → ownership checker
   → VerifiedBackendModule::lower_and_verify
       ├─ verified_ir::verify_frontend
       ├─ resource_ir::lower_and_verify
+      │   └─ verifica una relación directa frontend → Resource SSA
       ├─ attach_runtime_instances + nueva verificación
+      │   └─ vuelve a comprobar la relación tras adjuntar instancias
       ├─ deriva Resource Low-Level y compara con su bajada canónica
       └─ deriva y verifica planes Drop/layout
   → backend C o ASM desde el bundle inmutable
@@ -67,11 +69,22 @@ y cuerpo fuente antes de devolverla. La relación comprueba:
 El `FrontendModule` se verifica después mediante el verificador frontend
 existente. Este reconstruye el Ownership CFG desde la representación
 estructurada, coteja bloques/instrucciones/terminadores y ejecuta sus
-invariantes de flujo. `resource_ir::verify` comprueba Resource SSA y OwnerModel;
+invariantes de flujo. `resource_ir::verify` comprueba Resource SSA y OwnerModel.
+`resource_ir::verify_frontend_relation` establece además una relación directa
+con el frontend ya verificado: coteja firmas y slots LocalId, definiciones
+ValueId con tipo/acceso/operación, orden de eventos y operaciones del CFG,
+terminadores, LoanId/titular/fin condicional de préstamos, obligaciones de transferencia/retorno del
+OwnerModel, drops, layouts, contratos y especializaciones. La relación se
+ejecuta al bajar Resource SSA y otra vez después de adjuntar las instancias de
+runtime. Las instrucciones de materialización se aceptan solo cuando sus
+literales, llamadas o colecciones coinciden con la expresión fuente. Esto no
+vuelve a ejecutar el productor `ResourceValue::from_frontend` para fabricar un
+segundo resultado con el que compararlo.
+
 `verify_resource_bundle` rechaza un low-level que no sea exactamente el
-resultado de la bajada canónica de esa Resource SSA. Estas últimas
-comprobaciones preservan consistencia de representación, pero no son un
-segundo lowering independiente.
+resultado de la bajada canónica de esa Resource SSA. Esa comprobación preserva
+consistencia de representación, pero no es una segunda traducción semántica
+independiente.
 
 ## Matriz de preservación y estado
 
@@ -81,12 +94,12 @@ segundo lowering independiente.
 | Parámetros, retorno y modos | Tipo fuente convertido al tipo IR; `read`/`mut`/`own`, orden y locales de parámetro cotejados. | Verificación fuente por función y verificador frontend. | No demuestra la corrección universal de la conversión de tipos. |
 | Tipos/accesos de expresiones | Cada expresión visitada se compara con `TypeFacts` y `OwnershipFacts`; el tipo esperado de cada argumento se compara con typeck. | Casos negativos de tipo, acceso y firma en `tests/preservation.rs`. | Los hechos del frontend son la autoridad; no se vuelve a demostrar typeck. |
 | Operaciones y literales | Operador, constructor de expresión y literal se cotejan con el AST asociado. | `rejects_operator_changed_after_lowering` y el caso positivo. | No es prueba de que el generador C/ASM implemente correctamente cada operación. |
-| Resolución local/símbolo | Se comprueba el nombre del local/símbolo y la identidad `LocalId` referida existe. | Relación expresión-fuente y verificador frontend. | La relación todavía no asigna una identidad fuente estable por binding; dos bindings sombra con igual nombre requieren cobertura adicional. |
+| Resolución local/símbolo | El cotejo fuente verifica la resolución; la relación directa conserva el `LocalId` y tipo de cada slot y cada expresión `Local`. | Prueba positiva de dos bindings con igual nombre y `LocalId` distintos; mutaciones negativas de valor/local. | `LocalId` es estable en el frontend de una compilación, no un identificador persistente entre compilaciones ni una prueba formal de resolución del AST. |
 | Control de flujo estructurado | Orden, cantidad y forma de ramas, bucles, patrones y terminaciones se comparan con la fuente. El CFG persistido se compara con el builder canónico. | `rejects_source_branch_or_early_return_removed_from_frontend`; pruebas de Ownership CFG. | El builder y su verificador comparten implementación; no es una prueba independiente de ausencia de errores sistemáticos. |
 | Move/read/borrow y exclusividad | Acceso por expresión cotejado con ownership; CFG verifica eventos, orden, préstamos y estados por caminos. | `rejects_ownership_access_changed_from_read_to_move`; suite ownership pipeline. | La solidez del checker respecto de la semántica operacional sigue pendiente de VFV. |
 | Inicialización, movimientos parciales y Drop | Ownership CFG/OwnerModel y Resource SSA validan transiciones, ubicaciones y destrucción del subconjunto implementado. Drop plans se derivan de Resource SSA/layout. | Pruebas de movimiento parcial, reinicialización, transferencias, limpieza y rechazo de Drop ausente/duplicado. | No certifica universalmente todos los layouts, fallos de asignación, unwind, async o tipos aceptados por frontend. |
 | `Option`, `Result`, `?` y `From` | `Try` y su tipo permanecen en expresiones; conversión seleccionada se representa en metadata/CFG y se valida contra firmas. | `rejects_try_propagation_when_its_checked_from_conversion_is_removed`; `lowers_try_into_explicit_propagation_edges_with_cleanup`; fixtures C/ASM. | No demuestra el teorema general de conversión/propagación ni el comportamiento de todos los errores. |
-| Resource SSA y propietarios | OwnerId/ValueId, CFG, metadata, transferencias y planes se verifican desde datos Resource autocontenidos. | `resource_ir::verify`, pruebas OwnerModel/Resource SSA. | La correspondencia completa frontend→Resource SSA no tiene todavía una relación independiente de simulación. |
+| Resource SSA y propietarios | La relación frontend→Resource SSA coteja identidad/tipos, secuencia de CFG, transferencias own relevantes, retornos/propagaciones, eventos Drop, layouts y especializaciones; además, `resource_ir::verify` valida los invariantes autocontenidos de Resource SSA y OwnerModel. `BorrowOwner` conserva LoanId y holder; `EndResourceBorrow` conserva si el fin es condicional. | `verified_backend::tests::preservation` contiene positivos y mutaciones negativas para función/valor ausente o alterado, cambio move→read, LoanId/holder/fin condicional, ruta CFG, Drop omitido/duplicado, operación extra, transferencia de llamada/retorno, layout, especialización y shadowing. | Es una relación estructural ejecutable sobre el lowering actual, no una simulación operacional universal: no prueba matemáticamente OwnerModel, ejecución de backends, fallos de asignación, unwind, async ni todas las combinaciones admitidas. |
 | Resource Low-Level | Se exige igualdad estructural con `resource_ir::lower_to_low_level(resources)` y se rechazan parejas de compilaciones distintas. | `verified_backend::tests::provenance`; pruebas de mismatch para ambos emisores. | La bajada y el cotejo comparten la misma función canónica; no prueba semántica del código emitido. |
 | Layouts | Layouts se verifican, Drop/layout se resuelve para el target x86-64 System V usado por el bundle. | Verificador de layouts y fixtures de ejecución por subset. | No es certificado para otros targets ni para tipos/operaciones fuera de los subsets probados. |
 | C/ASM | Solo entran por el bundle verificado; cada backend aplica su propio dispatcher/rechazo de subset. | Pruebas diferenciales y gates C/ASM de CI. | Diferenciales cubren fixtures ejecutados, no todas las combinaciones ni equivalencia formal. |
@@ -101,6 +114,13 @@ que un parámetro `mut` admite el uso sin marcador redundante en el argumento.
 El validador fuente/IR rechaza las mutaciones por la obligación concreta; el
 verificador frontend rechaza la conversión retirada porque el CFG ya no
 corresponde a su metadata.
+
+`verified_backend::tests::preservation` muta Resource SSA después de producirla
+y verifica que la relación la rechaza por la obligación concreta. Incluye una
+prueba positiva con bindings sombra y confirma que sus `LocalId` distintos
+siguen distintos en Resource SSA. La identidad genérica especializada
+conserva nombre y argumentos tipados en metadata Resource y se coteja con la
+función concreta presente.
 
 Las regresiones preexistentes siguen comprobando CFG, préstamos, movimientos,
 OwnerModel, Drop, layouts y parejas Resource/low-level. Ningún test o gate fue
@@ -121,12 +141,14 @@ Siguen pendientes, y no se consideran aprobados por esta matriz:
 
 1. Una relación de preservación independiente entre AST y cada instancia
    monomorfizada, incluyendo funciones genéricas, `From`, layouts y Drop.
-2. Identidades fuente estables para bindings con shadowing y una comprobación
-   completa de las declaraciones, layouts y metadata externas del módulo
-   contra su origen.
-3. Una relación de simulación independiente entre Ownership CFG, OwnerModel,
-   Resource SSA y Resource Low-Level; actualmente se reutilizan constructores
-   canónicos y verificadores de consistencia.
+2. La relación actual conserva `LocalId` entre frontend y Resource SSA y cubre
+   shadowing del subconjunto probado; una identidad fuente persistente de
+   binding y una comprobación independiente del AST hasta cada especialización
+   siguen pendientes.
+3. Una relación de simulación operacional completa entre Ownership CFG,
+   OwnerModel, Resource SSA y Resource Low-Level; la relación implementada
+   coteja obligaciones y estructura, pero no demuestra todos los efectos
+   dinámicos ni la semántica del código generado.
 4. Pruebas negativas individuales para toda clase de mutación en cada IR,
    incluida modificación concurrente/adversarial de módulos internos. La
    API productiva hace privado el bundle y entrega referencias inmutables.

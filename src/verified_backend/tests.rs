@@ -4,6 +4,8 @@ use crate::{resource_ir::ResourceSsaModule, verified_ir::FrontendModule};
 
 #[path = "tests/map_clone_parity.rs"]
 mod map_clone_parity;
+#[path = "tests/preservation.rs"]
+mod preservation;
 #[path = "tests/provenance.rs"]
 mod provenance;
 #[path = "tests/resource_value_graph.rs"]

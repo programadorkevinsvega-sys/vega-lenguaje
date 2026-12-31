@@ -283,7 +283,14 @@ pub(crate) struct ResourceModuleMetadata {
     pub(crate) external_generics: Vec<ResourceExternalGeneric>,
     pub(crate) from_conversions: Vec<ResourceFromConversion>,
     pub(crate) borrow_contracts: Vec<ResourceBorrowContract>,
+    pub(crate) specializations: Vec<ResourceSpecialization>,
     pub(crate) monomorphized_instances: Vec<crate::runtime_semantics::MonomorphizedInstance>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ResourceSpecialization {
+    pub(crate) function: String,
+    pub(crate) type_args: Vec<Type>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

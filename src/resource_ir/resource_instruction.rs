@@ -101,10 +101,13 @@ pub(crate) enum ResourceInstructionKind {
     },
     BorrowOwner {
         place: crate::ownership_cfg::PlacePath,
+        loan: crate::ownership_cfg::LoanId,
+        holder: Option<crate::frontend_model::LocalId>,
         mutable: bool,
     },
     EndResourceBorrow {
         loan: crate::ownership_cfg::LoanId,
+        conditional: bool,
     },
     DropOwner {
         place: crate::ownership_cfg::PlacePath,

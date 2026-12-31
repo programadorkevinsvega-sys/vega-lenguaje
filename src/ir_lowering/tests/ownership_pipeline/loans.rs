@@ -105,7 +105,7 @@ fn main():
     assert!(last_read < end && end < mutation);
     assert!(resources.functions.iter().any(|function| {
         function.blocks.iter().flat_map(|block| &block.instructions).any(
-            |instruction| matches!(instruction.kind, ResourceInstructionKind::EndResourceBorrow { loan: ended } if ended == loan),
+            |instruction| matches!(instruction.kind, ResourceInstructionKind::EndResourceBorrow { loan: ended, .. } if ended == loan),
         )
     }));
 }

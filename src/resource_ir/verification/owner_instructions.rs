@@ -22,10 +22,6 @@ pub(super) fn verify_owner(
             ..
         }
         | ResourceInstruction {
-            kind: ResourceInstructionKind::BorrowOwner { place, .. },
-            ..
-        }
-        | ResourceInstruction {
             kind: ResourceInstructionKind::DropOwner { place, .. },
             ..
         }
@@ -37,6 +33,19 @@ pub(super) fn verify_owner(
                 errors.push(ResourceIrError {
                     function: function.name.clone(),
                     message: "operación de ownership referencia un local inexistente".into(),
+                });
+            }
+        }
+        ResourceInstruction {
+            kind: ResourceInstructionKind::BorrowOwner { place, holder, .. },
+            ..
+        } => {
+            if place.local.0 as usize >= local_count
+                || holder.is_some_and(|local| local.0 as usize >= local_count)
+            {
+                errors.push(ResourceIrError {
+                    function: function.name.clone(),
+                    message: "préstamo Resource SSA referencia un local inexistente".into(),
                 });
             }
         }

@@ -13,13 +13,15 @@ sustituye.
 |---|---|
 | Rama | `feature/verified-resource-ssa-continuation` |
 | HEAD inicial de la auditoría Fase I (histórico) | `ed1fcbbb030167ef4efa85a699d529b80fee8142` |
+| Commit de implementación de esta continuación | `9071d2f4ec3a8d6cb21617a094a2d857b12b4ac5` |
 | Medición actual | Árbol de trabajo con la continuación arquitectónica aplicada |
-| Estado del árbol | El HEAD inicial permanece registrado; los módulos estructurales y el verificador de fronteras están en cambios locales hasta su commit. |
+| Estado de publicación | Implementación publicada en PR #14, abierto y en Draft; CI push y pull request completados correctamente para el commit indicado. |
 
 ### Addendum PR #14 — ciclo de Verified IR y Resource IR
 
-La corrección de esta continuación, iniciada desde `626bfd1ff4d20d8ff2a3e4cd3235ad747936f119`,
-elimina la dependencia `verified_ir → resource_ir`. `verified_ir` ya no baja
+La corrección de esta continuación, iniciada desde `626bfd1ff4d20d8ff2a3e4cd3235ad747936f119`
+y publicada como `9071d2f4ec3a8d6cb21617a094a2d857b12b4ac5`, elimina la dependencia
+`verified_ir → resource_ir`. `verified_ir` ya no baja
 Resource SSA durante su verificación frontend ni aloja la comparación
 Resource SSA/low-level. `resource_ir` conserva su verificador y es propietario
 de `ResourceLowLevelModule`; `verified_backend::verify_resource_bundle`

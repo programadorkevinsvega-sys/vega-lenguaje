@@ -537,8 +537,10 @@ production `cfg` evasions, and the prohibited-layer negative fixture. This is
 structural evidence only and does not close the remaining refactoring,
 semantic-preservation, or formal-verification criteria.
 
-Local validation of this follow-up on the worktree based on
-`626bfd1ff4d20d8ff2a3e4cd3235ad747936f119` passed:
+Local validation of the source tree based on
+`626bfd1ff4d20d8ff2a3e4cd3235ad747936f119` passed before publication; those
+source and test contents were published unchanged in
+`9071d2f4ec3a8d6cb21617a094a2d857b12b4ac5`:
 
 - `cargo fmt --all -- --check`, `cargo check --all-targets`, strict Clippy,
   `cargo build --all-targets`, `cargo build --verbose`,
@@ -550,6 +552,11 @@ Local validation of this follow-up on the worktree based on
 - CI-equivalent C/ASM backend, C ABI, Rust-native ABI, and example workflows.
   GCC emitted a nonfatal `memchr` bounds warning while compiling
   `ejemplos/servidor.lang`; all examples compiled and the finite examples ran.
+- GitHub CI completed successfully for both `push` and `pull_request` events
+  on `9071d2f4ec3a8d6cb21617a094a2d857b12b4ac5`; `quality` and all required
+  component jobs passed. See the
+  [PR run](https://github.com/programadorkevinsvega-sys/vega-lenguaje/actions/runs/53020982650)
+  and [push run](https://github.com/programadorkevinsvega-sys/vega-lenguaje/actions/runs/53020976737).
 
 ## Migration queue
 
@@ -586,17 +593,17 @@ scan totals without execution timestamps are intentionally not repeated.
 | Measurement field | Recorded value |
 |---|---|
 | Command | `python3 tests/architecture/test_source_line_limit.py` |
-| Source revision | Worktree based on `626bfd1ff4d20d8ff2a3e4cd3235ad747936f119` with this follow-up's source/tests (pre-publication). |
-| Revision timestamp | Uncommitted working-tree snapshot; no commit SHA yet. |
+| Source revision | Source/tests published unchanged in `9071d2f4ec3a8d6cb21617a094a2d857b12b4ac5`; gate ran immediately before commit on the content-identical worktree. |
+| Revision timestamp | Measured pre-publication; content subsequently committed as `9071d2f4ec3a8d6cb21617a094a2d857b12b4ac5`. |
 | Measurement timestamp | `2026-12-31T13:54:42-05:00` |
 | Worktree scope | All extant tracked and untracked first-party source/fixture files. |
 | Result | 755 source/fixture files checked; 0 logical-line violations. |
 | Largest logical count | `src/backends/asm/resource/module_plan.rs`: 299 lines. |
 | Largest physical count | `src/verified_ir/frontend_models.rs`: 347 lines. |
 
-The gate passes for this recorded pre-publication worktree snapshot. The
-post-publication CI result is reported separately; do not treat this local
-measurement as proof that a later commit passes.
+The gate passes for the recorded source contents published in the implementation
+commit. Do not treat this local measurement as proof that a later source change
+passes.
 
 The checker includes first-party source suffixes, source templates, Vega
 fixtures and committed generated C snapshots; nonblank lines in expected-output

@@ -27,17 +27,22 @@ pub(crate) fn verify_resource_bundle(
             })
             .collect::<Vec<_>>()
     })?;
-    let expected = crate::resource_ir::lower_to_low_level(resources);
-    if low_level != &expected {
-        return Err(vec![Diagnostic {
-            function: "<Resource low-level>".into(),
-            block: None,
-            instruction: None,
-            message: "instrucciones Resource low-level no corresponden a la Resource SSA enlazada"
-                .into(),
-        }]);
-    }
-    Ok(())
+    crate::resource_ir::verify_resource_low_level_relation(resources, low_level).map_err(
+        |errors| {
+            errors
+                .into_iter()
+                .map(|error| Diagnostic {
+                    function: error.function,
+                    block: None,
+                    instruction: None,
+                    message: format!(
+                        "instrucciones Resource low-level no corresponden a la Resource SSA enlazada: {}",
+                        error.message
+                    ),
+                })
+                .collect()
+        },
+    )
 }
 
 #[derive(Debug)]

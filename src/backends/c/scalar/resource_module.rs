@@ -9,6 +9,15 @@ pub(super) fn emit_resource_module(
     >,
     low_level: &crate::resource_ir::ResourceLowLevelModule,
 ) -> Result<String, Vec<CodegenError>> {
+    crate::verified_backend::verify_resource_bundle(resources, low_level).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|error| CodegenError {
+                func: error.function,
+                msg: format!("IR Resource/low-level no verificada: {}", error.message),
+            })
+            .collect::<Vec<_>>()
+    })?;
     resource_module_validation::validate_resource_input(resources, plans)?;
     let body =
         crate::resource_c_codegen::generate_bound(resources, low_level).map_err(|error| {

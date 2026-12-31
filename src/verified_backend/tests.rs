@@ -2,6 +2,8 @@ use super::*;
 use crate::{checker, lexer::Lexer, parser::Parser, typeck};
 use crate::{resource_ir::ResourceSsaModule, verified_ir::FrontendModule};
 
+#[path = "tests/low_level_preservation.rs"]
+mod low_level_preservation;
 #[path = "tests/map_clone_parity.rs"]
 mod map_clone_parity;
 #[path = "tests/preservation.rs"]

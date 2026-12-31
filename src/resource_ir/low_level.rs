@@ -35,9 +35,8 @@ pub(crate) fn lower_to_low_level(module: &ResourceSsaModule) -> ResourceLowLevel
     }
 }
 
-/// Reconstructs the resource operation stream from the verified low-level
-/// resource CFG. Used by emitters so the checked low-level form is their
-/// operation source; any non-resource instruction is rejected.
+/// Test-only round-trip helper. Production emitters validate the low-level
+/// relation but currently walk Resource SSA for operation emission.
 #[cfg(test)]
 pub(crate) fn from_low_level(module: &ResourceLowLevelModule) -> Result<ResourceSsaModule, String> {
     module

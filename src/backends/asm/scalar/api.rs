@@ -42,6 +42,17 @@ pub(super) fn generate_with_resources(
         crate::drop_glue::DropGluePlan,
     >,
 ) -> Result<String, Vec<String>> {
+    crate::verified_backend::verify_resource_bundle(resources, low_level).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|error| {
+                format!(
+                    "backend ASM: IR/OwnerId no verificada en '{}': {}",
+                    error.function, error.message
+                )
+            })
+            .collect::<Vec<_>>()
+    })?;
     let metadata = &resources.metadata;
     if metadata
         .declarations
@@ -82,18 +93,6 @@ pub(super) fn generate_with_resources(
             "backend ASM: los contratos de retorno prestado requieren metadatos de préstamo low-level".into(),
         ]);
     }
-
-    crate::verified_backend::verify_resource_bundle(resources, low_level).map_err(|errors| {
-        errors
-            .into_iter()
-            .map(|error| {
-                format!(
-                    "backend ASM: IR/OwnerId no verificada en '{}': {}",
-                    error.function, error.message
-                )
-            })
-            .collect::<Vec<_>>()
-    })?;
 
     let has_resource_values = resources.functions.iter().any(|function| {
         function.values.iter().any(|value| value.ty.is_resource())

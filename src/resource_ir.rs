@@ -27,6 +27,7 @@ pub(crate) use low_level_model::{
 pub(crate) use lowering::lower;
 pub(crate) use model::*;
 pub(crate) use preservation::verify_frontend_relation;
+pub(crate) use preservation::verify_resource_low_level_relation;
 use support::*;
 pub(crate) use verification::verify;
 

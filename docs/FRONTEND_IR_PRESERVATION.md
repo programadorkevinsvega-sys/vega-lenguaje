@@ -26,7 +26,7 @@ Lexer → Parser → typeck/contratos → ownership checker
       │   └─ verifica una relación directa frontend → Resource SSA
       ├─ attach_runtime_instances + nueva verificación
       │   └─ vuelve a comprobar la relación tras adjuntar instancias
-      ├─ deriva Resource Low-Level y compara con su bajada canónica
+      ├─ deriva Resource Low-Level y ejecuta una relación independiente
       └─ deriva y verifica planes Drop/layout
   → backend C o ASM desde el bundle inmutable
 ```
@@ -81,10 +81,33 @@ literales, llamadas o colecciones coinciden con la expresión fuente. Esto no
 vuelve a ejecutar el productor `ResourceValue::from_frontend` para fabricar un
 segundo resultado con el que compararlo.
 
-`verify_resource_bundle` rechaza un low-level que no sea exactamente el
-resultado de la bajada canónica de esa Resource SSA. Esa comprobación preserva
-consistencia de representación, pero no es una segunda traducción semántica
-independiente.
+`resource_ir::verify_resource_low_level_relation` compara Resource SSA y
+Resource Low-Level sin volver a invocar `lower_to_low_level`. La identidad de
+función se coteja por nombre; parámetros, bounds, atributos, retorno,
+OwnerModel, locales y slots temporales se comparan por contrato. Los valores
+se relacionan por `ValueId` (por eso el orden de su tabla puede cambiar) y se
+cotejan tipo, acceso/ownership, operación y dependencias. Los bloques se
+relacionan por `BlockId`; instrucciones, resultados y terminadores se cotejan
+para preservar operaciones, destinos CFG, retorno, `Try` y `Propagate`.
+Metadata de declaraciones/ABI, layouts fuente, contratos, conversiones,
+especializaciones e instancias monomorfizadas también se coteja por campo.
+No hay conversiones ni ValueId nuevos en el lowering actual.
+
+Los layouts almacenados en ambas IR son descriptores fuente tipados con campos
+ordenados; **no contienen tamaño, alineamiento ni offsets físicos**. Estos se
+calculan por separado desde los descriptores verificados y el
+`TargetDataLayout` concreto al derivar/validar los planes Drop. Por tanto, esta
+relación comprueba tipos y orden de campos, pero no finge comparar offsets que
+no existen en Resource Low-Level. La corrección universal de layouts físicos
+y su uso por cada backend sigue dependiendo de las validaciones de layout y de
+pruebas por target.
+
+La frontera productiva sigue siendo `VerifiedBackendModule`, con campos
+privados y accesores inmutables; C y ASM reciben ese bundle en sus entradas de
+producción. Las entradas internas que reciben pares Resource/low-level validan
+la correspondencia antes de emitir. Alteraciones de operaciones fallan con
+diagnósticos ligados a la obligación afectada; no se convierten en errores de
+capacidad ni habilitan fallback.
 
 ## Matriz de preservación y estado
 
@@ -100,9 +123,9 @@ independiente.
 | Inicialización, movimientos parciales y Drop | Ownership CFG/OwnerModel y Resource SSA validan transiciones, ubicaciones y destrucción del subconjunto implementado. Drop plans se derivan de Resource SSA/layout. | Pruebas de movimiento parcial, reinicialización, transferencias, limpieza y rechazo de Drop ausente/duplicado. | No certifica universalmente todos los layouts, fallos de asignación, unwind, async o tipos aceptados por frontend. |
 | `Option`, `Result`, `?` y `From` | `Try` y su tipo permanecen en expresiones; conversión seleccionada se representa en metadata/CFG y se valida contra firmas. | `rejects_try_propagation_when_its_checked_from_conversion_is_removed`; `lowers_try_into_explicit_propagation_edges_with_cleanup`; fixtures C/ASM. | No demuestra el teorema general de conversión/propagación ni el comportamiento de todos los errores. |
 | Resource SSA y propietarios | La relación frontend→Resource SSA coteja identidad/tipos, secuencia de CFG, transferencias own relevantes, retornos/propagaciones, eventos Drop, layouts y especializaciones; además, `resource_ir::verify` valida los invariantes autocontenidos de Resource SSA y OwnerModel. `BorrowOwner` conserva LoanId y holder; `EndResourceBorrow` conserva si el fin es condicional. | `verified_backend::tests::preservation` contiene positivos y mutaciones negativas para función/valor ausente o alterado, cambio move→read, LoanId/holder/fin condicional, ruta CFG, Drop omitido/duplicado, operación extra, transferencia de llamada/retorno, layout, especialización y shadowing. | Es una relación estructural ejecutable sobre el lowering actual, no una simulación operacional universal: no prueba matemáticamente OwnerModel, ejecución de backends, fallos de asignación, unwind, async ni todas las combinaciones admitidas. |
-| Resource Low-Level | Se exige igualdad estructural con `resource_ir::lower_to_low_level(resources)` y se rechazan parejas de compilaciones distintas. | `verified_backend::tests::provenance`; pruebas de mismatch para ambos emisores. | La bajada y el cotejo comparten la misma función canónica; no prueba semántica del código emitido. |
-| Layouts | Layouts se verifican, Drop/layout se resuelve para el target x86-64 System V usado por el bundle. | Verificador de layouts y fixtures de ejecución por subset. | No es certificado para otros targets ni para tipos/operaciones fuera de los subsets probados. |
-| C/ASM | Solo entran por el bundle verificado; cada backend aplica su propio dispatcher/rechazo de subset. | Pruebas diferenciales y gates C/ASM de CI. | Diferenciales cubren fixtures ejecutados, no todas las combinaciones ni equivalencia formal. |
+| Resource SSA → Resource Low-Level | Relación independiente: identidad/signaturas y referencias; ValueId con tipo/acceso/operación; BlockId/CFG y terminadores; secuencia de instrucciones; OwnerModel, transferencias, préstamos y Drop; metadata ABI/contratos, especializaciones y layouts fuente. | `verified_backend::tests::low_level_preservation`: mutaciones negativas para funciones, parámetros, valores, tipos, llamadas, movimientos, transferencias, asignación, Drop omitido/duplicado, OwnerModel, layout, ABI, ramas, retornos, propagación y operaciones extra; positivos para tablas reordenadas por ID estable. | El lowering actual clona operaciones y no añade valores. La relación no es simulación operacional ni demuestra ejecución correcta; tamaños/offsets físicos no están representados en esta arista. |
+| Layouts físicos | Descriptores de campo se preservan exactamente; tamaño/alineamiento/offset se derivan por separado desde `TargetDataLayout` y layouts verificados antes de producir planes Drop/backend. | Verificador de layouts y pruebas existentes de padding/offset para perfiles implementados; validación de planes en C/ASM. | Resource Low-Level no contiene offsets que esta relación pueda mutar/comparar; soporte sigue limitado a perfiles, tipos y operaciones probados. |
+| C/ASM | La entrada productiva requiere el bundle inmutable; los puntos de emisión de Resource validan pareja y planes antes de emitir. Cada backend aplica su dispatcher/rechazo de subset. | Regresión que entrega una pareja adulterada a C y ASM y exige error de relación; pruebas diferenciales y gates de backend. | Diferenciales cubren fixtures ejecutados, no todas las combinaciones ni equivalencia formal. |
 
 ## Regresiones de traducción añadidas
 
@@ -121,6 +144,16 @@ prueba positiva con bindings sombra y confirma que sus `LocalId` distintos
 siguen distintos en Resource SSA. La identidad genérica especializada
 conserva nombre y argumentos tipados en metadata Resource y se coteja con la
 función concreta presente.
+
+`verified_backend::tests::low_level_preservation` muta solo una copia de
+Resource Low-Level y conserva la Resource SSA de origen válida. La suite prueba
+diagnósticos específicos por función/parámetro, ValueId/tipo/llamada, flujo de
+control y operaciones de ownership/memoria; también ejecuta las entradas de
+prueba de ambos backends con un par adulterado y confirma que rechazan antes
+de emisión. Se acepta el reordenamiento de valores por su identidad estable y
+el reordenamiento de bloques si se mantienen los `BlockId` y las aristas. No
+se añade una transformación de operación ni una conversión semántica que el
+lowering actual no realice.
 
 Las regresiones preexistentes siguen comprobando CFG, préstamos, movimientos,
 OwnerModel, Drop, layouts y parejas Resource/low-level. Ningún test o gate fue
@@ -149,9 +182,10 @@ Siguen pendientes, y no se consideran aprobados por esta matriz:
    OwnerModel, Resource SSA y Resource Low-Level; la relación implementada
    coteja obligaciones y estructura, pero no demuestra todos los efectos
    dinámicos ni la semántica del código generado.
-4. Pruebas negativas individuales para toda clase de mutación en cada IR,
+4. Cobertura negativa exhaustiva para toda clase de mutación en cada IR,
    incluida modificación concurrente/adversarial de módulos internos. La
-   API productiva hace privado el bundle y entrega referencias inmutables.
+   API productiva hace privado el bundle y entrega referencias inmutables;
+   el corpus actual es selectivo, no exhaustivo.
 5. Prueba diferencial exhaustiva para todos los subconjuntos aceptados por
    frontend y por cada combinación de backend/target.
 6. Prueba matemática de preservación. Tests, validadores estructurales,

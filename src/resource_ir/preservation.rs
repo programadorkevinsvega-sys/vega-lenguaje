@@ -1,9 +1,12 @@
 mod blocks;
 mod function;
+mod low_level;
 mod materializations;
 mod metadata;
 mod owners;
 mod values;
+
+pub(crate) use low_level::verify as verify_resource_low_level_relation;
 
 use crate::frontend_model::FrontendModule;
 use crate::resource_ir::{ResourceIrError, ResourceSsaModule};

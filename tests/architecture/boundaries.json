@@ -42,6 +42,11 @@
   },
   "forbidden_dependencies": [
     {
+      "from": "verified-ir",
+      "to": "resource-ir",
+      "rule": "verified_ir_must_not_depend_on_resource_ir"
+    },
+    {
       "from": "backend-c",
       "to": "frontend-syntax",
       "rule": "backend_must_consume_verified_semantics_not_ast_or_parser"

@@ -8,7 +8,7 @@ pub(super) fn verified_resources(
     let resources = lower_and_verify(&frontend)
         .unwrap_or_else(|errors| panic!("Resource SSA/OwnerModel: {errors:#?}"));
     let low_level = lower_to_low_level(&resources);
-    crate::verified_ir::verify_with_resources(&resources, &low_level)
+    crate::verified_backend::verify_resource_bundle(&resources, &low_level)
         .unwrap_or_else(|errors| panic!("verificación Resource low-level: {errors:#?}"));
     (frontend, resources)
 }

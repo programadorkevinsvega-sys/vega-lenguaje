@@ -21,9 +21,11 @@ fn resource_verifier_rejects_low_level_from_another_frontend_compilation() {
     let first = verified_backend(lower_source("fn main():\n    print(1)\n"));
     let second = verified_backend(lower_source("fn main():\n    print(2)\n"));
 
-    let errors =
-        crate::verified_ir::verify_with_resources(first.resources(), second.resource_low_level())
-            .expect_err("Resource SSA no se debe combinar con low-level de otra compilación");
+    let errors = crate::verified_backend::verify_resource_bundle(
+        first.resources(),
+        second.resource_low_level(),
+    )
+    .expect_err("Resource SSA no se debe combinar con low-level de otra compilación");
     assert!(errors
         .iter()
         .any(|error| error.message.contains("no corresponden")));
@@ -40,4 +42,18 @@ fn resource_c_emitter_rejects_low_level_from_another_compilation() {
     )
     .expect_err("el emisor C no debe combinar Resource SSA y low-level ajenos");
     assert!(error.message.contains("no corresponden"));
+}
+
+#[test]
+fn resource_asm_emitter_rejects_low_level_from_another_compilation() {
+    let first = verified_backend(lower_source("fn main():\n    print(1)\n"));
+    let second = verified_backend(lower_source("fn main():\n    print(2)\n"));
+
+    let errors = crate::asm_string_codegen::generate(
+        first.resources(),
+        second.resource_low_level(),
+        first.drop_plans(),
+    )
+    .expect_err("el emisor ASM no debe combinar Resource SSA y low-level ajenos");
+    assert!(errors.iter().any(|error| error.contains("no corresponden")));
 }

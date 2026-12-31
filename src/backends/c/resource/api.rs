@@ -3,7 +3,7 @@ use super::err;
 use super::support_error;
 use super::ResourceSsaModule;
 use super::Result;
-use crate::verified_ir::ResourceLowLevelModule;
+use crate::resource_ir::ResourceLowLevelModule;
 
 #[cfg(test)]
 pub(crate) fn generate(
@@ -19,7 +19,7 @@ pub(crate) fn generate(
 #[cfg(test)]
 pub(crate) fn generate_verified(
     resources: &ResourceSsaModule,
-    low_level: &crate::verified_ir::ResourceLowLevelModule,
+    low_level: &ResourceLowLevelModule,
 ) -> Result<String> {
     generate_bound(resources, low_level)
 }
@@ -30,7 +30,7 @@ pub(crate) fn generate_bound(
     resources: &ResourceSsaModule,
     low_level: &ResourceLowLevelModule,
 ) -> Result<String> {
-    crate::verified_ir::verify_with_resources(resources, low_level).map_err(|errors| {
+    crate::verified_backend::verify_resource_bundle(resources, low_level).map_err(|errors| {
         err(
             "<Resource low-level C>",
             errors

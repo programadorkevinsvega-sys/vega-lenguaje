@@ -51,12 +51,14 @@ fn lower_and_verify_source(source: &str) -> Result<verified_ir::FrontendModule, 
         },
     )?;
     let resource_low_level = crate::resource_ir::lower_to_low_level(&resources);
-    verified_ir::verify_with_resources(&resources, &resource_low_level).map_err(|errors| {
-        errors
-            .into_iter()
-            .map(|error| error.message)
-            .collect::<Vec<String>>()
-    })?;
+    crate::verified_backend::verify_resource_bundle(&resources, &resource_low_level).map_err(
+        |errors| {
+            errors
+                .into_iter()
+                .map(|error| error.message)
+                .collect::<Vec<String>>()
+        },
+    )?;
     Ok(frontend)
 }
 

@@ -5,7 +5,7 @@ use crate::verified_ir::{Type, ValueId};
 fn verify_resources(resources: &ResourceSsaModule) {
     crate::resource_ir::verify(resources).expect("Resource SSA del grafo");
     let low_level = crate::resource_ir::lower_to_low_level(resources);
-    crate::verified_ir::verify_with_resources(resources, &low_level)
+    crate::verified_backend::verify_resource_bundle(resources, &low_level)
         .expect("Resource Low-Level del grafo");
     let c = crate::resource_c_codegen::generate_verified(resources, &low_level);
     assert!(c.is_ok(), "emisión C del grafo: {c:?}");

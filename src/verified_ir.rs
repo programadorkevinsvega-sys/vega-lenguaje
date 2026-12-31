@@ -32,7 +32,6 @@ pub(crate) use crate::frontend_model::{
     FrontendStatementKind, FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField,
     LayoutGenericParameter, LayoutType, LayoutVariant,
 };
-pub(crate) use crate::resource_ir::ResourceLowLevelModule;
 pub(crate) use frontend_and_flow_models::Diagnostic;
 pub(crate) use frontend_verifier::frontend_type_has_unknown;
 pub(crate) use low_level_models::{
@@ -42,7 +41,7 @@ pub(crate) use low_level_models::{
 pub(crate) use scalar_lowering::lower_scalar_frontend;
 #[cfg(test)]
 pub(crate) use verification_entries::verify_frontend_with_target;
-pub(crate) use verification_entries::{verify, verify_frontend, verify_with_resources};
+pub(crate) use verification_entries::{verify, verify_frontend};
 #[cfg(test)]
 #[path = "verified_ir/tests.rs"]
 mod tests;

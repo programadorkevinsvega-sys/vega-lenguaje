@@ -133,8 +133,9 @@ fn verifier_rejects_resource_ssa_with_unmatched_low_level() {
     let lowered = lower_source("fn main():\n    value = \"owned\"\n    print(value)\n");
     let backend = verified_backend(lowered);
     let detached = ResourceSsaModule::default();
-    let errors = verified_ir::verify_with_resources(&detached, backend.resource_low_level())
-        .expect_err("debe rechazar Resource SSA sustituida");
+    let errors =
+        crate::verified_backend::verify_resource_bundle(&detached, backend.resource_low_level())
+            .expect_err("debe rechazar Resource SSA sustituida");
     assert!(errors
         .iter()
         .any(|error| error.message.contains("no corresponde")));
@@ -145,7 +146,7 @@ fn resource_low_level_verification_does_not_relower_the_frontend() {
     let lowered = lower_source("fn main():\n    value = \"owned\"\n    print(value)\n");
     let backend = verified_backend(lowered);
     let linked_resources = backend.resources();
-    crate::verified_ir::verify_with_resources(linked_resources, backend.resource_low_level())
+    crate::verified_backend::verify_resource_bundle(linked_resources, backend.resource_low_level())
         .expect("el gate verifica Resource SSA y low-level sin frontend");
 }
 
@@ -201,7 +202,7 @@ fn verifier_rejects_resource_low_level_operation_forgery() {
         crate::verified_ir::ValueId(u32::MAX),
     );
 
-    let errors = verified_ir::verify_with_resources(backend.resources(), &forged)
+    let errors = crate::verified_backend::verify_resource_bundle(backend.resources(), &forged)
         .expect_err("debe detectar operación adulterada");
     assert!(errors.iter().any(|error| error
         .message

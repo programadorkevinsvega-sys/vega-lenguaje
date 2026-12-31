@@ -3,17 +3,6 @@ pub(in crate::verified_ir) fn verify_frontend_module(
     target: &crate::drop_glue::TargetDataLayout,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    if let Err(errors) = crate::resource_ir::lower_and_verify(module) {
-        for error in errors {
-            diagnostics.push(Diagnostic {
-                function: error.function,
-                block: None,
-                instruction: None,
-                message: format!("Resource SSA inválida: {}", error.message),
-            });
-        }
-    }
-
     fn contains_unresolved_generic(ty: &Type, parameters: &[String]) -> bool {
         match ty {
             Type::Resource(name) => parameters.iter().any(|parameter| parameter == name),

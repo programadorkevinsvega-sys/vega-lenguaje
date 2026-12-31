@@ -13,34 +13,6 @@ pub(crate) fn verify_frontend_with_target(
     verify_frontend_with_target_impl(frontend, target)
 }
 
-pub(crate) fn verify_with_resources(
-    resources: &crate::resource_ir::ResourceSsaModule,
-    low_level: &ResourceLowLevelModule,
-) -> Result<(), Vec<Diagnostic>> {
-    crate::resource_ir::verify(resources).map_err(|errors| {
-        errors
-            .into_iter()
-            .map(|error| Diagnostic {
-                function: error.function,
-                block: None,
-                instruction: None,
-                message: format!("Resource SSA inválida: {}", error.message),
-            })
-            .collect::<Vec<_>>()
-    })?;
-    let expected = crate::resource_ir::lower_to_low_level(resources);
-    if low_level != &expected {
-        return Err(vec![Diagnostic {
-            function: "<Resource low-level>".into(),
-            block: None,
-            instruction: None,
-            message: "instrucciones Resource low-level no corresponden a la Resource SSA enlazada"
-                .into(),
-        }]);
-    }
-    Ok(())
-}
-
 fn verify_scalar(module: &ScalarLowLevelModule) -> Result<(), Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
     let mut signatures = BTreeMap::new();
@@ -113,5 +85,5 @@ fn verify_frontend_with_target_impl(
 
 use super::frontend_verifier::verify_frontend_module;
 use super::low_verifier_core::{signature_of, verify_function};
-use super::{Diagnostic, FrontendModule, ResourceLowLevelModule, ScalarLowLevelModule};
+use super::{Diagnostic, FrontendModule, ScalarLowLevelModule};
 use std::collections::BTreeMap;

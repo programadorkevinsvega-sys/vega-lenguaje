@@ -59,10 +59,10 @@ fn diamond_resources() -> ResourceSsaModule {
     resources
 }
 
-fn verify_and_build(resources: &ResourceSsaModule) -> crate::verified_ir::ResourceLowLevelModule {
+fn verify_and_build(resources: &ResourceSsaModule) -> crate::resource_ir::ResourceLowLevelModule {
     crate::resource_ir::verify(resources).expect("Resource SSA diamante");
     let low_level = crate::resource_ir::lower_to_low_level(resources);
-    crate::verified_ir::verify_with_resources(resources, &low_level)
+    crate::verified_backend::verify_resource_bundle(resources, &low_level)
         .expect("Resource Low-Level diamante");
     low_level
 }

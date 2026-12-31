@@ -6,31 +6,58 @@ use syn::parse::Parser;
 use syn::{Attribute, Item, ItemMod, ItemUse, Meta, UseTree};
 
 fn cfg_test_attr(attribute: &Attribute) -> Result<bool, String> {
+    if attribute.path().is_ident("cfg_attr") {
+        return Err("#[cfg_attr] no se analiza para clasificar dependencias".into());
+    }
     if !attribute.path().is_ident("cfg") {
         return Ok(false);
     }
-    fn contains_test(meta: &Meta) -> Result<bool, String> {
+    fn possibilities(meta: &Meta, test_enabled: bool) -> Result<(bool, bool), String> {
         match meta {
-            Meta::Path(path) => Ok(path.is_ident("test")),
+            Meta::Path(path) if path.is_ident("test") => Ok((test_enabled, !test_enabled)),
+            Meta::Path(_) | Meta::NameValue(_) => Ok((true, true)),
             Meta::List(list) => {
                 let parser = syn::punctuated::Punctuated::<Meta, syn::Token![,]>::parse_terminated;
                 let items = parser
                     .parse2(list.tokens.clone())
                     .map_err(|error| format!("cfg inválido: {error}"))?;
-                for item in &items {
-                    if contains_test(item)? {
-                        return Ok(true);
+                let possibilities = items
+                    .iter()
+                    .map(|item| possibilities(item, test_enabled))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if list.path.is_ident("all") {
+                    Ok((
+                        possibilities.iter().all(|item| item.0),
+                        possibilities.iter().any(|item| item.1),
+                    ))
+                } else if list.path.is_ident("any") {
+                    Ok((
+                        possibilities.iter().any(|item| item.0),
+                        possibilities.iter().all(|item| item.1),
+                    ))
+                } else if list.path.is_ident("not") {
+                    if possibilities.len() != 1 {
+                        return Err("cfg(not(...)) requiere exactamente un operando".into());
                     }
+                    Ok((possibilities[0].1, possibilities[0].0))
+                } else {
+                    Err(format!(
+                        "operador cfg no analizado: {}",
+                        list.path.get_ident().map_or_else(
+                            || "<ruta compuesta>".to_owned(),
+                            |ident| ident.to_string()
+                        )
+                    ))
                 }
-                Ok(false)
             }
-            Meta::NameValue(_) => Ok(false),
         }
     }
     let meta = attribute
         .parse_args::<Meta>()
         .map_err(|error| format!("cfg inválido: {error}"))?;
-    contains_test(&meta)
+    let test_can_enable = possibilities(&meta, true)?.0;
+    let production_can_enable = possibilities(&meta, false)?.0;
+    Ok(test_can_enable && !production_can_enable)
 }
 
 fn is_test_only(attributes: &[Attribute], inherited: bool) -> Result<bool, String> {

@@ -186,7 +186,7 @@ fn deep_resource_graph_c_emission_child() {
     let resources = deep_resources();
     crate::resource_ir::verify(&resources).expect("grafo profundo acíclico");
     let low_level = crate::resource_ir::lower_to_low_level(&resources);
-    crate::verified_ir::verify_with_resources(&resources, &low_level)
+    crate::verified_backend::verify_resource_bundle(&resources, &low_level)
         .expect("Resource Low-Level profundo verificado");
     let plans = crate::drop_glue::build_resource_module_drop_plans(
         &resources,
@@ -210,7 +210,7 @@ fn deep_resource_graph_asm_emission_child() {
     let resources = deep_resources();
     crate::resource_ir::verify(&resources).expect("grafo profundo acíclico");
     let low_level = crate::resource_ir::lower_to_low_level(&resources);
-    crate::verified_ir::verify_with_resources(&resources, &low_level)
+    crate::verified_backend::verify_resource_bundle(&resources, &low_level)
         .expect("Resource Low-Level profundo verificado");
     let plans = crate::drop_glue::build_resource_module_drop_plans(
         &resources,
@@ -235,7 +235,7 @@ fn deep_right_nested_short_circuit_asm_child() {
     let resources = deep_short_circuit_resources();
     crate::resource_ir::verify(&resources).expect("Short-circuit acíclico");
     let low_level = crate::resource_ir::lower_to_low_level(&resources);
-    crate::verified_ir::verify_with_resources(&resources, &low_level)
+    crate::verified_backend::verify_resource_bundle(&resources, &low_level)
         .expect("Resource Low-Level short-circuit verificado");
     let plans = crate::drop_glue::build_resource_module_drop_plans(
         &resources,

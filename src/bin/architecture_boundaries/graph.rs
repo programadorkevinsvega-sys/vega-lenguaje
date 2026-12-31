@@ -57,18 +57,13 @@ pub(super) fn resolve_edges(graph: &mut ModuleGraph) {
     graph.edges.retain(|edge| !edge.to.is_empty());
 }
 
-fn boundary_adjacency(graph: &ModuleGraph, test_only: bool) -> BTreeMap<String, Vec<ImportEdge>> {
+fn cycle_adjacency(graph: &ModuleGraph, test_only: bool) -> BTreeMap<String, Vec<ImportEdge>> {
     let mut adjacency: BTreeMap<String, Vec<ImportEdge>> = BTreeMap::new();
     for edge in graph
         .edges
         .iter()
         .filter(|edge| edge.test_only == test_only)
     {
-        let source_layer = graph.modules[&edge.from].layer.as_deref();
-        let destination_layer = graph.modules[&edge.to].layer.as_deref();
-        if source_layer.is_none() || source_layer == destination_layer {
-            continue;
-        }
         adjacency
             .entry(edge.from.clone())
             .or_default()
@@ -80,63 +75,77 @@ fn boundary_adjacency(graph: &ModuleGraph, test_only: bool) -> BTreeMap<String, 
     adjacency
 }
 
-fn visit_cycle(
-    node: &str,
-    adjacency: &BTreeMap<String, Vec<ImportEdge>>,
-    colors: &mut BTreeMap<String, u8>,
-    stack: &mut Vec<String>,
-    imports: &mut Vec<String>,
-    found: &mut BTreeMap<String, String>,
-    scope: &str,
-) {
-    colors.insert(node.to_string(), 1);
-    stack.push(node.to_string());
-    if let Some(edges) = adjacency.get(node) {
+struct CycleSearch<'a> {
+    graph: &'a ModuleGraph,
+    adjacency: &'a BTreeMap<String, Vec<ImportEdge>>,
+    scope: &'static str,
+    colors: BTreeMap<String, u8>,
+    stack: Vec<String>,
+    imports: Vec<String>,
+    found: BTreeMap<String, String>,
+}
+
+impl CycleSearch<'_> {
+    fn visit(&mut self, node: &str) {
+        self.colors.insert(node.to_string(), 1);
+        self.stack.push(node.to_string());
+        let edges = self.adjacency.get(node).cloned().unwrap_or_default();
         for edge in edges {
-            match colors.get(&edge.to).copied().unwrap_or(0) {
+            match self.colors.get(&edge.to).copied().unwrap_or(0) {
                 0 => {
-                    imports.push(edge.import.clone());
-                    visit_cycle(&edge.to, adjacency, colors, stack, imports, found, scope);
-                    imports.pop();
+                    self.imports.push(edge.import.clone());
+                    self.visit(&edge.to);
+                    self.imports.pop();
                 }
                 1 => {
-                    let start = stack.iter().position(|part| part == &edge.to).unwrap_or(0);
-                    let mut route = stack[start..].to_vec();
+                    let start = self
+                        .stack
+                        .iter()
+                        .position(|part| part == &edge.to)
+                        .unwrap_or(0);
+                    let mut route = self.stack[start..].to_vec();
                     route.push(edge.to.clone());
-                    let mut dependencies = imports[start..].to_vec();
+                    let layers = self.stack[start..]
+                        .iter()
+                        .filter_map(|module| self.graph.modules[module].layer.as_ref())
+                        .collect::<BTreeSet<_>>();
+                    if layers.len() < 2 {
+                        continue;
+                    }
+                    let mut dependencies = self.imports[start..].to_vec();
                     dependencies.push(edge.import.clone());
                     let route = route.join(" -> ");
                     let diagnostic = format!(
-                        "{scope} dependency cycle: {route} (imports: {})",
+                        "{} dependency cycle: {route} (imports: {})",
+                        self.scope,
                         dependencies.join(" ; ")
                     );
-                    found.entry(route).or_insert(diagnostic);
+                    self.found.entry(route).or_insert(diagnostic);
                 }
                 _ => {}
             }
         }
+        self.stack.pop();
+        self.colors.insert(node.to_string(), 2);
     }
-    stack.pop();
-    colors.insert(node.to_string(), 2);
 }
 
 pub(super) fn find_boundary_cycles(graph: &ModuleGraph, test_only: bool) -> Vec<String> {
     let scope = if test_only { "test" } else { "production" };
-    let adjacency = boundary_adjacency(graph, test_only);
-    let mut colors = BTreeMap::new();
-    let mut found = BTreeMap::new();
-    for node in adjacency.keys() {
-        if colors.get(node).copied().unwrap_or(0) == 0 {
-            visit_cycle(
-                node,
-                &adjacency,
-                &mut colors,
-                &mut Vec::new(),
-                &mut Vec::new(),
-                &mut found,
-                scope,
-            );
+    let adjacency = cycle_adjacency(graph, test_only);
+    let mut search = CycleSearch {
+        graph,
+        adjacency: &adjacency,
+        scope,
+        colors: BTreeMap::new(),
+        stack: Vec::new(),
+        imports: Vec::new(),
+        found: BTreeMap::new(),
+    };
+    for node in search.adjacency.keys().cloned().collect::<Vec<_>>() {
+        if search.colors.get(&node).copied().unwrap_or(0) == 0 {
+            search.visit(&node);
         }
     }
-    found.into_values().collect()
+    search.found.into_values().collect()
 }

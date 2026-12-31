@@ -12,9 +12,20 @@ sustituye.
 | Dato | Valor observado |
 |---|---|
 | Rama | `feature/verified-resource-ssa-continuation` |
-| HEAD inicial de la continuación | `ed1fcbbb030167ef4efa85a699d529b80fee8142` |
+| HEAD inicial de la auditoría Fase I (histórico) | `ed1fcbbb030167ef4efa85a699d529b80fee8142` |
 | Medición actual | Árbol de trabajo con la continuación arquitectónica aplicada |
 | Estado del árbol | El HEAD inicial permanece registrado; los módulos estructurales y el verificador de fronteras están en cambios locales hasta su commit. |
+
+### Addendum PR #14 — ciclo de Verified IR y Resource IR
+
+La corrección de esta continuación, iniciada desde `626bfd1ff4d20d8ff2a3e4cd3235ad747936f119`,
+elimina la dependencia `verified_ir → resource_ir`. `verified_ir` ya no baja
+Resource SSA durante su verificación frontend ni aloja la comparación
+Resource SSA/low-level. `resource_ir` conserva su verificador y es propietario
+de `ResourceLowLevelModule`; `verified_backend::verify_resource_bundle`
+realiza la comprobación conjunta en la integración antes de los backends. La
+matriz de imports de abajo refleja esa eliminación; las mediciones de censo
+siguen siendo conteos estructurales de la Fase I, no certificaciones.
 
 El censo actual encontró **466 archivos `.rs` bajo `src/` y 2 bajo
 `tests/`**; 464 fuentes Rust bajo `src/` están rastreadas y las dos nuevas
@@ -172,12 +183,13 @@ firmas siguientes son los puntos principales observados:
   `OwnerAction`, `OwnerBlock`, `OwnerFunction`, `OwnerModule` y
   `OwnerModelError`; conservar sus identidades y APIs de lower/verify.
 - `verified_ir`: modelos de IDs, tipos, módulos, bloques, funciones,
-  instrucciones, layouts y diagnósticos; APIs `verify`,
-  `verify_with_resources`, `verify_with_target` y `lower_scalar_frontend`.
+  instrucciones, layouts y diagnósticos; APIs `verify`, `verify_frontend`,
+  `verify_with_target` y `lower_scalar_frontend`.
 - `resource_ir`: `lower_and_verify`, sus modelos de Resource SSA, operaciones,
   metadatos y verificador; conservar los IDs/OwnerIds enlazados.
 - `verified_backend`: `VerifiedBackendModule::lower_and_verify` y accesores de
-  `source`, `scalar_ssa`, `resources`, `resource_low_level` y `drop_plans`.
+  `source`, `scalar_ssa`, `resources`, `resource_low_level` y `drop_plans`;
+  `verify_resource_bundle` valida la compatibilidad Resource SSA/low-level.
 - `drop_glue`: layouts, `DropGluePlan`, ejecución/validación de paths y los
   constructores de planes consumidos por las rutas de backend.
 - C/ASM: preservar `generate_from_verified_backend` y el dispatcher hacia el
@@ -481,14 +493,14 @@ incluyen los nodos sin aristas para que la cobertura sea verificable.
 | `ownership_cfg` | `verified_ir` | `asm_codegen`, `asm_string_codegen`, `drop_glue`, `ir_lowering`, `monomorphize`, `multi_function_drop`, `owner_model`, `resource_c_codegen`, `resource_ir`, `verified_ir` |
 | `parser` | `ast`, `lexer` | `asm_string_codegen`, `checker`, `cli_source`, `codegen`, `ffi_manifest`, `ir_lowering`, `mcp_server`, `resource_c_codegen`, `rust_manifest`, `typeck` |
 | `resource_c_codegen` | `checker`, `ir_lowering`, `lexer`, `owner_model`, `ownership_cfg`, `parser`, `resource_ir`, `typeck`, `verified_ir` | `codegen`, `ir_lowering`, `verified_backend` |
-| `resource_ir` | `drop_glue`, `owner_model`, `ownership_cfg`, `runtime_semantics`, `verified_ir` | `asm_codegen`, `asm_string_codegen`, `codegen`, `drop_glue`, `ir_lowering`, `resource_c_codegen`, `verified_backend`, `verified_ir` |
+| `resource_ir` | `drop_glue`, `owner_model`, `ownership_cfg`, `runtime_semantics`, `verified_ir` | `asm_codegen`, `asm_string_codegen`, `codegen`, `drop_glue`, `ir_lowering`, `resource_c_codegen`, `verified_backend` |
 | `runtime_semantics` | — | `ir_lowering`, `monomorphize`, `resource_ir`, `verified_ir` |
 | `rust_codegen` | `ast`, `codegen` | `cli_rust_backend` |
 | `rust_manifest` | `ast`, `lexer`, `parser`, `rust_toolchain` | `cli_rust_backend` |
 | `rust_toolchain` | — | `cli_runner`, `cli_rust_backend`, `rust_manifest` |
 | `typeck` | `ast`, `contracts`, `lexer`, `parser` | `asm_codegen`, `asm_string_codegen`, `checker`, `cli_source`, `codegen`, `ir_lowering`, `mcp_server`, `resource_c_codegen` |
 | `verified_backend` | `asm_codegen`, `codegen`, `drop_glue`, `ir_lowering`, `resource_c_codegen`, `resource_ir`, `verified_ir` | `asm_codegen`, `cli_source`, `codegen` |
-| `verified_ir` | `drop_glue`, `owner_model`, `ownership_cfg`, `resource_ir`, `runtime_semantics` | `asm_codegen`, `asm_string_codegen`, `codegen`, `drop_glue`, `ir_lowering`, `monomorphize`, `multi_function_drop`, `owner_model`, `ownership_cfg`, `resource_c_codegen`, `resource_ir`, `verified_backend` |
+| `verified_ir` | `drop_glue`, `owner_model`, `ownership_cfg`, `runtime_semantics` | `asm_codegen`, `asm_string_codegen`, `codegen`, `drop_glue`, `ir_lowering`, `monomorphize`, `multi_function_drop`, `owner_model`, `ownership_cfg`, `resource_c_codegen`, `resource_ir`, `verified_backend` |
 | `cli_asm_backend` | `asm_codegen`, `cli_options`, `cli_source`, `dxax`, `ffi_toolchain` | `cli_source` |
 | `cli_c_backend` | `cli_options`, `cli_source`, `codegen`, `dxax`, `ffi_toolchain` | `cli_source` |
 | `cli_options` | — | `cli_asm_backend`, `cli_c_backend`, `cli_runner`, `cli_rust_backend`, `cli_source` |

@@ -6,13 +6,15 @@ that the overall mission is complete. The architectural map is
 [ARCHITECTURE.md](ARCHITECTURE.md); the detailed normative compiler design is
 [ARQUITECTURA_COMPILADOR.md](ARQUITECTURA_COMPILADOR.md).
 
-## Branch and baseline
+## Original branch and refactoring baseline (historical)
 
 - Working branch: `feature/verified-resource-ssa-continuation`
-- Current HEAD: `ed1fcbbb030167ef4efa85a699d529b80fee8142`
+- Original refactoring snapshot HEAD: `ed1fcbbb030167ef4efa85a699d529b80fee8142`
+  (historical; not the current branch HEAD).
 - Base commit: `cb1c8019a713a5f7cd3d67c972711f07e252c9ab`
   (`2026-12-29T03:40:31-05:00`; `main` after PR #12)
-- Initial working tree: clean.
+- The statements and measurements in this baseline section describe that
+  historical snapshot only.
 - Baseline command: `cargo test --all-targets`
 - Baseline result on `cb1c801`: **385 passed, 0 failed, 0 ignored**.
 - Baseline Rust source size: approximately 67,815 lines.
@@ -26,6 +28,38 @@ that the overall mission is complete. The architectural map is
   changes were preserved. No commit, push, merge, or CI lookup was performed.
 - The source-limit counts from this historical continuation are superseded by
   the dated current measurement in the strict-gate section below.
+
+## PR #14 verifier hardening continuation
+
+This continuation starts from `626bfd1ff4d20d8ff2a3e4cd3235ad747936f119` on
+`feature/verified-resource-ssa-continuation`; it preserves the previously
+published extractions and does not change Vega language semantics.
+
+The corrected module graph exposed the production cycle
+`verified_ir → resource_ir → owner_model → verified_ir`. Both direct
+`verified_ir → resource_ir` dependencies were removed: `verified_ir` no longer
+lowers/verifies Resource SSA from frontend verification and no longer owns the
+combined Resource SSA/low-level verifier or re-exports the Resource low-level
+model. `resource_ir` retains its Resource SSA verifier and owns
+`ResourceLowLevelModule`. The integration boundary in `verified_backend`
+performs `verify_resource_bundle`, which revalidates Resource SSA and compares
+the low-level module against the canonical lowering before a backend consumes
+the pair. `VerifiedBackendModule::lower_and_verify` and the existing
+`ir_pipeline` runtime-instance coordinator keep the frontend, Resource,
+low-level, and Drop checks in the production path. Direct C/ASM emission APIs
+retain the same pair validation; diagnostics for invalid Resource SSA remain
+specific and actionable.
+
+`tests/architecture/boundaries.json` now prohibits a direct
+`verified-ir → resource-ir` dependency, and
+`tests/architecture/test_module_boundaries.py` runs the AST-based module graph
+checker against the production repository and isolated positive/negative
+fixtures. The cycle walker retains same-layer edges, reports only directed
+cycles that cross classified layers, and keeps test-only and production edges
+separate. `cfg` classification is conservative: only expressions proven
+exclusive to tests are test-only; unsupported conditional forms fail
+explicitly. These checks establish structural evidence, not formal semantic
+preservation or full certification of the compiler.
 
 ## Milestones
 
@@ -476,6 +510,47 @@ run exposed a stale tracked path for the moved `function_setup.rs`; the gate
 now skips index entries whose file no longer exists in the worktree, without
 excluding any extant source or directory.
 
+## PR #14 implementation update
+
+Starting from `626bfd1ff4d20d8ff2a3e4cd3235ad747936f119`, this follow-up
+corrects the module graph and removes the verified-IR/Resource-IR cycle
+without reverting or repeating the structural extractions above.
+
+The cycle route was `verified_ir → resource_ir → owner_model → verified_ir`.
+The two `verified_ir → resource_ir` edges came from frontend verification
+lowering Resource SSA and from the combined Resource SSA/low-level check.
+Resource validation now remains in `resource_ir`; the combined compatibility
+check is `verified_backend::verify_resource_bundle`, called by
+`VerifiedBackendModule::lower_and_verify` and by direct C/ASM Resource emission
+boundaries. The Resource low-level type remains owned by `resource_ir`. The
+bundle continues to derive both representations from one frontend compilation,
+and mismatched representations remain rejected.
+
+The architecture manifest explicitly rejects `verified-ir → resource-ir`.
+The verifier retains intra-layer edges while searching directed cross-layer
+cycles, reports full routes/imports, and scopes production and test graphs
+separately. Its `cfg` parser only labels a dependency test-only when that is
+provable; unsupported conditional forms report an error. The architecture
+suite currently includes 17 tests, including real-source graph validation,
+same-layer-only cycles, A→A→B→A and indirect cycles, test-only cycles,
+production `cfg` evasions, and the prohibited-layer negative fixture. This is
+structural evidence only and does not close the remaining refactoring,
+semantic-preservation, or formal-verification criteria.
+
+Local validation of this follow-up on the worktree based on
+`626bfd1ff4d20d8ff2a3e4cd3235ad747936f119` passed:
+
+- `cargo fmt --all -- --check`, `cargo check --all-targets`, strict Clippy,
+  `cargo build --all-targets`, `cargo build --verbose`,
+  `cargo build --bin lenguaje`, and `cargo test --all-targets` (435 passed).
+- `python3 tests/architecture/test_module_boundaries.py` (17 passed) and
+  `python3 tests/architecture/test_source_line_limit.py` (755 files, no
+  violations).
+- DX/AX schema/producer validation and the complete security suite.
+- CI-equivalent C/ASM backend, C ABI, Rust-native ABI, and example workflows.
+  GCC emitted a nonfatal `memchr` bounds warning while compiling
+  `ejemplos/servidor.lang`; all examples compiled and the finite examples ran.
+
 ## Migration queue
 
 1. Review exact source/test move diffs; verify unchanged test annotations and
@@ -485,20 +560,22 @@ excluding any extant source or directory.
    retain their original order and ABI behavior.
 3. Review the smaller C Resource facade and its support modules, preserving
    all capability checks and public entry points.
-4. Decompose C scalar code generation (`codegen.rs`, baseline 6,264 lines) —
-   initial responsibility-level split complete; review the module graph and
-   keep all child files under the limit.
-5. **Completed:** decompose Drop glue while preserving verifier and Drop
-   invariants. Continue decomposing verified IR (currently 3,994 logical /
-   4,271 physical lines). Verified IR is now decomposed; the independent
-   verifier and scalar lowering remain preserved in bounded modules.
-6. Decompose type checking.
-7. **Completed:** decompose CLI/application orchestration under `src/main/`;
-   remaining work maps FFI/toolchains, runtime, DX/AX, MCP and test support.
+4. **Completed structurally:** decompose C scalar code generation
+   (`codegen.rs`, baseline 6,264 lines); review the module graph and keep all
+   child files under the limit.
+5. **Completed structurally:** decompose Drop glue and verified IR while
+   preserving their existing verifiers and scalar lowering. Their structural
+   extraction is not a formal correctness certification.
+6. **Completed structurally:** decompose type checking; semantic and security
+   certification remain separate gates.
+7. **Completed structurally:** decompose CLI/application orchestration under
+   `src/main/`; this does not claim every CLI mode or integration is formally
+   certified.
 8. Keep the 300-logical-line test in the required CI aggregate and split each
    reported over-limit file without waivers or directory exclusions.
-9. Run final complete validation and compare tests and fixtures with the
-    recorded baseline.
+9. **Local validation complete for this follow-up:** verify the final
+   published commit's GitHub CI and preserve its result; broader baseline
+   comparisons remain separate from this cycle/cfg correction.
 
 ## Strict 300-line gate
 
@@ -509,17 +586,17 @@ scan totals without execution timestamps are intentionally not repeated.
 | Measurement field | Recorded value |
 |---|---|
 | Command | `python3 tests/architecture/test_source_line_limit.py` |
-| Source revision | `1f87fbb132cd887b365963cb0b66cbd91f393631` |
-| Revision timestamp | `2026-12-29T18:44:41-05:00` |
-| Measurement timestamp | `2026-12-30T03:26:52-05:00` |
-| Worktree scope | HEAD plus inherited uncommitted refactoring changes and completed item 50; all extant tracked/untracked source and fixture files. |
-| Result | 720 source/fixture files checked; 0 logical-line violations. |
-| Largest logical count | `src/verified_ir/frontend_module_verifier.rs`: 300 lines. |
-| Largest physical count | `src/verified_ir/frontend_models.rs`: 346 lines. |
+| Source revision | Worktree based on `626bfd1ff4d20d8ff2a3e4cd3235ad747936f119` with this follow-up's source/tests (pre-publication). |
+| Revision timestamp | Uncommitted working-tree snapshot; no commit SHA yet. |
+| Measurement timestamp | `2026-12-31T13:54:42-05:00` |
+| Worktree scope | All extant tracked and untracked first-party source/fixture files. |
+| Result | 755 source/fixture files checked; 0 logical-line violations. |
+| Largest logical count | `src/backends/asm/resource/module_plan.rs`: 299 lines. |
+| Largest physical count | `src/verified_ir/frontend_models.rs`: 347 lines. |
 
-The gate passes for this recorded worktree snapshot. Do not treat this result
-as proof that a later commit passes; rerun the command and update this record
-with that commit and measurement timestamp.
+The gate passes for this recorded pre-publication worktree snapshot. The
+post-publication CI result is reported separately; do not treat this local
+measurement as proof that a later commit passes.
 
 The checker includes first-party source suffixes, source templates, Vega
 fixtures and committed generated C snapshots; nonblank lines in expected-output

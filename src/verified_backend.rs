@@ -8,9 +8,37 @@ use std::collections::BTreeMap;
 
 use crate::{
     drop_glue::{DropGluePlan, TargetDataLayout},
-    resource_ir::ResourceSsaModule,
-    verified_ir::{self, FrontendModule, LayoutType, ResourceLowLevelModule, ScalarLowLevelModule},
+    resource_ir::{ResourceLowLevelModule, ResourceSsaModule},
+    verified_ir::{self, Diagnostic, FrontendModule, LayoutType, ScalarLowLevelModule},
 };
+
+pub(crate) fn verify_resource_bundle(
+    resources: &ResourceSsaModule,
+    low_level: &ResourceLowLevelModule,
+) -> Result<(), Vec<Diagnostic>> {
+    crate::resource_ir::verify(resources).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|error| Diagnostic {
+                function: error.function,
+                block: None,
+                instruction: None,
+                message: format!("Resource SSA inválida: {}", error.message),
+            })
+            .collect::<Vec<_>>()
+    })?;
+    let expected = crate::resource_ir::lower_to_low_level(resources);
+    if low_level != &expected {
+        return Err(vec![Diagnostic {
+            function: "<Resource low-level>".into(),
+            block: None,
+            instruction: None,
+            message: "instrucciones Resource low-level no corresponden a la Resource SSA enlazada"
+                .into(),
+        }]);
+    }
+    Ok(())
+}
 
 #[derive(Debug)]
 pub(crate) struct VerifiedBackendModule {
@@ -34,7 +62,12 @@ impl VerifiedBackendModule {
         let mut resources = crate::resource_ir::lower_and_verify(&frontend).map_err(|errors| {
             errors
                 .into_iter()
-                .map(|error| format!("Resource SSA {}: {}", error.function, error.message))
+                .map(|error| {
+                    format!(
+                        "{}: Resource SSA inválida: {}",
+                        error.function, error.message
+                    )
+                })
                 .collect::<Vec<_>>()
         })?;
         crate::ir_pipeline::attach_runtime_instances(&mut frontend, &mut resources).map_err(
@@ -46,7 +79,7 @@ impl VerifiedBackendModule {
             },
         )?;
         let resource_low_level = crate::resource_ir::lower_to_low_level(&resources);
-        verified_ir::verify_with_resources(&resources, &resource_low_level).map_err(|errors| {
+        verify_resource_bundle(&resources, &resource_low_level).map_err(|errors| {
             errors
                 .into_iter()
                 .map(|error| format!("Resource SSA no canónica: {}", error.message))

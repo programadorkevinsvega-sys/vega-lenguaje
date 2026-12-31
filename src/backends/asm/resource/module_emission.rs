@@ -8,10 +8,10 @@ use super::validation::validate_resource_input;
 
 pub(crate) fn generate(
     resources: &crate::resource_ir::ResourceSsaModule,
-    low_level: &crate::verified_ir::ResourceLowLevelModule,
+    low_level: &crate::resource_ir::ResourceLowLevelModule,
     drop_plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
 ) -> Result<String, Vec<String>> {
-    crate::verified_ir::verify_with_resources(resources, low_level).map_err(|errors| {
+    crate::verified_backend::verify_resource_bundle(resources, low_level).map_err(|errors| {
         errors
             .into_iter()
             .map(|error| {

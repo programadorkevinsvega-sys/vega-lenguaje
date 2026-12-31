@@ -7,7 +7,7 @@ pub(super) fn emit_resource_module(
         crate::verified_ir::LayoutType,
         crate::drop_glue::DropGluePlan,
     >,
-    low_level: &crate::verified_ir::ResourceLowLevelModule,
+    low_level: &crate::resource_ir::ResourceLowLevelModule,
 ) -> Result<String, Vec<CodegenError>> {
     resource_module_validation::validate_resource_input(resources, plans)?;
     let body =

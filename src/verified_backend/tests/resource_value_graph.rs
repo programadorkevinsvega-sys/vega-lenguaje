@@ -16,7 +16,7 @@ pub(super) fn lower_resources() -> ResourceSsaModule {
 
 fn assert_resource_cycle_rejected_before_emission(resources: &ResourceSsaModule) {
     let low_level = crate::resource_ir::lower_to_low_level(resources);
-    let errors = crate::verified_ir::verify_with_resources(resources, &low_level)
+    let errors = crate::verified_backend::verify_resource_bundle(resources, &low_level)
         .expect_err("el gate low-level debe rechazar Resource SSA cíclica");
     assert!(errors.iter().any(|error| error.message.contains("ciclo")));
 

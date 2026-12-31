@@ -3,7 +3,6 @@ use crate::lexer::Lexer;
 use crate::parser::Parser;
 
 use super::super::lower;
-use super::verified_ir;
 use super::{lower_and_verify_source, verify_source};
 use crate::verified_ir::ValueId;
 
@@ -37,7 +36,8 @@ fn main():
         .expect("MapRead");
     *read = ValueId(u32::MAX);
     assert!(
-        verified_ir::verify_with_resources(&wrong_read_call, &resource_low_level,).is_err(),
+        crate::verified_backend::verify_resource_bundle(&wrong_read_call, &resource_low_level,)
+            .is_err(),
         "el gate canónico debe rechazar un call MapRead inexistente"
     );
 
@@ -61,8 +61,11 @@ fn main():
         .expect("MapMutate Insert");
     *mutation = ValueId(0);
     assert!(
-        verified_ir::verify_with_resources(&wrong_mutation_container, &resource_low_level,)
-            .is_err(),
+        crate::verified_backend::verify_resource_bundle(
+            &wrong_mutation_container,
+            &resource_low_level,
+        )
+        .is_err(),
         "el gate canónico debe rechazar un contenedor MapMutate alterado"
     );
 }
@@ -254,7 +257,7 @@ fn main():
     owner_function.owner_model.definitions.push(duplicate);
 
     let resource_low_level = crate::resource_ir::lower_to_low_level(&resources);
-    let verified = verified_ir::verify_with_resources(&resources, &resource_low_level);
+    let verified = crate::verified_backend::verify_resource_bundle(&resources, &resource_low_level);
     assert!(
         verified.is_err(),
         "el verificador aceptó un OwnerId duplicado"

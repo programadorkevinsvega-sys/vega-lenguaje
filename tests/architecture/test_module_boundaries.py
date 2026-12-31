@@ -4,6 +4,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from test_module_boundaries_regressions import (
+    BoundaryCycleRegressionTests,
+    CfgConditionRegressionTests,
+    LayerDependencyRegressionTests,
+)
+
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "tests" / "architecture" / "boundaries.json"

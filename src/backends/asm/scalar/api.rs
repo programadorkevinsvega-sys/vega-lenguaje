@@ -25,7 +25,7 @@ pub(crate) fn generate_verified_with_drop_plans(
 #[cfg(test)]
 pub(crate) fn generate_verified_with_resources(
     resources: &crate::resource_ir::ResourceSsaModule,
-    low_level: &crate::verified_ir::ResourceLowLevelModule,
+    low_level: &crate::resource_ir::ResourceLowLevelModule,
     drop_plans: &std::collections::BTreeMap<
         crate::verified_ir::LayoutType,
         crate::drop_glue::DropGluePlan,
@@ -36,7 +36,7 @@ pub(crate) fn generate_verified_with_resources(
 
 pub(super) fn generate_with_resources(
     resources: &crate::resource_ir::ResourceSsaModule,
-    low_level: &crate::verified_ir::ResourceLowLevelModule,
+    low_level: &crate::resource_ir::ResourceLowLevelModule,
     drop_plans: &std::collections::BTreeMap<
         crate::verified_ir::LayoutType,
         crate::drop_glue::DropGluePlan,
@@ -83,7 +83,7 @@ pub(super) fn generate_with_resources(
         ]);
     }
 
-    crate::verified_ir::verify_with_resources(resources, low_level).map_err(|errors| {
+    crate::verified_backend::verify_resource_bundle(resources, low_level).map_err(|errors| {
         errors
             .into_iter()
             .map(|error| {

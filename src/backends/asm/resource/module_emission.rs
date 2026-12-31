@@ -1,10 +1,28 @@
+use super::imports::{
+    is_nominal_struct_type, list_runtime_for, map_i64_projection_runtime, map_i64_runtime,
+    map_runtime_for, string_runtime, struct_drop_runtime_for, type_from_layout, BTreeMap, BTreeSet,
+    FunctionEmitter, LayoutType,
+};
+use super::module_plan::{build_module_plan, ResourceModulePlan};
+use super::validation::validate_resource_input;
+
 pub(crate) fn generate(
+    resources: &crate::resource_ir::ResourceSsaModule,
     low_level: &crate::verified_ir::ResourceLowLevelModule,
     drop_plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
 ) -> Result<String, Vec<String>> {
-    let resources = crate::resource_ir::from_low_level(low_level)
-        .map_err(|message| vec![format!("backend ASM String: {message}")])?;
-    validate_resource_input(&resources, drop_plans)?;
+    crate::verified_ir::verify_with_resources(resources, low_level).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|error| {
+                format!(
+                    "backend ASM String: IR/OwnerId no verificada en '{}': {}",
+                    error.function, error.message
+                )
+            })
+            .collect::<Vec<_>>()
+    })?;
+    validate_resource_input(resources, drop_plans)?;
     let ResourceModulePlan {
         symbols,
         literals,
@@ -12,7 +30,7 @@ pub(crate) fn generate(
         contains_map,
         runtime_maps,
         runtime_lists,
-    } = build_module_plan(&resources, drop_plans)?;
+    } = build_module_plan(resources, drop_plans)?;
     let mut output = String::from(
         "        .section .rodata\n.Lvega_fmt_int:\n    .string \"%ld\\n\"\n.Lvega_fmt_i64_raw:\n    .string \"%ld\"\n.Lvega_true:\n    .string \"true\"\n.Lvega_false:\n    .string \"false\"\n.Lvega_alloc_error:\n    .ascii \"panic: fallo al concatenar String\\n\"\n.Lvega_overflow_error:\n    .ascii \"panic: String demasiado grande para concatenar\\n\"\n.Lvega_owner_error:\n    .ascii \"panic: estado de String propietario invalido\\n\"\n.Lvega_map_error:\n            .ascii \"panic: estado o asignacion de Map invalido\\n\"\n.Lvega_map_ids_error:\n    .ascii \"panic: Map element identity leak\\n\"\n.Lvega_option_error:\n    .ascii \"panic: unwrap de Option[Int] sin valor\\n\"\n",
     );

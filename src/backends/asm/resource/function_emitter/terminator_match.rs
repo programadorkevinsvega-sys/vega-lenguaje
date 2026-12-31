@@ -1,5 +1,10 @@
+use super::imports::{
+    fail, field, is_supported_option_type, is_supported_result_type, result_payload_words,
+    result_types, BTreeSet, FunctionEmitter, LocalId, OwnershipTerminator, Type,
+};
+
 impl<'a> FunctionEmitter<'a> {
-    fn emit_match_terminator(
+    pub(super) fn emit_match_terminator(
         &mut self,
         terminator: &OwnershipTerminator,
         pending_moves: &mut BTreeSet<LocalId>,
@@ -136,7 +141,12 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 self.line(format!("jmp {}", self.block_label(*otherwise)));
             }
-            _ => return Err(fail(self.function, "terminator dispatch inconsistente para Match ASM")),
+            _ => {
+                return Err(fail(
+                    self.function,
+                    "terminator dispatch inconsistente para Match ASM",
+                ))
+            }
         }
         Ok(())
     }

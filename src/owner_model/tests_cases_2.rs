@@ -1,3 +1,13 @@
+use std::collections::BTreeMap;
+
+use super::super::{
+    rebase_descendants, take_owner_with_definitions, transfer_descendants, FlowState,
+    OwnerDefinition, OwnerId, OwnerIdentityKind, OwnerIdentityRegistry, OwnerLocation, OwnerOrigin,
+    OwnerState,
+};
+use super::support::owner;
+use crate::verified_ir::{LocalId, Type, ValueId, ValueOwnership};
+
 #[test]
 fn dynamic_identity_allocator_skips_reserved_ids() {
     let reserved = OwnerId {

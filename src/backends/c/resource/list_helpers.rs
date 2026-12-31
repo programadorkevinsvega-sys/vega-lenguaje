@@ -1,4 +1,18 @@
-use super::*;
+use super::c_owned_drop;
+use super::c_owned_type;
+use super::is_list_i64;
+use super::is_list_string;
+use super::is_nominal_owned_type;
+use super::is_supported_list;
+use super::is_supported_map;
+use super::list_element_type;
+use super::list_storage_type;
+use super::map_mangle;
+use super::map_types;
+use super::owned_list_type;
+use super::type_mangle;
+use super::BTreeSet;
+use super::Type;
 
 pub(super) fn map_value_drop(ty: &Type) -> String {
     if *ty == Type::String {

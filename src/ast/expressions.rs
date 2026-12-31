@@ -1,5 +1,5 @@
 #[derive(Debug, Clone, PartialEq)]
-pub enum Literal {
+pub(crate) enum Literal {
     Int(i64),
     Float(f64),
     Str(String),
@@ -7,7 +7,7 @@ pub enum Literal {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum BinOp {
+pub(crate) enum BinOp {
     Add,
     Sub,
     Mul,
@@ -24,20 +24,20 @@ pub enum BinOp {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum UnOp {
+pub(crate) enum UnOp {
     Neg,
     Not,
 }
 
 /// Argumento de una llamada; `mutable` si se escribió `mut x`.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Arg {
-    pub mutable: bool,
-    pub value: Expr,
+pub(crate) struct Arg {
+    pub(crate) mutable: bool,
+    pub(crate) value: Expr,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Expr {
+pub(crate) enum Expr {
     Lit(Literal),
     Name(String),
     Unary {

@@ -1,4 +1,18 @@
-use super::*;
+use super::is_error_type;
+use super::is_list_i64;
+use super::is_supported_map;
+use super::is_supported_option;
+use super::is_supported_result;
+use super::layout_type_resource_type;
+use super::option_payload_type;
+use super::resource_value_by_id;
+use super::result_types;
+use super::type_mangle;
+use super::BTreeSet;
+use super::ParamMode;
+use super::ResourceSsaFunction;
+use super::ResourceSsaModule;
+use super::Type;
 
 pub(super) fn named_call_support_error(
     resources: &ResourceSsaModule,

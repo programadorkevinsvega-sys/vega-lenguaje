@@ -1,4 +1,8 @@
-use super::*;
+use super::err;
+use super::local_name;
+use super::FunctionEmitter;
+use super::Result;
+use super::Type;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_option_i64_match(

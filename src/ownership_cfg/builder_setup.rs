@@ -1,5 +1,13 @@
+use std::collections::BTreeMap;
+
+use super::{
+    Builder, FrontendBorrowContract, FrontendFunction, OwnershipBlock, OwnershipCfg,
+    OwnershipEvent, OwnershipInstruction, OwnershipOperation, OwnershipTerminator, ParamMode, Type,
+    ValueId,
+};
+
 impl<'a> Builder<'a> {
-    fn new(
+    pub(super) fn new(
         function: &'a FrontendFunction,
         functions: &'a [FrontendFunction],
         borrow_contracts: &'a [FrontendBorrowContract],
@@ -36,7 +44,7 @@ impl<'a> Builder<'a> {
         builder
     }
 
-    fn new_block(&mut self) -> u32 {
+    pub(super) fn new_block(&mut self) -> u32 {
         let id = self.cfg.blocks.len() as u32;
         self.cfg.blocks.push(OwnershipBlock {
             id,
@@ -46,7 +54,7 @@ impl<'a> Builder<'a> {
         id
     }
 
-    fn error_conversion_for(
+    pub(super) fn error_conversion_for(
         &self,
         operand: ValueId,
     ) -> Option<crate::verified_ir::FrontendFromConversion> {
@@ -68,7 +76,7 @@ impl<'a> Builder<'a> {
         matching.next().is_none().then_some(conversion)
     }
 
-    fn emit(&mut self, event: OwnershipEvent) {
+    pub(super) fn emit(&mut self, event: OwnershipEvent) {
         if let Some(block) = self.current {
             self.cfg.blocks[block as usize]
                 .instructions
@@ -76,7 +84,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn emit_operation(&mut self, operation: OwnershipOperation) {
+    pub(super) fn emit_operation(&mut self, operation: OwnershipOperation) {
         if let Some(block) = self.current {
             self.cfg.blocks[block as usize]
                 .instructions
@@ -84,13 +92,13 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn terminate(&mut self, terminator: OwnershipTerminator) {
+    pub(super) fn terminate(&mut self, terminator: OwnershipTerminator) {
         if let Some(block) = self.current.take() {
             self.cfg.blocks[block as usize].terminator = terminator;
         }
     }
 
-    fn jump_to(&mut self, target: u32) {
+    pub(super) fn jump_to(&mut self, target: u32) {
         self.terminate(OwnershipTerminator::Jump(target));
     }
 }

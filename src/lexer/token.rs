@@ -1,7 +1,7 @@
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum TokenKind {
+pub(crate) enum TokenKind {
     // Palabras reservadas
     Fn,
     Struct,
@@ -69,17 +69,17 @@ pub enum TokenKind {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Token {
-    pub kind: TokenKind,
-    pub line: usize,
-    pub col: usize,
+pub(crate) struct Token {
+    pub(crate) kind: TokenKind,
+    pub(crate) line: usize,
+    pub(crate) col: usize,
 }
 
 #[derive(Debug)]
-pub struct LexError {
-    pub msg: String,
-    pub line: usize,
-    pub col: usize,
+pub(crate) struct LexError {
+    pub(crate) msg: String,
+    pub(crate) line: usize,
+    pub(crate) col: usize,
 }
 
 impl fmt::Display for LexError {

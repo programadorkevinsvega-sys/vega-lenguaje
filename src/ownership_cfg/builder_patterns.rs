@@ -1,5 +1,11 @@
+use super::{Builder, FrontendPattern, OwnershipEvent, OwnershipOperation, PlacePath, Projection};
+
 impl<'a> Builder<'a> {
-    fn lower_pattern_ownership(&mut self, pattern: &FrontendPattern, source: Option<PlacePath>) {
+    pub(super) fn lower_pattern_ownership(
+        &mut self,
+        pattern: &FrontendPattern,
+        source: Option<PlacePath>,
+    ) {
         match pattern {
             FrontendPattern::Bind(local) => {
                 let mut moved_source = None;

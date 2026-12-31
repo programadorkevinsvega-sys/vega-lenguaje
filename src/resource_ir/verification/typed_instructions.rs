@@ -1,4 +1,5 @@
 use super::*;
+use crate::resource_ir::ResourceInstructionKind;
 
 pub(super) fn verify_typed(
     context: &mut FunctionVerifier<'_, '_>,
@@ -12,12 +13,16 @@ pub(super) fn verify_typed(
     let value_ids = &mut context.value_ids;
     let errors = &mut context.errors;
     match instruction {
-        ResourceInstruction::ListRead {
-            call,
-            container,
-            operation,
-            arguments,
-            signature,
+        ResourceInstruction {
+            kind:
+                ResourceInstructionKind::ListRead {
+                    call,
+                    container,
+                    operation,
+                    arguments,
+                    signature,
+                },
+            ..
         } => {
             let signature_matches = expression_types
                 .get(container)
@@ -50,11 +55,15 @@ pub(super) fn verify_typed(
                             });
             }
         }
-        ResourceInstruction::Allocate {
-            allocation,
-            value,
-            owner_slot,
-            kind,
+        ResourceInstruction {
+            kind:
+                ResourceInstructionKind::Allocate {
+                    allocation,
+                    value,
+                    owner_slot,
+                    kind,
+                    ..
+                },
             ..
         } => {
             if !allocation_ids.insert(*allocation) || !value_ids.insert(*value) {
@@ -76,11 +85,15 @@ pub(super) fn verify_typed(
                 });
             }
         }
-        ResourceInstruction::ConstructResult {
-            value,
-            variant,
-            payload,
-            owner_slot,
+        ResourceInstruction {
+            kind:
+                ResourceInstructionKind::ConstructResult {
+                    value,
+                    variant,
+                    payload,
+                    owner_slot,
+                },
+            ..
         } => {
             if !value_ids.insert(*value)
                 || value == payload
@@ -117,11 +130,15 @@ pub(super) fn verify_typed(
                 });
             }
         }
-        ResourceInstruction::ConstructStruct {
-            value,
-            name,
-            arguments,
-            owner_slot,
+        ResourceInstruction {
+            kind:
+                ResourceInstructionKind::ConstructStruct {
+                    value,
+                    name,
+                    arguments,
+                    owner_slot,
+                },
+            ..
         } => {
             if !value_ids.insert(*value)
                 || owner_slot.is_some_and(|slot| slot.0 as usize >= local_count)
@@ -185,14 +202,18 @@ pub(super) fn verify_typed(
                             });
             }
         }
-        ResourceInstruction::AllocateString {
-            allocation,
-            value,
-            owner_slot,
-            owner,
-            bytes,
-            byte_len,
-            capacity,
+        ResourceInstruction {
+            kind:
+                ResourceInstructionKind::AllocateString {
+                    allocation,
+                    value,
+                    owner_slot,
+                    owner,
+                    bytes,
+                    byte_len,
+                    capacity,
+                },
+            ..
         } => {
             if !allocation_ids.insert(*allocation) || !value_ids.insert(*value) {
                 errors.push(ResourceIrError {

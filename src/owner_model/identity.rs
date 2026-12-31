@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::verified_ir::Type;
 
-use super::{owner_id, FlowState, OwnerDefinition, OwnerId, OwnerIdentityKind, OwnerLocation};
+use super::{owner_id, OwnerDefinition, OwnerId, OwnerIdentityKind, OwnerLocation};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum DynamicOwnerKey {
@@ -173,17 +173,12 @@ impl OwnerIdentityRegistry {
         Ok(id)
     }
 
-    pub(super) fn verify_known_types(
+    pub(super) fn verify_known_types<'a>(
         &self,
-        state: &FlowState,
+        owners: impl Iterator<Item = &'a OwnerId>,
         function: u32,
     ) -> Result<(), String> {
-        for owner in state
-            .states
-            .keys()
-            .chain(state.locations.values())
-            .chain(state.transit.values())
-        {
+        for owner in owners {
             if owner.function != function {
                 return Err(format!(
                     "identidad activa {owner:?} pertenece a otra función, se esperaba {function}"
@@ -199,7 +194,8 @@ impl OwnerIdentityRegistry {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{OwnerId, OwnerIdentityKind, OwnerIdentityRegistry};
+    use crate::verified_ir::Type;
 
     #[test]
     fn exhausted_dynamic_identity_space_fails_closed() {

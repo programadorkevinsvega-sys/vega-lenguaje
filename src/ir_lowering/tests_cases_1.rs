@@ -1,3 +1,6 @@
+use super::{compile_and_run_verified_c, verified_ir};
+use super::{lower_and_verify_source, verify_source};
+
 #[test]
 fn lowers_calls_and_implicit_scalar_returns() {
     let source = r#"
@@ -21,7 +24,7 @@ fn main():
 "#;
     let module = lower_and_verify_source(source)
         .unwrap_or_else(|errors| panic!("lowering escalar: {errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend verificada");
+    let frontend = &module;
     let resource = crate::resource_ir::lower_and_verify(frontend)
         .unwrap_or_else(|errors| panic!("Resource SSA: {errors:#?}"));
     let assignments = resource
@@ -32,7 +35,10 @@ fn main():
         .filter(|instruction| {
             matches!(
                 instruction,
-                crate::resource_ir::ResourceInstruction::AssignLocal { .. }
+                crate::resource_ir::ResourceInstruction {
+                    kind: crate::resource_ir::ResourceInstructionKind::AssignLocal { .. },
+                    ..
+                }
             )
         })
         .count();
@@ -60,7 +66,7 @@ fn main():
 "#;
     let module = lower_and_verify_source(source)
         .unwrap_or_else(|errors| panic!("lowering de Map: {errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend verificada");
+    let frontend = &module;
     let resource = crate::resource_ir::lower_and_verify(frontend)
         .unwrap_or_else(|errors| panic!("Resource SSA Map: {errors:#?}"));
     let function = &frontend.functions[0];
@@ -102,11 +108,11 @@ fn main():
         assert!(
             instructions.iter().any(|instruction| matches!(
                 instruction,
-                crate::resource_ir::ResourceInstruction::MapRead {
+                crate::resource_ir::ResourceInstruction { kind: crate::resource_ir::ResourceInstructionKind::MapRead {
                     call: lowered_call,
                     operation: lowered_operation,
                     ..
-                } if *lowered_call == call && *lowered_operation == operation
+                }, .. } if *lowered_call == call && *lowered_operation == operation
             )),
             "Map Resource SSA no modela {method} como {operation:?}"
         );
@@ -120,11 +126,11 @@ fn main():
         assert!(
             instructions.iter().any(|instruction| matches!(
                 instruction,
-                crate::resource_ir::ResourceInstruction::MapMutate {
+                crate::resource_ir::ResourceInstruction { kind: crate::resource_ir::ResourceInstructionKind::MapMutate {
                     call: lowered_call,
                     operation: lowered_operation,
                     ..
-                } if *lowered_call == call && *lowered_operation == operation
+                }, .. } if *lowered_call == call && *lowered_operation == operation
             )),
             "Map Resource SSA no modela {method} como {operation:?}"
         );
@@ -132,11 +138,11 @@ fn main():
     assert!(
         instructions.iter().any(|instruction| matches!(
             instruction,
-            crate::resource_ir::ResourceInstruction::MapInsert {
+            crate::resource_ir::ResourceInstruction { kind: crate::resource_ir::ResourceInstructionKind::MapInsert {
                 key_id,
                 value_id,
                 ..
-            } if key_id.container == value_id.container
+            }, .. } if key_id.container == value_id.container
                 && key_id.ordinal == value_id.ordinal
                 && key_id.role == crate::resource_ir::ElementRole::MapKey
                 && value_id.role == crate::resource_ir::ElementRole::MapValue
@@ -148,12 +154,12 @@ fn main():
     assert!(
         instructions.iter().any(|instruction| matches!(
             instruction,
-            crate::resource_ir::ResourceInstruction::MapMutate {
+            crate::resource_ir::ResourceInstruction { kind: crate::resource_ir::ResourceInstructionKind::MapMutate {
                 call,
                 inserted_key_id: Some(key_id),
                 inserted_value_id: Some(value_id),
                 ..
-            } if *call == insert_call
+            }, .. } if *call == insert_call
                 && key_id.ordinal == insert_call.0
                 && value_id.ordinal == insert_call.0
                 && key_id.role == crate::resource_ir::ElementRole::MapKey
@@ -193,16 +199,21 @@ fn main():
     values.clear()
     print(values.is_empty())
 "#;
-    let module = lower_and_verify_source(source)
+    let mut frontend = lower_and_verify_source(source)
         .unwrap_or_else(|errors| panic!("lowering de Map: {errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend verificada");
+    let mut resources = crate::resource_ir::lower_and_verify(&frontend)
+        .unwrap_or_else(|errors| panic!("Resource SSA Map: {errors:#?}"));
+    crate::ir_pipeline::attach_runtime_instances(&mut frontend, &mut resources)
+        .unwrap_or_else(|errors| panic!("instancias Runtime Map: {errors:#?}"));
+    let low_level = crate::resource_ir::lower_to_low_level(&resources);
     let plans = crate::drop_glue::build_module_drop_plans(
-        frontend,
+        &frontend,
         &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
     )
     .unwrap_or_else(|errors| panic!("Drop plans Map: {errors:#?}"));
-    let generated = crate::codegen::generate_verified(&module, &plans)
-        .unwrap_or_else(|errors| panic!("C desde Resource SSA Map: {errors:#?}"));
+    let generated =
+        crate::codegen::generate_verified_with_resources(&resources, &low_level, &plans)
+            .unwrap_or_else(|errors| panic!("C desde Resource SSA Map: {errors:#?}"));
     let generated = format!(
             "#define LG_TEST_MEMORY_ACCOUNTING\n{generated}\n\
              static void __attribute__((destructor)) verify_map_runtime_accounting(void) {{\n\
@@ -223,16 +234,21 @@ fn main():
 #[test]
 fn resource_ssa_c_backend_runs_generic_enums_traits_and_option_string_under_sanitizers() {
     let source = include_str!("../../ejemplos/genericos.lang");
-    let module = lower_and_verify_source(source)
+    let mut frontend = lower_and_verify_source(source)
         .unwrap_or_else(|errors| panic!("lowering de genéricos: {errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend verificada");
+    let mut resources = crate::resource_ir::lower_and_verify(&frontend)
+        .unwrap_or_else(|errors| panic!("Resource SSA de genéricos: {errors:#?}"));
+    crate::ir_pipeline::attach_runtime_instances(&mut frontend, &mut resources)
+        .unwrap_or_else(|errors| panic!("instancias Runtime de genéricos: {errors:#?}"));
+    let low_level = crate::resource_ir::lower_to_low_level(&resources);
     let plans = crate::drop_glue::build_module_drop_plans(
-        frontend,
+        &frontend,
         &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
     )
     .unwrap_or_else(|errors| panic!("Drop plans de genéricos: {errors:#?}"));
-    let generated = crate::codegen::generate_verified(&module, &plans)
-        .unwrap_or_else(|errors| panic!("C desde Resource SSA genérico: {errors:#?}"));
+    let generated =
+        crate::codegen::generate_verified_with_resources(&resources, &low_level, &plans)
+            .unwrap_or_else(|errors| panic!("C desde Resource SSA genérico: {errors:#?}"));
     let (stdout, stderr, success) =
         compile_and_run_verified_c(&generated, "generic_enum_trait_option_string")
             .unwrap_or_else(|error| panic!("C/ASan genérico: {error}"));

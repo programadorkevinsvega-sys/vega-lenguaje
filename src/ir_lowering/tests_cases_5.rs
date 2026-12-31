@@ -1,8 +1,14 @@
+use crate::ir_lowering::borrow_contracts::collect_borrow_contracts;
+
+use super::super::lower;
+use super::lower_and_verify_source;
+use super::verified_ir;
+
 #[test]
 fn stdlib_network_request_gets_its_verified_recursive_string_layout() {
     let module = lower_and_verify_source(include_str!("../../ejemplos/servidor.lang"))
         .unwrap_or_else(|errors| panic!("{errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend module");
+    let frontend = &module;
     let request = frontend
         .layouts
         .iter()
@@ -76,7 +82,7 @@ fn main():
         crate::checker::check_program_with_facts(&program, type_facts.clone());
     assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
     let module = lower(&program, &type_facts, &ownership_facts).unwrap();
-    let frontend = module.frontend.as_ref().expect("frontend module");
+    let frontend = &module;
     assert_eq!(frontend.layouts.len(), 4);
     assert!(frontend
         .layouts
@@ -96,7 +102,7 @@ fn main():
                 } if symbol == "vega_probe_Token_drop"
             )
     }));
-    crate::verified_ir::verify(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    crate::verified_ir::verify_frontend(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
 }
 
 #[test]
@@ -105,20 +111,25 @@ fn resource_ir_rejects_struct_constructor_fields_with_mismatched_types() {
             "struct Pair:\n    text: String\n    count: Int\nfn main():\n    pair = Pair(\"owned\", 7)\n    print(pair.count)\n",
         )
         .expect("programa Vega válido");
-    let frontend = module.frontend.as_ref().expect("frontend tipado");
+    let frontend = &module;
     let mut resources =
         crate::resource_ir::lower_and_verify(frontend).expect("Resource SSA de constructor válido");
-    let arguments = resources.functions[0]
-        .blocks
-        .iter_mut()
-        .flat_map(|block| &mut block.instructions)
-        .find_map(|instruction| match instruction {
-            crate::resource_ir::ResourceInstruction::ConstructStruct { arguments, .. } => {
-                Some(arguments)
-            }
-            _ => None,
-        })
-        .expect("ConstructStruct");
+    let arguments =
+        resources.functions[0]
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.instructions)
+            .find_map(|instruction| match instruction {
+                crate::resource_ir::ResourceInstruction {
+                    kind:
+                        crate::resource_ir::ResourceInstructionKind::ConstructStruct {
+                            arguments, ..
+                        },
+                    ..
+                } => Some(arguments),
+                _ => None,
+            })
+            .expect("ConstructStruct");
     arguments.swap(0, 1);
 
     let errors = crate::resource_ir::verify(&resources)
@@ -162,7 +173,7 @@ fn main():
 "#;
     let module = lower_and_verify_source(source)
         .unwrap_or_else(|errors| panic!("String UTF-8 lowering: {errors:#?}"));
-    let frontend = module.frontend.expect("frontend IR");
+    let frontend = module;
     let main = frontend
         .functions
         .iter()

@@ -1,5 +1,9 @@
+use super::analysis_helpers::place_path;
+use super::{Callee, Checker, Env, PlacePath, Projection, Ty};
+use crate::ast::{BinOp, Expr, Literal};
+
 impl Checker {
-    fn head_of_expr(&self, expr: &Expr, env: &Env) -> Option<String> {
+    pub(super) fn head_of_expr(&self, expr: &Expr, env: &Env) -> Option<String> {
         match expr {
             Expr::Name(name) => self.head_of_var(name),
             Expr::Lit(Literal::Str(_)) => Some("String".to_string()),
@@ -12,7 +16,7 @@ impl Checker {
         }
     }
 
-    fn view_sources(&self, expr: &Expr, env: &Env) -> Vec<PlacePath> {
+    pub(super) fn view_sources(&self, expr: &Expr, env: &Env) -> Vec<PlacePath> {
         match expr {
             Expr::Call { callee, args } => {
                 let sig = match self.resolve(callee, env) {
@@ -44,7 +48,7 @@ impl Checker {
         }
     }
 
-    fn infer_place_ty(&self, expr: &Expr, _env: &Env) -> Ty {
+    pub(super) fn infer_place_ty(&self, expr: &Expr, _env: &Env) -> Ty {
         let path = match place_path(expr) {
             Some(path) => path,
             None => return Ty::Unknown,
@@ -74,7 +78,7 @@ impl Checker {
         result
     }
 
-    fn infer(&self, e: &Expr, env: &Env) -> Ty {
+    pub(super) fn infer(&self, e: &Expr, env: &Env) -> Ty {
         match e {
             Expr::Lit(_) => Ty::Copy,
             Expr::Unary { .. } => Ty::Copy,

@@ -1,9 +1,9 @@
-fn value_type<'a>(context: &'a FunctionContext<'_>, id: ValueId) -> Option<&'a Type> {
+pub(super) fn value_type<'a>(context: &'a FunctionContext<'_>, id: ValueId) -> Option<&'a Type> {
     let definition = context.definitions.get(&id)?;
     context.value_types.get(definition.ty_index)
 }
 
-fn verify_value_uses(context: &FunctionContext<'_>, diagnostics: &mut Vec<Diagnostic>) {
+pub(super) fn verify_value_uses(context: &FunctionContext<'_>, diagnostics: &mut Vec<Diagnostic>) {
     let function = context.function;
     for block in &function.blocks {
         for (index, instruction) in block.instructions.iter().enumerate() {
@@ -32,18 +32,12 @@ fn verify_value_uses(context: &FunctionContext<'_>, diagnostics: &mut Vec<Diagno
 
 fn instruction_uses(kind: &InstructionKind) -> Vec<ValueId> {
     match kind {
-        InstructionKind::Const { .. }
-        | InstructionKind::LoadCopy { .. }
-        | InstructionKind::MoveOut { .. }
-        | InstructionKind::Borrow { .. }
-        | InstructionKind::Drop { .. } => Vec::new(),
+        InstructionKind::Const { .. } | InstructionKind::LoadCopy { .. } => Vec::new(),
         InstructionKind::Store { value, .. } => vec![*value],
-        InstructionKind::EndBorrow { borrow } => vec![*borrow],
         InstructionKind::Unary { operand, .. } => vec![*operand],
         InstructionKind::Binary { left, right, .. } => vec![*left, *right],
         InstructionKind::Call { args, .. } => args.clone(),
         InstructionKind::Print { value } => vec![*value],
-        _ => Vec::new(),
     }
 }
 
@@ -124,6 +118,11 @@ fn check_result(
     }
 }
 
-include!("instruction_type_verifier.rs");
+#[path = "instruction_type_verifier.rs"]
+mod instruction_type_verifier;
 
+use super::low_verifier_models::FunctionContext;
+use super::Instruction;
+use super::{BlockId, Diagnostic, InstructionKind, Terminator, Type, ValueId};
 
+pub(super) use instruction_type_verifier::verify_instruction_types;

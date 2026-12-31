@@ -139,3 +139,5 @@ fn contrato_externo_de_vista_libera_receptor_despues_del_ultimo_uso() {
     let errors = check_program_with(&program, facts);
     assert!(errors.is_empty(), "{:?}", errors);
 }
+use super::support::{completos, contiene, errores};
+use super::{check_program_with, ContractRegistry, Lexer, Parser};

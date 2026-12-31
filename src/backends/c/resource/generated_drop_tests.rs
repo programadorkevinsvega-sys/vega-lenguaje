@@ -1,8 +1,12 @@
-use super::*;
+use super::emit_layout_drop_glue;
+use super::emit_resources;
+use super::generate_verified;
+use super::FrontendModule;
+
 use crate::verified_ir::{FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField, LayoutType};
 
 #[test]
-fn verified_resource_emission_is_independent_of_frontend_source() {
+pub(super) fn verified_resource_emission_is_independent_of_frontend_source() {
     let tokens = crate::lexer::Lexer::new(
         "fn main():\n    value = \"resource metadata\"\n    print(value)\n",
     )
@@ -18,10 +22,11 @@ fn verified_resource_emission_is_independent_of_frontend_source() {
     assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
     let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
         .expect("verified frontend IR");
-    let frontend = module.frontend.as_ref().expect("typed frontend");
+    let frontend = &module;
     let resources = crate::resource_ir::lower_and_verify(frontend).expect("verified Resource SSA");
     let low_level = crate::resource_ir::lower_to_low_level(&resources);
-    let expected = generate_verified(&low_level).expect("C from canonical Resource SSA");
+    let expected =
+        generate_verified(&resources, &low_level).expect("C from canonical Resource SSA");
 
     crate::resource_ir::verify(&resources).expect("verify self-contained Resource module");
     let actual = emit_resources(&resources).expect("C emission without frontend source");
@@ -29,7 +34,7 @@ fn verified_resource_emission_is_independent_of_frontend_source() {
 }
 
 #[test]
-fn struct_drop_clears_owner_before_recursively_dropping_fields() {
+pub(super) fn struct_drop_clears_owner_before_recursively_dropping_fields() {
     let frontend = FrontendModule {
         functions: Vec::new(),
         declarations: Vec::new(),
@@ -65,6 +70,7 @@ fn struct_drop_clears_owner_before_recursively_dropping_fields() {
         external_generics: Vec::new(),
         from_conversions: Vec::new(),
         monomorphized_instances: Vec::new(),
+        specializations: Vec::new(),
     };
 
     let generated = emit_layout_drop_glue(&frontend.layouts).expect("Drop glue generation");

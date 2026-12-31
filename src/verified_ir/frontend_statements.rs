@@ -1,4 +1,10 @@
-fn verify_frontend_statements(
+use super::frontend_type_has_unknown;
+use super::frontend_verifier::{frontend_error, frontend_expr, frontend_matches};
+use super::{
+    Diagnostic, FrontendAccess, FrontendFunction, FrontendStatement, FrontendStatementKind, Type,
+};
+
+pub(super) fn verify_frontend_statements(
     function: &FrontendFunction,
     statements: &[FrontendStatement],
     diagnostics: &mut Vec<Diagnostic>,

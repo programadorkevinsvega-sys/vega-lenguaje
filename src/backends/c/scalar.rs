@@ -73,14 +73,18 @@ const RUNTIME_OWNED_LIST_OWNED_STR: &str = include_str!("../../runtime_owned_lis
 const MAP_TEMPLATE: &str = include_str!("../../map_template.h");
 #[path = "scalar/resource_module.rs"]
 mod resource_module;
+#[path = "scalar/resource_module_emission.rs"]
+mod resource_module_emission;
+#[path = "scalar/resource_module_helpers.rs"]
+mod resource_module_helpers;
+#[path = "scalar/resource_module_validation.rs"]
+mod resource_module_validation;
 use resource_module::emit_resource_module;
 #[path = "scalar/api.rs"]
 mod api;
-pub use api::generate_from_verified_backend;
+pub(crate) use api::generate_from_verified_backend;
 #[cfg(test)]
-pub use api::{
-    generate, generate_verified, generate_verified_ir, generate_verified_with_resources,
-};
+pub(crate) use api::{generate, generate_verified_ir, generate_verified_with_resources};
 #[path = "scalar/resource_manifest.rs"]
 mod resource_manifest;
 #[path = "scalar/utilities.rs"]
@@ -100,7 +104,7 @@ mod drop_rewrite;
 use drop_rewrite::*;
 #[path = "scalar/ffi_header.rs"]
 mod ffi_header;
-pub use ffi_header::generate_ffi_header;
+pub(crate) use ffi_header::generate_ffi_header;
 #[path = "scalar/scalar_ssa.rs"]
 mod scalar_ssa;
 use scalar_ssa::generate_low_level_verified;
@@ -161,9 +165,9 @@ mod type_semantics;
 mod value_ownership;
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct CodegenError {
-    pub func: String,
-    pub msg: String,
+pub(crate) struct CodegenError {
+    pub(crate) func: String,
+    pub(crate) msg: String,
 }
 
 impl fmt::Display for CodegenError {

@@ -1,3 +1,16 @@
+use std::collections::BTreeSet;
+
+use super::{
+    expr, is_owned_value, location_for_consumed_value, location_for_place, location_for_value,
+    OwnerLocation,
+};
+use crate::ownership_cfg::{
+    OwnershipEvent, OwnershipInstruction, OwnershipOperation, OwnershipTerminator,
+};
+use crate::verified_ir::{
+    FrontendCallable, FrontendExpressionKind, FrontendFunction, ParamMode, ValueId,
+};
+
 fn collect_aggregate_child_locations(
     function: &FrontendFunction,
     value: ValueId,
@@ -31,7 +44,7 @@ fn collect_aggregate_child_locations(
     Ok(())
 }
 
-fn collect_block_deferred_transfers(
+pub(super) fn collect_block_deferred_transfers(
     function: &FrontendFunction,
     block: &crate::ownership_cfg::OwnershipBlock,
 ) -> Result<BTreeSet<OwnerLocation>, String> {

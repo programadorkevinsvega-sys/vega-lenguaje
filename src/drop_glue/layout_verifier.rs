@@ -1,6 +1,16 @@
-use super::*;
+use super::layout_model::VerifiedTypeLayouts;
+use super::layout_queries::{compute_type_layout, layout_contains_rust_native_abi};
+use super::layout_support::{
+    layout_type_is_copy, valid_c_symbol, validate_layout_type, verify_fields,
+    verify_no_inline_recursion,
+};
+use super::target_layout_model::TargetDataLayout;
+use crate::verified_ir::{
+    DestructorContract, FrontendTypeLayout, FrontendTypeLayoutKind, LayoutType,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
-pub fn verify_type_layouts(
+pub(crate) fn verify_type_layouts(
     layouts: &[FrontendTypeLayout],
 ) -> Result<VerifiedTypeLayouts, Vec<String>> {
     let mut errors = Vec::new();

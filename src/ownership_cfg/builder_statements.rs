@@ -1,5 +1,10 @@
+use super::{
+    Builder, FrontendStatement, FrontendStatementKind, OwnershipEvent, OwnershipOperation,
+    OwnershipTerminator, PlacePath, Type,
+};
+
 impl<'a> Builder<'a> {
-    fn lower_statement(&mut self, statement: &FrontendStatement) {
+    pub(super) fn lower_statement(&mut self, statement: &FrontendStatement) {
         match &statement.kind {
             FrontendStatementKind::Declare { local, value } => {
                 let temporary = self.eval_expression_preserving(*value);

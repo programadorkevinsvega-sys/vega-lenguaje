@@ -7,29 +7,31 @@ use std::env;
 use std::process::{Command, Output};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResolvedCToolchain {
+pub(crate) struct ResolvedCToolchain {
     command: Vec<String>,
-    pub compiler: String,
-    pub version: String,
-    pub target: String,
-    pub host: String,
+    pub(crate) compiler: String,
+    pub(crate) version: String,
+    pub(crate) target: String,
+    pub(crate) host: String,
     /// Opciones ABI declaradas para el proceso de build.
-    pub abi_options: Vec<String>,
+    pub(crate) abi_options: Vec<String>,
 }
 
 impl ResolvedCToolchain {
-    pub fn command(&self) -> Command {
+    pub(crate) fn command(&self) -> Command {
         let mut command = Command::new(&self.command[0]);
         command.args(&self.command[1..]);
         command
     }
 
-    pub fn compatibility_options(&self) -> &[String] {
+    pub(crate) fn compatibility_options(&self) -> &[String] {
         &self.abi_options
     }
 }
 
-pub fn resolve_c_toolchain(override_command: Option<&str>) -> Result<ResolvedCToolchain, String> {
+pub(crate) fn resolve_c_toolchain(
+    override_command: Option<&str>,
+) -> Result<ResolvedCToolchain, String> {
     let command_text = match override_command {
         Some(value) if !value.trim().is_empty() => value.to_string(),
         Some(_) => return Err("el argumento --cc no puede estar vacío".into()),

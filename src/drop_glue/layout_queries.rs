@@ -1,4 +1,9 @@
-pub fn compute_type_layout(
+use super::layout_model::VerifiedTypeLayouts;
+use super::layout_type_compute::compute_type_layout_inner;
+use super::target_layout_model::{ComputedTypeLayout, TargetDataLayout};
+use crate::verified_ir::{DestructorContract, FrontendTypeLayoutKind, LayoutType};
+use std::collections::BTreeSet;
+pub(crate) fn compute_type_layout(
     layouts: &VerifiedTypeLayouts,
     ty: &LayoutType,
     target: &TargetDataLayout,
@@ -19,7 +24,10 @@ pub fn compute_type_layout(
     compute_type_layout_inner(layouts, ty, target, &mut Vec::new(), 0)
 }
 
-pub fn layout_contains_deferred_async(layouts: &VerifiedTypeLayouts, ty: &LayoutType) -> bool {
+pub(crate) fn layout_contains_deferred_async(
+    layouts: &VerifiedTypeLayouts,
+    ty: &LayoutType,
+) -> bool {
     fn visit(
         layouts: &VerifiedTypeLayouts,
         ty: &LayoutType,
@@ -75,7 +83,10 @@ pub fn layout_contains_deferred_async(layouts: &VerifiedTypeLayouts, ty: &Layout
     visit(layouts, ty, &mut BTreeSet::new(), 0)
 }
 
-pub fn layout_contains_rust_native_abi(layouts: &VerifiedTypeLayouts, ty: &LayoutType) -> bool {
+pub(crate) fn layout_contains_rust_native_abi(
+    layouts: &VerifiedTypeLayouts,
+    ty: &LayoutType,
+) -> bool {
     fn visit(
         layouts: &VerifiedTypeLayouts,
         ty: &LayoutType,

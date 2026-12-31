@@ -50,31 +50,30 @@ fn main():
     removed_map.clear()
     nested.clear()
 "#;
-    let module = lower_verified_source(source).unwrap();
-    let resources =
-        crate::resource_ir::lower_and_verify(module.frontend.as_ref().expect("verified frontend"))
-            .unwrap();
+    let mut frontend = lower_verified_source(source).unwrap();
+    let mut resources = crate::resource_ir::lower_and_verify(&frontend).unwrap();
+    crate::ir_pipeline::attach_runtime_instances(&mut frontend, &mut resources).unwrap();
+    let low_level = crate::resource_ir::lower_to_low_level(&resources);
     let drop_plans = crate::drop_glue::build_module_drop_plans(
-        module.frontend.as_ref().expect("verified frontend"),
+        &frontend,
         &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
     )
     .unwrap();
-    let assembly = generate_verified_with_resources(&module, &resources, &drop_plans).unwrap();
+    let assembly = generate_verified_with_resources(&resources, &low_level, &drop_plans).unwrap();
     assert!(assembly.contains("lg_map_string_list_i64"));
     assert!(assembly.contains("lg_map_i64_map_i64_string"));
     assert!(
         assembly.contains(".type lg_map_i64_string_init, @function"),
         "falta especialización para Map[Int, String]: {:?}",
-        module
-            .frontend
-            .as_ref()
-            .unwrap()
+        frontend
             .functions
             .iter()
             .flat_map(|function| function.locals.iter().map(|local| local.ty.clone()))
             .collect::<Vec<_>>()
     );
-    let c_source = crate::codegen::generate_verified(&module, &drop_plans).unwrap();
+    let c_source =
+        crate::codegen::generate_verified_with_resources(&resources, &low_level, &drop_plans)
+            .unwrap();
     static NEXT_TEMP_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let directory = std::env::temp_dir().join(format!(
         "vega_asm_map_owned_nested_{}_{}",
@@ -179,11 +178,13 @@ fn main():
 "#;
     let module = lower_verified_source(source).unwrap();
     let drop_plans = crate::drop_glue::build_module_drop_plans(
-        module.frontend.as_ref().expect("verified frontend"),
+        &module,
         &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
     )
     .unwrap();
-    let errors = generate_verified_with_drop_plans(&module, &drop_plans).unwrap_err();
+    let resources = crate::resource_ir::lower_and_verify(&module).unwrap();
+    let low_level = crate::resource_ir::lower_to_low_level(&resources);
+    let errors = generate_verified_with_resources(&resources, &low_level, &drop_plans).unwrap_err();
     assert!(
         errors
             .join("\n")
@@ -196,8 +197,14 @@ fn main():
 fn rejects_unimplemented_types_in_string_programs_without_fallback() {
     let source = "fn main():\n    print(\"String ASM\")\n    print(1.25)\n";
     let module = lower_verified_source(source).unwrap();
-    let errors =
-        generate_verified_with_drop_plans(&module, &std::collections::BTreeMap::new()).unwrap_err();
+    let resources = crate::resource_ir::lower_and_verify(&module).unwrap();
+    let low_level = crate::resource_ir::lower_to_low_level(&resources);
+    let errors = generate_verified_with_resources(
+        &resources,
+        &low_level,
+        &std::collections::BTreeMap::new(),
+    )
+    .unwrap_err();
     assert!(
         errors
             .join("\n")

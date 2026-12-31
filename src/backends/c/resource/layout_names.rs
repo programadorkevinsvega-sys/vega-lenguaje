@@ -1,4 +1,5 @@
-fn layout_type_c(ty: &crate::verified_ir::LayoutType) -> Option<String> {
+use super::{c_owned_type, ident, layout_type_resource_type};
+pub(super) fn layout_type_c(ty: &crate::verified_ir::LayoutType) -> Option<String> {
     use crate::verified_ir::LayoutType;
     match ty {
         LayoutType::Unit => Some("lg_unit".into()),
@@ -45,7 +46,7 @@ fn layout_type_c(ty: &crate::verified_ir::LayoutType) -> Option<String> {
     }
 }
 
-fn layout_type_ffi_c(ty: &crate::verified_ir::LayoutType) -> Option<String> {
+pub(super) fn layout_type_ffi_c(ty: &crate::verified_ir::LayoutType) -> Option<String> {
     use crate::verified_ir::LayoutType;
     match ty {
         LayoutType::String => Some("lg_str".into()),
@@ -64,7 +65,7 @@ fn layout_type_ffi_c(ty: &crate::verified_ir::LayoutType) -> Option<String> {
     }
 }
 
-fn layout_type_mangle(ty: &crate::verified_ir::LayoutType) -> Option<String> {
+pub(super) fn layout_type_mangle(ty: &crate::verified_ir::LayoutType) -> Option<String> {
     use crate::verified_ir::LayoutType;
     match ty {
         LayoutType::Unit => Some("Unit".into()),
@@ -83,11 +84,10 @@ fn layout_type_mangle(ty: &crate::verified_ir::LayoutType) -> Option<String> {
     }
 }
 
-fn layout_move_name(name: &str) -> String {
+pub(super) fn layout_move_name(name: &str) -> String {
     format!("lg_move_{}", ident(name))
 }
 
-fn layout_drop_name(name: &str) -> String {
+pub(super) fn layout_drop_name(name: &str) -> String {
     format!("lg_drop_{}", ident(name))
 }
-

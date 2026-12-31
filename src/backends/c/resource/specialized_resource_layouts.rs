@@ -1,4 +1,8 @@
-fn specialized_resource_layouts(
+use super::{
+    collect_concrete_types, err, substitute_layout_type, type_mangle, type_to_layout, BTreeSet,
+    HashMap, ResourceSsaFunction, Result, Type,
+};
+pub(super) fn specialized_resource_layouts(
     metadata: &crate::resource_ir::ResourceModuleMetadata,
     functions: &[ResourceSsaFunction],
 ) -> Result<Vec<crate::resource_ir::ResourceTypeLayout>> {

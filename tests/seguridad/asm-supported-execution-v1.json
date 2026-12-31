@@ -9,6 +9,7 @@
     { "variant": "ConstructResult", "fixture": "option_result.lang", "specialization": "Result[Int, Error]" },
     { "variant": "ListInsert", "fixture": "destruccion_caminos.lang", "specialization": "List[String]" },
     { "variant": "ListClone", "fixture": "resource_ssa_list_int.lang", "specialization": "List[Int]" },
+    { "variant": "MapClone", "fixture": "asm_specializaciones.lang", "specialization": "Map[Int, String]" },
     { "variant": "MapInsert", "fixture": "destruccion_caminos.lang", "specialization": "Map[String, String]" },
     { "variant": "MapRead", "fixture": "estres_colecciones.lang", "specialization": "Map[Int, Int]" },
     { "variant": "ListMutate", "fixture": "estres_colecciones.lang", "specialization": "List[Int]" },

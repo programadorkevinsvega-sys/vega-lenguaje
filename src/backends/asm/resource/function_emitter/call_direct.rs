@@ -1,7 +1,17 @@
+use super::imports::{
+    fail, field, is_supported_list_type, is_supported_map_type, is_supported_option_type,
+    is_supported_result_type, is_supported_struct_type, BTreeSet, FunctionEmitter, LocalId,
+    ParamMode, Type, ValueId,
+};
+
 impl<'a> FunctionEmitter<'a> {
-    fn emit_vega_call(
-        &mut self, call: ValueId, expression: &crate::resource_ir::ResourceValue,
-        name: String, arguments: &[ValueId], pending_moves: &mut BTreeSet<LocalId>,
+    pub(super) fn emit_vega_call(
+        &mut self,
+        call: ValueId,
+        expression: &crate::resource_ir::ResourceValue,
+        name: String,
+        arguments: &[ValueId],
+        pending_moves: &mut BTreeSet<LocalId>,
     ) -> Result<(), String> {
         let callee_function = self
             .module

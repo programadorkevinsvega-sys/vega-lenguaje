@@ -3,22 +3,22 @@ use std::collections::BTreeSet;
 use super::LifecycleRuntime;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AsyncState {
-    pub state_id: u32,
+pub(crate) struct AsyncState {
+    pub(crate) state_id: u32,
     /// Fields definitely initialized when this state is suspended.
-    pub initialized_fields: Vec<u32>,
+    pub(crate) initialized_fields: Vec<u32>,
     /// Cancellation cleanup in reverse initialization order.
-    pub cancellation_drop_order: Vec<u32>,
+    pub(crate) cancellation_drop_order: Vec<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AsyncStateMachinePlan {
-    pub state_field_count: u32,
-    pub states: Vec<AsyncState>,
+pub(crate) struct AsyncStateMachinePlan {
+    pub(crate) state_field_count: u32,
+    pub(crate) states: Vec<AsyncState>,
 }
 
 impl AsyncStateMachinePlan {
-    pub fn verify(&self) -> Result<(), Vec<String>> {
+    pub(crate) fn verify(&self) -> Result<(), Vec<String>> {
         let mut errors = Vec::new();
         let mut state_ids = BTreeSet::new();
         for state in &self.states {
@@ -71,7 +71,7 @@ impl AsyncStateMachinePlan {
     }
 }
 
-pub fn execute_async_cancellation(
+pub(crate) fn execute_async_cancellation(
     plan: &AsyncStateMachinePlan,
     state_id: u32,
     runtime: &mut impl LifecycleRuntime,

@@ -264,7 +264,10 @@ class RepositorySourceLimitTests(unittest.TestCase):
             path = PurePosixPath(name)
             if any(part in TEMPORARY_COMPONENT_REASONS for part in path.parts):
                 continue
-            data = (ROOT / name).read_bytes()
+            source_path = ROOT / name
+            if not source_path.is_file():
+                continue
+            data = source_path.read_bytes()
             if b"\0" in data:
                 binaries.append(name)
                 continue

@@ -1,4 +1,12 @@
-use super::*;
+use super::err;
+use super::ident;
+use super::layout_drop_name;
+use super::layout_move_name;
+use super::layout_type_c;
+use super::layout_type_ffi_c;
+use super::BTreeSet;
+use super::Result;
+use super::Type;
 
 pub(super) fn emit_opaque_layouts(
     layouts: &[crate::verified_ir::FrontendTypeLayout],

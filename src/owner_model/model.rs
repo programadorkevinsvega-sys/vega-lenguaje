@@ -1,12 +1,15 @@
+use crate::ownership_cfg::{LoanId, OwnershipTerminator, PlacePath};
+use crate::verified_ir::{LocalId, ParamMode, Type, ValueId};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct OwnerId {
-    pub function: u32,
-    pub index: u32,
-    pub kind: OwnerIdentityKind,
+pub(crate) struct OwnerId {
+    pub(crate) function: u32,
+    pub(crate) index: u32,
+    pub(crate) kind: OwnerIdentityKind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum OwnerIdentityKind {
+pub(crate) enum OwnerIdentityKind {
     Parameter,
     SsaValue,
     Projection,
@@ -15,7 +18,7 @@ pub enum OwnerIdentityKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum OwnerLocation {
+pub(crate) enum OwnerLocation {
     Local(LocalId),
     Temporary(ValueId),
     Field {
@@ -42,7 +45,7 @@ pub enum OwnerLocation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OwnerState {
+pub(crate) enum OwnerState {
     Uninitialized,
     Valid,
     Moved,
@@ -57,24 +60,24 @@ pub enum OwnerState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OwnerDefinition {
-    pub id: OwnerId,
-    pub ty: Type,
-    pub origin: OwnerOrigin,
-    pub location: OwnerLocation,
+pub(crate) struct OwnerDefinition {
+    pub(crate) id: OwnerId,
+    pub(crate) ty: Type,
+    pub(crate) origin: OwnerOrigin,
+    pub(crate) location: OwnerLocation,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OwnerValueBinding {
-    pub value: ValueId,
-    pub ty: Type,
-    pub location: OwnerLocation,
+pub(crate) struct OwnerValueBinding {
+    pub(crate) value: ValueId,
+    pub(crate) ty: Type,
+    pub(crate) location: OwnerLocation,
     /// None means the SSA expression aliases the owner currently stored at this location.
-    pub owner: Option<OwnerId>,
+    pub(crate) owner: Option<OwnerId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum OwnerOrigin {
+pub(crate) enum OwnerOrigin {
     OwnParameter {
         local: LocalId,
     },
@@ -86,15 +89,6 @@ pub enum OwnerOrigin {
         parent: ValueId,
         name: String,
     },
-    VariantPayload {
-        parent: ValueId,
-        variant: String,
-        index: u32,
-    },
-    GenericPayload {
-        parent: ValueId,
-        index: u32,
-    },
     LocalStorage {
         local: LocalId,
         site: u32,
@@ -102,7 +96,7 @@ pub enum OwnerOrigin {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum OwnerAction {
+pub(crate) enum OwnerAction {
     Init {
         place: PlacePath,
         owner: OwnerId,
@@ -185,36 +179,37 @@ pub enum OwnerAction {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OwnerBlock {
-    pub id: u32,
-    pub actions: Vec<OwnerAction>,
-    pub terminator: OwnershipTerminator,
+pub(crate) struct OwnerBlock {
+    pub(crate) id: u32,
+    pub(crate) actions: Vec<OwnerAction>,
+    pub(crate) terminator: OwnershipTerminator,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OwnerFunction {
-    pub name: String,
-    pub function_index: u32,
-    pub return_type: Type,
-    pub parameters: Vec<(LocalId, ParamMode, Type)>,
-    pub temporary_values: Vec<(ValueId, LocalId)>,
-    pub value_bindings: Vec<OwnerValueBinding>,
-    pub definitions: Vec<OwnerDefinition>,
-    pub tracked_locations: Vec<OwnerLocation>,
-    pub tracked_loans: Vec<LoanId>,
-    pub external_calls: Vec<String>,
-    pub blocks: Vec<OwnerBlock>,
-    pub entry: u32,
+pub(crate) struct OwnerFunction {
+    pub(crate) name: String,
+    pub(crate) function_index: u32,
+    pub(crate) return_type: Type,
+    pub(crate) parameters: Vec<(LocalId, ParamMode, Type)>,
+    pub(crate) temporary_values: Vec<(ValueId, LocalId)>,
+    pub(crate) value_bindings: Vec<OwnerValueBinding>,
+    pub(crate) definitions: Vec<OwnerDefinition>,
+    pub(crate) tracked_locations: Vec<OwnerLocation>,
+    pub(crate) tracked_loans: Vec<LoanId>,
+    pub(crate) external_calls: Vec<String>,
+    pub(crate) blocks: Vec<OwnerBlock>,
+    pub(crate) entry: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct OwnerModule {
-    pub functions: Vec<OwnerFunction>,
+#[cfg(test)]
+pub(crate) struct OwnerModule {
+    pub(crate) functions: Vec<OwnerFunction>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OwnerModelError {
-    pub function: String,
-    pub block: Option<u32>,
-    pub message: String,
+pub(crate) struct OwnerModelError {
+    pub(crate) function: String,
+    pub(crate) block: Option<u32>,
+    pub(crate) message: String,
 }

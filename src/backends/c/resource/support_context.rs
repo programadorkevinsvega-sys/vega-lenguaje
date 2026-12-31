@@ -1,7 +1,13 @@
-use super::*;
+use super::is_supported_list;
+use super::is_supported_map;
+use super::list_element_type;
+use super::map_types;
+use super::BTreeSet;
+use super::ResourceSsaModule;
+use super::Type;
 
 pub(super) fn auxiliary_list_types(resources: &ResourceSsaModule) -> BTreeSet<Type> {
-    fn collect_map_lists(ty: &Type, output: &mut BTreeSet<Type>) {
+    pub(super) fn collect_map_lists(ty: &Type, output: &mut BTreeSet<Type>) {
         if let Some((key, value)) = map_types(ty) {
             collect_map_lists(key, output);
             collect_map_lists(value, output);

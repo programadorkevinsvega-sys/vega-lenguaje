@@ -1,4 +1,18 @@
-use super::*;
+use super::err;
+use super::ident;
+use super::is_cloneable_map;
+use super::is_list_i64;
+use super::layout_type_resource_type;
+use super::local_name;
+use super::map_mangle;
+use super::owner_kind;
+use super::result_types;
+use super::ssa_name;
+use super::type_mangle;
+use super::FunctionEmitter;
+use super::ParamMode;
+use super::Result;
+use super::{ResourceInstruction, ResourceInstructionKind};
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_owner_construction(
@@ -6,10 +20,14 @@ impl<'a> FunctionEmitter<'a> {
         instruction: &ResourceInstruction,
     ) -> Result<()> {
         match instruction {
-            ResourceInstruction::ListClone {
-                call,
-                source,
-                owner_slot,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::ListClone {
+                        call,
+                        source,
+                        owner_slot,
+                    },
+                ..
             } => {
                 let ty = &self.expression(*call)?.ty;
                 if !is_list_i64(ty) || !is_list_i64(&self.expression(*source)?.ty) {
@@ -40,10 +58,14 @@ impl<'a> FunctionEmitter<'a> {
                 self.emitted.insert(*call);
                 Ok(())
             }
-            ResourceInstruction::MapClone {
-                call,
-                source,
-                owner_slot,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::MapClone {
+                        call,
+                        source,
+                        owner_slot,
+                    },
+                ..
             } => {
                 let ty = self.expression(*call)?.ty.clone();
                 let source_ty = self.expression(*source)?.ty.clone();
@@ -56,7 +78,7 @@ impl<'a> FunctionEmitter<'a> {
                         ..
                     } if *receiver == *source && name == "clone" && arguments.is_empty()
                 );
-                if !is_supported_map(&ty) || source_ty != ty || !valid_call {
+                if !is_cloneable_map(&ty) || source_ty != ty || !valid_call {
                     return Err(err(
                         &self.source.name,
                         "MapClone requiere Map propietario con llamada clone read verificada",
@@ -88,11 +110,15 @@ impl<'a> FunctionEmitter<'a> {
                 self.emitted.insert(*call);
                 Ok(())
             }
-            ResourceInstruction::ConstructResult {
-                value,
-                variant,
-                payload,
-                owner_slot,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::ConstructResult {
+                        value,
+                        variant,
+                        payload,
+                        owner_slot,
+                    },
+                ..
             } => {
                 let result_type = self.expression(*value)?.ty.clone();
                 let (ok_type, error_type) = result_types(&result_type).ok_or_else(|| {
@@ -149,11 +175,15 @@ impl<'a> FunctionEmitter<'a> {
                 self.emitted.insert(*value);
                 Ok(())
             }
-            ResourceInstruction::ConstructStruct {
-                value,
-                name,
-                arguments,
-                owner_slot,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::ConstructStruct {
+                        value,
+                        name,
+                        arguments,
+                        owner_slot,
+                    },
+                ..
             } => {
                 let concrete_name = type_mangle(&self.expression(*value)?.ty).ok_or_else(|| {
                     err(&self.source.name, "constructor Struct sin tipo C concreto")

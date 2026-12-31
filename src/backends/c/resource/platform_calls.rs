@@ -1,4 +1,15 @@
-use super::*;
+use super::err;
+use super::is_error_type;
+use super::local_name;
+use super::owner_kind;
+use super::result_types;
+use super::ssa_name;
+use super::type_mangle;
+use super::FunctionEmitter;
+use super::ParamMode;
+use super::Result;
+use super::Type;
+use super::ValueId;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_filesystem_call_expression(

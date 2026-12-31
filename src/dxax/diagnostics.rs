@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use super::{compiler, snapshot};
 
-pub fn diagnostic_v2(
+pub(crate) fn diagnostic_v2(
     code: &str,
     category: &str,
     title: &str,
@@ -30,14 +30,14 @@ pub fn diagnostic_v2(
     diagnostic
 }
 
-pub struct DiagnosticSourceLocation<'a> {
-    pub file: &'a Path,
-    pub source: &'a str,
-    pub line: usize,
-    pub column: Option<usize>,
+pub(crate) struct DiagnosticSourceLocation<'a> {
+    pub(crate) file: &'a Path,
+    pub(crate) source: &'a str,
+    pub(crate) line: usize,
+    pub(crate) column: Option<usize>,
 }
 
-pub fn diagnostic_v2_at(
+pub(crate) fn diagnostic_v2_at(
     code: &str,
     category: &str,
     title: &str,
@@ -76,7 +76,7 @@ pub fn diagnostic_v2_at(
     diagnostic
 }
 
-pub fn diagnostic_v1(v2: &Value) -> Value {
+pub(crate) fn diagnostic_v1(v2: &Value) -> Value {
     let mut result = json!({
         "schema": "vega.diagnostic.v1",
         "code": v2["code"],
@@ -95,7 +95,11 @@ pub fn diagnostic_v1(v2: &Value) -> Value {
     result
 }
 
-pub fn check_result_with_diagnostics(ok: bool, diagnostics: Vec<Value>, exit_code: i32) -> Value {
+pub(crate) fn check_result_with_diagnostics(
+    ok: bool,
+    diagnostics: Vec<Value>,
+    exit_code: i32,
+) -> Value {
     json!({
         "schema": "vega.check.v1",
         "ok": ok,

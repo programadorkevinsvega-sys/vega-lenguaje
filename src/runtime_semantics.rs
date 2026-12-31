@@ -3,24 +3,33 @@
 //! The submodules describe obligations rather than performing allocator,
 //! FFI, unwinding, or target-specific operations.
 
+#[cfg(test)]
 mod async_lifecycle;
+#[cfg(test)]
 mod dynamic_container;
 mod monomorphization;
+#[cfg(test)]
 mod target_abi;
+#[cfg(test)]
 mod unwind;
 
-pub use async_lifecycle::{execute_async_cancellation, AsyncState, AsyncStateMachinePlan};
-pub use dynamic_container::{
+#[cfg(test)]
+pub(crate) use async_lifecycle::{execute_async_cancellation, AsyncState, AsyncStateMachinePlan};
+#[cfg(test)]
+pub(crate) use dynamic_container::{
     execute_container_drop, DynamicContainerId, DynamicContainerPlan, DynamicElementId,
     DynamicElementPlan, DynamicElementRole,
 };
-pub use monomorphization::{ConcreteType, MonomorphizedInstance};
-pub use target_abi::{CallingConvention, TargetAbiProfile, TargetArchitecture};
-pub use unwind::{execute_unwind, FrameCleanup, UnwindFramePlan, UnwindPlan};
+pub(crate) use monomorphization::{ConcreteType, MonomorphizedInstance};
+#[cfg(test)]
+pub(crate) use target_abi::{CallingConvention, TargetAbiProfile};
+#[cfg(test)]
+pub(crate) use unwind::{execute_unwind, FrameCleanup, UnwindFramePlan, UnwindPlan};
 
 /// Runtime hooks implemented by the concrete allocator/FFI/backend adapter.
 /// Plans decide what is destroyed; this trait performs the real effects.
-pub trait LifecycleRuntime {
+#[cfg(test)]
+pub(crate) trait LifecycleRuntime {
     fn drop_dynamic_element(
         &mut self,
         container: DynamicContainerId,

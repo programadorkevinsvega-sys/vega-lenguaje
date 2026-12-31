@@ -1,7 +1,11 @@
+use super::analysis_helpers::merge;
+use super::{Checker, Ctx, Env, Var};
+use crate::ast::{Expr, Stmt};
+
 impl Checker {
     /// Analiza el bucle hasta alcanzar un punto fijo del estado de entrada.
     /// La salida une la ruta de cero iteraciones con todas las rutas de vuelta.
-    fn run_loop(
+    pub(super) fn run_loop(
         &mut self,
         env: &mut Env,
         cond: Option<&Expr>,

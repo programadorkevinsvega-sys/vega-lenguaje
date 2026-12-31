@@ -1,4 +1,6 @@
-fn collect_pattern_bindings(pattern: &FrontendPattern, output: &mut Vec<LocalId>) {
+use super::{FrontendPattern, LocalId};
+
+pub(super) fn collect_pattern_bindings(pattern: &FrontendPattern, output: &mut Vec<LocalId>) {
     match pattern {
         FrontendPattern::Bind(local) => output.push(*local),
         FrontendPattern::Variant { args, .. } => {

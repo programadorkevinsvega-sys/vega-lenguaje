@@ -1,4 +1,18 @@
-use super::*;
+use super::c_has_active_state;
+use super::c_move_symbol;
+use super::err;
+use super::ident;
+use super::is_external_record_type;
+use super::local_name;
+use super::map_mangle;
+use super::map_types;
+use super::map_value_type;
+use super::ssa_name;
+use super::FunctionEmitter;
+use super::ParamMode;
+use super::Result;
+use super::Type;
+use super::ValueId;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn view_expression(&mut self, id: ValueId) -> Result<String> {

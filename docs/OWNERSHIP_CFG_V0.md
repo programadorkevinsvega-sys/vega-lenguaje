@@ -6,7 +6,9 @@ La ruta comprometida para demostrar matemáticamente las reglas de este CFG est�
 
 El frontend genera un CFG explícito por función en `FrontendFunction.ownership_cfg`, implementado en `src/ownership_cfg.rs`. Cada bloque contiene una única secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`, seguida de un terminador de control. El lowering lo construye después de typeck y del checker AST; `verified_ir::verify` vuelve a construir el CFG esperado desde el frontend estructurado, compara ambas representaciones y ejecuta el análisis de flujo.
 
-ASM consume directamente este CFG frontend verificado para su ruta escalar `Copy`; sus rutas nativas de `String` y `Map` consumen Resource SSA verificada. C consume la `ResourceSsaModule` canónica para `String`, `List[Int]` y especializaciones recursivas concretas de `Map`, sin fallback AST. Rust conserva su ruta Cargo/rustc independiente. El CFG frontend no es todavía el modelo low-level SSA de `Module.functions`, que aún no recibe lowering de programas fuente, ni significa que todos los backends ya compartan una única representación de codegen.
+Los modelos fundamentales se exponen también por `ownership_cfg::model`, sin exponer el `Builder`. El estado de lugares tiene un módulo de tipos independiente; la unión de estados depende de ese tipo, no al revés.
+
+ASM consume directamente este CFG frontend verificado para su ruta escalar `Copy`; sus rutas nativas de `String` y `Map` consumen Resource SSA verificada. C consume la `ResourceSsaModule` canónica para `String`, `List[Int]` y especializaciones recursivas concretas de `Map`, sin fallback AST. Rust conserva su ruta Cargo/rustc independiente. El CFG frontend no es todavía el modelo low-level SSA de `ScalarLowLevelModule.functions`, que aún no recibe lowering de programas fuente, ni significa que todos los backends ya compartan una única representación de codegen.
 
 ## Grafo de control
 
@@ -14,7 +16,7 @@ Cada bloque contiene instrucciones semánticas ordenadas y un terminador. Los de
 
 Las operaciones ejecutables son `Declare(local, value)`, `AssignLocal(local, value)`, `AssignPlace(target, value)` y `Evaluate(value)`. El retorno se transporta en el terminador `Return`; las ramas y bucles se representan mediante terminadores y aristas, no como llamadas ocultas al AST.
 
-`OwnershipInstruction` conserva en una sola secuencia el orden relativo de lecturas, préstamos, movimientos, finalización de préstamos, solicitudes de Drop y operaciones ejecutables. El verificador procesa los eventos en esa misma secuencia; los backends recorren las operaciones sin reordenarlas respecto de los eventos. Los métodos `events()` y `operations()` son vistas de lectura para análisis y pruebas, no almacenamiento separado. En esta ruta del CFG frontend, ASM acepta únicamente el subconjunto escalar `Copy` y rechaza eventos propietarios que no tengan lowering en esa ruta. Esto no contradice los emisores nativos separados de `String` y `Map`, que consumen Resource SSA. Esta secuencia es la IR del CFG frontend; no equivale todavía a la IR low-level SSA de `Module.functions`.
+`OwnershipInstruction` conserva en una sola secuencia el orden relativo de lecturas, préstamos, movimientos, finalización de préstamos, solicitudes de Drop y operaciones ejecutables. El verificador procesa los eventos en esa misma secuencia; los backends recorren las operaciones sin reordenarlas respecto de los eventos. Los métodos `events()` y `operations()` son vistas de lectura para análisis y pruebas, no almacenamiento separado. En esta ruta del CFG frontend, ASM acepta únicamente el subconjunto escalar `Copy` y rechaza eventos propietarios que no tengan lowering en esa ruta. Esto no contradice los emisores nativos separados de `String` y `Map`, que consumen Resource SSA. Esta secuencia es la IR del CFG frontend; no equivale todavía a la IR low-level SSA de `ScalarLowLevelModule.functions`.
 
 | Construcción Vega | CFG |
 |---|---|
@@ -117,7 +119,7 @@ El backend ASM consume este CFG frontend para el subconjunto escalar Copy; sus r
 - Las referencias persistentes solo se representan si su origen está demostrado. Las declaraciones externas con cláusula `from` explícita se transportan como contratos de procedencia y se validan contra sus parámetros; si no existe una cláusula `from` válida, el lowering rechaza la vista.
 - Los índices dinámicos se solapan conservadoramente.
 - La extracción de payloads se modela mediante proyecciones de variante. Los layouts v0 y los planes recursivos ya se verifican, pero no habilitan por sí solos generación de código de producción.
-- El CFG frontend no introduce todavía phi-values ni sustituye la IR low-level SSA; `Module.functions` sigue sin lowering desde programas fuente.
+- El CFG frontend no introduce todavía phi-values ni sustituye la IR low-level SSA; `ScalarLowLevelModule.functions` sigue sin lowering desde programas fuente.
 - ASM consume este CFG únicamente para el subconjunto escalar Copy y rechaza explícitamente operaciones no soportadas. C y Rust todavía no lo consumen como representación de codegen.
 
 ### Seguimiento de préstamos persistentes (endurecimiento)

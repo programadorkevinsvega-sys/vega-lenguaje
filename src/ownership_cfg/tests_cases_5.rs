@@ -1,3 +1,12 @@
+use super::super::place_availability::ensure_place_available;
+use super::super::transfer_event::transfer_event;
+use super::super::{
+    lower_function, verify, FlowState, FrontendExpression, FrontendExpressionKind, FrontendPattern,
+    FrontendStatement, FrontendStatementKind, LocalId, OwnershipEvent, ParamMode, PlacePath,
+    PlaceState, Projection, Type, ValueId,
+};
+use super::support::cfg_fixture;
+
 #[test]
 fn nested_variant_patterns_assume_each_variant_before_moving_payload() {
     let mut function = cfg_fixture();

@@ -7,7 +7,7 @@ use super::validation::validate_module;
 /// Emits the verified low-level block/SSA module. SSA values are spilled to
 /// deterministic frame slots until a register allocator is implemented.
 pub(super) fn generate_low_level_verified(
-    module: &crate::verified_ir::Module,
+    module: &crate::verified_ir::ScalarLowLevelModule,
 ) -> Result<String, Vec<String>> {
     let symbols = validate_module(module)?;
     let (functions, needs_overflow_trap) = emit_functions(module, &symbols)?;

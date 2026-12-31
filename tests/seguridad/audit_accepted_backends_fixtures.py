@@ -211,7 +211,7 @@ def audit_accepted_fixtures(work: Path) -> None:
         raise SystemExit("Versión desconocida del inventario de ejecución ASM")
     expected_variants = {
         "Allocate.List", "Allocate.Map", "AllocateString", "ConstructStruct",
-        "ConstructResult", "ListInsert", "ListClone", "MapInsert", "MapRead",
+        "ConstructResult", "ListInsert", "ListClone", "MapClone", "MapInsert", "MapRead",
         "ListMutate", "ListRead", "MapMutate", "InitializeOwner", "ReadOwner",
         "MoveOwner", "BorrowOwner", "EndResourceBorrow", "DropOwner", "AssignOwner",
         "AssignLocal", "AssignPlace", "BindPattern", "Invoke", "Evaluate", "AssumeVariant",

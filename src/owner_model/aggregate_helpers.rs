@@ -1,11 +1,19 @@
-fn type_head(ty: &Type) -> Option<&str> {
+use super::{
+    checked_index, checked_payload_index, expr, is_materialized_expression, is_owned_value,
+    location_for_value, value_definition, OwnerAction, OwnerLocation,
+};
+use crate::verified_ir::{
+    FrontendCallable, FrontendExpressionKind, FrontendFunction, Type, ValueId,
+};
+
+pub(super) fn type_head(ty: &Type) -> Option<&str> {
     match ty {
         Type::Vega { head, .. } | Type::Resource(head) => Some(head),
         _ => None,
     }
 }
 
-fn append_aggregate_payload_actions(
+pub(super) fn append_aggregate_payload_actions(
     function: &FrontendFunction,
     function_index: u32,
     value: ValueId,
@@ -77,7 +85,10 @@ fn append_aggregate_payload_actions(
     Ok(())
 }
 
-fn callee_name(function: &FrontendFunction, callable: &FrontendCallable) -> Result<String, String> {
+pub(super) fn callee_name(
+    function: &FrontendFunction,
+    callable: &FrontendCallable,
+) -> Result<String, String> {
     match callable {
         FrontendCallable::Named(name) => Ok(name.clone()),
         FrontendCallable::Value(value) => Ok(format!("indirect#{}", value.0)),

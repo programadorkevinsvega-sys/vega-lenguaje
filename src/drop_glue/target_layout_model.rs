@@ -1,22 +1,23 @@
+use crate::verified_ir::LayoutType;
 /// Concrete target data model used by verified physical-layout calculation.
 /// A profile describes storage layout only; it does not imply that a code
 /// generator, calling convention or production runtime supports that target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TargetDataLayout {
-    pub pointer_size: u64,
-    pub pointer_align: u64,
-    pub usize_size: u64,
-    pub usize_align: u64,
-    pub bool_size: u64,
-    pub bool_align: u64,
-    pub enum_tag_size: u64,
-    pub enum_tag_align: u64,
-    pub file_descriptor_size: u64,
-    pub file_descriptor_align: u64,
+pub(crate) struct TargetDataLayout {
+    pub(crate) pointer_size: u64,
+    pub(crate) pointer_align: u64,
+    pub(crate) usize_size: u64,
+    pub(crate) usize_align: u64,
+    pub(crate) bool_size: u64,
+    pub(crate) bool_align: u64,
+    pub(crate) enum_tag_size: u64,
+    pub(crate) enum_tag_align: u64,
+    pub(crate) file_descriptor_size: u64,
+    pub(crate) file_descriptor_align: u64,
 }
 
 impl TargetDataLayout {
-    pub fn x86_64_sysv() -> Self {
+    pub(crate) fn x86_64_sysv() -> Self {
         Self {
             pointer_size: 8,
             pointer_align: 8,
@@ -33,7 +34,8 @@ impl TargetDataLayout {
 
     /// AArch64 Linux LP64 storage profile. This permits target-specific layout
     /// verification only; the native ASM backend remains x86-64 System V.
-    pub fn aarch64_linux_aapcs64() -> Self {
+    #[cfg(test)]
+    pub(crate) fn aarch64_linux_aapcs64() -> Self {
         Self {
             pointer_size: 8,
             pointer_align: 8,
@@ -71,24 +73,24 @@ impl TargetDataLayout {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ComputedFieldLayout {
-    pub name: String,
-    pub ty: LayoutType,
-    pub offset: u64,
-    pub size: u64,
-    pub align: u64,
+pub(crate) struct ComputedFieldLayout {
+    pub(crate) name: String,
+    pub(crate) ty: LayoutType,
+    pub(crate) offset: u64,
+    pub(crate) size: u64,
+    pub(crate) align: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ComputedVariantLayout {
-    pub name: String,
-    pub fields: Vec<ComputedFieldLayout>,
-    pub size: u64,
-    pub align: u64,
+pub(crate) struct ComputedVariantLayout {
+    pub(crate) name: String,
+    pub(crate) fields: Vec<ComputedFieldLayout>,
+    pub(crate) size: u64,
+    pub(crate) align: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ComputedLayoutKind {
+pub(crate) enum ComputedLayoutKind {
     Scalar,
     String,
     Error,
@@ -119,9 +121,9 @@ pub enum ComputedLayoutKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ComputedTypeLayout {
-    pub ty: LayoutType,
-    pub size: u64,
-    pub align: u64,
-    pub kind: ComputedLayoutKind,
+pub(crate) struct ComputedTypeLayout {
+    pub(crate) ty: LayoutType,
+    pub(crate) size: u64,
+    pub(crate) align: u64,
+    pub(crate) kind: ComputedLayoutKind,
 }

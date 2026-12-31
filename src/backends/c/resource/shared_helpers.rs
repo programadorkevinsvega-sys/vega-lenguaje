@@ -1,4 +1,8 @@
-use super::*;
+use super::BTreeSet;
+use super::HashMap;
+use super::ResourceSsaFunction;
+use super::Type;
+use super::ValueId;
 
 pub(super) fn local_name(local: crate::verified_ir::LocalId) -> String {
     format!("local_{}", local.0)
@@ -97,5 +101,8 @@ pub(super) fn resource_value_by_id(
     function: &ResourceSsaFunction,
     id: ValueId,
 ) -> Option<&crate::resource_ir::ResourceValue> {
-    function.values.iter().find(|value| value.id == id)
+    function
+        .values
+        .get(id.0 as usize)
+        .filter(|value| value.id == id)
 }

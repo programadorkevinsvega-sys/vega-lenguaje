@@ -1,4 +1,6 @@
-fn cfg_successors(cfg: &OwnershipCfg) -> Vec<Vec<u32>> {
+use super::{OwnershipCfg, OwnershipTerminator};
+
+pub(super) fn cfg_successors(cfg: &OwnershipCfg) -> Vec<Vec<u32>> {
     cfg.blocks
         .iter()
         .map(|block| match &block.terminator {

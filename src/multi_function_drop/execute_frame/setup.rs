@@ -1,4 +1,9 @@
-fn prepare_selected_path<R: DropRuntime>(
+use super::super::state::ExecutionContext;
+use super::super::state::MAX_CALL_DEPTH;
+use crate::drop_glue::DropRuntime;
+use crate::ownership_cfg::{self};
+use crate::verified_ir::FrontendFunction;
+pub(super) fn prepare_selected_path<R: DropRuntime>(
     context: &mut ExecutionContext<'_, R>,
     function: &FrontendFunction,
     depth: usize,
@@ -37,4 +42,3 @@ fn prepare_selected_path<R: DropRuntime>(
 
     Ok(path.clone())
 }
-

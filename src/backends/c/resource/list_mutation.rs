@@ -1,4 +1,16 @@
-use super::*;
+use super::err;
+use super::is_supported_list;
+use super::list_element_type;
+use super::list_storage_type;
+use super::local_name;
+use super::option_payload_type;
+use super::option_type_name;
+use super::owner_kind;
+use super::ssa_name;
+use super::FunctionEmitter;
+use super::Result;
+use super::Type;
+use super::ValueId;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_list_mutation(

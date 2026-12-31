@@ -1,7 +1,17 @@
 /// Runs a selected CFG path per function and orchestrates direct Vega calls,
 /// own arguments, owned returns, and recursive Drop glue. Branch choices are
 /// supplied by the caller; this function does not evaluate conditions.
-pub fn execute_verified_drop_program_path(
+use super::execute_frame::execute_frame;
+use super::place_helpers::{empty_frame_slots, local_declaration, pending_root_identity};
+use super::state::{
+    DropProgramOwnedValue, DropProgramPaths, DropProgramResult, ExecutionContext, ExecutionState,
+};
+use crate::drop_glue::{DropGluePlan, DropPathSlots, DropRuntime};
+use crate::ownership_cfg::PlacePath;
+use crate::verified_ir::{FrontendModule, LayoutType, ParamMode};
+use std::collections::BTreeMap;
+
+pub(crate) fn execute_verified_drop_program_path(
     module: &FrontendModule,
     entry: &str,
     entry_slots: DropPathSlots,
@@ -121,4 +131,3 @@ pub fn execute_verified_drop_program_path(
         max_call_depth: state.max_call_depth,
     })
 }
-

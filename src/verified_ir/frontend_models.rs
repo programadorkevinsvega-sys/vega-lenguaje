@@ -1,12 +1,12 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FrontendAccess {
+pub(crate) enum FrontendAccess {
     Read,
     Mut,
     Own,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum FrontendDeclarationKind {
+pub(crate) enum FrontendDeclarationKind {
     Import,
     Struct,
     Enum,
@@ -16,66 +16,74 @@ pub enum FrontendDeclarationKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FrontendAbi {
+pub(crate) enum FrontendAbi {
     C,
     Rust,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FrontendDeclaration {
-    pub kind: FrontendDeclarationKind,
-    pub name: String,
-    pub abi: Option<FrontendAbi>,
+pub(crate) struct FrontendDeclaration {
+    pub(crate) kind: FrontendDeclarationKind,
+    pub(crate) name: String,
+    pub(crate) abi: Option<FrontendAbi>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FrontendModule {
-    pub functions: Vec<FrontendFunction>,
+pub(crate) struct FrontendModule {
+    pub(crate) functions: Vec<FrontendFunction>,
     /// Declaraciones de módulo que deben conservarse aunque un backend todavía
     /// no tenga representación para ellas. Evita que el lowering las descarte
     /// silenciosamente antes de que el backend pueda rechazarlas.
-    pub declarations: Vec<FrontendDeclaration>,
+    pub(crate) declarations: Vec<FrontendDeclaration>,
     /// Layouts fuente tipados que se verifican independientemente del AST.
-    pub layouts: Vec<FrontendTypeLayout>,
+    pub(crate) layouts: Vec<FrontendTypeLayout>,
     /// Contratos explícitos de procedencia para funciones externas sin cuerpo Vega.
-    pub borrow_contracts: Vec<FrontendBorrowContract>,
+    pub(crate) borrow_contracts: Vec<FrontendBorrowContract>,
     /// Nombres exactos de funciones y métodos externos declarados en bloques ABI.
     /// El verificador de ownership solo acepta transferencias a estos destinos
     /// después de que el type checker haya validado sus firmas.
-    pub external_calls: Vec<String>,
+    pub(crate) external_calls: Vec<String>,
     /// Firmas genéricas externas verificadas, conservadas para resolver la
     /// monomorfización C desde los tipos concretos de cada llamada.
-    pub external_generics: Vec<FrontendExternalGeneric>,
+    pub(crate) external_generics: Vec<FrontendExternalGeneric>,
     /// Concrete non-generic From implementations selected by semantic analysis.
-    pub from_conversions: Vec<FrontendFromConversion>,
+    pub(crate) from_conversions: Vec<FrontendFromConversion>,
+    /// Concrete generic specializations selected from checked frontend calls.
+    pub(crate) specializations: Vec<FrontendSpecialization>,
     /// Identidad concreta y fingerprints de layout/Drop para cada función genérica
     /// especializada que forma parte de este módulo.
-    pub monomorphized_instances: Vec<crate::runtime_semantics::MonomorphizedInstance>,
+    pub(crate) monomorphized_instances: Vec<crate::runtime_semantics::MonomorphizedInstance>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FrontendSpecialization {
+    pub(crate) function: String,
+    pub(crate) type_args: Vec<Type>,
 }
 
 /// A From implementation already selected and signature-checked by typeck.
 /// Backend lowering may invoke this exact function but must not search trait
 /// implementations or infer a conversion from type names.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FrontendFromConversion {
-    pub source: Type,
-    pub destination: Type,
-    pub function: String,
-    pub parameter_mode: ParamMode,
+pub(crate) struct FrontendFromConversion {
+    pub(crate) source: Type,
+    pub(crate) destination: Type,
+    pub(crate) function: String,
+    pub(crate) parameter_mode: ParamMode,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FrontendExternalGeneric {
-    pub name: String,
-    pub generic_params: Vec<String>,
-    pub parameter_types: Vec<Type>,
-    pub return_type: Type,
+pub(crate) struct FrontendExternalGeneric {
+    pub(crate) name: String,
+    pub(crate) generic_params: Vec<String>,
+    pub(crate) parameter_types: Vec<Type>,
+    pub(crate) return_type: Type,
 }
 
 /// Tipo almacenado en un campo de un layout. Los parámetros genéricos se
 /// conservan simbólicamente hasta especializar una instancia concreta.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum LayoutType {
+pub(crate) enum LayoutType {
     Unit,
     Bool,
     I8,
@@ -101,25 +109,25 @@ pub enum LayoutType {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LayoutGenericParameter {
-    pub name: String,
-    pub bounds: Vec<String>,
+pub(crate) struct LayoutGenericParameter {
+    pub(crate) name: String,
+    pub(crate) bounds: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LayoutField {
-    pub name: String,
-    pub ty: LayoutType,
+pub(crate) struct LayoutField {
+    pub(crate) name: String,
+    pub(crate) ty: LayoutType,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LayoutVariant {
-    pub name: String,
-    pub fields: Vec<LayoutField>,
+pub(crate) struct LayoutVariant {
+    pub(crate) name: String,
+    pub(crate) fields: Vec<LayoutField>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DestructorContract {
+pub(crate) enum DestructorContract {
     /// La biblioteca C debe exportar exactamente este símbolo y aceptar el
     /// handle opaco que se entrega al destruirlo.
     C { symbol: String },
@@ -128,74 +136,74 @@ pub enum DestructorContract {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FrontendTypeLayoutKind {
+pub(crate) enum FrontendTypeLayoutKind {
     Struct { fields: Vec<LayoutField> },
     Enum { variants: Vec<LayoutVariant> },
     Opaque { destructor: DestructorContract },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FrontendTypeLayout {
-    pub name: String,
-    pub generic_params: Vec<LayoutGenericParameter>,
-    pub derives_copy: bool,
-    pub kind: FrontendTypeLayoutKind,
+pub(crate) struct FrontendTypeLayout {
+    pub(crate) name: String,
+    pub(crate) generic_params: Vec<LayoutGenericParameter>,
+    pub(crate) derives_copy: bool,
+    pub(crate) kind: FrontendTypeLayoutKind,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FrontendBorrowContract {
-    pub callee: String,
-    pub params: Vec<String>,
-    pub return_origin: String,
+pub(crate) struct FrontendBorrowContract {
+    pub(crate) callee: String,
+    pub(crate) params: Vec<String>,
+    pub(crate) return_origin: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FrontendParameter {
-    pub local: LocalId,
-    pub mode: ParamMode,
+pub(crate) struct FrontendParameter {
+    pub(crate) local: LocalId,
+    pub(crate) mode: ParamMode,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FrontendLocal {
-    pub id: LocalId,
-    pub name: String,
-    pub ty: Type,
-    pub mutable: bool,
-    pub parameter: Option<ParamMode>,
+pub(crate) struct FrontendLocal {
+    pub(crate) id: LocalId,
+    pub(crate) name: String,
+    pub(crate) ty: Type,
+    pub(crate) mutable: bool,
+    pub(crate) parameter: Option<ParamMode>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FrontendFunction {
-    pub name: String,
-    pub params: Vec<FrontendParameter>,
-    pub generic_params: Vec<String>,
-    pub generic_bounds: Vec<(String, Vec<String>)>,
-    pub attributes: Vec<(String, Vec<String>)>,
-    pub is_async: bool,
-    pub return_type: Type,
-    pub return_origin: Option<String>,
-    pub locals: Vec<FrontendLocal>,
-    pub expressions: Vec<FrontendExpression>,
+pub(crate) struct FrontendFunction {
+    pub(crate) name: String,
+    pub(crate) params: Vec<FrontendParameter>,
+    pub(crate) generic_params: Vec<String>,
+    pub(crate) generic_bounds: Vec<(String, Vec<String>)>,
+    pub(crate) attributes: Vec<(String, Vec<String>)>,
+    pub(crate) is_async: bool,
+    pub(crate) return_type: Type,
+    pub(crate) return_origin: Option<String>,
+    pub(crate) locals: Vec<FrontendLocal>,
+    pub(crate) expressions: Vec<FrontendExpression>,
     /// Valores propietarios temporales materializados en slots locales ocultos.
-    pub temporary_values: Vec<(ValueId, LocalId)>,
-    pub body: Vec<FrontendStatement>,
+    pub(crate) temporary_values: Vec<(ValueId, LocalId)>,
+    pub(crate) body: Vec<FrontendStatement>,
     /// CFG de control y ownership generado desde el frontend estructurado.
-    pub ownership_cfg: crate::ownership_cfg::OwnershipCfg,
+    pub(crate) ownership_cfg: crate::ownership_cfg::OwnershipCfg,
     /// True only when the ownership checker returned a checked-function fact
     /// for this exact function/method label.
-    pub ownership_checked: bool,
+    pub(crate) ownership_checked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FrontendExpression {
-    pub id: ValueId,
-    pub ty: Type,
-    pub access: FrontendAccess,
-    pub kind: FrontendExpressionKind,
+pub(crate) struct FrontendExpression {
+    pub(crate) id: ValueId,
+    pub(crate) ty: Type,
+    pub(crate) access: FrontendAccess,
+    pub(crate) kind: FrontendExpressionKind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FrontendBinaryOp {
+pub(crate) enum FrontendBinaryOp {
     Add,
     Sub,
     Mul,
@@ -212,7 +220,7 @@ pub enum FrontendBinaryOp {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FrontendExpressionKind {
+pub(crate) enum FrontendExpressionKind {
     Bool(bool),
     I64(i64),
     F64Bits(u64),
@@ -257,7 +265,8 @@ impl FrontendExpressionKind {
     /// Returns the exact UTF-8 payload of a String literal in the verified
     /// frontend IR. The returned slice is the original byte sequence; its
     /// length is a byte count (not a Unicode scalar or grapheme count).
-    pub fn string_utf8_bytes(&self) -> Option<&[u8]> {
+    #[cfg(test)]
+    pub(crate) fn string_utf8_bytes(&self) -> Option<&[u8]> {
         match self {
             Self::String(value) => Some(value.as_bytes()),
             _ => None,
@@ -266,25 +275,26 @@ impl FrontendExpressionKind {
 
     /// Returns the physical byte length of a String literal, suitable for
     /// constructing the runtime's pointer/length representation.
-    pub fn string_byte_len(&self) -> Option<usize> {
+    #[cfg(test)]
+    pub(crate) fn string_byte_len(&self) -> Option<usize> {
         self.string_utf8_bytes().map(<[u8]>::len)
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FrontendCallable {
+pub(crate) enum FrontendCallable {
     Named(String),
     Value(ValueId),
     Method { receiver: ValueId, name: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FrontendStatement {
-    pub kind: FrontendStatementKind,
+pub(crate) struct FrontendStatement {
+    pub(crate) kind: FrontendStatementKind,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FrontendStatementKind {
+pub(crate) enum FrontendStatementKind {
     Declare {
         local: LocalId,
         value: ValueId,
@@ -322,7 +332,7 @@ pub enum FrontendStatementKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FrontendPattern {
+pub(crate) enum FrontendPattern {
     Wildcard,
     Bool(bool),
     I64(i64),
@@ -334,3 +344,5 @@ pub enum FrontendPattern {
         args: Vec<FrontendPattern>,
     },
 }
+use super::super::UnaryOp;
+use super::super::{LocalId, ParamMode, Type, ValueId};

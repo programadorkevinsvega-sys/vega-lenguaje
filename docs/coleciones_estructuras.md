@@ -30,7 +30,7 @@ Las operaciones, firmas propuestas, reglas de préstamos/iteradores, restriccion
 
 El frontend reconoce una superficie parcial de `List[T]`: `len`, `is_empty`, `push`, `pop`, `get`, `contains`, `clear` y `clone`. La firma de `get(Int)` devuelve `Option[T]`, pero no existe todavía un contrato genérico de vista prestada ni una cota Clone que resuelva correctamente los elementos propietarios. Por tanto, no se debe presentar `get` como un préstamo ni afirmar soporte para cualquier T.
 
-C Resource SSA representa las operaciones concretas de listas y C admite `List[Int]`, `List[String]` y algunas listas de structs no genéricos con layout verificado, con límites de operaciones detallados en [BACKENDS_C_ASM.md](BACKENDS_C_ASM.md). ASM usa listas auxiliares en la ruta Map; solo permite indexar `List[Int]`, aunque puede construir y destruir otras listas proyectadas admitidas por Map. Esto no convierte `List[T]` en una implementación genérica completa. Iteración general, capacidad, reserva y vistas siguen pendientes.
+C Resource SSA representa las operaciones concretas de listas y C admite `List[Int]`, `List[String]` y algunas listas de structs no genéricos con layout verificado, con límites de operaciones detallados en [BACKENDS_C_ASM.md](BACKENDS_C_ASM.md). ASM usa listas auxiliares en la ruta Map; solo permite indexar `List[Int]`, aunque puede construir, destruir e iterar en lectura algunas listas proyectadas admitidas por Map. Esto no convierte `List[T]` en una implementación genérica completa. Iteración general, capacidad, reserva y vistas siguen pendientes.
 
 ## 2. Mapas, conjuntos y contenedores asociativos
 
@@ -66,7 +66,7 @@ Los mapas hash requieren contratos para Hash y Eq coherentes, semilla/aleatoriza
 | `keys()` | `List[K]` | Devuelve lista propietaria clonando las claves. |
 | `values()` | `List[V]` | Devuelve lista propietaria clonando los valores. |
 | `clear()` | `Unit` | Destruye entradas vivas y libera almacenamiento interno. |
-| `clone()` | El frontend infiere `Map[K,V]` | Resource SSA tiene `MapClone` explícito y C lo baja para especializaciones admitidas. ASM no tiene lowering nativo de `MapClone`; por tanto, la operación no está disponible de forma común ni universal. |
+| `clone()` | El frontend infiere `Map[K,V]` | Resource SSA tiene `MapClone` explícito y C/ASM lo bajan para subconjuntos con clonación profunda implementada. Tipos nominales sin hook de clonación siguen rechazados y no hay cotas genéricas Clone explícitas. |
 
 El reemplazo no devuelve el valor anterior: conserva la clave canónica, destruye la clave entrante equivalente, retira la identidad y destruye el valor anterior, y luego instala el valor nuevo. `remove` sí transfiere el valor al `Option` resultado. Estas diferencias son normativas para la API implementada y no deben sustituirse por firmas propuestas distintas.
 
@@ -75,15 +75,15 @@ El reemplazo no devuelve el valor anterior: conserva la clave canónica, destruy
 - Claves admitidas por los backends Resource SSA: `Int` y `String`, con hashing e igualdad implementados y verificados. Las claves restantes se rechazan explícitamente.
 - Valores admitidos: `Int`, `Bool`, `String` y especializaciones recursivas admitidas de `List`/`Map`.
 - C tiene pruebas ejecutables para `Map[String, Int]`, `Map[String, String]`, `Map[Int, List[Int]]` y `Map[Int, Map[Int, String]]`, además de los casos escalares.
-- ASM tiene pruebas diferenciales para `Map[Int, Int]`, `Map[Int, String]`, `Map[Int, Bool]`, `Map[String, List[Int]]` y `Map[Int, Map[Int, String]]`. Las listas auxiliares proyectadas pueden obtenerse y destruirse; la indexación de esas proyecciones se limita a `List[Int]`.
+- ASM tiene pruebas diferenciales para `Map[Int, Int]`, `Map[Int, String]`, `Map[Int, Bool]`, `Map[String, List[Int]]` y `Map[Int, Map[Int, String]]`. Las listas auxiliares proyectadas pueden obtenerse y destruirse; la indexación de esas proyecciones se limita a `List[Int]`, y la iteración de lectura incluye `List[String]`.
 - Las pruebas verifican inserción/actualización, búsqueda, `contains_key`, proyecciones, longitud, eliminación, `clear`, transferencias `own`, valores anidados y destrucción. No demuestran todas las combinaciones genéricas posibles.
-- Las operaciones `get`, `keys`, `values` y `clone` producen valores propietarios mediante clonación. El sistema de tipos debe incorporar cotas explícitas de clonación antes de ampliar este comportamiento a tipos arbitrarios. `MapClone` está representado; la disponibilidad depende del lowering C/ASM indicado arriba.
+- Las operaciones `get`, `keys`, `values` y `clone` producen valores propietarios mediante clonación. El sistema de tipos debe incorporar cotas explícitas de clonación antes de ampliar este comportamiento a tipos arbitrarios. C y ASM bajan `MapClone` con claves `Int`/`String` y valores escalares o listas/mapas recursivos con clonación profunda implementada; los valores nominales sin hook de Clone se rechazan.
 - El runtime utiliza semilla de hash, direccionamiento abierto, colisiones y rehash. Los resultados de proyección conservan el orden de inserción en las rutas probadas, pero el contrato general de Map no promete orden estable.
 - Los fallos de asignación del runtime actual no se exponen como `Result`; la superficie `try_reserve`/`try_insert` permanece futura y no debe presentarse como API disponible.
 
 #### Fuera de la API implementada
 
-No se debe presentar `clone` como operación común de C y ASM: C la baja para especializaciones admitidas, ASM la rechaza al no tener lowering. `get_mut`, `remove_entry`, `get_cloned`, `keys_cloned`, `values_cloned`, `iter`, `iter_mut`, `into_iter`, `capacity`, `reserve`, `try_reserve`, `try_insert` y `shrink_to_fit` siguen sin estar habilitados como API general; requieren contratos específicos de préstamos, clonación, transferencia, fallos y/o invalidación.
+La clonación no se debe presentar como genérica para cualquier tipo de valor: los backends rechazan especializaciones sin una implementación de clonación profunda. `get_mut`, `remove_entry`, `get_cloned`, `keys_cloned`, `values_cloned`, `iter`, `iter_mut`, `into_iter`, `capacity`, `reserve`, `try_reserve`, `try_insert` y `shrink_to_fit` siguen sin estar habilitados como API general; requieren contratos específicos de préstamos, clonación, transferencia, fallos y/o invalidación.
 
 ### 2.2 Contrato funcional de SortedMap, Set y SortedSet
 

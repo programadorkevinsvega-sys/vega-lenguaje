@@ -7,30 +7,32 @@ mod checker;
 #[path = "backends/c/scalar.rs"]
 mod codegen;
 mod contracts;
-pub mod drop_glue;
+pub(crate) mod drop_glue;
 mod dxax;
 mod ffi_manifest;
 mod ffi_toolchain;
 #[cfg(test)]
 mod ir;
 mod ir_lowering;
+mod ir_pipeline;
 mod lexer;
 mod mcp_server;
 mod monomorphize;
-pub mod multi_function_drop;
-pub mod owner_model;
-pub mod ownership_cfg;
+#[cfg(test)]
+mod multi_function_drop;
+pub(crate) mod owner_model;
+pub(crate) mod ownership_cfg;
 mod parser;
 #[path = "backends/c/resource.rs"]
 mod resource_c_codegen;
-pub mod resource_ir;
-pub mod runtime_semantics;
+pub(crate) mod resource_ir;
+mod runtime_semantics;
 mod rust_codegen;
 mod rust_manifest;
 mod rust_toolchain;
 mod typeck;
 mod verified_backend;
-pub mod verified_ir;
+pub(crate) mod verified_ir;
 
 #[path = "main/asm_backend.rs"]
 mod cli_asm_backend;

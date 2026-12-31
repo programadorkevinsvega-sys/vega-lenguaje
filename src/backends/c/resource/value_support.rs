@@ -1,4 +1,23 @@
-use super::*;
+use super::c_move_symbol;
+use super::is_nominal_owned_type;
+use super::is_supported_list;
+use super::is_supported_map;
+use super::is_supported_option;
+use super::list_element_type;
+use super::map_key_type;
+use super::map_types;
+use super::map_value_type;
+use super::option_payload_type;
+use super::resource_value_by_id;
+use super::result_types;
+use super::supported_map_value;
+use super::type_mangle;
+use super::FrontendBinaryOp;
+use super::ParamMode;
+use super::ResourceSsaFunction;
+use super::ResourceSsaModule;
+use super::Type;
+use super::{ResourceInstruction, ResourceInstructionKind};
 
 pub(super) fn resource_value_support_error(
     resources: &ResourceSsaModule,
@@ -67,7 +86,7 @@ pub(super) fn resource_value_support_error(
             let verified_mutation = expression.access == crate::resource_ir::ResourceAccess::Mut
                 && resource.blocks.iter().any(|block| {
                     block.instructions.iter().any(|instruction| {
-                        matches!(instruction, ResourceInstruction::AssignPlace { target, .. } if *target == expression.id)
+                        matches!(instruction, ResourceInstruction { kind: ResourceInstructionKind::AssignPlace { target, .. }, .. } if *target == expression.id)
                     })
                 });
             let verified_mut_argument = expression.access == crate::resource_ir::ResourceAccess::Mut
@@ -85,7 +104,7 @@ pub(super) fn resource_value_support_error(
             let mutation_projection_prefix = expression.access == crate::resource_ir::ResourceAccess::Mut
                 && resource.blocks.iter().any(|block| {
                     block.instructions.iter().any(|instruction| {
-                        let ResourceInstruction::AssignPlace { target, .. } = instruction else { return false; };
+                        let ResourceInstruction { kind: ResourceInstructionKind::AssignPlace { target, .. }, .. } = instruction else { return false; };
                         let mut current = *target;
                         loop {
                             if current == expression.id { return true; }
@@ -169,9 +188,9 @@ pub(super) fn resource_value_support_error(
                             block.instructions.iter().any(|instruction| {
                                 matches!(
                                     instruction,
-                                    ResourceInstruction::MapInsert {
+                                    ResourceInstruction { kind: ResourceInstructionKind::MapInsert {
                                         container, key, ..
-                                    } if container == base && key == index
+                                    }, .. } if *container == *base && *key == *index
                                 )
                             })
                         });
@@ -199,13 +218,13 @@ pub(super) fn resource_value_support_error(
             None
         }
         crate::resource_ir::ResourceValueOperation::Binary { op, left, right } => {
-            let Some(left) = resource.values.iter().find(|candidate| candidate.id == *left) else {
+            let Some(left) = resource_value_by_id(resource, *left) else {
                 return Some(format!(
                     "Binary ValueId {} referencia operando izquierdo inexistente",
                     expression.id.0
                 ));
             };
-            let Some(right) = resource.values.iter().find(|candidate| candidate.id == *right) else {
+            let Some(right) = resource_value_by_id(resource, *right) else {
                 return Some(format!(
                     "Binary ValueId {} referencia operando derecho inexistente",
                     expression.id.0

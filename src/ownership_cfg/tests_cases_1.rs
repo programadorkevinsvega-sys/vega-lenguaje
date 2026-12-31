@@ -1,3 +1,11 @@
+use std::collections::BTreeSet;
+
+use super::super::join_place_state::join_place_state;
+use super::super::place_prefix::places_overlap;
+use super::super::{
+    ActiveLoan, FlowState, LoanId, LoanKind, LocalId, PlacePath, PlaceState, Projection,
+};
+
 #[test]
 fn projections_of_different_struct_fields_do_not_overlap() {
     let root = PlacePath::root(LocalId(0));

@@ -1,30 +1,31 @@
+use crate::resource_ir::ResourceInstruction;
 use crate::verified_ir::{LocalId, ParamMode, Type, ValueId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct AllocationId(pub u64);
+pub(crate) struct AllocationId(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DynamicElementId {
-    pub container: ValueId,
-    pub ordinal: u32,
-    pub role: ElementRole,
+pub(crate) struct DynamicElementId {
+    pub(crate) container: ValueId,
+    pub(crate) ordinal: u32,
+    pub(crate) role: ElementRole,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ElementRole {
+pub(crate) enum ElementRole {
     ListValue,
     MapKey,
     MapValue,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ContainerKind {
+pub(crate) enum ContainerKind {
     List,
     Map,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ListOperation {
+pub(crate) enum ListOperation {
     Push,
     Insert,
     Remove,
@@ -34,26 +35,26 @@ pub enum ListOperation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ListReadOperation {
+pub(crate) enum ListReadOperation {
     Get,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ListReadSignature {
-    pub container_type: Type,
-    pub argument_types: Vec<Type>,
-    pub result_type: Type,
+pub(crate) struct ListReadSignature {
+    pub(crate) container_type: Type,
+    pub(crate) argument_types: Vec<Type>,
+    pub(crate) result_type: Type,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum MapOperation {
+pub(crate) enum MapOperation {
     Insert,
     Remove,
     Clear,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum MapReadOperation {
+pub(crate) enum MapReadOperation {
     Get,
     ContainsKey,
     Keys,
@@ -62,44 +63,40 @@ pub enum MapReadOperation {
     IsEmpty,
 }
 
-/// Resource blocks use the explicit resource variants of the common low-level
-/// instruction enum. Non-resource variants are rejected by `verify`.
-pub type ResourceInstruction = crate::verified_ir::InstructionKind;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResourceBlock {
-    pub id: u32,
-    pub instructions: Vec<ResourceInstruction>,
-    pub terminator: crate::ownership_cfg::OwnershipTerminator,
+pub(crate) struct ResourceBlock {
+    pub(crate) id: u32,
+    pub(crate) instructions: Vec<ResourceInstruction>,
+    pub(crate) terminator: crate::ownership_cfg::OwnershipTerminator,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResourceSsaFunction {
-    pub name: String,
-    pub params: Vec<crate::verified_ir::FrontendParameter>,
-    pub generic_params: Vec<String>,
-    pub generic_bounds: Vec<(String, Vec<String>)>,
-    pub attributes: Vec<(String, Vec<String>)>,
-    pub is_async: bool,
-    pub return_type: Type,
-    pub return_origin: Option<String>,
-    pub owner_model: crate::owner_model::OwnerFunction,
-    pub locals: Vec<(LocalId, Type, Option<ParamMode>)>,
-    pub values: Vec<ResourceValue>,
-    pub temporary_values: Vec<(ValueId, LocalId)>,
-    pub blocks: Vec<ResourceBlock>,
-    pub entry: u32,
+pub(crate) struct ResourceSsaFunction {
+    pub(crate) name: String,
+    pub(crate) params: Vec<crate::verified_ir::FrontendParameter>,
+    pub(crate) generic_params: Vec<String>,
+    pub(crate) generic_bounds: Vec<(String, Vec<String>)>,
+    pub(crate) attributes: Vec<(String, Vec<String>)>,
+    pub(crate) is_async: bool,
+    pub(crate) return_type: Type,
+    pub(crate) return_origin: Option<String>,
+    pub(crate) owner_model: crate::owner_model::OwnerFunction,
+    pub(crate) locals: Vec<(LocalId, Type, Option<ParamMode>)>,
+    pub(crate) values: Vec<ResourceValue>,
+    pub(crate) temporary_values: Vec<(ValueId, LocalId)>,
+    pub(crate) blocks: Vec<ResourceBlock>,
+    pub(crate) entry: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ResourceAccess {
+pub(crate) enum ResourceAccess {
     Read,
     Mut,
     Own,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ResourceCallable {
+pub(crate) enum ResourceCallable {
     Named(String),
     Value(ValueId),
     Method { receiver: ValueId, name: String },
@@ -109,7 +106,7 @@ pub enum ResourceCallable {
 /// from frontend expressions once and verified with the Resource CFG; codegen
 /// never needs parser or AST nodes to rediscover the operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ResourceValueOperation {
+pub(crate) enum ResourceValueOperation {
     Bool(bool),
     I64(i64),
     F64Bits(u64),
@@ -151,15 +148,15 @@ pub enum ResourceValueOperation {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResourceValue {
-    pub id: ValueId,
-    pub ty: Type,
-    pub access: ResourceAccess,
-    pub kind: ResourceValueOperation,
+pub(crate) struct ResourceValue {
+    pub(crate) id: ValueId,
+    pub(crate) ty: Type,
+    pub(crate) access: ResourceAccess,
+    pub(crate) kind: ResourceValueOperation,
 }
 
 impl ResourceValue {
-    pub fn from_frontend(expression: &crate::verified_ir::FrontendExpression) -> Self {
+    pub(crate) fn from_frontend(expression: &crate::verified_ir::FrontendExpression) -> Self {
         use crate::verified_ir::{FrontendAccess, FrontendCallable, FrontendExpressionKind};
         let operation = match &expression.kind {
             FrontendExpressionKind::Bool(value) => ResourceValueOperation::Bool(*value),
@@ -228,15 +225,15 @@ impl ResourceValue {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ResourceSsaModule {
-    pub functions: Vec<ResourceSsaFunction>,
+pub(crate) struct ResourceSsaModule {
+    pub(crate) functions: Vec<ResourceSsaFunction>,
     /// Typed module facts consumed by resource backends. This is deliberately
     /// smaller than FrontendModule: it contains no expressions or statements.
-    pub metadata: ResourceModuleMetadata,
+    pub(crate) metadata: ResourceModuleMetadata,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ResourceDeclarationKind {
+pub(crate) enum ResourceDeclarationKind {
     Import,
     Struct,
     Enum,
@@ -246,14 +243,14 @@ pub enum ResourceDeclarationKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResourceDeclaration {
-    pub kind: ResourceDeclarationKind,
-    pub name: String,
-    pub abi: Option<crate::verified_ir::FrontendAbi>,
+pub(crate) struct ResourceDeclaration {
+    pub(crate) kind: ResourceDeclarationKind,
+    pub(crate) name: String,
+    pub(crate) abi: Option<crate::verified_ir::FrontendAbi>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ResourceTypeLayoutKind {
+pub(crate) enum ResourceTypeLayoutKind {
     Struct {
         fields: Vec<crate::verified_ir::LayoutField>,
     },
@@ -266,49 +263,49 @@ pub enum ResourceTypeLayoutKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResourceTypeLayout {
-    pub name: String,
-    pub generic_params: Vec<crate::verified_ir::LayoutGenericParameter>,
-    pub derives_copy: bool,
-    pub kind: ResourceTypeLayoutKind,
+pub(crate) struct ResourceTypeLayout {
+    pub(crate) name: String,
+    pub(crate) generic_params: Vec<crate::verified_ir::LayoutGenericParameter>,
+    pub(crate) derives_copy: bool,
+    pub(crate) kind: ResourceTypeLayoutKind,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResourceExternalGeneric {
-    pub name: String,
-    pub generic_params: Vec<String>,
-    pub parameter_types: Vec<Type>,
-    pub return_type: Type,
+pub(crate) struct ResourceExternalGeneric {
+    pub(crate) name: String,
+    pub(crate) generic_params: Vec<String>,
+    pub(crate) parameter_types: Vec<Type>,
+    pub(crate) return_type: Type,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResourceFromConversion {
-    pub source: Type,
-    pub destination: Type,
-    pub function: String,
-    pub parameter_mode: ParamMode,
+pub(crate) struct ResourceFromConversion {
+    pub(crate) source: Type,
+    pub(crate) destination: Type,
+    pub(crate) function: String,
+    pub(crate) parameter_mode: ParamMode,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResourceBorrowContract {
-    pub callee: String,
-    pub params: Vec<String>,
-    pub return_origin: String,
+pub(crate) struct ResourceBorrowContract {
+    pub(crate) callee: String,
+    pub(crate) params: Vec<String>,
+    pub(crate) return_origin: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ResourceModuleMetadata {
-    pub declarations: Vec<ResourceDeclaration>,
-    pub layouts: Vec<ResourceTypeLayout>,
-    pub external_calls: Vec<String>,
-    pub external_generics: Vec<ResourceExternalGeneric>,
-    pub from_conversions: Vec<ResourceFromConversion>,
-    pub borrow_contracts: Vec<ResourceBorrowContract>,
-    pub monomorphized_instances: Vec<crate::runtime_semantics::MonomorphizedInstance>,
+pub(crate) struct ResourceModuleMetadata {
+    pub(crate) declarations: Vec<ResourceDeclaration>,
+    pub(crate) layouts: Vec<ResourceTypeLayout>,
+    pub(crate) external_calls: Vec<String>,
+    pub(crate) external_generics: Vec<ResourceExternalGeneric>,
+    pub(crate) from_conversions: Vec<ResourceFromConversion>,
+    pub(crate) borrow_contracts: Vec<ResourceBorrowContract>,
+    pub(crate) monomorphized_instances: Vec<crate::runtime_semantics::MonomorphizedInstance>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResourceIrError {
-    pub function: String,
-    pub message: String,
+pub(crate) struct ResourceIrError {
+    pub(crate) function: String,
+    pub(crate) message: String,
 }

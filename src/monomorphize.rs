@@ -26,20 +26,16 @@ use type_helpers::{runtime_concrete_type, stable_fingerprint};
 type TypeSubstitutions = BTreeMap<String, Type>;
 type ConcreteTypeArguments = Vec<Type>;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SpecializationInfo {
-    pub function: String,
-    pub type_args: Vec<Type>,
-}
+pub(crate) type SpecializationInfo = crate::verified_ir::FrontendSpecialization;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SpecializationOutput {
-    pub functions: Vec<FrontendFunction>,
-    pub instances: Vec<SpecializationInfo>,
+pub(crate) struct SpecializationOutput {
+    pub(crate) functions: Vec<FrontendFunction>,
+    pub(crate) instances: Vec<SpecializationInfo>,
 }
 
-pub use runtime_instances::build_runtime_instances;
-pub use specialization::specialize_functions_with_metadata;
+pub(crate) use runtime_instances::build_runtime_instances;
+pub(crate) use specialization::specialize_functions_with_metadata;
 
 #[cfg(test)]
 use specialization::specialize_functions;

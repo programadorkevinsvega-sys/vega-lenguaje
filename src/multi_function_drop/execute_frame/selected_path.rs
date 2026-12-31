@@ -1,4 +1,22 @@
-fn execute_selected_path<R: DropRuntime>(
+use super::super::calls::finish_frame;
+use super::super::place_helpers::{install_pending, place_is_within, take_pending};
+use super::super::state::{
+    DropOwnerId, ExecutionContext, FrameOutcome, PendingCallTransfers, PendingValue,
+};
+use super::super::unwind::{execute_typed_drop, unwind_frame};
+use super::invoke::{execute_invoke, InvokeState};
+use super::setup::prepare_selected_path;
+use crate::drop_glue::{
+    infer_drop_path_move_destination, take_drop_value_at_path, DropPathDestination, DropPathExit,
+    DropPathSlots, DropRuntime,
+};
+use crate::ownership_cfg::{
+    OwnershipEvent, OwnershipInstruction, OwnershipOperation, OwnershipTerminator, PlacePath,
+};
+use crate::verified_ir::{FrontendFunction, ValueId};
+use std::collections::BTreeMap;
+
+pub(in crate::multi_function_drop) fn execute_selected_path<R: DropRuntime>(
     context: &mut ExecutionContext<'_, R>,
     function: &FrontendFunction,
     depth: usize,
@@ -115,98 +133,20 @@ fn execute_selected_path<R: DropRuntime>(
                 // documenta la transferencia que el executor ya registró.
                 OwnershipInstruction::Operation(OwnershipOperation::BindPattern { .. }) => {}
                 OwnershipInstruction::Operation(OwnershipOperation::Invoke { call }) => {
-                    let expression = function
-                        .expressions
-                        .get(call.0 as usize)
-                        .filter(|expression| expression.id == *call)
-                        .ok_or_else(|| {
-                            format!("Invoke ValueId {} no existe en '{}'", call.0, function.name)
-                        })?;
-                    let (callee, receiver) =
-                        resolve_function(context.module, function, expression)?;
-                    let transfers = pending_calls.remove(call).unwrap_or_default();
-                    let prepared = prepare_callee_frame(
-                        function,
-                        expression,
-                        callee,
-                        receiver,
-                        transfers,
-                        context.state,
-                    )?;
-                    let PreparedCalleeFrame {
-                        slots: callee_slots,
-                        owners: callee_owners,
-                        receiver_owner,
-                        receiver_child_owners,
-                        argument_owners,
-                        argument_child_owners,
-                    } = prepared;
-
-                    let trace_index = context.state.calls.len();
-                    context.state.calls.push(DropCallTrace {
-                        caller: function.name.clone(),
-                        call: *call,
-                        callee: callee.name.clone(),
-                        receiver_owner,
-                        receiver_child_owners,
-                        argument_owners,
-                        argument_child_owners,
-                        returned_owner: None,
-                        returned_child_owners: Vec::new(),
-                    });
-
-                    let outcome =
-                        execute_frame(context, callee, depth + 1, callee_slots, callee_owners)?;
-                    if outcome.exit == DropPathExit::Unreachable {
-                        unwind_frame(
-                            context,
-                            function,
-                            &mut slots,
-                            &mut owners,
-                            &mut pending_local,
-                            &mut pending_calls,
-                            &outgoing,
-                        )?;
+                    let mut invoke_state = InvokeState {
+                        slots: &mut slots,
+                        owners: &mut owners,
+                        pending_local: &mut pending_local,
+                        pending_calls: &mut pending_calls,
+                        outgoing: &mut outgoing,
+                    };
+                    if execute_invoke(context, function, depth + 1, *call, &mut invoke_state)?
+                        == super::invoke::InvokeOutcome::Unreachable
+                    {
                         return Ok(FrameOutcome {
                             exit: DropPathExit::Unreachable,
                             returned: None,
                         });
-                    }
-
-                    let call_returns_owner = expression.ty.is_resource();
-                    if outcome.returned.is_some() != call_returns_owner {
-                        return Err(format!(
-                            "el resultado de '{}' no coincide con el ownership de la expresión de llamada",
-                            callee.name
-                        ));
-                    }
-                    if let Some(returned) = outcome.returned {
-                        let id = pending_root_identity(&returned)?;
-                        let child_ids = pending_child_identities(&returned);
-                        let temporary = function.temporary_values.iter()
-                            .find(|(value, _)| *value == *call)
-                            .map(|(_, local)| *local)
-                            .ok_or_else(|| format!(
-                                "la llamada propietaria ValueId {} no tiene slot temporal de resultado",
-                                call.0
-                            ))?;
-                        let destination = PlacePath::root(temporary);
-                        let declaration = local_declaration(function, temporary)?;
-                        if !declaration.ty.is_resource() || declaration.ty != expression.ty {
-                            return Err(format!(
-                                "el slot temporal de ValueId {} no conserva el tipo propietario del resultado",
-                                call.0
-                            ));
-                        }
-                        install_pending(
-                            returned,
-                            &destination,
-                            &mut slots,
-                            &mut owners,
-                            context.state,
-                        )?;
-                        context.state.calls[trace_index].returned_owner = Some(id);
-                        context.state.calls[trace_index].returned_child_owners = child_ids;
                     }
                 }
                 OwnershipInstruction::Operation(

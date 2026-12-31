@@ -7,7 +7,7 @@ mod owner_instructions;
 mod typed_instructions;
 mod value_ids;
 
-pub fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
+pub(crate) fn verify(module: &ResourceSsaModule) -> Result<(), Vec<ResourceIrError>> {
     let mut errors = Vec::new();
     verify_module_metadata(module, &mut errors);
     let mut names = BTreeSet::new();
@@ -149,10 +149,11 @@ impl<'module, 'errors> FunctionVerifier<'module, 'errors> {
                 });
             }
             for instruction in &block.instructions {
-                if !instruction.is_resource_operation() {
+                if instruction.result.is_some() {
                     self.errors.push(ResourceIrError {
                         function: self.function.name.clone(),
-                        message: "instrucción no Resource dentro del CFG Resource SSA".into(),
+                        message: "una instrucción Resource SSA no puede producir un valor directo"
+                            .into(),
                     });
                     continue;
                 }

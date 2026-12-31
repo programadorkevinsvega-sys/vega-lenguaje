@@ -1,4 +1,22 @@
-use super::*;
+use super::external_method_name;
+use super::is_error_type;
+use super::is_list_i64;
+use super::is_list_string;
+use super::is_nominal_owned_type;
+use super::is_option_i64;
+use super::is_supported_list;
+use super::is_supported_option;
+use super::is_supported_recursive_list;
+use super::is_supported_result;
+use super::list_element_type;
+use super::option_payload_type;
+use super::resource_value_by_id;
+use super::result_types;
+use super::supported_map_method_call;
+use super::BTreeSet;
+use super::ParamMode;
+use super::ResourceSsaFunction;
+use super::Type;
 
 pub(super) fn method_call_support_error(
     resource: &ResourceSsaFunction,

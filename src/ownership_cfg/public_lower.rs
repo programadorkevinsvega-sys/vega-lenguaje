@@ -1,4 +1,7 @@
-pub fn lower_function(
+use super::{Builder, FrontendBorrowContract, FrontendFunction, OwnershipCfg};
+
+#[cfg(test)]
+pub(crate) fn lower_function(
     function: &FrontendFunction,
     functions: &[FrontendFunction],
     borrow_contracts: &[FrontendBorrowContract],
@@ -6,7 +9,7 @@ pub fn lower_function(
     lower_function_with_conversions(function, functions, borrow_contracts, &[])
 }
 
-pub fn lower_function_with_conversions(
+pub(crate) fn lower_function_with_conversions(
     function: &FrontendFunction,
     functions: &[FrontendFunction],
     borrow_contracts: &[FrontendBorrowContract],

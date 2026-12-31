@@ -4,7 +4,7 @@ use super::*;
 /// intentionally independent of the source AST and shares its instruction
 /// and terminator semantics with the x86-64 ASM backend.
 pub(super) fn generate_low_level_verified(
-    module: &crate::verified_ir::Module,
+    module: &crate::verified_ir::ScalarLowLevelModule,
 ) -> Result<String, Vec<CodegenError>> {
     use crate::verified_ir::Type;
 
@@ -84,7 +84,7 @@ pub(super) fn generate_low_level_verified(
     }
 
     let mut output = String::from(
-        "#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <limits.h>\n\n"
+        "#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <limits.h>\n#include <string.h>\n\n"
     );
     output.push_str("static void vega_scalar_overflow(void) { fputs(\"panic: integer overflow\\n\", stderr); exit(101); }\n\n");
 

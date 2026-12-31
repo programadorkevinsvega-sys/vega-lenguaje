@@ -1,3 +1,10 @@
+use crate::checker;
+use crate::lexer::Lexer;
+use crate::parser::Parser;
+
+use super::super::lower;
+use super::{lower_and_verify_source, verify_source};
+
 #[test]
 fn c_backend_emits_the_canonical_owner_identity_manifest() {
     let source = r#"
@@ -15,18 +22,21 @@ fn main():
     let (ownership_errors, ownership_facts) =
         checker::check_program_with_facts(&program, type_facts.clone());
     assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
-    let module = lower(&program, &type_facts, &ownership_facts)
+    let mut frontend = lower(&program, &type_facts, &ownership_facts)
         .unwrap_or_else(|errors| panic!("lowering: {errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend");
-    let resources = crate::resource_ir::lower_and_verify(frontend)
+    let mut resources = crate::resource_ir::lower_and_verify(&frontend)
         .unwrap_or_else(|errors| panic!("Resource SSA: {errors:#?}"));
+    crate::ir_pipeline::attach_runtime_instances(&mut frontend, &mut resources)
+        .unwrap_or_else(|errors| panic!("runtime instances: {errors:#?}"));
     let plans = crate::drop_glue::build_module_drop_plans(
-        frontend,
+        &frontend,
         &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
     )
     .unwrap_or_else(|errors| panic!("Drop plans: {errors:#?}"));
-    let generated = crate::codegen::generate_verified_with_resources(&module, &resources, &plans)
-        .unwrap_or_else(|errors| panic!("C backend: {errors:#?}"));
+    let low_level = crate::resource_ir::lower_to_low_level(&resources);
+    let generated =
+        crate::codegen::generate_verified_with_resources(&resources, &low_level, &plans)
+            .unwrap_or_else(|errors| panic!("C backend: {errors:#?}"));
     assert!(generated.contains("vega_owner_identity_manifest"));
     assert!(
         generated.contains("{0u, 0u, 0u}"),
@@ -39,16 +49,20 @@ fn resource_ssa_c_backend_transfers_string_own_parameters_and_returns() {
     let source = include_str!("../../tests/seguridad/positivos/resource_ssa_string_transfer.lang");
     let module = lower_and_verify_source(source)
         .unwrap_or_else(|errors| panic!("lowering String own/return: {errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend verificado");
-    let resources = crate::resource_ir::lower_and_verify(frontend)
+    let mut frontend = module;
+    let mut resources = crate::resource_ir::lower_and_verify(&frontend)
         .unwrap_or_else(|errors| panic!("Resource SSA String: {errors:#?}"));
+    crate::ir_pipeline::attach_runtime_instances(&mut frontend, &mut resources)
+        .unwrap_or_else(|errors| panic!("runtime instances String: {errors:#?}"));
     let plans = crate::drop_glue::build_module_drop_plans(
-        frontend,
+        &frontend,
         &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
     )
     .unwrap_or_else(|errors| panic!("Drop plans String: {errors:#?}"));
-    let generated = crate::codegen::generate_verified_with_resources(&module, &resources, &plans)
-        .unwrap_or_else(|errors| panic!("C Resource SSA String: {errors:#?}"));
+    let low_level = crate::resource_ir::lower_to_low_level(&resources);
+    let generated =
+        crate::codegen::generate_verified_with_resources(&resources, &low_level, &plans)
+            .unwrap_or_else(|errors| panic!("C Resource SSA String: {errors:#?}"));
     assert!(generated.contains("C generado directamente desde Resource SSA verificada"));
     assert!(generated.contains("lg_owned_str_init"));
     assert!(generated.contains("lg_owned_str_move"));
@@ -65,7 +79,7 @@ fn lowers_the_repository_option_result_example_with_copy_receivers() {
 fn lowers_try_into_explicit_propagation_edges_with_cleanup() {
     let source = include_str!("../../tests/seguridad/positivos/option_result.lang");
     let module = lower_and_verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
-    let frontend = module.frontend.expect("frontend module");
+    let frontend = module;
     assert!(frontend.functions.iter().any(|function| {
         function.ownership_cfg.blocks.iter().any(|block| {
             matches!(
@@ -95,7 +109,7 @@ fn main():
     print(value)
 "#;
     let module = lower_and_verify_source(source).unwrap_or_else(|errors| panic!("{errors:#?}"));
-    let frontend = module.frontend.expect("frontend module");
+    let frontend = module;
     let main = frontend
         .functions
         .iter()
@@ -152,7 +166,7 @@ fn lowers_the_repository_generic_example() {
 fn monomorphized_functions_receive_concrete_drop_layouts() {
     let module = lower_and_verify_source(include_str!("../../ejemplos/genericos.lang"))
         .unwrap_or_else(|errors| panic!("{errors:#?}"));
-    let frontend = module.frontend.expect("frontend module");
+    let frontend = module;
 
     assert!(frontend
         .functions

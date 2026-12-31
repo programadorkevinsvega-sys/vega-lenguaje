@@ -1,5 +1,11 @@
+use super::analysis_helpers::{place_path, places_overlap};
+use super::{Access, CheckError, Checker, Env, FnSig, LoanKind, OwnershipAccess, Ty};
+use crate::ast::Expr;
+use crate::contracts::{ContractOrigin, ExternalContract};
+use crate::typeck::VarKind;
+
 impl Checker {
-    fn record_expression_access(&mut self, expr: &Expr, access: OwnershipAccess) {
+    pub(super) fn record_expression_access(&mut self, expr: &Expr, access: OwnershipAccess) {
         let key = expr as *const Expr as usize;
         self.ownership_facts
             .expression_accesses
@@ -16,7 +22,7 @@ impl Checker {
             .or_insert(access);
     }
 
-    fn err(&mut self, msg: String) {
+    pub(super) fn err(&mut self, msg: String) {
         let e = CheckError {
             func: self.cur_fn.clone(),
             line: self.cur_line,
@@ -28,7 +34,7 @@ impl Checker {
     }
 
     /// Clase de la variable según `typeck`, si la conoce.
-    fn fact_ty(&self, name: &str) -> Option<Ty> {
+    pub(super) fn fact_ty(&self, name: &str) -> Option<Ty> {
         if self
             .facts
             .heads
@@ -49,7 +55,7 @@ impl Checker {
     }
 
     /// Nombre del tipo de una variable según `typeck`, si lo conoce.
-    fn head_of_var(&self, name: &str) -> Option<String> {
+    pub(super) fn head_of_var(&self, name: &str) -> Option<String> {
         self.facts
             .heads
             .get(&(self.cur_fn.clone(), name.to_string()))
@@ -57,7 +63,7 @@ impl Checker {
             .cloned()
     }
 
-    fn check_active_loan_access(&mut self, expr: &Expr, access: Access, env: &Env) {
+    pub(super) fn check_active_loan_access(&mut self, expr: &Expr, access: Access, env: &Env) {
         let place = match place_path(expr) {
             Some(place) => place,
             None => return,
@@ -95,7 +101,7 @@ impl Checker {
             ));
         }
     }
-    fn release_dead_loans(&self, line: usize, env: &mut Env) {
+    pub(super) fn release_dead_loans(&self, line: usize, env: &mut Env) {
         if let Some(live) = self.live_after.get(&line) {
             env.loans.retain(|loan| match &loan.holder {
                 Some(holder) => live.contains(holder),
@@ -104,7 +110,7 @@ impl Checker {
         }
     }
 
-    fn external_sig(&self, contract: &ExternalContract) -> FnSig {
+    pub(super) fn external_sig(&self, contract: &ExternalContract) -> FnSig {
         let (from, from_self) = match &contract.from {
             Some(ContractOrigin::Param(index)) => (Some(*index), false),
             Some(ContractOrigin::SelfValue) => (None, true),
@@ -120,7 +126,7 @@ impl Checker {
         }
     }
 
-    fn check_frozen(&mut self, n: &str) {
+    pub(super) fn check_frozen(&mut self, n: &str) {
         if self.frozen.iter().any(|f| f == n) {
             self.err(format!(
                 "`{}` está congelada mientras se itera sobre ella: no se puede mover ni modificar",

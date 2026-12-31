@@ -4,7 +4,7 @@ use crate::ownership_cfg::{
 };
 use crate::resource_ir::{
     expression, mutation_element_id, resource_owner, ElementRole, ResourceBlock,
-    ResourceInstruction,
+    ResourceInstruction, ResourceInstructionKind,
 };
 use crate::verified_ir::{FrontendExpressionKind, Type};
 
@@ -39,29 +39,43 @@ fn lower_event(
     instructions: &mut Vec<ResourceInstruction>,
 ) -> Result<(), String> {
     match event {
-        OwnershipEvent::Init { place } => instructions.push(ResourceInstruction::InitializeOwner {
-            place: place.clone(),
+        OwnershipEvent::Init { place } => instructions.push(ResourceInstruction {
+            result: None,
+            kind: ResourceInstructionKind::InitializeOwner {
+                place: place.clone(),
+            },
         }),
-        OwnershipEvent::Read { place } => instructions.push(ResourceInstruction::ReadOwner {
-            place: place.clone(),
+        OwnershipEvent::Read { place } => instructions.push(ResourceInstruction {
+            result: None,
+            kind: ResourceInstructionKind::ReadOwner {
+                place: place.clone(),
+            },
         }),
-        OwnershipEvent::Move { place } => instructions.push(ResourceInstruction::MoveOwner {
-            place: place.clone(),
+        OwnershipEvent::Move { place } => instructions.push(ResourceInstruction {
+            result: None,
+            kind: ResourceInstructionKind::MoveOwner {
+                place: place.clone(),
+            },
         }),
-        OwnershipEvent::BorrowShared { origin, .. } => {
-            instructions.push(ResourceInstruction::BorrowOwner {
+        OwnershipEvent::BorrowShared { origin, .. } => instructions.push(ResourceInstruction {
+            result: None,
+            kind: ResourceInstructionKind::BorrowOwner {
                 place: origin.clone(),
                 mutable: false,
-            })
-        }
-        OwnershipEvent::BorrowMut { origin, .. } => {
-            instructions.push(ResourceInstruction::BorrowOwner {
+            },
+        }),
+        OwnershipEvent::BorrowMut { origin, .. } => instructions.push(ResourceInstruction {
+            result: None,
+            kind: ResourceInstructionKind::BorrowOwner {
                 place: origin.clone(),
                 mutable: true,
-            })
-        }
+            },
+        }),
         OwnershipEvent::EndBorrow { loan } | OwnershipEvent::EndBorrowIfActive { loan } => {
-            instructions.push(ResourceInstruction::EndResourceBorrow { loan: *loan })
+            instructions.push(ResourceInstruction {
+                result: None,
+                kind: ResourceInstructionKind::EndResourceBorrow { loan: *loan },
+            })
         }
         OwnershipEvent::Drop { place, ty } => {
             if ty == &Type::String {
@@ -75,20 +89,29 @@ fn lower_event(
                 if let Some(OwnershipOperation::AssignLocal { local, value }) = next_operation {
                     if local == &place.local {
                         state.emit_value(*value, instructions)?;
-                        instructions.push(ResourceInstruction::Evaluate(*value));
+                        instructions.push(ResourceInstruction {
+                            result: None,
+                            kind: ResourceInstructionKind::Evaluate(*value),
+                        });
                     }
                 }
             }
-            instructions.push(ResourceInstruction::DropOwner {
-                place: place.clone(),
-                ty: ty.clone(),
-                conditional: true,
+            instructions.push(ResourceInstruction {
+                result: None,
+                kind: ResourceInstructionKind::DropOwner {
+                    place: place.clone(),
+                    ty: ty.clone(),
+                    conditional: true,
+                },
             })
         }
         OwnershipEvent::AssumeVariant { place, variant } => {
-            instructions.push(ResourceInstruction::AssumeVariant {
-                place: place.clone(),
-                variant: variant.clone(),
+            instructions.push(ResourceInstruction {
+                result: None,
+                kind: ResourceInstructionKind::AssumeVariant {
+                    place: place.clone(),
+                    variant: variant.clone(),
+                },
             })
         }
     }
@@ -111,10 +134,13 @@ fn lower_operation(
                 .ty;
             let value_ty = &expression(function, *value)?.ty;
             if resource_owner(local_ty) || resource_owner(value_ty) {
-                instructions.push(ResourceInstruction::AssignOwner {
-                    local: *local,
-                    value: *value,
-                    replaces_owner: false,
+                instructions.push(ResourceInstruction {
+                    result: None,
+                    kind: ResourceInstructionKind::AssignOwner {
+                        local: *local,
+                        value: *value,
+                        replaces_owner: false,
+                    },
                 });
             } else {
                 if local_ty != value_ty {
@@ -123,9 +149,12 @@ fn lower_operation(
                         local.0, local_ty, value_ty
                     ));
                 }
-                instructions.push(ResourceInstruction::AssignLocal {
-                    local: *local,
-                    value: *value,
+                instructions.push(ResourceInstruction {
+                    result: None,
+                    kind: ResourceInstructionKind::AssignLocal {
+                        local: *local,
+                        value: *value,
+                    },
                 });
             }
         }
@@ -138,10 +167,13 @@ fn lower_operation(
                 .ty;
             let value_ty = &expression(function, *value)?.ty;
             if resource_owner(local_ty) || resource_owner(value_ty) {
-                instructions.push(ResourceInstruction::AssignOwner {
-                    local: *local,
-                    value: *value,
-                    replaces_owner: true,
+                instructions.push(ResourceInstruction {
+                    result: None,
+                    kind: ResourceInstructionKind::AssignOwner {
+                        local: *local,
+                        value: *value,
+                        replaces_owner: true,
+                    },
                 });
             } else {
                 if local_ty != value_ty {
@@ -150,16 +182,22 @@ fn lower_operation(
                         local.0, local_ty, value_ty
                     ));
                 }
-                instructions.push(ResourceInstruction::AssignLocal {
-                    local: *local,
-                    value: *value,
+                instructions.push(ResourceInstruction {
+                    result: None,
+                    kind: ResourceInstructionKind::AssignLocal {
+                        local: *local,
+                        value: *value,
+                    },
                 });
             }
         }
         OwnershipOperation::BindPattern { source, local } => {
-            instructions.push(ResourceInstruction::BindPattern {
-                source: source.clone(),
-                local: *local,
+            instructions.push(ResourceInstruction {
+                result: None,
+                kind: ResourceInstructionKind::BindPattern {
+                    source: source.clone(),
+                    local: *local,
+                },
             });
         }
         OwnershipOperation::AssignPlace { target, value } => {
@@ -178,12 +216,19 @@ fn lower_operation(
                         }
                         state.emit_value(*target, instructions)?;
                         state.emit_value(*value, instructions)?;
-                        instructions.push(ResourceInstruction::MapInsert {
-                            container: *base,
-                            key: *index,
-                            value: *value,
-                            key_id: mutation_element_id(*base, *target, ElementRole::MapKey),
-                            value_id: mutation_element_id(*base, *target, ElementRole::MapValue),
+                        instructions.push(ResourceInstruction {
+                            result: None,
+                            kind: ResourceInstructionKind::MapInsert {
+                                container: *base,
+                                key: *index,
+                                value: *value,
+                                key_id: mutation_element_id(*base, *target, ElementRole::MapKey),
+                                value_id: mutation_element_id(
+                                    *base,
+                                    *target,
+                                    ElementRole::MapValue,
+                                ),
+                            },
                         });
                         return Ok(());
                     }
@@ -191,18 +236,27 @@ fn lower_operation(
             }
             state.emit_value(*target, instructions)?;
             state.emit_value(*value, instructions)?;
-            instructions.push(ResourceInstruction::AssignPlace {
-                target: *target,
-                value: *value,
+            instructions.push(ResourceInstruction {
+                result: None,
+                kind: ResourceInstructionKind::AssignPlace {
+                    target: *target,
+                    value: *value,
+                },
             });
         }
         OwnershipOperation::Invoke { call } => {
             state.emit_value(*call, instructions)?;
-            instructions.push(ResourceInstruction::Invoke { call: *call });
+            instructions.push(ResourceInstruction {
+                result: None,
+                kind: ResourceInstructionKind::Invoke { call: *call },
+            });
         }
         OwnershipOperation::Evaluate(value) => {
             state.emit_value(*value, instructions)?;
-            instructions.push(ResourceInstruction::Evaluate(*value));
+            instructions.push(ResourceInstruction {
+                result: None,
+                kind: ResourceInstructionKind::Evaluate(*value),
+            });
         }
     }
     Ok(())

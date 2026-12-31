@@ -5,201 +5,75 @@
 //! bind, replacement, call transfer, return, field store, wrapper store,
 //! borrow and destruction in the same CFG as Resource SSA.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-
-use crate::ownership_cfg::{
-    LoanId, OwnershipEvent, OwnershipInstruction, OwnershipOperation, OwnershipTerminator,
-    PlacePath, Projection,
+mod model;
+pub(crate) use model::{
+    OwnerAction, OwnerBlock, OwnerDefinition, OwnerFunction, OwnerId, OwnerIdentityKind,
+    OwnerLocation, OwnerModelError, OwnerOrigin, OwnerState,
 };
+#[cfg(test)]
+pub(crate) use model::{OwnerModule, OwnerValueBinding};
 mod identity;
 use self::identity::OwnerIdentityRegistry;
-
-use crate::verified_ir::{
-    FrontendCallable, FrontendExpressionKind, FrontendFunction, FrontendModule, FrontendTypeLayout,
-    FrontendTypeLayoutKind, LayoutType, LocalId, ParamMode, Type, ValueId, ValueOwnership,
+mod location_helpers;
+use location_helpers::{
+    checked_index, checked_payload_index, expr, is_materialized_expression, is_owned_value,
+    location_for_consumed_value, location_for_place, location_for_value, owner_id,
+    value_definition,
 };
+mod aggregate_helpers;
+use aggregate_helpers::{append_aggregate_payload_actions, callee_name, type_head};
+mod layout_helpers;
+use layout_helpers::variant_payload_types;
 
-include!("owner_model/model.rs");
+mod deferred_helpers;
+use deferred_helpers::collect_block_deferred_transfers;
 
-include!("owner_model/location_helpers.rs");
+mod lower_collect;
+mod lower_owner_events;
+mod lower_owner_operation_bindings;
+use lower_owner_operation_bindings::lower_owner_operation_bindings;
+mod lower_owner_operation_calls;
+use lower_owner_operation_calls::lower_owner_operation_calls;
+mod lower_owner_blocks;
+mod lower_owner_finalize;
+mod lower_owner_operation_dispatch;
 
-include!("owner_model/aggregate_helpers.rs");
+mod function_lower;
+pub(in crate::owner_model) use function_lower::lower_function;
 
-include!("owner_model/layout_helpers.rs");
+mod flow_state_join;
+use flow_state_join::{join_states, successors, take_owner, FlowState};
 
-include!("owner_model/deferred_helpers.rs");
+mod location_rebase;
+use location_rebase::{is_descendant, rebase_descendants, transfer_descendants};
 
-include!("owner_model/lower_collect.rs");
-include!("owner_model/lower_owner_events.rs");
-include!("owner_model/lower_owner_operation_bindings.rs");
-include!("owner_model/lower_owner_operation_calls.rs");
-include!("owner_model/lower_owner_operation_dispatch.rs");
-include!("owner_model/lower_owner_blocks.rs");
-include!("owner_model/lower_owner_finalize.rs");
+mod flow_actions;
+use flow_actions::{drop_location, refine_owner_on_variant_branch, take_owner_with_definitions};
 
-fn lower_function(
-    function: &FrontendFunction,
-    function_index: u32,
-    layouts: &[FrontendTypeLayout],
-    external_calls: &[String],
-) -> Result<OwnerFunction, String> {
-    let (mut definitions, init_owners, next_owner_index) =
-        collect_definitions_and_init_owners(function, function_index)?;
-    let _ = collect_owner_local_refs(function, function_index, &mut definitions, next_owner_index)?;
-    let (tracked_locations, tracked_loans) = collect_tracking(function, layouts, &definitions)?;
+mod action_dispatch;
+mod apply_action_fields;
+mod apply_action_loans;
+mod apply_action_state;
+mod apply_action_transfers;
+pub(in crate::owner_model) use action_dispatch::apply_action;
 
-    let mut blocks = lower_owner_blocks(
-        function,
-        function_index,
-        layouts,
-        &init_owners,
-        &tracked_locations,
-        &tracked_loans,
-        &definitions,
-    )?;
+mod resource_lower;
+pub(crate) use resource_lower::lower_function_for_resource;
 
-    finalize_owner_blocks(function, function_index, &tracked_locations, &mut blocks)?;
+mod identity_kind;
+use identity_kind::expected_identity_kind;
 
-    let value_bindings = function
-        .expressions
-        .iter()
-        .filter(|item| is_owned_value(function, item.id))
-        .map(|item| {
-            let location = location_for_value(function, item.id)?;
-            let owner = definitions.iter().find_map(|definition| {
-                let value = match &definition.origin {
-                    OwnerOrigin::SsaValue { value } | OwnerOrigin::Field { value, .. } => {
-                        Some(*value)
-                    }
-                    _ => None,
-                };
-                (value == Some(item.id)).then_some(definition.id)
-            });
-            Ok(OwnerValueBinding {
-                value: item.id,
-                ty: item.ty.clone(),
-                location,
-                owner,
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+mod function_verifier;
+mod function_verifier_setup;
+use function_verifier::verify_function_model;
 
-    Ok(OwnerFunction {
-        name: function.name.clone(),
-        function_index,
-        return_type: function.return_type.clone(),
-        parameters: function
-            .params
-            .iter()
-            .filter_map(|parameter| {
-                function
-                    .locals
-                    .get(parameter.local.0 as usize)
-                    .map(|local| (parameter.local, parameter.mode, local.ty.clone()))
-            })
-            .collect(),
-        temporary_values: function.temporary_values.clone(),
-        value_bindings,
-        definitions,
-        tracked_locations: tracked_locations.into_iter().collect(),
-        tracked_loans: tracked_loans.into_iter().collect(),
-        external_calls: external_calls.to_vec(),
-        blocks,
-        entry: function.ownership_cfg.entry,
-    })
-}
-
-include!("owner_model/module_lower.rs");
-
-include!("owner_model/flow_state_join.rs");
-
-include!("owner_model/location_rebase.rs");
-
-include!("owner_model/flow_actions.rs");
-
-include!("owner_model/apply_action_state.rs");
-include!("owner_model/apply_action_loans.rs");
-include!("owner_model/apply_action_transfers.rs");
-include!("owner_model/apply_action_fields.rs");
-
-#[allow(clippy::too_many_arguments)]
-fn apply_action(
-    _function: &OwnerFunction,
-    _block: u32,
-    action: &OwnerAction,
-    state: &mut FlowState,
-    definitions: &BTreeMap<OwnerId, OwnerDefinition>,
-    tracked_locations: &BTreeSet<OwnerLocation>,
-    tracked_loans: &BTreeSet<LoanId>,
-    temporary_values: &[(ValueId, LocalId)],
-    identities: &mut OwnerIdentityRegistry,
-) -> Result<(), String> {
-    match action {
-        OwnerAction::Init { .. }
-        | OwnerAction::AcquireParameter { .. }
-        | OwnerAction::Materialize { .. }
-        | OwnerAction::Read { .. }
-        | OwnerAction::Move { .. }
-        | OwnerAction::AssumeVariant { .. } => apply_action_state(
-            action,
-            state,
-            definitions,
-            tracked_locations,
-            tracked_loans,
-            temporary_values,
-            identities,
-        ),
-        OwnerAction::Borrow { .. }
-        | OwnerAction::EndBorrow { .. }
-        | OwnerAction::Drop { .. }
-        | OwnerAction::DropLocation { .. } => apply_action_loans(
-            action,
-            state,
-            definitions,
-            tracked_locations,
-            tracked_loans,
-            temporary_values,
-            identities,
-        ),
-        OwnerAction::Bind { .. }
-        | OwnerAction::Replace { .. }
-        | OwnerAction::TransferCall { .. }
-        | OwnerAction::Return { .. }
-        | OwnerAction::Propagate { .. }
-        | OwnerAction::UnwrapTry { .. } => apply_action_transfers(
-            action,
-            state,
-            definitions,
-            tracked_locations,
-            tracked_loans,
-            temporary_values,
-            identities,
-        ),
-        OwnerAction::StoreField { .. } | OwnerAction::Wrap { .. } => apply_action_fields(
-            action,
-            state,
-            definitions,
-            tracked_locations,
-            tracked_loans,
-            temporary_values,
-            identities,
-        ),
-    }
-}
-
-include!("owner_model/resource_lower.rs");
-
-include!("owner_model/identity_kind.rs");
-
-include!("owner_model/function_verifier.rs");
-
-include!("owner_model/module_verifier.rs");
-
-include!("owner_model/final_verifier.rs");
+mod module_verifier;
+pub(crate) use module_verifier::verify_module;
 
 #[cfg(test)]
-mod tests {
-    include!("owner_model/tests_support.rs");
-    include!("owner_model/tests_cases_1.rs");
-    include!("owner_model/tests_cases_2.rs");
-}
+mod final_verifier;
+#[cfg(test)]
+pub(crate) use final_verifier::verify;
+
+#[cfg(test)]
+mod tests;

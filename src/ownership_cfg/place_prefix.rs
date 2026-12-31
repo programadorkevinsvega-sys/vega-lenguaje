@@ -1,4 +1,6 @@
-fn is_prefix(left: &PlacePath, right: &PlacePath) -> bool {
+use super::{PlacePath, Projection};
+
+pub(super) fn is_prefix(left: &PlacePath, right: &PlacePath) -> bool {
     left.local == right.local
         && left.projections.len() <= right.projections.len()
         && left
@@ -8,7 +10,7 @@ fn is_prefix(left: &PlacePath, right: &PlacePath) -> bool {
             .all(|(a, b)| a == b)
 }
 
-fn places_overlap(left: &PlacePath, right: &PlacePath) -> bool {
+pub(super) fn places_overlap(left: &PlacePath, right: &PlacePath) -> bool {
     if left.local != right.local {
         return false;
     }

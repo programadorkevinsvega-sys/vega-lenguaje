@@ -73,7 +73,7 @@ fn mapas_funcionan_y_no_tienen_fugas() {
         assert!(!stderr.contains("Sanitizer"), "{}", stderr);
         assert_eq!(
                 stdout,
-                "ana: 31\ntotal: 2\ncarla no esta\nbob esta\n- ana\n- bob\nquite a bob de 25\ndos!\n2 0\n"
+                "ana: 31\ntotal: 2\ncarla no esta\nbob esta\n- ana\n- bob\nquite a bob de 25\ndos!\n2 0\ndos!\n"
             );
     }
 }

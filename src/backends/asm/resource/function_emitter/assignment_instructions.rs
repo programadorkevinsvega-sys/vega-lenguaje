@@ -1,11 +1,22 @@
+use super::imports::{
+    fail, field, frame_width, is_list_i64, is_supported_option_type, is_supported_result_type,
+    is_supported_struct_type, option_payload_type, result_payload_words, result_types, BTreeSet,
+    FunctionEmitter, LocalId, ResourceInstruction, Type, LIST_I64_ACTIVE, LIST_I64_CAP,
+    LIST_I64_LEN,
+};
+use crate::resource_ir::ResourceInstructionKind;
+
 impl<'a> FunctionEmitter<'a> {
-    fn emit_assignment_instruction(
+    pub(super) fn emit_assignment_instruction(
         &mut self,
         instruction: &ResourceInstruction,
         pending_moves: &mut BTreeSet<LocalId>,
     ) -> Result<(), String> {
         match instruction {
-            ResourceInstruction::AssignLocal { local, value } => {
+            ResourceInstruction {
+                kind: ResourceInstructionKind::AssignLocal { local, value },
+                ..
+            } => {
                 let local_ty = self.local_type(*local)?.1.clone();
                 if (!matches!(local_ty, Type::I64 | Type::Bool)
                     && !is_supported_option_type(&local_ty))
@@ -29,7 +40,10 @@ impl<'a> FunctionEmitter<'a> {
                     ));
                 }
             }
-            ResourceInstruction::AssignPlace { target, value } => {
+            ResourceInstruction {
+                kind: ResourceInstructionKind::AssignPlace { target, value },
+                ..
+            } => {
                 let target_expression = self.expression(*target)?.clone();
                 if let crate::resource_ir::ResourceValueOperation::Index { base, index } =
                     target_expression.kind
@@ -109,7 +123,10 @@ impl<'a> FunctionEmitter<'a> {
                     ));
                 }
             }
-            ResourceInstruction::AssumeVariant { place, variant } => {
+            ResourceInstruction {
+                kind: ResourceInstructionKind::AssumeVariant { place, variant },
+                ..
+            } => {
                 let owner_ty = &self.local_type(place.local)?.1;
                 let (ok_ty, error_ty) = result_types(owner_ty)
                     .filter(|_| is_supported_result_type(owner_ty, self.drop_plans))
@@ -132,7 +149,10 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!("cmpq ${expected}, {}", field(source, 0)));
                 self.line("jne .Lvega_string_invalid_owner");
             }
-            ResourceInstruction::BindPattern { source, local } => {
+            ResourceInstruction {
+                kind: ResourceInstructionKind::BindPattern { source, local },
+                ..
+            } => {
                 let [crate::ownership_cfg::Projection::VariantField { variant, index: 0 }] =
                     source.projections.as_slice()
                 else {
@@ -190,7 +210,12 @@ impl<'a> FunctionEmitter<'a> {
                     ));
                 }
             }
-            _ => return Err(fail(self.function, "instruction dispatch inconsistente para assignment ASM")),
+            _ => {
+                return Err(fail(
+                    self.function,
+                    "instruction dispatch inconsistente para assignment ASM",
+                ))
+            }
         }
         Ok(())
     }

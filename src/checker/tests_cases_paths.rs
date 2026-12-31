@@ -186,3 +186,6 @@ fn metodo_own_self_mueve_el_receptor() {
         e
     );
 }
+use super::support::{contiene, errores, CONSUMIR};
+use super::{PlacePath, Projection};
+use crate::checker::places_overlap;

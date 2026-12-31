@@ -1,12 +1,12 @@
 use super::declarations::{EnumDecl, ExternDecl, FnDecl, ImplDecl, StructDecl, TraitDecl};
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Program {
-    pub items: Vec<Item>,
+pub(crate) struct Program {
+    pub(crate) items: Vec<Item>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Item {
+pub(crate) enum Item {
     Import(Vec<String>),
     Fn(FnDecl),
     Struct(StructDecl),

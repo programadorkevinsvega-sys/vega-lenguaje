@@ -3,36 +3,36 @@ use std::collections::BTreeSet;
 use super::LifecycleRuntime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DynamicContainerId(pub u64);
+pub(crate) struct DynamicContainerId(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DynamicElementId(pub u64);
+pub(crate) struct DynamicElementId(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DynamicElementRole {
+pub(crate) enum DynamicElementRole {
     ListElement,
     MapKey,
     MapValue,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DynamicElementPlan {
-    pub id: DynamicElementId,
-    pub role: DynamicElementRole,
+pub(crate) struct DynamicElementPlan {
+    pub(crate) id: DynamicElementId,
+    pub(crate) role: DynamicElementRole,
     /// Stable identity of the verified DropGluePlan used for this value.
-    pub drop_plan: Option<String>,
-    pub initialized: bool,
+    pub(crate) drop_plan: Option<String>,
+    pub(crate) initialized: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DynamicContainerPlan {
-    pub id: DynamicContainerId,
-    pub elements: Vec<DynamicElementPlan>,
-    pub release_allocator_storage: bool,
+pub(crate) struct DynamicContainerPlan {
+    pub(crate) id: DynamicContainerId,
+    pub(crate) elements: Vec<DynamicElementPlan>,
+    pub(crate) release_allocator_storage: bool,
 }
 
 impl DynamicContainerPlan {
-    pub fn verify(&self) -> Result<(), Vec<String>> {
+    pub(crate) fn verify(&self) -> Result<(), Vec<String>> {
         let mut errors = Vec::new();
         let mut ids = BTreeSet::new();
         for element in &self.elements {
@@ -70,7 +70,7 @@ impl DynamicContainerPlan {
 
     /// Returns the element IDs that must be destroyed, in reverse insertion
     /// order. Uninitialized slots are never passed to Drop glue.
-    pub fn destruction_order(&self) -> Result<Vec<DynamicElementId>, Vec<String>> {
+    pub(crate) fn destruction_order(&self) -> Result<Vec<DynamicElementId>, Vec<String>> {
         self.verify()?;
         Ok(self
             .elements
@@ -84,7 +84,7 @@ impl DynamicContainerPlan {
 
 /// Consumes a verified plan, so a caller cannot accidentally execute the same
 /// container destruction twice through this API.
-pub fn execute_container_drop(
+pub(crate) fn execute_container_drop(
     plan: DynamicContainerPlan,
     runtime: &mut impl LifecycleRuntime,
 ) -> Result<(), Vec<String>> {

@@ -1,4 +1,11 @@
-use super::*;
+use super::super::capability_inventory::{
+    classify_asm_type, classify_resource_instruction, classify_resource_terminator,
+    classify_resource_value, AsmCapability,
+};
+use super::{
+    fixture_resources, instruction_mentions_type, instruction_tag, terminator_tag, type_key,
+    value_tag,
+};
 
 #[test]
 fn supported_inventory_cases_are_bound_to_lowered_specializations() {
@@ -50,8 +57,12 @@ fn supported_inventory_cases_are_bound_to_lowered_specializations() {
                 match kind {
                     "instruction" => {
                         for instruction in &block.instructions {
-                            if instruction_tag(instruction) == variant
-                                && instruction_mentions_type(instruction, function, specialization)
+                            if instruction_tag(&instruction.kind) == variant
+                                && instruction_mentions_type(
+                                    &instruction.kind,
+                                    function,
+                                    specialization,
+                                )
                             {
                                 assert_eq!(
                                         classify_resource_instruction(instruction),
@@ -121,6 +132,7 @@ fn supported_inventory_cases_are_bound_to_lowered_specializations() {
                 "ConstructResult",
                 "ListInsert",
                 "ListClone",
+                "MapClone",
                 "MapInsert",
                 "MapRead",
                 "ListMutate",

@@ -1,5 +1,5 @@
 use super::super::LoweringState;
-use crate::resource_ir::ResourceInstruction;
+use crate::resource_ir::{ResourceInstruction, ResourceInstructionKind};
 use crate::verified_ir::{
     FrontendCallable, FrontendExpression, FrontendExpressionKind, ParamMode, Type, ValueId,
 };
@@ -51,11 +51,14 @@ pub(super) fn emit_named_constructor(
                 name
             ));
         }
-        output.push(ResourceInstruction::ConstructResult {
-            value: id,
-            variant: name.clone(),
-            payload,
-            owner_slot,
+        output.push(ResourceInstruction {
+            result: None,
+            kind: ResourceInstructionKind::ConstructResult {
+                value: id,
+                variant: name.clone(),
+                payload,
+                owner_slot,
+            },
         });
     } else if matches!(
         &expression.ty,
@@ -65,11 +68,14 @@ pub(super) fn emit_named_constructor(
             ..
         } if head == name
     ) {
-        output.push(ResourceInstruction::ConstructStruct {
-            value: id,
-            name: name.clone(),
-            arguments: arguments.clone(),
-            owner_slot,
+        output.push(ResourceInstruction {
+            result: None,
+            kind: ResourceInstructionKind::ConstructStruct {
+                value: id,
+                name: name.clone(),
+                arguments: arguments.clone(),
+                owner_slot,
+            },
         });
     }
     Ok(())

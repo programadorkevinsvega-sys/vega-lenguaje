@@ -1,4 +1,11 @@
-use super::*;
+use super::err;
+use super::is_list_i64;
+use super::is_list_string;
+use super::is_nominal_owned_type;
+use super::list_element_type;
+use super::local_name;
+use super::FunctionEmitter;
+use super::Result;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_for_next_terminator(

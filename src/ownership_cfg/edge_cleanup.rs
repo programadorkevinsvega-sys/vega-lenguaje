@@ -1,5 +1,8 @@
+use super::cfg_redirect::redirect_edge;
+use super::{Builder, LoanId, OwnershipEvent, OwnershipInstruction, OwnershipTerminator};
+
 impl<'a> Builder<'a> {
-    fn split_edge_with_end_borrow(&mut self, from: u32, to: u32, loan: LoanId) {
+    pub(super) fn split_edge_with_end_borrow(&mut self, from: u32, to: u32, loan: LoanId) {
         if let Some(existing) = self.edge_cleanup_blocks.get(&(from, to)).copied() {
             self.cfg.blocks[existing as usize]
                 .instructions

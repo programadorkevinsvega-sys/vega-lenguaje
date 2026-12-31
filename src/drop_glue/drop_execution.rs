@@ -1,4 +1,8 @@
-fn execute_type(
+use super::plan_model::DropGlueBody;
+use super::runtime_model::{ContainerKind, DropRuntime, DropValue};
+use crate::verified_ir::{DestructorContract, LayoutType};
+use std::collections::BTreeMap;
+pub(crate) fn execute_type(
     ty: &LayoutType,
     value: DropValue,
     functions: &BTreeMap<LayoutType, DropGlueBody>,
@@ -8,12 +12,26 @@ fn execute_type(
         return Ok(());
     };
     match (body, value) {
-        (DropGlueBody::DeferredAsyncFuture { .. }, _) => {
-            return Err("Drop de Future diferido: falta el lowering de state machine async".into());
+        (DropGlueBody::DeferredAsyncFuture { .. }, DropValue::Future { handle }) => {
+            return Err(format!(
+                "Drop de Future diferido (handle {handle}): falta el lowering de state machine async"
+            ));
+        }
+        (DropGlueBody::DeferredAsyncFuture { .. }, value) => {
+            return Err(format!(
+                "Drop de Future diferido: se recibió {:?}; falta el lowering de state machine async",
+                value_kind(&value)
+            ));
         }
         (DropGlueBody::String, DropValue::String(value)) => runtime.drop_string(value),
-        (DropGlueBody::String, DropValue::StringBuffer { allocation, len: _ }) => {
-            runtime.release_allocation(allocation)?
+        (DropGlueBody::String, DropValue::StringBuffer { allocation, len }) => {
+            if len > allocation.bytes {
+                return Err(format!(
+                    "Drop glue: StringBuffer length {len} excede su asignación de {} bytes",
+                    allocation.bytes
+                ));
+            }
+            runtime.release_allocation(allocation)?;
         }
         (DropGlueBody::Error, DropValue::Error(message)) => runtime.drop_string(message),
         (DropGlueBody::External(DestructorContract::C { symbol }), DropValue::External(handle)) => {
@@ -144,9 +162,9 @@ fn execute_type(
 fn value_kind(value: &DropValue) -> &'static str {
     match value {
         DropValue::Unit => "Unit",
-        DropValue::Bool(_) => "Bool",
-        DropValue::I64(_) => "Int",
-        DropValue::F64(_) => "Float",
+        DropValue::Bool => "Bool",
+        DropValue::I64 => "Int",
+        DropValue::F64 => "Float",
         DropValue::String(_) | DropValue::StringBuffer { .. } => "String",
         DropValue::Error(_) => "Error",
         DropValue::External(_) => "External",

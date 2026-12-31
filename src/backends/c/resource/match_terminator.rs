@@ -1,4 +1,15 @@
-use super::*;
+use super::err;
+use super::ident;
+use super::is_option_i64;
+use super::is_supported_option;
+use super::local_name;
+use super::option_payload_type;
+use super::result_types;
+use super::ssa_name;
+use super::type_mangle;
+use super::BTreeSet;
+use super::FunctionEmitter;
+use super::Result;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_match_terminator(

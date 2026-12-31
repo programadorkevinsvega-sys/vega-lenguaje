@@ -56,16 +56,26 @@ pub(super) fn emit_scalar_instruction(
                     output.push_str(&format!("    ssa_{} = !ssa_{};\n", result.id.0, operand.0));
                 }
                 crate::verified_ir::UnaryOp::Negate => {
-                    if *integer_overflow != Some(crate::verified_ir::OverflowMode::Checked) {
-                        return Err(vec![CodegenError {
-                            func: function.name.clone(),
-                            msg: "negación Int requiere overflow checked".into(),
-                        }]);
+                    match integer_overflow {
+                        Some(crate::verified_ir::OverflowMode::Checked) => output.push_str(
+                            &format!(
+                                "    if (ssa_{} == INT64_MIN) vega_scalar_overflow();\n    ssa_{} = -ssa_{};\n",
+                                operand.0, result.id.0, operand.0
+                            ),
+                        ),
+                        Some(crate::verified_ir::OverflowMode::Wrapping) => output.push_str(
+                            &format!(
+                                "    uint64_t wrap_{} = UINT64_C(0) - (uint64_t)ssa_{};\n    memcpy(&ssa_{}, &wrap_{}, sizeof(wrap_{}));\n",
+                                result.id.0, operand.0, result.id.0, result.id.0, result.id.0
+                            ),
+                        ),
+                        None => {
+                            return Err(vec![CodegenError {
+                                func: function.name.clone(),
+                                msg: "negación Int requiere una política de overflow".into(),
+                            }]);
+                        }
                     }
-                    output.push_str(&format!(
-                                    "    if (ssa_{} == INT64_MIN) vega_scalar_overflow();\n    ssa_{} = -ssa_{};\n",
-                                    operand.0, result.id.0, operand.0
-                                ));
                 }
             }
         }
@@ -82,29 +92,42 @@ pub(super) fn emit_scalar_instruction(
                 }]
             })?;
             match op {
-                BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply => {
-                    if !matches!(
-                        semantics,
-                        crate::verified_ir::BinarySemantics::Integer {
-                            overflow: crate::verified_ir::OverflowMode::Checked
-                        }
-                    ) {
+                BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply => match semantics {
+                    crate::verified_ir::BinarySemantics::Integer {
+                        overflow: crate::verified_ir::OverflowMode::Checked,
+                    } => {
+                        let builtin = match op {
+                            BinaryOp::Add => "__builtin_add_overflow",
+                            BinaryOp::Subtract => "__builtin_sub_overflow",
+                            BinaryOp::Multiply => "__builtin_mul_overflow",
+                            _ => unreachable!(),
+                        };
+                        output.push_str(&format!(
+                            "    if ({builtin}(ssa_{}, ssa_{}, &ssa_{})) vega_scalar_overflow();\n",
+                            left.0, right.0, result.id.0
+                        ));
+                    }
+                    crate::verified_ir::BinarySemantics::Integer {
+                        overflow: crate::verified_ir::OverflowMode::Wrapping,
+                    } => {
+                        let operator = match op {
+                            BinaryOp::Add => "+",
+                            BinaryOp::Subtract => "-",
+                            BinaryOp::Multiply => "*",
+                            _ => unreachable!(),
+                        };
+                        output.push_str(&format!(
+                                "    uint64_t wrap_{} = (uint64_t)ssa_{} {operator} (uint64_t)ssa_{};\n    memcpy(&ssa_{}, &wrap_{}, sizeof(wrap_{}));\n",
+                                result.id.0, left.0, right.0, result.id.0, result.id.0, result.id.0
+                            ));
+                    }
+                    _ => {
                         return Err(vec![CodegenError {
                             func: function.name.clone(),
-                            msg: "aritmética Int requiere overflow checked".into(),
+                            msg: "aritmética Int requiere semántica de overflow explícita".into(),
                         }]);
                     }
-                    let builtin = match op {
-                        BinaryOp::Add => "__builtin_add_overflow",
-                        BinaryOp::Subtract => "__builtin_sub_overflow",
-                        BinaryOp::Multiply => "__builtin_mul_overflow",
-                        _ => unreachable!(),
-                    };
-                    output.push_str(&format!(
-                        "    if ({builtin}(ssa_{}, ssa_{}, &ssa_{})) vega_scalar_overflow();\n",
-                        left.0, right.0, result.id.0
-                    ));
-                }
+                },
                 BinaryOp::Equal => output.push_str(&format!(
                     "    ssa_{} = (ssa_{} == ssa_{});\n",
                     result.id.0, left.0, right.0
@@ -129,12 +152,6 @@ pub(super) fn emit_scalar_instruction(
                     "    ssa_{} = (ssa_{} >= ssa_{});\n",
                     result.id.0, left.0, right.0
                 )),
-                BinaryOp::And | BinaryOp::Or => {
-                    return Err(vec![CodegenError {
-                        func: function.name.clone(),
-                        msg: "And/Or requieren short-circuit explícito en CFG".into(),
-                    }]);
-                }
             }
         }
         Inst::Call { callee, args } => {
@@ -174,24 +191,6 @@ pub(super) fn emit_scalar_instruction(
                 }])
             }
         },
-        Inst::MoveOut { .. } | Inst::Borrow { .. } | Inst::EndBorrow { .. } | Inst::Drop { .. } => {
-            return Err(vec![CodegenError {
-                func: function.name.clone(),
-                msg: format!(
-                    "instrucción de ownership {:?} fuera del subset C SSA",
-                    instruction.kind
-                ),
-            }]);
-        }
-        _ => {
-            return Err(vec![CodegenError {
-                func: function.name.clone(),
-                msg: format!(
-                    "instrucción {:?} fuera del subset escalar C",
-                    instruction.kind
-                ),
-            }]);
-        }
     }
     Ok(())
 }

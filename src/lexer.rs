@@ -11,9 +11,9 @@ mod indentation;
 mod scanner;
 mod token;
 use token::keyword;
-pub use token::{LexError, Token, TokenKind};
+pub(crate) use token::{LexError, Token, TokenKind};
 
-pub struct Lexer {
+pub(crate) struct Lexer {
     chars: Vec<char>,
     pos: usize,
     line: usize,
@@ -25,7 +25,7 @@ pub struct Lexer {
 }
 
 impl Lexer {
-    pub fn new(src: &str) -> Self {
+    pub(crate) fn new(src: &str) -> Self {
         Lexer {
             chars: src.chars().collect(),
             pos: 0,
@@ -38,7 +38,7 @@ impl Lexer {
         }
     }
 
-    pub fn tokenize(mut self) -> Result<Vec<Token>, LexError> {
+    pub(crate) fn tokenize(mut self) -> Result<Vec<Token>, LexError> {
         loop {
             if self.at_line_start && self.depth == 0 && !self.handle_indentation()? {
                 break; // fin de archivo

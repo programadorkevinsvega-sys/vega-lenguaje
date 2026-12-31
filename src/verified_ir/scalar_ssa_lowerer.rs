@@ -1,4 +1,4 @@
-struct ScalarSsaLowerer<'a> {
+pub(crate) struct ScalarSsaLowerer<'a> {
     source: &'a FrontendFunction,
     next_value: u32,
     value_types: BTreeMap<ValueId, Type>,
@@ -6,7 +6,7 @@ struct ScalarSsaLowerer<'a> {
 }
 
 impl<'a> ScalarSsaLowerer<'a> {
-    fn new(source: &'a FrontendFunction) -> Self {
+    pub(crate) fn new(source: &'a FrontendFunction) -> Self {
         Self {
             source,
             next_value: 0,
@@ -29,7 +29,7 @@ impl<'a> ScalarSsaLowerer<'a> {
         });
     }
 
-    fn lower(mut self) -> Result<Function, Vec<Diagnostic>> {
+    pub(crate) fn lower(mut self) -> Result<Function, Vec<Diagnostic>> {
         if !self.source.ownership_checked {
             self.error(None, None, "function has no verified ownership fact");
         }
@@ -57,7 +57,10 @@ impl<'a> ScalarSsaLowerer<'a> {
                 "borrowed return requires provenance-aware low-level IR",
             );
         }
-        if !matches!(self.source.return_type, Type::Unit | Type::Bool | Type::I64) {
+        if !matches!(
+            self.source.return_type,
+            Type::Unit | Type::Bool | Type::I64 | Type::F64
+        ) {
             self.error(
                 None,
                 None,
@@ -70,7 +73,7 @@ impl<'a> ScalarSsaLowerer<'a> {
 
         let mut locals = Vec::with_capacity(self.source.locals.len());
         for local in &self.source.locals {
-            if !matches!(local.ty, Type::I64 | Type::Bool) {
+            if !matches!(local.ty, Type::I64 | Type::Bool | Type::F64) {
                 self.error(
                     None,
                     None,
@@ -270,5 +273,13 @@ impl<'a> ScalarSsaLowerer<'a> {
         }
     }
 }
-include!("scalar_expression_lowering.rs");
-include!("scalar_terminator_lowering.rs");
+#[path = "scalar_expression_lowering.rs"]
+mod scalar_expression_lowering;
+#[path = "scalar_terminator_lowering.rs"]
+mod scalar_terminator_lowering;
+use super::super::Function;
+use super::super::{
+    BasicBlock, BlockId, Diagnostic, FrontendFunction, Instruction, InstructionKind, LocalDecl,
+    ParamMode, Parameter, Type, ValueId,
+};
+use std::collections::BTreeMap;

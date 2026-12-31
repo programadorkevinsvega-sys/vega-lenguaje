@@ -1,5 +1,9 @@
+use super::{
+    Builder, FrontendExpression, FrontendExpressionKind, PlacePath, Projection, Type, ValueId,
+};
+
 impl<'a> Builder<'a> {
-    fn borrow_origin(&self, id: ValueId) -> Option<PlacePath> {
+    pub(super) fn borrow_origin(&self, id: ValueId) -> Option<PlacePath> {
         let expression = self.expression(id)?;
         match &expression.kind {
             FrontendExpressionKind::Local(local) => match self.view_origins.get(local) {
@@ -96,14 +100,14 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn expression(&self, id: ValueId) -> Option<&FrontendExpression> {
+    pub(super) fn expression(&self, id: ValueId) -> Option<&FrontendExpression> {
         self.function
             .expressions
             .get(id.0 as usize)
             .filter(|expression| expression.id == id)
     }
 
-    fn place_of(&self, id: ValueId) -> Option<PlacePath> {
+    pub(super) fn place_of(&self, id: ValueId) -> Option<PlacePath> {
         let expression = self.expression(id)?;
         match &expression.kind {
             FrontendExpressionKind::Local(local) => Some(PlacePath::root(*local)),

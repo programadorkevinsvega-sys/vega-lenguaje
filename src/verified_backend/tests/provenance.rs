@@ -1,0 +1,30 @@
+use super::*;
+
+#[test]
+fn backend_factory_derives_all_views_from_one_frontend_input() {
+    let factory: fn(FrontendModule) -> Result<VerifiedBackendModule, Vec<String>> =
+        VerifiedBackendModule::lower_and_verify;
+    let backend = factory(lower_source("fn main():\n    print(1 + 2)\n"))
+        .expect("un frontend produce el bundle verificado completo");
+
+    assert!(backend.scalar_ssa().is_some());
+    crate::resource_ir::verify(backend.resources()).expect("Resource SSA verificada");
+    assert_eq!(
+        crate::resource_ir::from_low_level(backend.resource_low_level())
+            .expect("Resource Low-Level derivado"),
+        *backend.resources()
+    );
+}
+
+#[test]
+fn resource_verifier_rejects_low_level_from_another_frontend_compilation() {
+    let first = verified_backend(lower_source("fn main():\n    print(1)\n"));
+    let second = verified_backend(lower_source("fn main():\n    print(2)\n"));
+
+    let errors =
+        crate::verified_ir::verify_with_resources(first.resources(), second.resource_low_level())
+            .expect_err("Resource SSA no se debe combinar con low-level de otra compilación");
+    assert!(errors
+        .iter()
+        .any(|error| error.message.contains("no corresponden")));
+}

@@ -1,7 +1,16 @@
+use super::imports::{
+    field, is_list_i64, is_supported_list_type, is_supported_option_type, is_supported_result_type,
+    BTreeSet, FunctionEmitter, LocalId, Type, ValueId, LIST_I64_ACTIVE, LIST_I64_CAP, LIST_I64_LEN,
+    STRING_LEN,
+};
+
 impl<'a> FunctionEmitter<'a> {
-    fn emit_builtin_method_call(
-        &mut self, call: ValueId, expression: &crate::resource_ir::ResourceValue,
-        callee: &crate::resource_ir::ResourceCallable, arguments: &[ValueId],
+    pub(super) fn emit_builtin_method_call(
+        &mut self,
+        call: ValueId,
+        expression: &crate::resource_ir::ResourceValue,
+        callee: &crate::resource_ir::ResourceCallable,
+        arguments: &[ValueId],
         pending_moves: &mut BTreeSet<LocalId>,
     ) -> Result<bool, String> {
         if let crate::resource_ir::ResourceCallable::Method { receiver, name } = &callee {

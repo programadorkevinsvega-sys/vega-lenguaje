@@ -1,7 +1,17 @@
+use super::imports::{
+    fail, field, is_supported_list_type, is_supported_map_type, is_supported_option_type,
+    is_supported_result_type, is_supported_struct_type, FunctionEmitter, ParamMode,
+    ResourceSsaFunction, Type, ValueId, STRING_LEN, STRING_PTR,
+};
+
 impl<'a> FunctionEmitter<'a> {
-    fn prepare_call_arguments(
-        &mut self, call: ValueId, expression: &crate::resource_ir::ResourceValue,
-        name: &str, callee_function: &ResourceSsaFunction, arguments: &[ValueId],
+    pub(super) fn prepare_call_arguments(
+        &mut self,
+        call: ValueId,
+        expression: &crate::resource_ir::ResourceValue,
+        name: &str,
+        callee_function: &ResourceSsaFunction,
+        arguments: &[ValueId],
     ) -> Result<(), String> {
         let mut register = 0usize;
         if callee_function.return_type == Type::String {

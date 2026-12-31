@@ -1,4 +1,18 @@
-use super::*;
+use super::c_owned_type;
+use super::err;
+use super::ident;
+use super::is_error_type;
+use super::is_supported_option;
+use super::layout_type_resource_type;
+use super::local_name;
+use super::option_payload_type;
+use super::owner_kind;
+use super::ssa_name;
+use super::type_mangle;
+use super::FunctionEmitter;
+use super::Result;
+use super::Type;
+use super::ValueId;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_call_expression(

@@ -1,15 +1,31 @@
-use super::*;
+use super::c_bytes;
+use super::err;
+use super::is_supported_list;
+use super::is_supported_map;
+use super::list_storage_type;
+use super::local_name;
+use super::map_mangle;
+use super::owned_list_type;
+use super::owner_kind;
+use super::ssa_name;
+use super::FunctionEmitter;
+use super::Result;
+use super::{ResourceInstruction, ResourceInstructionKind};
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_list_allocation(
         &mut self,
         instruction: &ResourceInstruction,
     ) -> Result<bool> {
-        let ResourceInstruction::Allocate {
-            value,
-            owner_slot,
-            kind: crate::resource_ir::ContainerKind::List,
-            capacity,
+        let ResourceInstruction {
+            kind:
+                ResourceInstructionKind::Allocate {
+                    value,
+                    owner_slot,
+                    kind: crate::resource_ir::ContainerKind::List,
+                    capacity,
+                    ..
+                },
             ..
         } = instruction
         else {
@@ -67,11 +83,15 @@ impl<'a> FunctionEmitter<'a> {
         &mut self,
         instruction: &ResourceInstruction,
     ) -> Result<bool> {
-        let ResourceInstruction::Allocate {
-            value,
-            owner_slot,
-            kind: crate::resource_ir::ContainerKind::Map,
-            capacity,
+        let ResourceInstruction {
+            kind:
+                ResourceInstructionKind::Allocate {
+                    value,
+                    owner_slot,
+                    kind: crate::resource_ir::ContainerKind::Map,
+                    capacity,
+                    ..
+                },
             ..
         } = instruction
         else {
@@ -117,13 +137,17 @@ impl<'a> FunctionEmitter<'a> {
     }
 
     pub(super) fn emit_allocation(&mut self, instruction: &ResourceInstruction) -> Result<bool> {
-        let ResourceInstruction::AllocateString {
-            value,
-            owner_slot,
-            owner,
-            bytes,
-            byte_len,
-            capacity,
+        let ResourceInstruction {
+            kind:
+                ResourceInstructionKind::AllocateString {
+                    value,
+                    owner_slot,
+                    owner,
+                    bytes,
+                    byte_len,
+                    capacity,
+                    ..
+                },
             ..
         } = instruction
         else {

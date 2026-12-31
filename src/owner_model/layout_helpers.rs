@@ -1,3 +1,9 @@
+use super::checked_index;
+use crate::ownership_cfg::PlacePath;
+use crate::verified_ir::{
+    FrontendFunction, FrontendTypeLayout, FrontendTypeLayoutKind, LayoutType, Type, ValueOwnership,
+};
+
 fn resolve_layout_type(
     layout_type: &LayoutType,
     generic_params: &[crate::verified_ir::LayoutGenericParameter],
@@ -53,7 +59,7 @@ fn resolve_layout_type(
     }
 }
 
-fn variant_payload_types(
+pub(super) fn variant_payload_types(
     function: &FrontendFunction,
     layouts: &[FrontendTypeLayout],
     place: &PlacePath,

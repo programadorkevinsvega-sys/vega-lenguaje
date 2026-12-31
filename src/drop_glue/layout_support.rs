@@ -1,4 +1,7 @@
-fn verify_fields(
+use super::layout_model::VerifiedTypeLayouts;
+use crate::verified_ir::{FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField, LayoutType};
+use std::collections::{BTreeMap, BTreeSet};
+pub(super) fn verify_fields(
     owner: &str,
     fields: &[LayoutField],
     parameters: &BTreeSet<String>,
@@ -26,13 +29,13 @@ fn verify_fields(
     }
 }
 
-fn valid_c_symbol(symbol: &str) -> bool {
+pub(super) fn valid_c_symbol(symbol: &str) -> bool {
     let mut chars = symbol.chars();
     matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn builtin_arity(name: &str) -> Option<usize> {
+pub(crate) fn builtin_arity(name: &str) -> Option<usize> {
     match name {
         "Option" | "List" | "Future" => Some(1),
         "Result" | "Map" => Some(2),
@@ -43,7 +46,7 @@ fn builtin_arity(name: &str) -> Option<usize> {
     }
 }
 
-fn validate_layout_type(
+pub(super) fn validate_layout_type(
     ty: &LayoutType,
     parameters: &BTreeSet<String>,
     layouts: &BTreeMap<String, FrontendTypeLayout>,
@@ -113,7 +116,7 @@ fn validate_layout_type(
     }
 }
 
-fn layout_type_is_copy(
+pub(super) fn layout_type_is_copy(
     ty: &LayoutType,
     parameters: &BTreeMap<&str, bool>,
     layouts: &BTreeMap<String, FrontendTypeLayout>,
@@ -155,7 +158,7 @@ fn layout_type_is_copy(
     }
 }
 
-fn verify_no_inline_recursion(layouts: &VerifiedTypeLayouts, errors: &mut Vec<String>) {
+pub(super) fn verify_no_inline_recursion(layouts: &VerifiedTypeLayouts, errors: &mut Vec<String>) {
     fn visit(
         ty: &LayoutType,
         layouts: &VerifiedTypeLayouts,
@@ -268,7 +271,10 @@ fn verify_no_inline_recursion(layouts: &VerifiedTypeLayouts, errors: &mut Vec<St
     }
 }
 
-fn substitute(ty: &LayoutType, substitutions: &BTreeMap<String, LayoutType>) -> LayoutType {
+pub(crate) fn substitute(
+    ty: &LayoutType,
+    substitutions: &BTreeMap<String, LayoutType>,
+) -> LayoutType {
     match ty {
         LayoutType::Parameter(name) => substitutions
             .get(name)

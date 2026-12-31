@@ -1,0 +1,8 @@
+{
+  "label": "fixture-asm_specializaciones-c",
+  "mode": "backend-output",
+  "seed": 50266,
+  "reason": "expected='2\\n2\\n3\\n'; actual='2\\n2\\n3\\n3\\n0\\n'",
+  "expected_accept": true,
+  "expected_output": "2\n2\n3\n3\n0\n"
+}

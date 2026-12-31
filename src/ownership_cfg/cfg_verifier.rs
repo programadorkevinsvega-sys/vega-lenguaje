@@ -1,4 +1,15 @@
-pub fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec<String>> {
+use std::collections::{BTreeSet, VecDeque};
+
+use super::cfg_successors::cfg_successors;
+use super::terminator_targets::terminator_targets;
+use super::transfer_event::transfer_event;
+use super::{
+    FlowState, FrontendExpressionKind, FrontendFunction, LocalId, OwnershipCfg,
+    OwnershipInstruction, OwnershipOperation, OwnershipTerminator, ParamMode, PlacePath,
+    PlaceState, Type, ValueId,
+};
+
+pub(crate) fn verify(function: &FrontendFunction, cfg: &OwnershipCfg) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
     if cfg.blocks.is_empty() || cfg.entry as usize >= cfg.blocks.len() {
         return Err(vec![

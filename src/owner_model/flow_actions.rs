@@ -1,13 +1,17 @@
-fn take_owner_with_definitions(
+use std::collections::BTreeMap;
+
+use super::{
+    is_descendant, rebase_descendants, take_owner, transfer_descendants, FlowState,
+    OwnerDefinition, OwnerId, OwnerLocation, OwnerOrigin, OwnerState,
+};
+use crate::verified_ir::{LocalId, ValueId};
+
+pub(super) fn take_owner_with_definitions(
     state: &mut FlowState,
     location: &OwnerLocation,
     definitions: &BTreeMap<OwnerId, OwnerDefinition>,
     temporary_values: &[(ValueId, LocalId)],
 ) -> Result<OwnerId, String> {
-    if state.locations.contains_key(location) || state.transit.contains_key(location) {
-        return take_owner(state, location);
-    }
-
     let mut candidate_ids = Vec::new();
     candidate_ids.extend(
         definitions
@@ -36,61 +40,76 @@ fn take_owner_with_definitions(
         }
     }
 
-    for candidate in candidate_ids {
-        if let Some(actual) = state
-            .locations
-            .iter()
-            .find_map(|(actual, owner)| (*owner == candidate).then_some(actual.clone()))
-        {
-            let owner = state
-                .locations
-                .remove(&actual)
-                .expect("active owner location");
+    let mut active = Vec::new();
+    for (actual, owner) in &state.locations {
+        if candidate_ids.contains(owner) || actual == location {
+            active.push((*owner, actual.clone(), false));
+        }
+    }
+    for (actual, owner) in &state.transit {
+        if candidate_ids.contains(owner) || actual == location {
+            active.push((*owner, actual.clone(), true));
+        }
+    }
+    if active.len() > 1 {
+        return Err(format!(
+            "identidad propietaria ambigua en {location:?}: múltiples padres activos {active:?}"
+        ));
+    }
+    if let Some((owner, actual, in_transit)) = active.pop() {
+        let removed = if in_transit {
+            state.transit.remove(&actual)
+        } else {
+            state.locations.remove(&actual)
+        };
+        if removed != Some(owner) {
+            return Err(format!(
+                "estado de ubicación inconsistente para propietario {owner:?} en {actual:?}"
+            ));
+        }
+        if !in_transit {
             state.states.insert(owner, OwnerState::InTransit);
-            state.transit.insert(location.clone(), owner);
-            if actual != *location {
-                rebase_descendants(state, &actual, location)?;
-            }
-            return take_owner(state, location);
         }
-        if let Some(actual) = state
-            .transit
-            .iter()
-            .find_map(|(actual, owner)| (*owner == candidate).then_some(actual.clone()))
-        {
-            let owner = state
-                .transit
-                .remove(&actual)
-                .expect("in-transit owner location");
-            state.transit.insert(location.clone(), owner);
-            if actual != *location {
-                rebase_descendants(state, &actual, location)?;
-            }
-            return take_owner(state, location);
+        state.transit.insert(location.clone(), owner);
+        if actual != *location {
+            rebase_descendants(state, &actual, location)?;
         }
-        let is_ssa_value = definitions.get(&candidate).is_some_and(|definition| {
-            matches!(
-                &definition.origin,
-                OwnerOrigin::SsaValue { .. } | OwnerOrigin::Field { .. }
-            )
-        });
-        if !state.states.contains_key(&candidate)
-            || (is_ssa_value && state.states.get(&candidate) == Some(&OwnerState::Uninitialized))
-        {
-            if state.locations.contains_key(location) || state.transit.contains_key(location) {
-                return Err(format!(
-                    "no se puede materializar {candidate:?}: destino ocupado en {location:?}"
-                ));
-            }
-            state.locations.insert(location.clone(), candidate);
-            state.states.insert(candidate, OwnerState::Valid);
-            return take_owner(state, location);
+        return take_owner(state, location);
+    }
+
+    let materializable: Vec<_> = candidate_ids
+        .into_iter()
+        .filter(|candidate| {
+            let is_ssa_value = definitions.get(candidate).is_some_and(|definition| {
+                matches!(
+                    &definition.origin,
+                    OwnerOrigin::SsaValue { .. } | OwnerOrigin::Field { .. }
+                )
+            });
+            !state.states.contains_key(candidate)
+                || (is_ssa_value && state.states.get(candidate) == Some(&OwnerState::Uninitialized))
+        })
+        .collect();
+    if materializable.len() > 1 {
+        return Err(format!(
+            "identidad propietaria ambigua en {location:?}: varios valores SSA pueden materializarse {:?}",
+            materializable
+        ));
+    }
+    if let Some(candidate) = materializable.first().copied() {
+        if state.locations.contains_key(location) || state.transit.contains_key(location) {
+            return Err(format!(
+                "no se puede materializar {candidate:?}: destino ocupado en {location:?}"
+            ));
         }
+        state.locations.insert(location.clone(), candidate);
+        state.states.insert(candidate, OwnerState::Valid);
+        return take_owner(state, location);
     }
     take_owner(state, location)
 }
 
-fn refine_owner_on_variant_branch(state: &mut FlowState, location: &OwnerLocation) {
+pub(super) fn refine_owner_on_variant_branch(state: &mut FlowState, location: &OwnerLocation) {
     let owner = state
         .locations
         .get(location)
@@ -103,7 +122,7 @@ fn refine_owner_on_variant_branch(state: &mut FlowState, location: &OwnerLocatio
     }
 }
 
-fn drop_location(
+pub(super) fn drop_location(
     state: &mut FlowState,
     location: &OwnerLocation,
     conditional: bool,

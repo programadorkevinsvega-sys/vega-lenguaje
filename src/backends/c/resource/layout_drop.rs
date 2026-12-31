@@ -1,4 +1,12 @@
-use super::*;
+use super::c_owned_drop;
+use super::err;
+use super::ident;
+use super::is_external_layout_name;
+use super::is_scalar_resource_type;
+use super::layout_drop_name;
+use super::layout_type_resource_type;
+use super::Result;
+use super::Type;
 
 /// Emits recursive Drop glue after collection helpers have been generated.
 pub(super) fn emit_layout_drop_glue(

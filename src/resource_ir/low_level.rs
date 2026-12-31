@@ -1,10 +1,10 @@
 use super::*;
 
-pub fn lower_to_low_level(
+pub(crate) fn lower_to_low_level(
     module: &ResourceSsaModule,
 ) -> crate::verified_ir::ResourceLowLevelModule {
     use crate::verified_ir::{
-        Instruction, ResourceLowLevelBlock, ResourceLowLevelFunction, ResourceLowLevelModule,
+        ResourceLowLevelBlock, ResourceLowLevelFunction, ResourceLowLevelModule,
     };
 
     ResourceLowLevelModule {
@@ -31,15 +31,7 @@ pub fn lower_to_low_level(
                     .iter()
                     .map(|block| ResourceLowLevelBlock {
                         id: crate::verified_ir::BlockId(block.id),
-                        instructions: block
-                            .instructions
-                            .iter()
-                            .cloned()
-                            .map(|operation| Instruction {
-                                result: None,
-                                kind: operation,
-                            })
-                            .collect(),
+                        instructions: block.instructions.to_vec(),
                         terminator: block.terminator.clone(),
                     })
                     .collect(),
@@ -51,7 +43,8 @@ pub fn lower_to_low_level(
 /// Reconstructs the resource operation stream from the verified low-level
 /// resource CFG. Used by emitters so the checked low-level form is their
 /// operation source; any non-resource instruction is rejected.
-pub fn from_low_level(
+#[cfg(test)]
+pub(crate) fn from_low_level(
     module: &crate::verified_ir::ResourceLowLevelModule,
 ) -> Result<ResourceSsaModule, String> {
     module
@@ -65,15 +58,10 @@ pub fn from_low_level(
                     let instructions = block
                         .instructions
                         .iter()
-                        .map(|instruction| match &instruction.kind {
-                            operation
-                                if operation.is_resource_operation()
-                                    && instruction.result.is_none() =>
-                            {
-                                Ok(operation.clone())
-                            }
-                            _ => Err(format!(
-                                "{}: instrucción no Resource en CFG de recursos",
+                        .map(|instruction| match &instruction.result {
+                            None => Ok(instruction.clone()),
+                            Some(_) => Err(format!(
+                                "{}: instrucción Resource SSA con resultado directo",
                                 function.name
                             )),
                         })

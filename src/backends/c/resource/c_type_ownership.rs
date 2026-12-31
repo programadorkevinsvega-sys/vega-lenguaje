@@ -1,4 +1,10 @@
-fn c_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
+use super::{
+    ident, is_error_type, is_list_string, is_nominal_owned_type, is_option_i64, is_supported_list,
+    is_supported_map, is_supported_result, list_view_type, map_mangle, map_storage_type,
+    option_payload_type, option_type_name, option_type_name_for, owned_list_type, owned_map_type,
+    supported_map_value, type_mangle, ParamMode, Type,
+};
+pub(super) fn c_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
     if is_supported_result(ty) {
         return Some(format!("lg_{}", type_mangle(ty)?));
     }
@@ -21,7 +27,7 @@ fn c_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
     }
 }
 
-fn c_owned_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
+pub(super) fn c_owned_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
     if is_error_type(ty) {
         return Some("lg_Error".into());
     }
@@ -60,7 +66,7 @@ fn c_owned_type(ty: &Type, mode: Option<ParamMode>) -> Option<String> {
         })
 }
 
-fn external_abi_type(ty: &Type, mode: ParamMode) -> Option<String> {
+pub(super) fn external_abi_type(ty: &Type, mode: ParamMode) -> Option<String> {
     if *ty == Type::String && mode == ParamMode::Read {
         Some("lg_str_view".into())
     } else {
@@ -68,7 +74,7 @@ fn external_abi_type(ty: &Type, mode: ParamMode) -> Option<String> {
     }
 }
 
-fn c_owned_drop(ty: &Type) -> Option<String> {
+pub(super) fn c_owned_drop(ty: &Type) -> Option<String> {
     if is_supported_result(ty) {
         return Some(format!("lg_drop_{}", type_mangle(ty)?));
     }
@@ -152,7 +158,7 @@ fn c_owned_drop(ty: &Type) -> Option<String> {
     }
 }
 
-fn is_scalar_resource_type(ty: &Type) -> bool {
+pub(super) fn is_scalar_resource_type(ty: &Type) -> bool {
     let name = match ty {
         Type::Resource(name) => Some(name.as_str()),
         Type::Vega { head, args, .. } if args.is_empty() => Some(head.as_str()),
@@ -183,7 +189,7 @@ fn is_scalar_resource_type(ty: &Type) -> bool {
     })
 }
 
-fn c_move_symbol(ty: &Type) -> Option<String> {
+pub(super) fn c_move_symbol(ty: &Type) -> Option<String> {
     if is_supported_result(ty) {
         return Some(format!("lg_move_{}", type_mangle(ty)?));
     }
@@ -213,10 +219,9 @@ fn c_move_symbol(ty: &Type) -> Option<String> {
     }
 }
 
-fn c_has_active_state(ty: &Type) -> bool {
+pub(super) fn c_has_active_state(ty: &Type) -> bool {
     matches!(ty, Type::String)
         || is_supported_list(ty)
         || is_supported_map(ty)
         || option_payload_type(ty).is_some_and(|payload| *payload != Type::I64)
 }
-

@@ -1,4 +1,19 @@
-use super::*;
+use super::c_owned_type;
+use super::err;
+use super::ident;
+use super::is_nominal_owned_type;
+use super::is_option_i64;
+use super::is_supported_option;
+use super::local_name;
+use super::result_types;
+use super::ssa_name;
+use super::BTreeSet;
+use super::FrontendBinaryOp;
+use super::FunctionEmitter;
+use super::ParamMode;
+use super::Result;
+use super::Type;
+use super::{ResourceInstruction, ResourceInstructionKind};
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit(mut self) -> Result<String> {
@@ -216,7 +231,11 @@ impl<'a> FunctionEmitter<'a> {
             self.deferred_return_drops.clear();
             for instruction in &block.instructions {
                 self.emit_instruction(instruction, &block.terminator)?;
-                if let ResourceInstruction::AllocateString { value, .. } = instruction {
+                if let ResourceInstruction {
+                    kind: ResourceInstructionKind::AllocateString { value, .. },
+                    ..
+                } = instruction
+                {
                     self.emit_deferred_expression_drops(*value)?;
                 }
             }

@@ -1,4 +1,7 @@
-fn ensure_place_available(
+use super::place_prefix::is_prefix;
+use super::{FlowState, FrontendFunction, PlacePath, PlaceState, Projection};
+
+pub(super) fn ensure_place_available(
     state: &FlowState,
     place: &PlacePath,
     function: &FrontendFunction,

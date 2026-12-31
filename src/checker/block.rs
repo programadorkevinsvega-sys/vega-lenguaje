@@ -1,6 +1,6 @@
 impl Checker {
     /// Devuelve true si el bloque siempre termina en return/break/continue.
-    fn block(&mut self, stmts: &[Stmt], env: &mut Env) -> bool {
+    pub(super) fn block(&mut self, stmts: &[Stmt], env: &mut Env) -> bool {
         let before: HashSet<String> = env.vars.keys().cloned().collect();
         let mut diverged = false;
         for s in stmts {
@@ -22,3 +22,6 @@ impl Checker {
         diverged
     }
 }
+use super::{Checker, Env};
+use crate::ast::Stmt;
+use std::collections::HashSet;

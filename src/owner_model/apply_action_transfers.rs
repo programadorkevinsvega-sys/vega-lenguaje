@@ -1,5 +1,15 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{
+    drop_location, is_descendant, rebase_descendants, refine_owner_on_variant_branch,
+    take_owner_with_definitions, transfer_descendants, FlowState, OwnerAction, OwnerDefinition,
+    OwnerId, OwnerIdentityRegistry, OwnerLocation, OwnerState,
+};
+use crate::ownership_cfg::LoanId;
+use crate::verified_ir::{LocalId, ValueId};
+
 #[allow(clippy::too_many_arguments)]
-fn apply_action_transfers(
+pub(super) fn apply_action_transfers(
     action: &OwnerAction,
     state: &mut FlowState,
     definitions: &BTreeMap<OwnerId, OwnerDefinition>,
@@ -89,6 +99,22 @@ fn apply_action_transfers(
             payload_type,
         } => {
             refine_owner_on_variant_branch(state, source);
+            let parent_is_active_elsewhere = definitions.values().any(|definition| {
+                definition.location == *source
+                    && state
+                        .locations
+                        .values()
+                        .chain(state.transit.values())
+                        .any(|owner| *owner == definition.id)
+            });
+            if !state.locations.contains_key(source)
+                && !state.transit.contains_key(source)
+                && !parent_is_active_elsewhere
+            {
+                return Err(format!(
+                    "UnwrapTry no tiene un propietario padre activo en {source:?}"
+                ));
+            }
             let parent = take_owner_with_definitions(state, source, definitions, temporary_values)
                 .map_err(|error| format!("UnwrapTry {source:?}: {error}"))?;
             let payload_location = OwnerLocation::VariantField {

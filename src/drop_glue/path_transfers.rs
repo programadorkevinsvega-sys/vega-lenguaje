@@ -1,3 +1,7 @@
+use super::path_place::drop_path_place_of;
+use super::runtime_api::DropPathDestination;
+use super::runtime_model::DropValue;
+use crate::verified_ir::FrontendFunction;
 fn infer_call_transfer_destination(
     function: &FrontendFunction,
     call: crate::verified_ir::ValueId,

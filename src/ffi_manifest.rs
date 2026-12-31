@@ -14,6 +14,6 @@ mod operations;
 #[path = "ffi_manifest/tests.rs"]
 mod tests;
 
-pub use interface::interface_from_program;
+pub(crate) use interface::interface_from_program;
 pub(crate) use interface_types::ffi_drop_symbol;
-pub use model::*;
+pub(crate) use model::*;

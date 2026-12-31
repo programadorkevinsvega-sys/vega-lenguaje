@@ -1,3 +1,12 @@
+use super::super::transfer_event::transfer_event;
+use super::super::{
+    lower_function, verify, FlowState, FrontendExpression, FrontendExpressionKind, FrontendPattern,
+    FrontendStatement, FrontendStatementKind, LoanId, LocalId, OwnershipBlock, OwnershipCfg,
+    OwnershipEvent, OwnershipInstruction, OwnershipTerminator, ParamMode, PlacePath, PlaceState,
+    Type, ValueId,
+};
+use super::support::cfg_fixture;
+
 #[test]
 fn propagation_inside_nested_for_loops_ends_iterators_before_dropping_sources() {
     let mut function = cfg_fixture();

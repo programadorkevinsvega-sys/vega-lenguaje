@@ -6,46 +6,15 @@
 //! Branch decisions are supplied by tests; this is not a source interpreter,
 //! a production runtime, an FFI executor, or a backend.
 
-use std::collections::{BTreeMap, BTreeSet};
+mod calls;
+mod entry;
+mod execute_frame;
+mod place_helpers;
+mod state;
+mod unwind;
 
-use crate::drop_glue::{
-    execute_drop_glue, infer_drop_path_move_destination, layout_type_from_ir_type,
-    put_drop_value_at_path, take_drop_value_at_path, DropGluePlan, DropPathDestination,
-    DropPathExit, DropPathSlots, DropRuntime, DropValue,
-};
-use crate::ownership_cfg::{
-    self, OwnershipEvent, OwnershipInstruction, OwnershipOperation, OwnershipTerminator, PlacePath,
-    Projection,
-};
-use crate::verified_ir::{
-    FrontendCallable, FrontendExpression, FrontendExpressionKind, FrontendFunction, FrontendModule,
-    LayoutType, LocalId, ParamMode, Type, ValueId,
-};
-
-include!("multi_function_drop/state.rs");
-include!("multi_function_drop/place_helpers.rs");
-include!("multi_function_drop/calls.rs");
-include!("multi_function_drop/unwind.rs");
-include!("multi_function_drop/execute_frame/setup.rs");
-include!("multi_function_drop/execute_frame/selected_path.rs");
-include!("multi_function_drop/execute_frame.rs");
-include!("multi_function_drop/entry.rs");
+pub(crate) use entry::execute_verified_drop_program_path;
+pub(crate) use state::{DropOwnerId, DropProgramPaths};
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::drop_glue::{verify_type_layouts, ContainerKind};
-    use crate::ownership_cfg::OwnershipCfg;
-    use crate::verified_ir::{
-        DestructorContract, FrontendAccess, FrontendExpression, FrontendLocal, FrontendParameter,
-        FrontendStatement, FrontendStatementKind, FrontendTypeLayout, FrontendTypeLayoutKind,
-    };
-
-    include!("multi_function_drop/tests/runtime_support.rs");
-    include!("multi_function_drop/tests/owner_tracking.rs");
-    include!("multi_function_drop/tests/builders.rs");
-    include!("multi_function_drop/tests/calls.rs");
-    include!("multi_function_drop/tests/aggregate_calls.rs");
-    include!("multi_function_drop/tests/unwind.rs");
-    include!("multi_function_drop/tests/rejections.rs");
-}
+mod tests;

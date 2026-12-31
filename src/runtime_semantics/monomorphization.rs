@@ -1,5 +1,5 @@
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ConcreteType {
+pub(crate) enum ConcreteType {
     Unit,
     Bool,
     I64,
@@ -16,7 +16,7 @@ pub enum ConcreteType {
 }
 
 impl ConcreteType {
-    pub fn verify_concrete(&self) -> Result<(), String> {
+    pub(crate) fn verify_concrete(&self) -> Result<(), String> {
         match self {
             Self::Named { path, .. } if path.is_empty() => {
                 Err("instancia monomorfizada con ruta de tipo vacía".into())
@@ -34,15 +34,15 @@ impl ConcreteType {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MonomorphizedInstance {
-    pub function: String,
-    pub type_args: Vec<ConcreteType>,
-    pub layout_fingerprint: String,
-    pub drop_fingerprint: Option<String>,
+pub(crate) struct MonomorphizedInstance {
+    pub(crate) function: String,
+    pub(crate) type_args: Vec<ConcreteType>,
+    pub(crate) layout_fingerprint: String,
+    pub(crate) drop_fingerprint: Option<String>,
 }
 
 impl MonomorphizedInstance {
-    pub fn verify(&self) -> Result<(), Vec<String>> {
+    pub(crate) fn verify(&self) -> Result<(), Vec<String>> {
         let mut errors = Vec::new();
         if self.function.is_empty() {
             errors.push("instancia monomorfizada sin nombre de función".into());
@@ -65,7 +65,7 @@ impl MonomorphizedInstance {
         }
     }
 
-    pub fn requires_drop_glue(&self) -> bool {
+    pub(crate) fn requires_drop_glue(&self) -> bool {
         self.drop_fingerprint.is_some()
     }
 }

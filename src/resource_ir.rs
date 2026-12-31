@@ -7,19 +7,24 @@
 mod low_level;
 mod lowering;
 mod model;
+mod resource_instruction;
+mod value_graph;
+pub(crate) use resource_instruction::*;
 mod support;
 mod verification;
 
 #[cfg(test)]
 mod tests;
 
-pub use low_level::{from_low_level, lower_to_low_level};
-pub use lowering::lower;
-pub use model::*;
+#[cfg(test)]
+pub(crate) use low_level::from_low_level;
+pub(crate) use low_level::lower_to_low_level;
+pub(crate) use lowering::lower;
+pub(crate) use model::*;
 use support::*;
-pub use verification::verify;
+pub(crate) use verification::verify;
 
-pub fn lower_and_verify(
+pub(crate) fn lower_and_verify(
     module: &crate::verified_ir::FrontendModule,
 ) -> Result<ResourceSsaModule, Vec<ResourceIrError>> {
     let lowered = lower(module)?;

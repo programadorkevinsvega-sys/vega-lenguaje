@@ -1,4 +1,4 @@
-fn verify_frontend_module(
+pub(in crate::verified_ir) fn verify_frontend_module(
     module: &FrontendModule,
     target: &crate::drop_glue::TargetDataLayout,
     diagnostics: &mut Vec<Diagnostic>,
@@ -309,3 +309,7 @@ fn verify_frontend_module(
         }
     }
 }
+use super::super::ParamMode;
+use super::super::{Diagnostic, FrontendModule, Type};
+use super::{frontend_error, verify_frontend_function};
+use std::collections::BTreeSet;

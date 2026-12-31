@@ -1,4 +1,9 @@
-pub fn execute_drop_glue(
+use super::drop_execution::execute_type;
+use super::plan_model::DropGluePlan;
+use super::runtime_model::{DropRuntime, DropValue};
+use crate::verified_ir::LocalId;
+use std::collections::BTreeMap;
+pub(crate) fn execute_drop_glue(
     plan: &DropGluePlan,
     value: DropValue,
     runtime: &mut impl DropRuntime,
@@ -9,10 +14,10 @@ pub fn execute_drop_glue(
 /// Slot instrumentado de un local propietario durante la ejecución de una ruta
 /// CFG elegida. None representa un valor ya movido o destruido; un evento Drop
 /// condicional no vuelve a invocar su destructor en ese estado.
-pub type DropPathSlots = BTreeMap<LocalId, Option<DropValue>>;
+pub(crate) type DropPathSlots = BTreeMap<LocalId, Option<DropValue>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DropPathExit {
+pub(crate) enum DropPathExit {
     Return,
     Propagate,
     Unreachable,
@@ -22,7 +27,7 @@ pub enum DropPathExit {
 /// devuelve al llamador para que pueda instalarlo en el titular de destino y
 /// ejecutar su Drop posterior; nunca lo destruye en el lugar de origen.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DropPathDestination {
+pub(crate) enum DropPathDestination {
     /// El valor pasa a un binding o a una proyección del mismo CFG.
     Place(crate::ownership_cfg::PlacePath),
     /// El valor sale como resultado propietario de la función.
@@ -39,24 +44,24 @@ pub enum DropPathDestination {
 }
 
 #[derive(Debug)]
-pub struct DropPathTransfer {
-    pub source: crate::ownership_cfg::PlacePath,
-    pub destination: Option<DropPathDestination>,
-    pub value: DropValue,
+pub(crate) struct DropPathTransfer {
+    pub(crate) source: crate::ownership_cfg::PlacePath,
+    pub(crate) destination: Option<DropPathDestination>,
+    pub(crate) value: DropValue,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DropPathTransferRecord {
-    pub source: crate::ownership_cfg::PlacePath,
-    pub destination: crate::ownership_cfg::PlacePath,
+pub(crate) struct DropPathTransferRecord {
+    pub(crate) source: crate::ownership_cfg::PlacePath,
+    pub(crate) destination: crate::ownership_cfg::PlacePath,
 }
 
 #[derive(Debug)]
-pub struct DropPathResult {
-    pub exit: DropPathExit,
+pub(crate) struct DropPathResult {
+    pub(crate) exit: DropPathExit,
     /// Transferencias que salen de esta ejecución, por ejemplo un return o
     /// un argumento own cuyo cuerpo se ejecutará en otra función.
-    pub transfers: Vec<DropPathTransfer>,
+    pub(crate) transfers: Vec<DropPathTransfer>,
     /// Transferencias instaladas en el nuevo titular dentro de esta ruta.
-    pub installed_transfers: Vec<DropPathTransferRecord>,
+    pub(crate) installed_transfers: Vec<DropPathTransferRecord>,
 }

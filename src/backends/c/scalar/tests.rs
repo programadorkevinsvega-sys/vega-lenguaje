@@ -12,6 +12,13 @@ fn genera(src: &str) -> Result<String, Vec<CodegenError>> {
     generate(&parse(src))
 }
 
+fn verified_backend(
+    frontend: crate::verified_ir::FrontendModule,
+) -> crate::verified_backend::VerifiedBackendModule {
+    crate::verified_backend::VerifiedBackendModule::lower_and_verify(frontend)
+        .expect("backend verificado")
+}
+
 /// Verifica, genera, compila con `cc` y ejecuta. `None` si no hay `cc`.
 /// Devuelve (stdout, stderr, éxito). Con `asan`, compila con AddressSanitizer
 /// (si el compilador no lo soporta, vuelve a compilar sin él).

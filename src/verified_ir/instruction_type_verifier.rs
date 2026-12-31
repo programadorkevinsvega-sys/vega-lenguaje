@@ -1,13 +1,11 @@
-fn verify_instruction_types(context: &FunctionContext<'_>, diagnostics: &mut Vec<Diagnostic>) {
+pub(in crate::verified_ir) fn verify_instruction_types(
+    context: &FunctionContext<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     for block in &context.function.blocks {
         for (index, instruction) in block.instructions.iter().enumerate() {
-            let expected = instruction_expected_type(
-                context,
-                block.id,
-                index,
-                instruction,
-                diagnostics,
-            );
+            let expected =
+                instruction_expected_type(context, block.id, index, instruction, diagnostics);
             check_result(context, block.id, index, instruction, expected, diagnostics);
         }
 
@@ -57,4 +55,11 @@ fn verify_instruction_types(context: &FunctionContext<'_>, diagnostics: &mut Vec
     }
 }
 
-include!("instruction_expected_type.rs");
+#[path = "instruction_expected_type.rs"]
+mod instruction_expected_type;
+use super::super::low_verifier_models::FunctionContext;
+use super::super::{Diagnostic, Type};
+use super::check_result;
+use super::value_type;
+use super::Terminator;
+use instruction_expected_type::instruction_expected_type;

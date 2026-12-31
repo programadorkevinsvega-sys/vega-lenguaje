@@ -1,4 +1,9 @@
-pub fn verify_module(models: &[OwnerFunction]) -> Result<(), Vec<OwnerModelError>> {
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{verify_function_model, OwnerAction, OwnerFunction, OwnerModelError, OwnerOrigin};
+use crate::verified_ir::ParamMode;
+
+pub(crate) fn verify_module(models: &[OwnerFunction]) -> Result<(), Vec<OwnerModelError>> {
     let mut errors = Vec::new();
     let by_name: BTreeMap<_, _> = models
         .iter()

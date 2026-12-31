@@ -1,10 +1,17 @@
+use super::c_probe_helpers::{emit_type_definition, ident, type_name};
+use super::layout_model::VerifiedTypeLayouts;
+use super::plan_model::{DropGlueBody, DropGluePlan};
+use super::plan_verifier::verify_drop_glue_plan;
+use crate::verified_ir::{DestructorContract, FrontendTypeLayoutKind, LayoutType};
+use std::collections::BTreeSet;
 /// Emits a small native C probe from a verified Drop plan. This is an
 /// executable conformance harness, not a production backend: unsupported
 /// builtin/container representations are rejected rather than approximated.
-pub fn emit_c_drop_glue_probe(
+pub(crate) fn emit_c_drop_glue_probe(
     layouts: &VerifiedTypeLayouts,
     plan: &DropGluePlan,
 ) -> Result<String, String> {
+    verify_drop_glue_plan(layouts, plan).map_err(|errors| errors.join("; "))?;
     let mut out = String::from(
         "#include <stdbool.h>\n#include <stdint.h>\n#include <stddef.h>\n#include <stdlib.h>\n#include <string.h>\n\n\
          typedef struct { const char *ptr; int64_t len; uint8_t heap; } vdl_String;\n\

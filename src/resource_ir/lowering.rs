@@ -68,7 +68,7 @@ fn lower_function(
     })
 }
 
-pub fn lower(module: &FrontendModule) -> Result<ResourceSsaModule, Vec<ResourceIrError>> {
+pub(crate) fn lower(module: &FrontendModule) -> Result<ResourceSsaModule, Vec<ResourceIrError>> {
     let mut functions = Vec::with_capacity(module.functions.len());
     let mut errors = Vec::new();
     for (index, function) in module.functions.iter().enumerate() {

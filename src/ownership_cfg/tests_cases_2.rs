@@ -1,3 +1,10 @@
+use super::super::cfg_redirect::redirect_edge;
+use super::super::{
+    verify, Builder, LoanId, LocalId, OwnershipEvent, OwnershipInstruction, OwnershipOperation,
+    OwnershipTerminator, PlacePath, ValueId,
+};
+use super::support::{branch_drop_cfg, cfg_fixture};
+
 #[test]
 fn branch_edge_can_be_split_to_end_a_loan() {
     let mut terminator = OwnershipTerminator::Branch {

@@ -13,7 +13,7 @@ use self::function_output::append_function;
 use self::terminators::emit_terminator;
 
 pub(super) fn emit_functions(
-    module: &crate::verified_ir::Module,
+    module: &crate::verified_ir::ScalarLowLevelModule,
     symbols: &HashMap<String, String>,
 ) -> Result<(String, bool), Vec<String>> {
     use crate::verified_ir::{InstructionKind as Inst, Type};
@@ -131,17 +131,23 @@ pub(super) fn emit_functions(
                                 emit("    movzbq %al, %rax");
                             }
                             crate::verified_ir::UnaryOp::Negate => {
-                                if *integer_overflow
-                                    != Some(crate::verified_ir::OverflowMode::Checked)
-                                {
+                                if !matches!(
+                                    integer_overflow,
+                                    Some(crate::verified_ir::OverflowMode::Checked)
+                                        | Some(crate::verified_ir::OverflowMode::Wrapping)
+                                ) {
                                     return Err(vec![format!(
-                                        "backend ASM: negación Int sin política checked en '{}'",
+                                        "backend ASM: negación Int sin política explícita en '{}'",
                                         function.name
                                     )]);
                                 }
                                 emit("    negq %rax");
-                                emit("    jo .Lvega_overflow");
-                                needs_overflow_trap = true;
+                                if *integer_overflow
+                                    == Some(crate::verified_ir::OverflowMode::Checked)
+                                {
+                                    emit("    jo .Lvega_overflow");
+                                    needs_overflow_trap = true;
+                                }
                             }
                         }
                         emit(&format!("    movq %rax, {}(%rbp)", value_offset(result.id)));
@@ -167,17 +173,20 @@ pub(super) fn emit_functions(
                             crate::verified_ir::BinaryOp::Add
                             | crate::verified_ir::BinaryOp::Subtract
                             | crate::verified_ir::BinaryOp::Multiply => {
-                                if !matches!(
-                                    semantics,
+                                let checked = match semantics {
                                     crate::verified_ir::BinarySemantics::Integer {
-                                        overflow: crate::verified_ir::OverflowMode::Checked
+                                        overflow: crate::verified_ir::OverflowMode::Checked,
+                                    } => true,
+                                    crate::verified_ir::BinarySemantics::Integer {
+                                        overflow: crate::verified_ir::OverflowMode::Wrapping,
+                                    } => false,
+                                    _ => {
+                                        return Err(vec![format!(
+                                            "backend ASM: aritmética Int sin semántica de overflow explícita en '{}'",
+                                            function.name
+                                        )]);
                                     }
-                                ) {
-                                    return Err(vec![format!(
-                                        "backend ASM: aritmética Int sin overflow checked en '{}'",
-                                        function.name
-                                    )]);
-                                }
+                                };
                                 match op {
                                     crate::verified_ir::BinaryOp::Add => {
                                         emit("    addq %rcx, %rax")
@@ -190,8 +199,10 @@ pub(super) fn emit_functions(
                                     }
                                     _ => unreachable!(),
                                 }
-                                emit("    jo .Lvega_overflow");
-                                needs_overflow_trap = true;
+                                if checked {
+                                    emit("    jo .Lvega_overflow");
+                                    needs_overflow_trap = true;
+                                }
                             }
                             crate::verified_ir::BinaryOp::Equal
                             | crate::verified_ir::BinaryOp::NotEqual
@@ -211,13 +222,6 @@ pub(super) fn emit_functions(
                                 };
                                 emit(&format!("    {} %al", set_instruction));
                                 emit("    movzbq %al, %rax");
-                            }
-                            crate::verified_ir::BinaryOp::And
-                            | crate::verified_ir::BinaryOp::Or => {
-                                return Err(vec![
-                                    "backend ASM: And/Or requiere short-circuit bajado a CFG"
-                                        .into(),
-                                ]);
                             }
                         }
                         emit(&format!("    movq %rax, {}(%rbp)", value_offset(result.id)));
@@ -274,21 +278,6 @@ pub(super) fn emit_functions(
                         emit("    xorl %eax, %eax");
                         emit("    call printf@PLT");
                         emit("    xorl %eax, %eax");
-                    }
-                    Inst::MoveOut { .. }
-                    | Inst::Borrow { .. }
-                    | Inst::EndBorrow { .. }
-                    | Inst::Drop { .. } => {
-                        return Err(vec![format!(
-                            "backend ASM: instrucción de ownership {:?} fuera del subset scalar",
-                            instruction.kind
-                        )]);
-                    }
-                    _ => {
-                        return Err(vec![format!(
-                            "backend ASM: instrucción de ownership {:?} fuera del subset scalar",
-                            instruction.kind
-                        )]);
                     }
                 }
             }

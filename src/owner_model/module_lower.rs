@@ -1,4 +1,7 @@
-pub fn lower(module: &FrontendModule) -> Result<OwnerModule, Vec<OwnerModelError>> {
+use super::{lower_function, OwnerModelError, OwnerModule};
+use crate::verified_ir::FrontendModule;
+
+pub(crate) fn lower(module: &FrontendModule) -> Result<OwnerModule, Vec<OwnerModelError>> {
     let mut functions = Vec::new();
     let mut errors = Vec::new();
     for (index, function) in module.functions.iter().enumerate() {

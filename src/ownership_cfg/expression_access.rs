@@ -1,5 +1,10 @@
+use super::{
+    persistent_borrow_kind, Builder, FrontendExpression, LoanId, LocalId, OwnershipEvent,
+    PersistentLoan, PlacePath, ValueId,
+};
+
 impl<'a> Builder<'a> {
-    fn emit_access(
+    pub(super) fn emit_access(
         &mut self,
         expression: &FrontendExpression,
         place: PlacePath,
@@ -34,13 +39,13 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn new_loan(&mut self) -> LoanId {
+    pub(super) fn new_loan(&mut self) -> LoanId {
         let id = LoanId(self.next_loan);
         self.next_loan += 1;
         id
     }
 
-    fn start_persistent_view(&mut self, holder: LocalId, value: ValueId) {
+    pub(super) fn start_persistent_view(&mut self, holder: LocalId, value: ValueId) {
         let Some(origin) = self.borrow_origin(value) else {
             self.errors.push(format!(
                 "no se puede demostrar el origen del préstamo que inicializa '{}'",

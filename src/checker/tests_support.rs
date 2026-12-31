@@ -1,4 +1,8 @@
-fn errores(src: &str) -> Vec<String> {
+use crate::checker::{check_program, CheckError};
+use crate::lexer::Lexer;
+use crate::parser::Parser;
+
+pub(super) fn errores(src: &str) -> Vec<String> {
     let tokens = Lexer::new(src).tokenize().expect("lexer");
     let programa = Parser::new(tokens).parse_program().expect("parser");
     check_program(&programa)
@@ -7,13 +11,13 @@ fn errores(src: &str) -> Vec<String> {
         .collect()
 }
 
-fn contiene(errs: &[String], trozo: &str) -> bool {
+pub(super) fn contiene(errs: &[String], trozo: &str) -> bool {
     errs.iter().any(|e| e.contains(trozo))
 }
 
-const CONSUMIR: &str = "fn consumir(b: own Buffer):\n    return\n\n";
+pub(super) const CONSUMIR: &str = "fn consumir(b: own Buffer):\n    return\n\n";
 
-fn completos(src: &str) -> Vec<CheckError> {
+pub(super) fn completos(src: &str) -> Vec<CheckError> {
     let tokens = Lexer::new(src).tokenize().expect("lexer");
     let programa = Parser::new(tokens).parse_program().expect("parser");
     check_program(&programa)

@@ -1,5 +1,9 @@
+use super::analysis_helpers::merge;
+use super::{Checker, Ctx, Env};
+use crate::ast::{Expr, Stmt};
+
 impl Checker {
-    fn if_stmt(
+    pub(super) fn if_stmt(
         &mut self,
         branches: &[(Expr, Vec<Stmt>)],
         else_body: Option<&[Stmt]>,

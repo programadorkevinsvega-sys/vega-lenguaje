@@ -1,15 +1,26 @@
-include!("frontend_models.rs");
+use super::{BlockId, Function};
+#[path = "frontend_models.rs"]
+mod frontend_models;
+
+pub(crate) use frontend_models::{
+    DestructorContract, FrontendAbi, FrontendAccess, FrontendBinaryOp, FrontendBorrowContract,
+    FrontendCallable, FrontendDeclaration, FrontendDeclarationKind, FrontendExpression,
+    FrontendExpressionKind, FrontendExternalGeneric, FrontendFromConversion, FrontendFunction,
+    FrontendLocal, FrontendModule, FrontendParameter, FrontendPattern, FrontendSpecialization,
+    FrontendStatement, FrontendStatementKind, FrontendTypeLayout, FrontendTypeLayoutKind,
+    LayoutField, LayoutGenericParameter, LayoutType, LayoutVariant,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Diagnostic {
-    pub function: String,
-    pub block: Option<BlockId>,
-    pub instruction: Option<usize>,
-    pub message: String,
+pub(crate) struct Diagnostic {
+    pub(crate) function: String,
+    pub(crate) block: Option<BlockId>,
+    pub(crate) instruction: Option<usize>,
+    pub(crate) message: String,
 }
 
 impl Diagnostic {
-    fn function(function: &Function, message: impl Into<String>) -> Self {
+    pub(crate) fn function(function: &Function, message: impl Into<String>) -> Self {
         Self {
             function: function.name.clone(),
             block: None,
@@ -18,7 +29,7 @@ impl Diagnostic {
         }
     }
 
-    fn at(
+    pub(crate) fn at(
         function: &Function,
         block: BlockId,
         instruction: Option<usize>,

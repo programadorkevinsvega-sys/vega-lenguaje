@@ -70,4 +70,48 @@ pub(super) fn verify_values(function: &ResourceSsaFunction, errors: &mut Vec<Res
                 });
         }
     }
+    verify_expression_graph(function, errors);
+}
+
+fn verify_expression_graph(function: &ResourceSsaFunction, errors: &mut Vec<ResourceIrError>) {
+    let mut remaining_dependencies = vec![0usize; function.values.len()];
+    let mut dependents = vec![Vec::new(); function.values.len()];
+
+    for (parent, value) in function.values.iter().enumerate() {
+        for child in value.kind.operands() {
+            let child_index = child.0 as usize;
+            if function
+                .values
+                .get(child_index)
+                .is_some_and(|candidate| candidate.id == child)
+            {
+                remaining_dependencies[parent] += 1;
+                dependents[child_index].push(parent);
+            }
+        }
+    }
+
+    let mut ready = remaining_dependencies
+        .iter()
+        .enumerate()
+        .filter_map(|(index, count)| (*count == 0).then_some(index))
+        .collect::<Vec<_>>();
+    let mut cursor = 0;
+    while cursor < ready.len() {
+        let child = ready[cursor];
+        cursor += 1;
+        for parent in &dependents[child] {
+            remaining_dependencies[*parent] -= 1;
+            if remaining_dependencies[*parent] == 0 {
+                ready.push(*parent);
+            }
+        }
+    }
+
+    if ready.len() != function.values.len() {
+        errors.push(ResourceIrError {
+            function: function.name.clone(),
+            message: "el grafo de expresiones Resource SSA contiene un ciclo".into(),
+        });
+    }
 }

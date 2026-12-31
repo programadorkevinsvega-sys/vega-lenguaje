@@ -22,7 +22,7 @@ struct Binding {
     mutable: bool,
 }
 
-pub fn lower(program: &Program) -> Result<Module, Vec<String>> {
+pub(crate) fn lower(program: &Program) -> Result<Module, Vec<String>> {
     let mut errors = Vec::new();
     let mut signatures = HashMap::new();
 

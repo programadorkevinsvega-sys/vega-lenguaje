@@ -11,7 +11,7 @@
     movq %r8, -40(%rbp)
     cmpq $1, 56(%rdi)
     jne .Lvega_map_runtime_failure
-    movq 8(%rdi), %rsi
+    movq 16(%rdi), %rsi
     movq -16(%rbp), %rdi
     movq -24(%rbp), %rdx
     movq -32(%rbp), %rcx

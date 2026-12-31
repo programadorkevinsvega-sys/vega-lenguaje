@@ -1,4 +1,8 @@
-fn expr(
+use super::{OwnerDefinition, OwnerId, OwnerIdentityKind, OwnerLocation, OwnerOrigin};
+use crate::ownership_cfg::{PlacePath, Projection};
+use crate::verified_ir::{FrontendExpressionKind, FrontendFunction, ParamMode, ValueId};
+
+pub(super) fn expr(
     function: &FrontendFunction,
     id: ValueId,
 ) -> Result<&crate::verified_ir::FrontendExpression, String> {
@@ -9,7 +13,10 @@ fn expr(
         .ok_or_else(|| format!("ValueId {} inexistente en modelo de propietarios", id.0))
 }
 
-fn location_for_value(function: &FrontendFunction, id: ValueId) -> Result<OwnerLocation, String> {
+pub(super) fn location_for_value(
+    function: &FrontendFunction,
+    id: ValueId,
+) -> Result<OwnerLocation, String> {
     let item = expr(function, id)?;
     match &item.kind {
         FrontendExpressionKind::Local(local) => Ok(OwnerLocation::Local(*local)),
@@ -31,7 +38,7 @@ fn location_for_value(function: &FrontendFunction, id: ValueId) -> Result<OwnerL
     }
 }
 
-fn location_for_place(place: &PlacePath) -> OwnerLocation {
+pub(super) fn location_for_place(place: &PlacePath) -> OwnerLocation {
     let mut location = OwnerLocation::Local(place.local);
     for projection in &place.projections {
         location = match projection {
@@ -52,7 +59,7 @@ fn location_for_place(place: &PlacePath) -> OwnerLocation {
     location
 }
 
-fn location_for_consumed_value(
+pub(super) fn location_for_consumed_value(
     function: &FrontendFunction,
     id: ValueId,
 ) -> Result<OwnerLocation, String> {
@@ -61,7 +68,7 @@ fn location_for_consumed_value(
     location_for_value(function, id)
 }
 
-fn is_materialized_expression(function: &FrontendFunction, id: ValueId) -> bool {
+pub(super) fn is_materialized_expression(function: &FrontendFunction, id: ValueId) -> bool {
     expr(function, id).is_ok_and(|item| {
         !matches!(
             item.kind,
@@ -72,7 +79,7 @@ fn is_materialized_expression(function: &FrontendFunction, id: ValueId) -> bool 
     })
 }
 
-fn is_owned_value(function: &FrontendFunction, id: ValueId) -> bool {
+pub(super) fn is_owned_value(function: &FrontendFunction, id: ValueId) -> bool {
     let Ok(item) = expr(function, id) else {
         return false;
     };
@@ -92,7 +99,7 @@ fn is_owned_value(function: &FrontendFunction, id: ValueId) -> bool {
     }
 }
 
-fn owner_id(function_index: u32, index: u32, kind: OwnerIdentityKind) -> OwnerId {
+pub(super) fn owner_id(function_index: u32, index: u32, kind: OwnerIdentityKind) -> OwnerId {
     OwnerId {
         function: function_index,
         index,
@@ -100,11 +107,11 @@ fn owner_id(function_index: u32, index: u32, kind: OwnerIdentityKind) -> OwnerId
     }
 }
 
-fn checked_index(index: usize, context: &str) -> Result<u32, String> {
+pub(super) fn checked_index(index: usize, context: &str) -> Result<u32, String> {
     u32::try_from(index).map_err(|_| format!("{context}: índice excede el espacio u32"))
 }
 
-fn checked_payload_index(
+pub(super) fn checked_payload_index(
     index: usize,
     multiplier: u32,
     offset: u32,
@@ -138,7 +145,7 @@ fn ssa_owner_index(function: &FrontendFunction, id: ValueId) -> Result<u32, Stri
     ))
 }
 
-fn value_definition(
+pub(super) fn value_definition(
     function: &FrontendFunction,
     function_index: u32,
     id: ValueId,

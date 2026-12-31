@@ -1,5 +1,12 @@
+use super::imports::{
+    fail, field, frame_width, is_error_type, is_supported_list_type, is_supported_map_type,
+    is_supported_option_type, is_supported_result_type, is_supported_struct_type,
+    option_payload_type, result_payload_words, result_types, FunctionEmitter, OwnershipTerminator,
+    ParamMode, Type, STRING_LEN, STRING_PTR,
+};
+
 impl<'a> FunctionEmitter<'a> {
-    fn emit_propagate_terminator(
+    pub(super) fn emit_propagate_terminator(
         &mut self,
         terminator: &OwnershipTerminator,
     ) -> Result<(), String> {
@@ -126,7 +133,12 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 self.line(format!("jmp .Lvega_{}_return", self.function_index));
             }
-            _ => return Err(fail(self.function, "terminator dispatch inconsistente para Propagate ASM")),
+            _ => {
+                return Err(fail(
+                    self.function,
+                    "terminator dispatch inconsistente para Propagate ASM",
+                ))
+            }
         }
         Ok(())
     }

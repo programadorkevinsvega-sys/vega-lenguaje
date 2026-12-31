@@ -1,9 +1,16 @@
-use super::*;
+use super::imports::{
+    clone_runtime_name, drop_body_for_layout, drop_runtime_name, is_map_i64_i64, is_owner_type,
+    is_supported_list_type, is_supported_map_type, layout_type, layout_words, list_element_type,
+    list_runtime_name, list_type_for, map_runtime_name, map_types, record_bytes, record_words,
+    type_from_layout, BTreeMap, LayoutType, Type, STRUCT_HEADER_WORDS,
+};
 
 pub(super) fn map_i64_runtime() -> &'static str {
     concat!(
         include_str!("runtime/templates/map_i64_01.s"),
         include_str!("runtime/templates/map_i64_02.s"),
+        include_str!("runtime/templates/map_i64_at.s"),
+        include_str!("runtime/templates/map_i64_clone.s"),
     )
 }
 pub(super) fn map_i64_projection_runtime() -> &'static str {

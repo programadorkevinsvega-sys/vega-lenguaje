@@ -1,4 +1,13 @@
-fn compute_named_type_layout(
+use super::layout_compute_helpers::{align_up, layout_fields};
+use super::layout_map_compute::compute_map_type_layout;
+use super::layout_model::VerifiedTypeLayouts;
+use super::layout_type_compute::compute_type_layout_inner;
+use super::target_layout_model::{
+    ComputedLayoutKind, ComputedTypeLayout, ComputedVariantLayout, TargetDataLayout,
+};
+use crate::verified_ir::{DestructorContract, FrontendTypeLayoutKind, LayoutType};
+use std::collections::BTreeMap;
+pub(crate) fn compute_named_type_layout(
     layouts: &VerifiedTypeLayouts,
     ty: &LayoutType,
     name: &str,

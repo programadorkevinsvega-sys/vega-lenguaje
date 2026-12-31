@@ -1,5 +1,9 @@
+use super::analysis_helpers::{is_upper, root_name};
+use super::{builtin_fn_sig, builtin_method_sig, Callee, Checker, Env};
+use crate::ast::Expr;
+
 impl Checker {
-    fn resolve(&self, callee: &Expr, env: &Env) -> Callee {
+    pub(super) fn resolve(&self, callee: &Expr, env: &Env) -> Callee {
         match callee {
             Expr::Name(function) => {
                 if let Some(sig) = env.callables.get(function) {

@@ -166,66 +166,32 @@ pub(crate) fn run(path: &str, options: &CliOptions) {
             legacy,
         );
     }
-    let verified_module = match crate::ir_lowering::lower(&program, &facts, &ownership_facts) {
-        Ok(module) => module,
+    let frontend = match crate::ir_lowering::lower(&program, &facts, &ownership_facts) {
+        Ok(frontend) => frontend,
         Err(errors) => {
-            let diagnostics = errors
-                .iter()
-                .map(|error| {
-                    crate::dxax::diagnostic_v2(
-                        "VEGA-E-IR-001",
-                        "ir",
-                        "Error al bajar a IR",
-                        &error.message,
-                        "ir-lowering",
-                        "lowering",
-                        None,
-                    )
-                })
-                .collect();
-            let legacy = errors
-                .into_iter()
-                .map(|error| format!("error al bajar Vega a IR: {}", error.message))
-                .collect();
-            crate::emit_check_failure(
-                options.json_format,
-                options.diagnostic_schema,
-                options.compilar,
-                options.backend.as_deref().unwrap_or("c"),
-                diagnostics,
-                legacy,
+            report_ir_failure(
+                options,
+                "VEGA-E-IR-001",
+                "Error al bajar a IR",
+                "ir-lowering",
+                "lowering",
+                "error al bajar Vega a IR",
+                errors.into_iter().map(|error| error.message).collect(),
             );
         }
     };
     let verified_backend =
-        match crate::verified_backend::VerifiedBackendModule::lower_and_verify(verified_module) {
+        match crate::verified_backend::VerifiedBackendModule::lower_and_verify(frontend) {
             Ok(module) => module,
             Err(errors) => {
-                let diagnostics = errors
-                    .iter()
-                    .map(|error| {
-                        crate::dxax::diagnostic_v2(
-                            "VEGA-E-IR-002",
-                            "ir",
-                            "IR no verificada",
-                            error,
-                            "verified-backend",
-                            "verification",
-                            None,
-                        )
-                    })
-                    .collect();
-                let legacy = errors
-                    .into_iter()
-                    .map(|error| format!("IR de backend no verificada: {error}"))
-                    .collect();
-                crate::emit_check_failure(
-                    options.json_format,
-                    options.diagnostic_schema,
-                    options.compilar,
-                    options.backend.as_deref().unwrap_or("c"),
-                    diagnostics,
-                    legacy,
+                report_ir_failure(
+                    options,
+                    "VEGA-E-IR-002",
+                    "IR no verificada",
+                    "verified-backend",
+                    "verification",
+                    "IR de backend no verificada",
+                    errors,
                 );
             }
         };
@@ -254,4 +220,31 @@ pub(crate) fn run(path: &str, options: &CliOptions) {
     super::cli_rust_backend::run(options, &compilation);
     super::cli_asm_backend::run(options, &compilation);
     super::cli_c_backend::run(options, &compilation);
+}
+
+fn report_ir_failure(
+    options: &CliOptions,
+    code: &str,
+    title: &str,
+    producer: &str,
+    stage: &str,
+    legacy_prefix: &str,
+    errors: Vec<String>,
+) -> ! {
+    let diagnostics = errors
+        .iter()
+        .map(|error| crate::dxax::diagnostic_v2(code, "ir", title, error, producer, stage, None))
+        .collect();
+    let legacy = errors
+        .into_iter()
+        .map(|error| format!("{legacy_prefix}: {error}"))
+        .collect();
+    crate::emit_check_failure(
+        options.json_format,
+        options.diagnostic_schema,
+        options.compilar,
+        options.backend.as_deref().unwrap_or("c"),
+        diagnostics,
+        legacy,
+    )
 }

@@ -1,7 +1,15 @@
+use super::imports::{
+    fail, field, frame_width, is_supported_option_type, option_payload_type, owner_kind,
+    record_words, BTreeSet, FunctionEmitter, LocalId, Type, ValueId,
+};
+
 impl<'a> FunctionEmitter<'a> {
-    fn emit_named_builtin_call(
-        &mut self, call: ValueId, expression: &crate::resource_ir::ResourceValue,
-        callee: &crate::resource_ir::ResourceCallable, arguments: &[ValueId],
+    pub(super) fn emit_named_builtin_call(
+        &mut self,
+        call: ValueId,
+        expression: &crate::resource_ir::ResourceValue,
+        callee: &crate::resource_ir::ResourceCallable,
+        arguments: &[ValueId],
         pending_moves: &mut BTreeSet<LocalId>,
     ) -> Result<bool, String> {
         if matches!(&callee, crate::resource_ir::ResourceCallable::Named(name) if name == "to_string")

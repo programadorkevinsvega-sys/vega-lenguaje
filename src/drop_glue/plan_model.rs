@@ -1,11 +1,13 @@
+use crate::verified_ir::{DestructorContract, LayoutType};
+use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DropGluePlan {
-    pub root: LayoutType,
-    pub functions: BTreeMap<LayoutType, DropGlueBody>,
+pub(crate) struct DropGluePlan {
+    pub(crate) root: LayoutType,
+    pub(crate) functions: BTreeMap<LayoutType, DropGlueBody>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DropGlueBody {
+pub(crate) enum DropGlueBody {
     String,
     Error,
     External(DestructorContract),
@@ -40,14 +42,14 @@ pub enum DropGlueBody {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DropFieldCall {
-    pub name: String,
-    pub ty: LayoutType,
+pub(crate) struct DropFieldCall {
+    pub(crate) name: String,
+    pub(crate) ty: LayoutType,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DropVariantCall {
-    pub name: String,
-    pub field_count: usize,
-    pub fields: Vec<(usize, LayoutType)>,
+pub(crate) struct DropVariantCall {
+    pub(crate) name: String,
+    pub(crate) field_count: usize,
+    pub(crate) fields: Vec<(usize, LayoutType)>,
 }

@@ -1,3 +1,13 @@
+use std::collections::BTreeSet;
+
+use super::super::transfer_event::transfer_event;
+use super::super::{
+    lower_function, verify, ActiveLoan, FlowState, FrontendExpression, FrontendExpressionKind,
+    FrontendStatement, FrontendStatementKind, LoanId, LoanKind, LocalId, OwnershipEvent,
+    OwnershipTerminator, ParamMode, PlacePath, Type, ValueId,
+};
+use super::support::cfg_fixture;
+
 #[test]
 fn verifier_requires_try_to_split_success_and_propagation_cleanup_paths() {
     let mut function = cfg_fixture();

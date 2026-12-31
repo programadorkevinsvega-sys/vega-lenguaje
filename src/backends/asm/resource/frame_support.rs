@@ -1,19 +1,25 @@
+use super::imports::{
+    frame_width, is_supported_list_type, is_supported_map_type, is_supported_option_type,
+    is_supported_result_type, is_supported_struct_type, BTreeMap, LayoutType, LocalId,
+    OwnershipTerminator, ResourceSsaFunction, Type, ValueId,
+};
+
 #[derive(Clone)]
-struct Frame {
-    locals: Vec<isize>,
-    values: Vec<isize>,
-    string_return_pointer: Option<isize>,
-    map_return_pointer: Option<isize>,
-    list_return_pointer: Option<isize>,
-    option_return_pointer: Option<isize>,
-    struct_return_pointer: Option<isize>,
-    result_return_pointer: Option<isize>,
-    for_indices: BTreeMap<u32, isize>,
-    frame_bytes: usize,
+pub(super) struct Frame {
+    pub(super) locals: Vec<isize>,
+    pub(super) values: Vec<isize>,
+    pub(super) string_return_pointer: Option<isize>,
+    pub(super) map_return_pointer: Option<isize>,
+    pub(super) list_return_pointer: Option<isize>,
+    pub(super) option_return_pointer: Option<isize>,
+    pub(super) struct_return_pointer: Option<isize>,
+    pub(super) result_return_pointer: Option<isize>,
+    pub(super) for_indices: BTreeMap<u32, isize>,
+    pub(super) frame_bytes: usize,
 }
 
 impl Frame {
-    fn new(
+    pub(super) fn new(
         function: &ResourceSsaFunction,
         drop_plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
     ) -> Result<Self, String> {
@@ -89,14 +95,14 @@ impl Frame {
         })
     }
 
-    fn local(&self, local: LocalId) -> Result<isize, String> {
+    pub(super) fn local(&self, local: LocalId) -> Result<isize, String> {
         self.locals
             .get(local.0 as usize)
             .copied()
             .ok_or_else(|| format!("LocalId {} fuera del frame", local.0))
     }
 
-    fn value(&self, value: ValueId) -> Result<isize, String> {
+    pub(super) fn value(&self, value: ValueId) -> Result<isize, String> {
         self.values
             .get(value.0 as usize)
             .copied()
@@ -104,15 +110,15 @@ impl Frame {
     }
 }
 
-fn field(base: isize, index: usize) -> String {
+pub(super) fn field(base: isize, index: usize) -> String {
     format!("{}(%rbp)", base + 8 * index as isize)
 }
 
-fn fail(function: &ResourceSsaFunction, message: impl Into<String>) -> String {
+pub(super) fn fail(function: &ResourceSsaFunction, message: impl Into<String>) -> String {
     format!("backend ASM String: {}: {}", function.name, message.into())
 }
 
-fn owner_kind(kind: crate::owner_model::OwnerIdentityKind) -> u32 {
+pub(super) fn owner_kind(kind: crate::owner_model::OwnerIdentityKind) -> u32 {
     match kind {
         crate::owner_model::OwnerIdentityKind::Parameter => 0,
         crate::owner_model::OwnerIdentityKind::SsaValue => 1,

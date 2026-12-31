@@ -1,4 +1,5 @@
 use super::*;
+use crate::resource_ir::ResourceInstructionKind;
 
 pub(super) fn verify_container(
     context: &mut FunctionVerifier<'_, '_>,
@@ -10,7 +11,10 @@ pub(super) fn verify_container(
     let dynamic_ids = &mut context.dynamic_ids;
     let errors = &mut context.errors;
     match instruction {
-        ResourceInstruction::ListInsert { container, id, .. } => {
+        ResourceInstruction {
+            kind: ResourceInstructionKind::ListInsert { container, id, .. },
+            ..
+        } => {
             if id.container != *container
                 || id.role != ElementRole::ListValue
                 || !dynamic_ids.insert(*id)
@@ -21,10 +25,14 @@ pub(super) fn verify_container(
                 });
             }
         }
-        ResourceInstruction::ListClone {
-            call,
-            source,
-            owner_slot,
+        ResourceInstruction {
+            kind:
+                ResourceInstructionKind::ListClone {
+                    call,
+                    source,
+                    owner_slot,
+                },
+            ..
         } => {
             if call == source || owner_slot.is_some_and(|slot| slot.0 as usize >= local_count) {
                 errors.push(ResourceIrError {
@@ -55,10 +63,14 @@ pub(super) fn verify_container(
                 });
             }
         }
-        ResourceInstruction::MapClone {
-            call,
-            source,
-            owner_slot,
+        ResourceInstruction {
+            kind:
+                ResourceInstructionKind::MapClone {
+                    call,
+                    source,
+                    owner_slot,
+                },
+            ..
         } => {
             if call == source || owner_slot.is_some_and(|slot| slot.0 as usize >= local_count) {
                 errors.push(ResourceIrError {
@@ -89,10 +101,14 @@ pub(super) fn verify_container(
                 });
             }
         }
-        ResourceInstruction::MapInsert {
-            container,
-            key_id,
-            value_id,
+        ResourceInstruction {
+            kind:
+                ResourceInstructionKind::MapInsert {
+                    container,
+                    key_id,
+                    value_id,
+                    ..
+                },
             ..
         } => {
             if key_id.container != *container
@@ -109,10 +125,14 @@ pub(super) fn verify_container(
                 });
             }
         }
-        ResourceInstruction::MapRead {
-            call,
-            container,
-            arguments,
+        ResourceInstruction {
+            kind:
+                ResourceInstructionKind::MapRead {
+                    call,
+                    container,
+                    arguments,
+                    ..
+                },
             ..
         } => {
             let container_is_map = expression_types.get(container).is_some_and(|ty| {
@@ -138,9 +158,13 @@ pub(super) fn verify_container(
                             });
             }
         }
-        ResourceInstruction::ListMutate {
-            container,
-            inserted_id,
+        ResourceInstruction {
+            kind:
+                ResourceInstructionKind::ListMutate {
+                    container,
+                    inserted_id,
+                    ..
+                },
             ..
         } => {
             if inserted_id.is_some_and(|id| {
@@ -154,10 +178,14 @@ pub(super) fn verify_container(
                 });
             }
         }
-        ResourceInstruction::MapMutate {
-            container,
-            inserted_key_id,
-            inserted_value_id,
+        ResourceInstruction {
+            kind:
+                ResourceInstructionKind::MapMutate {
+                    container,
+                    inserted_key_id,
+                    inserted_value_id,
+                    ..
+                },
             ..
         } => match (inserted_key_id, inserted_value_id) {
             (Some(key), Some(value))

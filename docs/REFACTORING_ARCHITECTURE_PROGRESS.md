@@ -203,17 +203,20 @@ that the overall mission is complete. The architectural map is
     `src/ir_lowering/`. The original 107 functions and 30 test names are
     preserved; all 30 lowering tests pass. The facade is 138 logical / 161
     physical lines. Historical scan totals are not current status.
-39. Decomposed `ownership_cfg.rs` into same-module FlowState, Builder,
-    expression, control-flow, pattern, liveness, verification, transfer, and
-    bounded test fragments under `src/ownership_cfg/`. The public CFG, lowering,
-    and verifier APIs remain unchanged; all 82 free functions and 23 test names
-    are preserved. The 23 ownership-CFG tests pass. The facade is 270 logical /
-    347 physical lines. Historical scan totals are not current status.
+39. Decomposed `ownership_cfg.rs` into real Rust submodules under
+    `src/ownership_cfg/`. CFG types are defined in `model.rs`, builder state in
+    `builder.rs`, flow-state types and operations in `flow_state.rs`, and tests
+    are declared as test modules; the facade exposes the existing CFG, lowering,
+    and verifier APIs. There are no `include!` directives or `use super::*`
+    imports in this component. All 23 ownership-CFG tests pass. The facade is
+    95 physical lines.
 40. Decomposed `owner_model.rs` into public models plus bounded lowering,
     verification, flow, Event/Operation lowering, identity, and test fragments
     under `src/owner_model/`. Public owner identities and transitions remain
-    unchanged; all 19 owner-model tests pass. No owner-model source or child
-    fragment exceeds the 300-line gate.
+    unchanged; all 19 owner-model tests pass. The identity registry no longer
+    depends on the flow-state module, and final verification delegates
+    duplicate-name validation to the module verifier. No owner-model source or
+    child fragment exceeds the 300-line gate.
 41. Decomposed `verified_ir.rs` into bounded model, low-level verification,
     frontend verification, CFG flow, scalar lowering, and test fragments under
     `src/verified_ir/`. The public IR model/verifier APIs remain unchanged;
@@ -244,6 +247,105 @@ that the overall mission is complete. The architectural map is
     preserve all 30 group ranges, command order and final success output.
     The complete security suite passes from the new root runner, and
     `run-security.sh` and all modules are within the 300-line gate.
+46. Completed `5.5.md` for `ir_lowering`: module construction, function
+    preparation, function lowering, declarations, locals, type/ownership
+    facts, layouts, external metadata, borrow contracts, expression origins,
+    expression lowering, and statement/pattern lowering are separate
+    same-module files. Runtime-instance attachment and its verification/Drop
+    orchestration moved to `src/ir_pipeline.rs`; `ir_lowering` now only
+    transforms checked frontend data into `FrontendModule`. Existing lowering
+    behavior and all 30 focused tests are preserved.
+47. Completed `5.6.md` for `multi_function_drop`: the facade contains only
+    real Rust module declarations/re-exports; state and owner identity,
+    frame execution, call resolution/transfers, unwind cleanup, place helpers,
+    and tests are separate modules. Child modules now import their crate and
+    sibling dependencies directly instead of depending on imports in the
+    facade. The implementation and all nine focused tests are preserved; no
+    ownership/Drop behavior was intentionally rewritten.
+48. Completed the structural scope of `5.7.md` for `drop_glue`: the facade
+    now contains only module declarations and API re-exports. Layout, plan,
+    target-layout, and runtime models are in model modules; layout
+    calculation, layout verification, plan construction, independent plan
+    verification, path-place resolution, ownership transfers, Drop execution,
+    runtime APIs, CFG-path execution, and the C probe are separated. Children
+    import sibling/domain dependencies directly rather than relying on
+    facade-level imports. `drop_path_place_of` moved unchanged out of
+    `verified_path` to avoid a path-transfer/path-execution dependency cycle.
+    The plan verifier traverses verified layouts independently of the builder
+    and does not call the builder or its arity/substitution helpers. It checks
+    exact reachable bodies, generic instantiations, recursive edges,
+    unreachable entries, and layout-only aggregate metadata. Plan production
+    and C/ASM input boundaries invoke this verifier. The C probe also checks
+    it before emission. Regression tests cover recursive generic plans,
+    malformed arity, changed/missing bodies, and valid layout-only metadata.
+    This is independent algorithmic validation, not a formal proof of Drop
+    correctness or external-library behavior.
+    Final validation on this worktree passed: `cargo fmt --all`,
+    `cargo fmt --all -- --check`, `cargo check --all-targets`,
+    `cargo clippy --all-targets --all-features -- -D warnings`,
+    `cargo build --verbose`, `cargo test --all-targets` (389 passed),
+    `python3 tests/architecture/test_source_line_limit.py` (713
+    files; 0 violations), `git diff --check`, and
+    `bash tests/seguridad/run-security.sh` (10 security tests and backend
+    checks passed). Branch `feature/architecture-real-modules`, HEAD
+    `1f87fbb`; no commit or push was made.
+
+49. Completed the structural scope of `5.8.md` for the C and ASM backends.
+    C Resource validation, verified Resource emission, and runtime/final C
+    assembly are separate modules; ASM scalar API/dispatch is separate from
+    the facade, validation, and emission. Both production routes consume the
+    canonical verified backend inputs. Backend-specific C and x86-64 assembly
+    emission remain independent; no shared emitter abstraction was added.
+    Existing lowering, ownership, Drop, collection, and ABI behavior was
+    preserved. Validation passed: `cargo fmt --all`,
+    `cargo fmt --all -- --check`, `cargo check --all-targets`,
+    `cargo clippy --all-targets --all-features -- -D warnings`,
+    `cargo build --verbose`, `cargo test --all-targets` (389 passed),
+    `python3 tests/architecture/test_source_line_limit.py` (716 files,
+    0 violations), `git diff --check`, and
+    `bash tests/seguridad/run-security.sh` (10 tests and backend checks).
+    This structural refactor and its tests do not constitute a formal proof
+    of frontend-to-backend preservation or global memory safety.
+
+50. Reorganized the ASM Resource `FunctionEmitter` fragments by responsibility:
+    expression dispatch, owned values, String construction/conversion, binary
+    operations, Map reads/mutations, List operations, collection transfers,
+    owner instructions/transfers, aggregate construction, String/Struct/container
+    Drop, function-body emission, and emitter context are now named Rust
+    modules. The old numbered expression, collection, ownership, frame-setup,
+    and function-emission module names are absent from this backend subtree;
+    its implementation no longer relies on `include!`. Emission logic was
+    moved without intended semantic changes; imports and module dispatch were
+    adapted to the current Resource instruction representation. The initial
+    line-limit run identified oversized Map and Drop modules, which were split
+    into Map-read and Struct-Drop responsibilities; the final gate passed.
+    Validation on this dirty worktree passed: `cargo fmt --all`,
+    `cargo fmt --all -- --check`, `cargo check --all-targets`,
+    `cargo clippy --all-targets --all-features -- -D warnings`,
+    `cargo build --verbose`, `cargo test --all-targets` (389 passed),
+    `cargo test asm` (22 passed), the source-line gate (720 files,
+    0 violations), `git diff --check`, and
+    `bash tests/seguridad/run-security.sh`. These tests do not prove formal
+    frontend-to-backend preservation or global memory safety. Branch
+    `feature/architecture-real-modules`, HEAD
+    `1f87fbb132cd887b365963cb0b66cbd91f393631`; no commit or push was made.
+
+51. Applied an encapsulation pass to the C and ASM backend API boundary:
+    backend generation entry points, the FFI header generator, support
+    predicates, backend error types/fields, and facade re-exports that are
+    consumed only inside this binary crate now use `pub(crate)` instead of
+    unrestricted `pub`. The required crate-internal callers and tests still
+    compile. No `pub`-unrestricted declarations remain under
+    `src/backends/c/` or `src/backends/asm/`. This is a scoped pass for those
+    backend trees, not completion of rule B across every module in the
+    repository. Validation passed: `cargo fmt --all`,
+    `cargo fmt --all -- --check`, `cargo check --all-targets`,
+    `cargo clippy --all-targets --all-features -- -D warnings`,
+    `cargo build --verbose`, `cargo test --all-targets` (389 passed),
+    the source-line gate (720 files, 0 violations), `git diff --check`, and
+    `bash tests/seguridad/run-security.sh`. Branch
+    `feature/architecture-real-modules`, HEAD
+    `1f87fbb132cd887b365963cb0b66cbd91f393631`; no commit or push was made.
 
 The current ASM Resource facade is 224 logical / 244 physical lines.
 Following item 24, `cargo fmt --all`, `cargo fmt --all -- --check`,
@@ -355,6 +457,24 @@ checkpoint's source-scan count was recorded without an execution timestamp and
 is not used as current status. No security runner source or module remained
 over the 300-line gate.
 
+After item 47, all nine focused multi-function Drop tests passed; the facade
+and its child modules have explicit module boundaries, with no `include!` or
+`use super::*`. `cargo fmt --all`, `cargo fmt --all -- --check`,
+`cargo check --all-targets`,
+`cargo clippy --all-targets --all-features -- -D warnings`,
+`cargo build --verbose`, `cargo test --all-targets` (387 passed),
+`bash tests/seguridad/run-security.sh`,
+`python3 tests/architecture/test_source_line_limit.py` (707 files, no
+violations), and `git diff --check` all passed.
+
+After item 46, all 30 focused lowering tests and all 387 Rust tests passed.
+Formatting, all-target check, strict Clippy, verbose build, and the complete
+security suite passed. The source-line gate checks extant tracked/untracked
+files in the worktree and passed with no logical-line violations. Its initial
+run exposed a stale tracked path for the moved `function_setup.rs`; the gate
+now skips index entries whose file no longer exists in the worktree, without
+excluding any extant source or directory.
+
 ## Migration queue
 
 1. Review exact source/test move diffs; verify unchanged test annotations and
@@ -388,17 +508,17 @@ scan totals without execution timestamps are intentionally not repeated.
 | Measurement field | Recorded value |
 |---|---|
 | Command | `python3 tests/architecture/test_source_line_limit.py` |
-| Source revision | `cb5ee402529345daeab903e626c22bba3f180205` |
-| Revision timestamp | `2026-12-29T18:28:21-05:00` |
-| Measurement timestamp | `2026-12-29T18:33:56-05:00` |
-| Worktree scope | Source/fixture tree at the revision above; worktree had documentation-only modifications. |
-| Result | 679 source/fixture files checked; 0 logical-line violations. |
-| Largest logical count | `src/backends/asm/scalar/functions.rs`: 300 lines. |
-| Largest physical count | `src/checker.rs`: 350 lines. |
+| Source revision | `1f87fbb132cd887b365963cb0b66cbd91f393631` |
+| Revision timestamp | `2026-12-29T18:44:41-05:00` |
+| Measurement timestamp | `2026-12-30T03:26:52-05:00` |
+| Worktree scope | HEAD plus inherited uncommitted refactoring changes and completed item 50; all extant tracked/untracked source and fixture files. |
+| Result | 720 source/fixture files checked; 0 logical-line violations. |
+| Largest logical count | `src/verified_ir/frontend_module_verifier.rs`: 300 lines. |
+| Largest physical count | `src/verified_ir/frontend_models.rs`: 346 lines. |
 
-The gate passes for this recorded snapshot. Do not treat this result as proof
-that a later commit passes; rerun the command and update this record with that
-commit and measurement timestamp.
+The gate passes for this recorded worktree snapshot. Do not treat this result
+as proof that a later commit passes; rerun the command and update this record
+with that commit and measurement timestamp.
 
 The checker includes first-party source suffixes, source templates, Vega
 fixtures and committed generated C snapshots; nonblank lines in expected-output

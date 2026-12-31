@@ -1,7 +1,17 @@
+use super::imports::{
+    fail, field, is_supported_list_type, is_supported_option_type, is_supported_result_type,
+    option_payload_type, record_words, result_payload_words, result_types, BTreeSet,
+    FunctionEmitter, LocalId, ParamMode, Type, ValueId, LIST_I64_ACTIVE, LIST_I64_CAP,
+    LIST_I64_LEN,
+};
+
 impl<'a> FunctionEmitter<'a> {
-    fn emit_unwrap_or_named_call(
-        &mut self, call: ValueId, expression: &crate::resource_ir::ResourceValue,
-        callee: crate::resource_ir::ResourceCallable, arguments: &[ValueId],
+    pub(super) fn emit_unwrap_or_named_call(
+        &mut self,
+        call: ValueId,
+        expression: &crate::resource_ir::ResourceValue,
+        callee: crate::resource_ir::ResourceCallable,
+        arguments: &[ValueId],
         pending_moves: &mut BTreeSet<LocalId>,
     ) -> Result<Option<String>, String> {
         let name = match callee {

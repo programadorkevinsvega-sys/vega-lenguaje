@@ -1,5 +1,10 @@
+use super::{
+    Builder, FrontendExpressionKind, LoanId, LocalId, OwnershipEvent, OwnershipOperation,
+    OwnershipTerminator, PlacePath, Type, ValueId,
+};
+
 impl<'a> Builder<'a> {
-    fn eval_expression(&mut self, id: ValueId) {
+    pub(super) fn eval_expression(&mut self, id: ValueId) {
         let mut temporary_loans = Vec::new();
         let mut temporary_drops = Vec::new();
         self.eval_expression_inner(id, &mut temporary_loans, &mut temporary_drops, None);
@@ -14,7 +19,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn eval_expression_preserving(&mut self, id: ValueId) -> Option<LocalId> {
+    pub(super) fn eval_expression_preserving(&mut self, id: ValueId) -> Option<LocalId> {
         let mut temporary_loans = Vec::new();
         let mut temporary_drops = Vec::new();
         self.eval_expression_inner(id, &mut temporary_loans, &mut temporary_drops, Some(id));

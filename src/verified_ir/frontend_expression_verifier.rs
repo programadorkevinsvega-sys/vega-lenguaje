@@ -1,4 +1,4 @@
-fn verify_frontend_expressions(
+pub(in crate::verified_ir) fn verify_frontend_expressions(
     function: &FrontendFunction,
     temporary_ids: &BTreeSet<ValueId>,
     diagnostics: &mut Vec<Diagnostic>,
@@ -34,8 +34,16 @@ fn verify_frontend_expressions(
             ));
         }
         verify_frontend_expression(function, index, expression, diagnostics);
-
     }
 }
 
-include!("frontend_expression_match_verifier.rs");
+#[path = "frontend_expression_match_verifier.rs"]
+mod frontend_expression_match_verifier;
+
+use super::super::frontend_type_has_unknown;
+use super::super::{Diagnostic, FrontendExpressionKind, FrontendFunction};
+use super::super::{FrontendAccess, ValueId};
+use super::frontend_error;
+use std::collections::BTreeSet;
+
+pub(super) use frontend_expression_match_verifier::verify_frontend_expression;

@@ -5,7 +5,7 @@ use super::{runtime_concrete_type, stable_fingerprint, SpecializationInfo};
 /// Materializes the runtime monomorphization records from concrete frontend
 /// functions, verified physical layouts, and the exact Drop plans those
 /// functions require.
-pub fn build_runtime_instances(
+pub(crate) fn build_runtime_instances(
     specializations: &[SpecializationInfo],
     module: &crate::verified_ir::FrontendModule,
     drop_plans: &BTreeMap<crate::verified_ir::LayoutType, crate::drop_glue::DropGluePlan>,

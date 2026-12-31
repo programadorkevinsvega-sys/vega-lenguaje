@@ -1,8 +1,23 @@
-include!("frontend_verifier_helpers.rs");
+#[path = "frontend_expression_verifier.rs"]
+mod frontend_expression_verifier;
 
-include!("frontend_module_verifier.rs");
+use super::frontend_statements::verify_frontend_statements;
+pub(super) use frontend_expression_verifier::verify_frontend_expressions;
+pub(super) use frontend_module_verifier::verify_frontend_module;
+pub(super) use frontend_verifier_helpers::{frontend_error, frontend_expr, frontend_matches};
+#[path = "frontend_module_verifier.rs"]
+mod frontend_module_verifier;
+#[path = "frontend_verifier_helpers.rs"]
+mod frontend_verifier_helpers;
 
-fn frontend_type_has_unknown(ty: &Type) -> bool {
+use super::frontend_and_flow_models::Diagnostic;
+use super::frontend_and_flow_models::{
+    FrontendExpressionKind, FrontendFunction, FrontendStatement, FrontendStatementKind,
+};
+use super::types_ids::{ParamMode, Type, ValueId, ValueOwnership};
+use std::collections::BTreeSet;
+
+pub(crate) fn frontend_type_has_unknown(ty: &Type) -> bool {
     match ty {
         Type::Unknown(_) | Type::AnyRead => true,
         Type::Vega {
@@ -16,7 +31,7 @@ fn frontend_type_has_unknown(ty: &Type) -> bool {
     }
 }
 
-fn check_frontend_child(
+pub(super) fn check_frontend_child(
     function: &FrontendFunction,
     parent_index: usize,
     child: ValueId,
@@ -50,7 +65,10 @@ fn frontend_block_returns(statements: &[FrontendStatement]) -> bool {
     }
 }
 
-fn verify_frontend_function(function: &FrontendFunction, diagnostics: &mut Vec<Diagnostic>) {
+pub(crate) fn verify_frontend_function(
+    function: &FrontendFunction,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     if function.return_type != Type::Unit && !frontend_block_returns(&function.body) {
         diagnostics.push(frontend_error(
             function,
@@ -170,5 +188,3 @@ fn verify_frontend_function(function: &FrontendFunction, diagnostics: &mut Vec<D
 
     verify_frontend_statements(function, &function.body, diagnostics);
 }
-
-include!("frontend_expression_verifier.rs");

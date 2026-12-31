@@ -1,8 +1,13 @@
-use super::*;
+use super::{
+    AllocationId, ContainerKind, DropGluePlan, DropPathDestination, DropRuntime, DropValue,
+    DynamicDropElement, DynamicElementId, RuntimeAllocation,
+};
+use crate::verified_ir::FrontendFunction;
 use crate::verified_ir::{
     DestructorContract, FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField,
-    LayoutGenericParameter, LayoutType, LayoutVariant,
+    LayoutGenericParameter, LayoutType, LayoutVariant, LocalId,
 };
+use std::collections::BTreeMap;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
@@ -241,13 +246,25 @@ impl DropRuntime for PhysicalRuntime {
     }
 }
 
-include!("tests/cases_01.rs");
-include!("tests/cases_02.rs");
-include!("tests/cases_03.rs");
-include!("tests/cases_04.rs");
-include!("tests/cases_05.rs");
-include!("tests/cases_06.rs");
-include!("tests/cases_07.rs");
-include!("tests/cases_08.rs");
-include!("tests/cases_09.rs");
-include!("tests/cases_10.rs");
+#[path = "tests/cases_01.rs"]
+mod cases_01;
+#[path = "tests/cases_02.rs"]
+mod cases_02;
+#[path = "tests/cases_03.rs"]
+mod cases_03;
+#[path = "tests/cases_04.rs"]
+mod cases_04;
+#[path = "tests/cases_05.rs"]
+mod cases_05;
+#[path = "tests/cases_06.rs"]
+mod cases_06;
+#[path = "tests/cases_07.rs"]
+mod cases_07;
+#[path = "tests/cases_08.rs"]
+mod cases_08;
+#[path = "tests/cases_09.rs"]
+mod cases_09;
+#[path = "tests/cases_10.rs"]
+mod cases_10;
+#[path = "tests/runtime_model_cases.rs"]
+mod runtime_model_cases;

@@ -1,6 +1,10 @@
-use super::*;
+use super::super::{
+    FrontendExpression, FrontendExpressionKind, FrontendFunction, FrontendPattern,
+    FrontendStatement, FrontendStatementKind, LocalId, OwnershipBlock, OwnershipCfg,
+    OwnershipEvent, OwnershipInstruction, OwnershipTerminator, ParamMode, PlacePath, Type, ValueId,
+};
 
-fn cfg_fixture() -> FrontendFunction {
+pub(super) fn cfg_fixture() -> FrontendFunction {
     let list_ty = Type::Vega {
         head: "List".to_string(),
         args: vec![Type::I64],
@@ -114,7 +118,7 @@ fn cfg_fixture() -> FrontendFunction {
     }
 }
 
-fn branch_drop_cfg(function: &FrontendFunction, join_drop_count: usize) -> OwnershipCfg {
+pub(super) fn branch_drop_cfg(function: &FrontendFunction, join_drop_count: usize) -> OwnershipCfg {
     let place = PlacePath::root(LocalId(1));
     let ty = function.locals[1].ty.clone();
     let join_instructions: Vec<OwnershipInstruction> = (0..join_drop_count)

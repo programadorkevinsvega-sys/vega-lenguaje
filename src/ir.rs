@@ -5,29 +5,29 @@
 use crate::ast::{BinOp, UnOp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ScalarType {
+pub(crate) enum ScalarType {
     Int,
     Bool,
     Unit,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Module {
-    pub functions: Vec<Function>,
+pub(crate) struct Module {
+    pub(crate) functions: Vec<Function>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Function {
-    pub name: String,
-    pub params: Vec<ScalarType>,
-    pub return_type: ScalarType,
+pub(crate) struct Function {
+    pub(crate) name: String,
+    pub(crate) params: Vec<ScalarType>,
+    pub(crate) return_type: ScalarType,
     /// 64-bit stack slots; parameters occupy the first slots.
-    pub locals: Vec<ScalarType>,
-    pub body: Vec<Statement>,
+    pub(crate) locals: Vec<ScalarType>,
+    pub(crate) body: Vec<Statement>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Statement {
+pub(crate) enum Statement {
     Declare {
         slot: usize,
         value: Expression,
@@ -51,13 +51,13 @@ pub enum Statement {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Expression {
-    pub ty: ScalarType,
-    pub kind: ExpressionKind,
+pub(crate) struct Expression {
+    pub(crate) ty: ScalarType,
+    pub(crate) kind: ExpressionKind,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum ExpressionKind {
+pub(crate) enum ExpressionKind {
     Int(i64),
     Bool(bool),
     Local(usize),
@@ -78,4 +78,4 @@ pub enum ExpressionKind {
 }
 
 mod lowering;
-pub use lowering::lower;
+pub(crate) use lowering::lower;

@@ -1,3 +1,12 @@
+use super::super::transfer_event::transfer_event;
+use super::super::{
+    lower_function, verify, FlowState, FrontendBorrowContract, FrontendExpression,
+    FrontendExpressionKind, FrontendFunction, FrontendStatement, FrontendStatementKind, LocalId,
+    OwnershipCfg, OwnershipEvent, OwnershipTerminator, ParamMode, PlacePath, PlaceState, Type,
+    ValueId,
+};
+use super::support::cfg_fixture;
+
 #[test]
 fn lowers_if_match_while_for_break_continue_and_return_to_real_cfg() {
     let function = cfg_fixture();

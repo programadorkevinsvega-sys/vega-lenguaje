@@ -1,4 +1,9 @@
-fn compute_type_layout_inner(
+use super::layout_compute_helpers::align_up;
+use super::layout_model::VerifiedTypeLayouts;
+use super::layout_named_compute::compute_named_type_layout;
+use super::target_layout_model::{ComputedLayoutKind, ComputedTypeLayout, TargetDataLayout};
+use crate::verified_ir::LayoutType;
+pub(crate) fn compute_type_layout_inner(
     layouts: &VerifiedTypeLayouts,
     ty: &LayoutType,
     target: &TargetDataLayout,

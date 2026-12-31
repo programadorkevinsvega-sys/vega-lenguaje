@@ -14,8 +14,7 @@ fn main():
     print(texto)
 "#;
     let module = lower_verified_source(source).expect("frontend verificado");
-    let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
-        .expect("bundle verificado");
+    let backend = verified_backend(module);
     let assembly = generate_from_verified_backend(&backend).expect("lowering ASM nativo");
     let c_source = crate::codegen::generate_from_verified_backend(&backend)
         .expect("generación C desde bundle verificado");
@@ -118,8 +117,7 @@ __attribute__((destructor)) static void verify_memory_balance(void) {
 fn option_result_negative_branches_execute_equivalently_in_c_and_asm() {
     let source = include_str!("../../../../../tests/seguridad/positivos/option_result.lang");
     let module = lower_verified_source(source).expect("fixture frontend verificado");
-    let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
-        .expect("fixture Resource verificado");
+    let backend = verified_backend(module);
     let assembly = generate_from_verified_backend(&backend).expect("ASM nativo generado");
     let c_source = crate::codegen::generate_from_verified_backend(&backend)
         .expect("C generado desde Resource verificada");

@@ -1,4 +1,8 @@
-fn register_statement_expr_pairs(
+use std::collections::HashMap;
+
+use crate::ast::{Expr, Stmt, StmtKind};
+
+pub(super) fn register_statement_expr_pairs(
     original: &[Stmt],
     lowered: &[Stmt],
     origins: &mut HashMap<usize, usize>,
@@ -79,7 +83,11 @@ fn register_statement_expr_pairs(
     }
 }
 
-fn register_expr_pair(original: &Expr, lowered: &Expr, origins: &mut HashMap<usize, usize>) {
+pub(super) fn register_expr_pair(
+    original: &Expr,
+    lowered: &Expr,
+    origins: &mut HashMap<usize, usize>,
+) {
     origins.insert(
         lowered as *const Expr as usize,
         original as *const Expr as usize,

@@ -1,4 +1,10 @@
-fn drop_value_contains_owner(value: &DropValue) -> bool {
+use super::state::{DropOwnerId, DropOwnerPathIds, ExecutionState, PendingValue};
+use crate::drop_glue::{put_drop_value_at_path, take_drop_value_at_path, DropPathSlots, DropValue};
+use crate::ownership_cfg::PlacePath;
+use crate::verified_ir::{FrontendFunction, LocalId, Type};
+use std::collections::BTreeMap;
+
+pub(crate) fn drop_value_contains_owner(value: &DropValue) -> bool {
     match value {
         DropValue::String(_)
         | DropValue::StringBuffer { .. }
@@ -19,17 +25,17 @@ fn drop_value_contains_owner(value: &DropValue) -> bool {
         DropValue::Result(value) => match value {
             Ok(value) | Err(value) => drop_value_contains_owner(value),
         },
-        DropValue::Unit | DropValue::Bool(_) | DropValue::I64(_) | DropValue::F64(_) => false,
+        DropValue::Unit | DropValue::Bool | DropValue::I64 | DropValue::F64 => false,
     }
 }
 
-fn place_is_within(place: &PlacePath, prefix: &PlacePath) -> bool {
+pub(crate) fn place_is_within(place: &PlacePath, prefix: &PlacePath) -> bool {
     place.local == prefix.local
         && place.projections.len() >= prefix.projections.len()
         && place.projections[..prefix.projections.len()] == prefix.projections
 }
 
-fn local_declaration(
+pub(crate) fn local_declaration(
     function: &FrontendFunction,
     local: LocalId,
 ) -> Result<&crate::verified_ir::FrontendLocal, String> {
@@ -45,7 +51,7 @@ fn local_declaration(
         })
 }
 
-fn empty_frame_slots(function: &FrontendFunction) -> DropPathSlots {
+pub(crate) fn empty_frame_slots(function: &FrontendFunction) -> DropPathSlots {
     function
         .locals
         .iter()
@@ -53,7 +59,7 @@ fn empty_frame_slots(function: &FrontendFunction) -> DropPathSlots {
         .collect()
 }
 
-fn pending_root_identity(value: &PendingValue) -> Result<DropOwnerId, String> {
+pub(crate) fn pending_root_identity(value: &PendingValue) -> Result<DropOwnerId, String> {
     value.owners.get(&Vec::new()).copied().ok_or_else(|| {
         format!(
             "la transferencia desde {:?} no conserva una identidad raíz",
@@ -62,7 +68,7 @@ fn pending_root_identity(value: &PendingValue) -> Result<DropOwnerId, String> {
     })
 }
 
-fn pending_child_identities(value: &PendingValue) -> DropOwnerPathIds {
+pub(super) fn pending_child_identities(value: &PendingValue) -> DropOwnerPathIds {
     value
         .owners
         .iter()
@@ -71,7 +77,10 @@ fn pending_child_identities(value: &PendingValue) -> DropOwnerPathIds {
         .collect()
 }
 
-fn type_of_place(function: &FrontendFunction, place: &PlacePath) -> Result<Type, String> {
+pub(super) fn type_of_place(
+    function: &FrontendFunction,
+    place: &PlacePath,
+) -> Result<Type, String> {
     if place.projections.is_empty() {
         return Ok(local_declaration(function, place.local)?.ty.clone());
     }
@@ -90,7 +99,7 @@ fn type_of_place(function: &FrontendFunction, place: &PlacePath) -> Result<Type,
         })
 }
 
-fn take_pending(
+pub(super) fn take_pending(
     function: &FrontendFunction,
     source: &PlacePath,
     slots: &mut DropPathSlots,
@@ -112,7 +121,7 @@ fn take_pending(
     })
 }
 
-fn install_pending(
+pub(super) fn install_pending(
     pending: PendingValue,
     destination: &PlacePath,
     slots: &mut DropPathSlots,
@@ -135,4 +144,3 @@ fn install_pending(
     }
     state.install_owner_subtree(destination, pending.owners, owners)
 }
-

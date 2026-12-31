@@ -1,6 +1,13 @@
-include!("function_verifier_setup.rs");
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), String> {
+use super::function_verifier_setup::{verify_owner_bindings, verify_owner_definitions};
+use super::{
+    apply_action, join_states, successors, FlowState, OwnerAction, OwnerFunction,
+    OwnerIdentityRegistry, OwnerState,
+};
+use crate::ownership_cfg::OwnershipTerminator;
+
+pub(super) fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), String> {
     let definitions = verify_owner_definitions(owner_function)?;
     verify_owner_bindings(owner_function, &definitions)?;
     let tracked_locations: BTreeSet<_> = owner_function.tracked_locations.iter().cloned().collect();
@@ -49,7 +56,10 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
                 errors.push(format!("bloque {block_id}: {message}"));
             }
         }
-        if let Err(message) = identities.verify_known_types(&state, owner_function.function_index) {
+        if let Err(message) = identities.verify_known_types(
+            super::flow_state_join::active_owner_ids(&state),
+            owner_function.function_index,
+        ) {
             errors.push(format!("bloque {block_id}: {message}"));
         }
         if matches!(
@@ -147,7 +157,10 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
         }
     }
     for state in incoming.values() {
-        if let Err(message) = identities.verify_known_types(state, owner_function.function_index) {
+        if let Err(message) = identities.verify_known_types(
+            super::flow_state_join::active_owner_ids(state),
+            owner_function.function_index,
+        ) {
             errors.push(message);
         }
     }
@@ -155,5 +168,5 @@ pub fn verify_function_model(owner_function: &OwnerFunction) -> Result<(), Strin
         Ok(())
     } else {
         Err(errors.join("; "))
-}
+    }
 }

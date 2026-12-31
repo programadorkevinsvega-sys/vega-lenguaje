@@ -43,6 +43,19 @@
     ret
 .size {name}_contains, .-{name}_contains
 
+.type {name}_at, @function
+{name}_at:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $16, %rsp
+    call {name}_find
+    cmpq $1, %rdx
+    jne .Lvega_map_runtime_failure
+    movq 48(%rax), %rax
+    leave
+    ret
+.size {name}_at, .-{name}_at
+
 .type {name}_remove, @function
 {name}_remove:
     pushq %rbp

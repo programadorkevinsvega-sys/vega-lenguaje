@@ -12,7 +12,11 @@ fn contiene(errs: &[String], trozo: &str) -> bool {
     errs.iter().any(|e| e.contains(trozo))
 }
 
-include!("tests_views.rs");
-include!("tests_basic.rs");
-include!("tests_structures.rs");
-include!("tests_external.rs");
+#[path = "tests_basic.rs"]
+mod tests_basic;
+#[path = "tests_external.rs"]
+mod tests_external;
+#[path = "tests_structures.rs"]
+mod tests_structures;
+#[path = "tests_views.rs"]
+mod tests_views;

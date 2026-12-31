@@ -37,17 +37,19 @@ fn main():
     print(values.is_empty())
     print(consume(values))
 "#;
-    let module = lower_verified_source(source).unwrap();
-    let resources =
-        crate::resource_ir::lower_and_verify(module.frontend.as_ref().expect("verified frontend"))
-            .unwrap();
+    let mut frontend = lower_verified_source(source).unwrap();
+    let mut resources = crate::resource_ir::lower_and_verify(&frontend).unwrap();
+    crate::ir_pipeline::attach_runtime_instances(&mut frontend, &mut resources).unwrap();
+    let low_level = crate::resource_ir::lower_to_low_level(&resources);
     let drop_plans = crate::drop_glue::build_module_drop_plans(
-        module.frontend.as_ref().expect("verified frontend"),
+        &frontend,
         &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
     )
     .unwrap();
-    let assembly = generate_verified_with_resources(&module, &resources, &drop_plans).unwrap();
-    let c_source = crate::codegen::generate_verified(&module, &drop_plans).unwrap();
+    let assembly = generate_verified_with_resources(&resources, &low_level, &drop_plans).unwrap();
+    let c_source =
+        crate::codegen::generate_verified_with_resources(&resources, &low_level, &drop_plans)
+            .unwrap();
     static NEXT_TEMP_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let directory = std::env::temp_dir().join(format!(
         "vega_asm_map_{}_{}",
@@ -182,17 +184,19 @@ fn main():
     source.clear()
     print(source.is_empty())
 "#;
-    let module = lower_verified_source(source).unwrap();
-    let resources =
-        crate::resource_ir::lower_and_verify(module.frontend.as_ref().expect("verified frontend"))
-            .unwrap();
+    let mut frontend = lower_verified_source(source).unwrap();
+    let mut resources = crate::resource_ir::lower_and_verify(&frontend).unwrap();
+    crate::ir_pipeline::attach_runtime_instances(&mut frontend, &mut resources).unwrap();
+    let low_level = crate::resource_ir::lower_to_low_level(&resources);
     let drop_plans = crate::drop_glue::build_module_drop_plans(
-        module.frontend.as_ref().expect("verified frontend"),
+        &frontend,
         &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
     )
     .unwrap();
-    let assembly = generate_verified_with_resources(&module, &resources, &drop_plans).unwrap();
-    let c_source = crate::codegen::generate_verified(&module, &drop_plans).unwrap();
+    let assembly = generate_verified_with_resources(&resources, &low_level, &drop_plans).unwrap();
+    let c_source =
+        crate::codegen::generate_verified_with_resources(&resources, &low_level, &drop_plans)
+            .unwrap();
     static NEXT_TEMP_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let directory = std::env::temp_dir().join(format!(
         "vega_asm_map_projection_{}_{}",

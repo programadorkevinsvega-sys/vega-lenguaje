@@ -1,4 +1,15 @@
-enum UnwindCleanupTarget {
+use super::place_helpers::{drop_value_contains_owner, local_declaration, place_is_within};
+use super::state::DropOwnerId;
+use super::state::{ExecutionContext, PendingCallTransfers, PendingValue};
+use crate::drop_glue::{
+    execute_drop_glue, take_drop_value_at_path, DropPathSlots, DropRuntime, DropValue,
+};
+use crate::layout_contracts::layout_type_from_ir_type;
+use crate::ownership_cfg::PlacePath;
+use crate::verified_ir::{FrontendFunction, LocalId, Type, ValueId};
+use std::collections::BTreeMap;
+
+pub(super) enum UnwindCleanupTarget {
     Local(LocalId),
     Pending(PendingValue),
 }
@@ -8,7 +19,7 @@ struct UnwindCleanup {
     target: UnwindCleanupTarget,
 }
 
-fn execute_typed_drop<R: DropRuntime>(
+pub(in crate::multi_function_drop) fn execute_typed_drop<R: DropRuntime>(
     context: &mut ExecutionContext<'_, R>,
     ty: &Type,
     value: DropValue,
@@ -53,7 +64,7 @@ fn destroy_pending_during_unwind<R: DropRuntime>(
 /// Cleans all remaining owned values in one caller/callee frame. Entries are
 /// processed by descending owner ID, which follows the concrete acquisition
 /// order even when a moved argument was still waiting in a pending call.
-fn unwind_frame<R: DropRuntime>(
+pub(super) fn unwind_frame<R: DropRuntime>(
     context: &mut ExecutionContext<'_, R>,
     function: &FrontendFunction,
     slots: &mut DropPathSlots,
@@ -162,4 +173,3 @@ fn unwind_frame<R: DropRuntime>(
     context.state.unwound_frames.push(function.name.clone());
     Ok(())
 }
-

@@ -10,23 +10,23 @@ use serde_json::{json, Value};
 mod diagnostics;
 mod symbols;
 
-pub use diagnostics::{
+pub(crate) use diagnostics::{
     check_result_with_diagnostics, diagnostic_v1, diagnostic_v2, diagnostic_v2_at,
     DiagnosticSourceLocation,
 };
-pub use symbols::symbols;
+pub(crate) use symbols::symbols;
 
 fn compiler() -> Value {
     json!({ "version": env!("CARGO_PKG_VERSION") })
 }
 
-pub fn snapshot() -> String {
+pub(crate) fn snapshot() -> String {
     option_env!("VEGA_SOURCE_REVISION")
         .map(str::to_owned)
         .unwrap_or_else(|| format!("lenguaje-{}-working-tree", env!("CARGO_PKG_VERSION")))
 }
 
-pub fn capabilities() -> Value {
+pub(crate) fn capabilities() -> Value {
     let revision = snapshot();
     json!({
         "schema": "vega.capabilities.v1",
@@ -63,7 +63,7 @@ pub fn capabilities() -> Value {
     })
 }
 
-pub fn agent_context(source: &Path) -> Value {
+pub(crate) fn agent_context(source: &Path) -> Value {
     let source = source
         .canonicalize()
         .unwrap_or_else(|_| source.to_path_buf());
@@ -105,7 +105,7 @@ pub fn agent_context(source: &Path) -> Value {
     })
 }
 
-pub fn check_result() -> Value {
+pub(crate) fn check_result() -> Value {
     json!({
         "schema": "vega.check.v1",
         "ok": true,
@@ -122,7 +122,7 @@ pub fn check_result() -> Value {
     })
 }
 
-pub fn build_result(
+pub(crate) fn build_result(
     backend: &str,
     target: &str,
     output: &Path,
@@ -165,7 +165,7 @@ pub fn build_result(
     }))
 }
 
-pub fn failed_build_result(backend: &str, target: &str, diagnostics: Vec<Value>) -> Value {
+pub(crate) fn failed_build_result(backend: &str, target: &str, diagnostics: Vec<Value>) -> Value {
     json!({
         "schema": "vega.build.v1",
         "ok": false,
@@ -185,7 +185,7 @@ pub fn failed_build_result(backend: &str, target: &str, diagnostics: Vec<Value>)
     })
 }
 
-pub fn proof_status() -> Value {
+pub(crate) fn proof_status() -> Value {
     json!({
         "schema": "vega.proof-status.v1",
         "snapshot": snapshot(),
@@ -232,7 +232,7 @@ pub fn proof_status() -> Value {
     })
 }
 
-pub fn test_result(
+pub(crate) fn test_result(
     case_id: &str,
     status: &str,
     backend: &str,

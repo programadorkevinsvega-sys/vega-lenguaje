@@ -12,7 +12,7 @@ use super::fingerprints::sha256_hex;
 use super::sealed_manifest::write_sealed_manifest;
 use super::RustBuildResult;
 
-pub fn build_native(
+pub(crate) fn build_native(
     program: &Program,
     source_path: &Path,
     cargo_manifest: &Path,

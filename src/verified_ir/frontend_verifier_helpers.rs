@@ -1,4 +1,7 @@
-fn frontend_error(function: &FrontendFunction, message: impl Into<String>) -> Diagnostic {
+pub(in crate::verified_ir) fn frontend_error(
+    function: &FrontendFunction,
+    message: impl Into<String>,
+) -> Diagnostic {
     Diagnostic {
         function: function.name.clone(),
         block: None,
@@ -7,12 +10,15 @@ fn frontend_error(function: &FrontendFunction, message: impl Into<String>) -> Di
     }
 }
 
-fn frontend_expr(function: &FrontendFunction, id: ValueId) -> Option<&FrontendExpression> {
+pub(in crate::verified_ir) fn frontend_expr(
+    function: &FrontendFunction,
+    id: ValueId,
+) -> Option<&FrontendExpression> {
     let expression = function.expressions.get(id.0 as usize)?;
     (expression.id == id).then_some(expression)
 }
 
-fn frontend_head(ty: &Type) -> Option<&str> {
+pub(in crate::verified_ir) fn frontend_head(ty: &Type) -> Option<&str> {
     match ty {
         Type::Vega { head, .. } => Some(head),
         Type::String => Some("String"),
@@ -24,6 +30,7 @@ fn frontend_head(ty: &Type) -> Option<&str> {
     }
 }
 
-fn frontend_matches(actual: &Type, expected: &Type) -> bool {
+pub(in crate::verified_ir) fn frontend_matches(actual: &Type, expected: &Type) -> bool {
     actual == expected || matches!(actual, Type::Unknown(_)) || matches!(expected, Type::Unknown(_))
 }
+use super::super::{Diagnostic, FrontendExpression, FrontendFunction, Type, ValueId};

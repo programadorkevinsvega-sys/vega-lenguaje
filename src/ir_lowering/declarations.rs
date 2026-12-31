@@ -1,4 +1,7 @@
-fn collect_declarations(program: &Program) -> Vec<verified_ir::FrontendDeclaration> {
+use crate::ast::{Item, Program};
+use crate::verified_ir;
+
+pub(super) fn collect_declarations(program: &Program) -> Vec<verified_ir::FrontendDeclaration> {
     program
         .items
         .iter()

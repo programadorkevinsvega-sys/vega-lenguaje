@@ -1,5 +1,11 @@
+use super::imports::{
+    fail, field, is_supported_list_type, is_supported_struct_type, list_element_type, record_words,
+    FunctionEmitter, OwnershipTerminator, Type, LIST_I64_ACTIVE, LIST_I64_CAP, LIST_I64_LEN,
+    STRING_LEN, STRING_PTR, STRUCT_HEADER_WORDS,
+};
+
 impl<'a> FunctionEmitter<'a> {
-    fn emit_for_next_terminator(
+    pub(super) fn emit_for_next_terminator(
         &mut self,
         block_id: u32,
         terminator: &OwnershipTerminator,
@@ -15,7 +21,7 @@ impl<'a> FunctionEmitter<'a> {
                 let list_type = self.expression(*iterable)?.ty.clone();
                 let element_type = list_element_type(&list_type)
                     .ok_or_else(|| fail(self.function, "ForNext requiere un List tipado"))?;
-                let supported_element = element_type == &Type::I64
+                let supported_element = matches!(element_type, Type::I64 | Type::String)
                     || is_supported_struct_type(element_type, self.drop_plans);
                 if !is_supported_list_type(&list_type) || !supported_element || *mutable {
                     return Err(fail(
@@ -74,6 +80,21 @@ impl<'a> FunctionEmitter<'a> {
                     if element_type == &Type::I64 {
                         self.line("movq (%rcx,%rax,8), %rdx");
                         self.line(format!("movq %rdx, {}", field(destination, 0)));
+                    } else if element_type == &Type::String {
+                        self.line(format!(
+                            "imulq ${}, %rax",
+                            record_words(element_type, self.drop_plans)
+                                .ok_or_else(|| fail(self.function, "elemento List sin layout"))?
+                                * 8
+                        ));
+                        self.line("jo .Lvega_string_invalid_owner");
+                        self.line("addq %rax, %rcx");
+                        self.line("cmpq $1, 48(%rcx)");
+                        self.line("jne .Lvega_string_invalid_owner");
+                        self.line("movq 0(%rcx), %rdx");
+                        self.line(format!("movq %rdx, {}", field(destination, STRING_PTR)));
+                        self.line("movq 8(%rcx), %rdx");
+                        self.line(format!("movq %rdx, {}", field(destination, STRING_LEN)));
                     } else {
                         let words = record_words(element_type, self.drop_plans)
                             .ok_or_else(|| fail(self.function, "elemento List sin layout"))?;
@@ -92,7 +113,12 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!("movq $-1, {}", field(index_slot, 0)));
                 self.line(format!("jmp {}", self.block_label(*exit)));
             }
-            _ => return Err(fail(self.function, "terminator dispatch inconsistente para ForNext ASM")),
+            _ => {
+                return Err(fail(
+                    self.function,
+                    "terminator dispatch inconsistente para ForNext ASM",
+                ))
+            }
         }
         Ok(())
     }

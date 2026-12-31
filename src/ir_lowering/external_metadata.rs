@@ -1,4 +1,10 @@
-fn collect_external_calls(program: &Program) -> Vec<String> {
+use super::{FrontendFunction, TypeFacts};
+
+use crate::ast::{Item, Program, TypeRef};
+use crate::typeck::Type as CheckedType;
+use crate::verified_ir::{self, Type, ValueOwnership};
+
+pub(super) fn collect_external_calls(program: &Program) -> Vec<String> {
     let mut names = std::collections::BTreeSet::new();
     for item in &program.items {
         let Item::Extern(external) = item else {
@@ -20,7 +26,9 @@ fn collect_external_calls(program: &Program) -> Vec<String> {
     names.into_iter().collect()
 }
 
-fn collect_external_generics(program: &Program) -> Vec<verified_ir::FrontendExternalGeneric> {
+pub(super) fn collect_external_generics(
+    program: &Program,
+) -> Vec<verified_ir::FrontendExternalGeneric> {
     fn pattern_type(ty: &TypeRef, generic_params: &[String]) -> verified_ir::Type {
         use verified_ir::{Type, ValueOwnership};
         if generic_params.iter().any(|parameter| parameter == &ty.name) && ty.args.is_empty() {
@@ -124,7 +132,7 @@ fn checked_conversion_type(ty: &CheckedType) -> Type {
     }
 }
 
-fn collect_from_conversions(
+pub(super) fn collect_from_conversions(
     facts: &TypeFacts,
     functions: &[FrontendFunction],
 ) -> Result<Vec<verified_ir::FrontendFromConversion>, Vec<verified_ir::Diagnostic>> {

@@ -1,4 +1,4 @@
-use super::*;
+use super::imports::{validate_asm_capability_inventory, BTreeMap, LayoutType, Type};
 
 pub(super) fn validate_resource_input(
     resources: &crate::resource_ir::ResourceSsaModule,
@@ -35,6 +35,9 @@ pub(super) fn validate_resource_input(
             }
         }
     }
+    let verified_layouts =
+        crate::drop_glue::verify_resource_type_layouts(&resources.metadata.layouts)?;
+    crate::drop_glue::verify_drop_glue_plans(&verified_layouts, drop_plans)?;
     validate_asm_capability_inventory(resources, drop_plans)?;
     if resources.metadata.declarations.iter().any(|declaration| {
         !matches!(

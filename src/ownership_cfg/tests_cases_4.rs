@@ -1,32 +1,43 @@
+use super::super::transfer_event::transfer_event;
+use super::super::{
+    lower_function, verify, FlowState, FrontendExpression, FrontendExpressionKind, FrontendPattern,
+    FrontendStatement, FrontendStatementKind, LoanId, LocalId, OwnershipBlock, OwnershipCfg,
+    OwnershipEvent, OwnershipInstruction, OwnershipTerminator, ParamMode, PlacePath, PlaceState,
+    Type, ValueId,
+};
+use super::support::cfg_fixture;
+
 #[test]
 fn propagation_inside_nested_for_loops_ends_iterators_before_dropping_sources() {
     let mut function = cfg_fixture();
     let option_ty = Type::Vega {
         head: "Option".to_string(),
         args: vec![Type::I64],
-        ownership: crate::verified_ir::ValueOwnership::Copy,
+        ownership: crate::frontend_model::ValueOwnership::Copy,
     };
-    function.locals.push(crate::verified_ir::FrontendLocal {
+    function.locals.push(crate::frontend_model::FrontendLocal {
         id: LocalId(3),
         name: "maybe".to_string(),
         ty: option_ty.clone(),
         mutable: false,
         parameter: Some(ParamMode::Read),
     });
-    function.params.push(crate::verified_ir::FrontendParameter {
-        local: LocalId(3),
-        mode: ParamMode::Read,
-    });
+    function
+        .params
+        .push(crate::frontend_model::FrontendParameter {
+            local: LocalId(3),
+            mode: ParamMode::Read,
+        });
     function.expressions.push(FrontendExpression {
         id: ValueId(2),
         ty: option_ty,
-        access: crate::verified_ir::FrontendAccess::Read,
+        access: crate::frontend_model::FrontendAccess::Read,
         kind: FrontendExpressionKind::Local(LocalId(3)),
     });
     function.expressions.push(FrontendExpression {
         id: ValueId(3),
         ty: Type::I64,
-        access: crate::verified_ir::FrontendAccess::Read,
+        access: crate::frontend_model::FrontendAccess::Read,
         kind: FrontendExpressionKind::Try(ValueId(2)),
     });
     function.body = vec![

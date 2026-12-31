@@ -1,38 +1,39 @@
+use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ContainerKind {
+pub(crate) enum ContainerKind {
     List,
     Map,
 }
 
 /// Identidad estable de una asignación administrada por el runtime común.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct AllocationId(pub u64);
+pub(crate) struct AllocationId(pub u64);
 
 /// Descriptor físico de un buffer propiedad de Vega. El backend valida que el
 /// ID siga vivo y que bytes/alignment coincidan con el registro del allocator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RuntimeAllocation {
-    pub id: AllocationId,
-    pub bytes: usize,
-    pub align: usize,
+pub(crate) struct RuntimeAllocation {
+    pub(crate) id: AllocationId,
+    pub(crate) bytes: usize,
+    pub(crate) align: usize,
 }
 
 /// ID estable de un elemento dinámico de List/Map. Se retira exactamente una vez.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DynamicElementId(pub u64);
+pub(crate) struct DynamicElementId(pub u64);
 
 #[derive(Debug)]
-pub struct DynamicDropElement {
-    pub id: DynamicElementId,
-    pub value: DropValue,
+pub(crate) struct DynamicDropElement {
+    pub(crate) id: DynamicElementId,
+    pub(crate) value: DropValue,
 }
 
 #[derive(Debug)]
-pub enum DropValue {
+pub(crate) enum DropValue {
     Unit,
-    Bool(bool),
-    I64(i64),
-    F64(f64),
+    Bool,
+    I64,
+    F64,
     String(String),
     /// String respaldado por una asignación real del allocator común.
     StringBuffer {
@@ -71,7 +72,7 @@ pub enum DropValue {
 
 /// Runtime único de recursos. Los métodos físicos fallan cerrados por defecto:
 /// un runtime instrumentado no puede fingir que liberó memoria real.
-pub trait DropRuntime {
+pub(crate) trait DropRuntime {
     fn drop_string(&mut self, value: String);
     fn drop_external(&mut self, symbol: &str, handle: u64);
     fn drop_rust_native(&mut self, type_path: &str, handle: u64);

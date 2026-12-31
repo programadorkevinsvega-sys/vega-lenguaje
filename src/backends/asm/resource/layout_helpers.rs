@@ -1,4 +1,10 @@
-fn map_runtime_name(ty: &Type) -> Option<String> {
+use super::imports::{
+    is_list_type, is_map_i64_i64, is_map_type, is_supported_list_type, is_supported_map_type,
+    layout_type, type_suffix, BTreeMap, LayoutType, Type, LIST_I64_WORDS, MAP_I64_WORDS,
+    STRING_WORDS, STRUCT_HEADER_WORDS,
+};
+
+pub(super) fn map_runtime_name(ty: &Type) -> Option<String> {
     if is_map_i64_i64(ty) {
         Some("lg_map_i64".into())
     } else {
@@ -6,11 +12,11 @@ fn map_runtime_name(ty: &Type) -> Option<String> {
     }
 }
 
-fn list_runtime_name(ty: &Type) -> Option<String> {
+pub(super) fn list_runtime_name(ty: &Type) -> Option<String> {
     is_supported_list_type(ty).then(|| format!("lg_{}", type_suffix(ty).unwrap()))
 }
 
-fn record_words(
+pub(super) fn record_words(
     ty: &Type,
     plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
 ) -> Option<usize> {
@@ -23,18 +29,18 @@ fn record_words(
     }
 }
 
-fn is_nominal_struct_type(ty: &Type) -> bool {
+pub(super) fn is_nominal_struct_type(ty: &Type) -> bool {
     matches!(ty, Type::Vega { head, .. } if !matches!(head.as_str(), "List" | "Map" | "Option" | "Result" | "Error" | "Set"))
 }
 
-fn drop_body_for_layout<'a>(
+pub(super) fn drop_body_for_layout<'a>(
     layout: &LayoutType,
     plans: &'a BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
 ) -> Option<&'a crate::drop_glue::DropGlueBody> {
     plans.values().find_map(|plan| plan.functions.get(layout))
 }
 
-fn layout_words(
+pub(super) fn layout_words(
     layout: &LayoutType,
     plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
 ) -> Option<usize> {
@@ -75,7 +81,7 @@ fn layout_words(
     }
 }
 
-fn struct_fields_for_type<'a>(
+pub(super) fn struct_fields_for_type<'a>(
     ty: &Type,
     plans: &'a BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
 ) -> Option<&'a [crate::drop_glue::DropFieldCall]> {
@@ -86,7 +92,7 @@ fn struct_fields_for_type<'a>(
     }
 }
 
-fn is_supported_struct_type(
+pub(super) fn is_supported_struct_type(
     ty: &Type,
     plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
 ) -> bool {
@@ -124,7 +130,7 @@ fn is_supported_struct_type(
     })
 }
 
-fn struct_field_offset(
+pub(super) fn struct_field_offset(
     ty: &Type,
     name: &str,
     plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
@@ -140,7 +146,7 @@ fn struct_field_offset(
     None
 }
 
-fn type_from_layout(layout: &LayoutType) -> Option<Type> {
+pub(super) fn type_from_layout(layout: &LayoutType) -> Option<Type> {
     match layout {
         LayoutType::Unit => Some(Type::Unit),
         LayoutType::Bool => Some(Type::Bool),
@@ -161,18 +167,18 @@ fn type_from_layout(layout: &LayoutType) -> Option<Type> {
     }
 }
 
-fn record_bytes(
+pub(super) fn record_bytes(
     ty: &Type,
     plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
 ) -> Option<usize> {
     record_words(ty, plans)?.checked_mul(8)
 }
 
-fn is_owner_type(ty: &Type) -> bool {
+pub(super) fn is_owner_type(ty: &Type) -> bool {
     *ty == Type::String || is_map_type(ty) || is_list_type(ty) || is_nominal_struct_type(ty)
 }
 
-fn drop_runtime_name(ty: &Type) -> Option<String> {
+pub(super) fn drop_runtime_name(ty: &Type) -> Option<String> {
     if *ty == Type::String {
         Some("lg_string_drop".into())
     } else if is_supported_map_type(ty) {
@@ -192,7 +198,7 @@ fn drop_runtime_name(ty: &Type) -> Option<String> {
     }
 }
 
-fn clone_runtime_name(ty: &Type) -> Option<String> {
+pub(super) fn clone_runtime_name(ty: &Type) -> Option<String> {
     if *ty == Type::String {
         Some("lg_string_clone".into())
     } else if is_supported_map_type(ty) {

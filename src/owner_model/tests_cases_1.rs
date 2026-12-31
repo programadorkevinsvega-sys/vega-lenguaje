@@ -1,33 +1,31 @@
-#[test]
-fn projection_definitions_require_parent_binding_and_deterministic_indices() {
-    assert!(verify_function_model(&projection_model(0)).is_ok());
-    let error = verify_function_model(&projection_model(1)).unwrap_err();
-    assert!(
-        error.contains("Projection") && error.contains("determinista"),
-        "{error}"
-    );
+use super::super::{
+    checked_index, checked_payload_index, join_states, take_owner, verify_function_model,
+    verify_module, FlowState, OwnerBlock, OwnerDefinition, OwnerFunction, OwnerId,
+    OwnerIdentityKind, OwnerIdentityRegistry, OwnerLocation, OwnerModule, OwnerOrigin, OwnerState,
+};
+use super::support::owner;
+use crate::ownership_cfg::{LoanId, OwnershipTerminator};
+use crate::verified_ir::{LocalId, Type, ValueId};
 
-    let mut ambiguous = projection_model(0);
-    let parent_location = OwnerLocation::Local(LocalId(0));
-    let second = owner(0, 1);
-    ambiguous.value_bindings[0].owner = None;
-    ambiguous.value_bindings.push(OwnerValueBinding {
-        value: ValueId(1),
-        ty: Type::String,
-        location: parent_location.clone(),
-        owner: Some(second),
-    });
-    ambiguous.definitions.insert(
-        1,
-        OwnerDefinition {
-            id: second,
-            ty: Type::String,
-            origin: OwnerOrigin::SsaValue { value: ValueId(1) },
-            location: parent_location,
-        },
-    );
-    let error = verify_function_model(&ambiguous).unwrap_err();
-    assert!(error.contains("padre ambiguo"), "{error}");
+#[test]
+fn owner_registry_reuses_typed_projection_ids_for_the_same_payload() {
+    let parent = owner(0, 0);
+    let mut identities = OwnerIdentityRegistry::default();
+    identities.types.insert(parent, Type::String);
+
+    let first = identities
+        .projection(parent, "Some", 0, &Type::String)
+        .expect("identidad del payload");
+    let repeated = identities
+        .projection(parent, "Some", 0, &Type::String)
+        .expect("misma identidad del payload");
+    let other_field = identities
+        .projection(parent, "Some", 1, &Type::String)
+        .expect("identidad de otro campo");
+
+    assert_eq!(first, repeated);
+    assert_ne!(first, other_field);
+    assert_eq!(first.kind, OwnerIdentityKind::Projection);
 }
 
 #[test]
@@ -48,7 +46,9 @@ fn phi_and_active_states_reject_cross_function_owner_ids() {
 
     let mut state = FlowState::default();
     state.states.insert(foreign, OwnerState::Valid);
-    assert!(identities.verify_known_types(&state, 0).is_err());
+    assert!(identities
+        .verify_known_types(super::super::flow_state_join::active_owner_ids(&state), 0)
+        .is_err());
 }
 
 #[test]
@@ -173,11 +173,19 @@ fn owner_module_rejects_duplicate_function_identity_namespaces() {
         .iter()
         .any(|error| error.message.contains("índice de función duplicado")));
 
-    let duplicate_names = verify_module(&[function("same"), function("same")])
+    let duplicate_functions = [function("same"), function("same")];
+    let duplicate_names = verify_module(&duplicate_functions)
         .expect_err("function names must be unique in the owner model");
     assert!(duplicate_names
         .iter()
         .any(|error| error.message.contains("nombre de función duplicado")));
+    assert_eq!(
+        crate::owner_model::verify(&OwnerModule {
+            functions: duplicate_functions.to_vec(),
+        })
+        .expect_err("final verification must reject duplicate function names"),
+        duplicate_names
+    );
 }
 
 #[test]

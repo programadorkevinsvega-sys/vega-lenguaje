@@ -1,4 +1,6 @@
-fn is_map_i64_i64(ty: &Type) -> bool {
+use super::imports::Type;
+
+pub(super) fn is_map_i64_i64(ty: &Type) -> bool {
     matches!(
         ty,
         Type::Vega {
@@ -9,7 +11,7 @@ fn is_map_i64_i64(ty: &Type) -> bool {
     )
 }
 
-fn map_types(ty: &Type) -> Option<(&Type, &Type)> {
+pub(super) fn map_types(ty: &Type) -> Option<(&Type, &Type)> {
     match ty {
         Type::Vega { head, args, .. } if head == "Map" && args.len() == 2 => {
             Some((&args[0], &args[1]))
@@ -18,14 +20,14 @@ fn map_types(ty: &Type) -> Option<(&Type, &Type)> {
     }
 }
 
-fn list_element_type(ty: &Type) -> Option<&Type> {
+pub(super) fn list_element_type(ty: &Type) -> Option<&Type> {
     match ty {
         Type::Vega { head, args, .. } if head == "List" && args.len() == 1 => args.first(),
         _ => None,
     }
 }
 
-fn is_map_type(ty: &Type) -> bool {
+pub(super) fn is_map_type(ty: &Type) -> bool {
     matches!(
         ty,
         Type::Vega {
@@ -36,7 +38,7 @@ fn is_map_type(ty: &Type) -> bool {
     )
 }
 
-fn is_list_type(ty: &Type) -> bool {
+pub(super) fn is_list_type(ty: &Type) -> bool {
     matches!(
         ty,
         Type::Vega {
@@ -47,7 +49,7 @@ fn is_list_type(ty: &Type) -> bool {
     )
 }
 
-fn is_list_i64(ty: &Type) -> bool {
+pub(super) fn is_list_i64(ty: &Type) -> bool {
     matches!(
         ty,
         Type::Vega {
@@ -58,7 +60,7 @@ fn is_list_i64(ty: &Type) -> bool {
     )
 }
 
-fn type_suffix(ty: &Type) -> Option<String> {
+pub(super) fn type_suffix(ty: &Type) -> Option<String> {
     match ty {
         Type::I64 => Some("i64".into()),
         Type::Bool => Some("bool".into()),

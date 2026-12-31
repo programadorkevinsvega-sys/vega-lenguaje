@@ -1,4 +1,7 @@
-use super::*;
+use super::super::capability_inventory::{classify_resource_value, AsmCapability};
+use super::super::imports::Type;
+use super::option;
+use crate::resource_ir::ResourceAccess;
 
 #[test]
 fn unsupported_resource_value_variants_are_never_admitted() {

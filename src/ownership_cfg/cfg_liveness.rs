@@ -1,4 +1,13 @@
-fn compute_liveness(cfg: &OwnershipCfg) -> (Vec<BTreeSet<LocalId>>, Vec<BTreeSet<LocalId>>) {
+use std::collections::BTreeSet;
+
+use super::cfg_successors::cfg_successors;
+use super::event_use_def::event_use_def;
+use super::graph_instruction::instruction_event;
+use super::{LocalId, OwnershipCfg};
+
+pub(super) fn compute_liveness(
+    cfg: &OwnershipCfg,
+) -> (Vec<BTreeSet<LocalId>>, Vec<BTreeSet<LocalId>>) {
     let successors = cfg_successors(cfg);
     let mut live_in = vec![BTreeSet::new(); cfg.blocks.len()];
     let mut live_out = vec![BTreeSet::new(); cfg.blocks.len()];

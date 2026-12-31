@@ -1,7 +1,9 @@
 use super::*;
 
 pub(super) fn module_metadata(source: &FrontendModule) -> ResourceModuleMetadata {
-    use crate::verified_ir::{FrontendDeclarationKind as Decl, FrontendTypeLayoutKind as Layout};
+    use crate::frontend_model::{
+        FrontendDeclarationKind as Decl, FrontendTypeLayoutKind as Layout,
+    };
     ResourceModuleMetadata {
         declarations: source
             .declarations
@@ -67,6 +69,14 @@ pub(super) fn module_metadata(source: &FrontendModule) -> ResourceModuleMetadata
                 callee: item.callee.clone(),
                 params: item.params.clone(),
                 return_origin: item.return_origin.clone(),
+            })
+            .collect(),
+        specializations: source
+            .specializations
+            .iter()
+            .map(|item| ResourceSpecialization {
+                function: item.function.clone(),
+                type_args: item.type_args.clone(),
             })
             .collect(),
         monomorphized_instances: source.monomorphized_instances.clone(),

@@ -1,3 +1,5 @@
+#[path = "backends/asm/abi.rs"]
+mod asm_abi;
 #[path = "backends/asm/scalar.rs"]
 mod asm_codegen;
 #[path = "backends/asm/resource.rs"]
@@ -7,35 +9,41 @@ mod checker;
 #[path = "backends/c/scalar.rs"]
 mod codegen;
 mod contracts;
-pub mod drop_glue;
+pub(crate) mod drop_glue;
 mod dxax;
 mod ffi_manifest;
 mod ffi_toolchain;
+mod frontend_model;
 #[cfg(test)]
 mod ir;
 mod ir_lowering;
+mod ir_pipeline;
+mod layout_contracts;
 mod lexer;
 mod mcp_server;
 mod monomorphize;
-pub mod multi_function_drop;
-pub mod owner_model;
-pub mod ownership_cfg;
+#[cfg(test)]
+mod multi_function_drop;
+pub(crate) mod owner_model;
+pub(crate) mod ownership_cfg;
 mod parser;
 #[path = "backends/c/resource.rs"]
 mod resource_c_codegen;
-pub mod resource_ir;
-pub mod runtime_semantics;
+pub(crate) mod resource_ir;
+mod runtime_semantics;
 mod rust_codegen;
 mod rust_manifest;
 mod rust_toolchain;
 mod typeck;
 mod verified_backend;
-pub mod verified_ir;
+pub(crate) mod verified_ir;
 
 #[path = "main/asm_backend.rs"]
 mod cli_asm_backend;
 #[path = "main/c_backend.rs"]
 mod cli_c_backend;
+#[path = "main/cli_ffi_manifest.rs"]
+mod cli_ffi_manifest;
 #[path = "main/options.rs"]
 mod cli_options;
 #[path = "main/cli.rs"]

@@ -1,4 +1,12 @@
-use super::*;
+use super::is_nominal_owned_type;
+use super::list_element_type;
+use super::BTreeMap;
+use super::BTreeSet;
+use super::FunctionEmitter;
+use super::HashMap;
+use super::ParamMode;
+use super::ResourceSsaFunction;
+use super::{ResourceInstruction, ResourceInstructionKind};
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn new(
@@ -19,15 +27,23 @@ impl<'a> FunctionEmitter<'a> {
         for block in &resource.blocks {
             for instruction in &block.instructions {
                 match instruction {
-                    ResourceInstruction::AllocateString {
-                        value,
-                        owner_slot: Some(slot),
+                    ResourceInstruction {
+                        kind:
+                            ResourceInstructionKind::AllocateString {
+                                value,
+                                owner_slot: Some(slot),
+                                ..
+                            },
                         ..
                     }
-                    | ResourceInstruction::Allocate {
-                        value,
-                        owner_slot: Some(slot),
-                        kind: crate::resource_ir::ContainerKind::List,
+                    | ResourceInstruction {
+                        kind:
+                            ResourceInstructionKind::Allocate {
+                                value,
+                                owner_slot: Some(slot),
+                                kind: crate::resource_ir::ContainerKind::List,
+                                ..
+                            },
                         ..
                     } => {
                         value_slots.insert(*value, *slot);
@@ -48,14 +64,24 @@ impl<'a> FunctionEmitter<'a> {
         for block in &resource.blocks {
             for instruction in &block.instructions {
                 match instruction {
-                    ResourceInstruction::AssignOwner { value, .. } => {
+                    ResourceInstruction {
+                        kind: ResourceInstructionKind::AssignOwner { value, .. },
+                        ..
+                    } => {
                         if resource.values.iter().any(|expression| {
                             expression.id == *value && expression.ty.is_resource()
                         }) {
                             owned_values.insert(*value);
                         }
                     }
-                    ResourceInstruction::Invoke { call } | ResourceInstruction::Evaluate(call) => {
+                    ResourceInstruction {
+                        kind: ResourceInstructionKind::Invoke { call },
+                        ..
+                    }
+                    | ResourceInstruction {
+                        kind: ResourceInstructionKind::Evaluate(call),
+                        ..
+                    } => {
                         if let Some(crate::resource_ir::ResourceValue {
                             kind:
                                 crate::resource_ir::ResourceValueOperation::Call {
@@ -94,7 +120,11 @@ impl<'a> FunctionEmitter<'a> {
         let mut remaining_move_events = HashMap::new();
         for block in &resource.blocks {
             for instruction in &block.instructions {
-                if let ResourceInstruction::MoveOwner { place } = instruction {
+                if let ResourceInstruction {
+                    kind: ResourceInstructionKind::MoveOwner { place },
+                    ..
+                } = instruction
+                {
                     *remaining_move_events.entry(place.local).or_insert(0) += 1;
                 }
             }
@@ -127,6 +157,19 @@ impl<'a> FunctionEmitter<'a> {
                 is_nominal_owned_type(element).then_some((*local, block.id))
             })
             .collect();
+        let mut value_dependents = vec![Vec::new(); resource.values.len()];
+        for expression in &resource.values {
+            for operand in expression.kind.operands() {
+                let index = operand.0 as usize;
+                if resource
+                    .values
+                    .get(index)
+                    .is_some_and(|value| value.id == operand)
+                {
+                    value_dependents[index].push(expression.id);
+                }
+            }
+        }
         Self {
             source,
             resource,
@@ -140,6 +183,7 @@ impl<'a> FunctionEmitter<'a> {
             emitted: BTreeSet::new(),
             executed_list_mutations: BTreeSet::new(),
             value_slots,
+            value_dependents,
             owned_values,
             consumed_owned_values: BTreeSet::new(),
             pending_moves: HashMap::new(),

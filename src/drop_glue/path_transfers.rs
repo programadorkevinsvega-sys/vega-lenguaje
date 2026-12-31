@@ -1,9 +1,13 @@
+use super::path_place::drop_path_place_of;
+use super::runtime_api::DropPathDestination;
+use super::runtime_model::DropValue;
+use crate::frontend_model::FrontendFunction;
 fn infer_call_transfer_destination(
     function: &FrontendFunction,
-    call: crate::verified_ir::ValueId,
+    call: crate::frontend_model::ValueId,
     source: &crate::ownership_cfg::PlacePath,
 ) -> Option<DropPathDestination> {
-    use crate::verified_ir::{FrontendCallable, FrontendExpressionKind, ParamMode};
+    use crate::frontend_model::{FrontendCallable, FrontendExpressionKind, ParamMode};
 
     let expression = function
         .expressions

@@ -1,4 +1,12 @@
-use super::*;
+use super::c_move_symbol;
+use super::err;
+use super::ident;
+use super::is_nominal_owned_type;
+use super::ssa_name;
+use super::FunctionEmitter;
+use super::Result;
+use super::Type;
+use super::ValueId;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_field_expression(
@@ -36,6 +44,11 @@ impl<'a> FunctionEmitter<'a> {
             {
                 // Intermediate struct projections are addressed directly through
                 // local_field_path by their eventual field read or move.
+            }
+            _ if access == crate::resource_ir::ResourceAccess::Own
+                && c_move_symbol(result_type).is_some() =>
+            {
+                // owned_expression emits the transfer when the verified owner consumes it.
             }
             _ => {
                 return Err(err(

@@ -1,5 +1,11 @@
+use super::pattern_bindings::collect_pattern_bindings;
+use super::{
+    Builder, FrontendPattern, FrontendStatement, LoopTargets, OwnershipEvent, OwnershipTerminator,
+    PlacePath, ValueId,
+};
+
 impl<'a> Builder<'a> {
-    fn lower_if(
+    pub(super) fn lower_if(
         &mut self,
         branches: &[(ValueId, Vec<FrontendStatement>)],
         else_body: Option<&[FrontendStatement]>,
@@ -53,7 +59,7 @@ impl<'a> Builder<'a> {
         };
     }
 
-    fn lower_while(&mut self, condition: ValueId, body: &[FrontendStatement]) {
+    pub(super) fn lower_while(&mut self, condition: ValueId, body: &[FrontendStatement]) {
         let condition_block = self.new_block();
         let body_block = self.new_block();
         let exit_block = self.new_block();
@@ -82,7 +88,7 @@ impl<'a> Builder<'a> {
         self.current = Some(exit_block);
     }
 
-    fn lower_for(
+    pub(super) fn lower_for(
         &mut self,
         pattern: &FrontendPattern,
         mutable: bool,
@@ -162,7 +168,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn lower_match(
+    pub(super) fn lower_match(
         &mut self,
         scrutinee: ValueId,
         arms: &[(FrontendPattern, Vec<FrontendStatement>)],

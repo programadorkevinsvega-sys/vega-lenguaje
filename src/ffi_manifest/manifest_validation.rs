@@ -2,7 +2,7 @@ use super::interface_validation::{validate_interface, validate_link};
 use super::*;
 
 impl FfiManifest {
-    pub fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         if self.schema_version != MANIFEST_SCHEMA_VERSION {
             return Err(format!(
                 "versión de esquema FFI no soportada: {}; esta versión admite {}",
@@ -63,7 +63,7 @@ impl FfiManifest {
         Ok(())
     }
 
-    pub fn verify_interface(&self, expected: &InterfaceDescriptor) -> Result<(), String> {
+    pub(crate) fn verify_interface(&self, expected: &InterfaceDescriptor) -> Result<(), String> {
         self.validate()?;
         validate_interface(expected)?;
         if self.interface.symbols != expected.symbols {
@@ -81,7 +81,10 @@ impl FfiManifest {
         Ok(())
     }
 
-    pub fn verify_compatibility(&self, expected: CompatibilityRequest<'_>) -> Result<(), String> {
+    pub(crate) fn verify_compatibility(
+        &self,
+        expected: CompatibilityRequest<'_>,
+    ) -> Result<(), String> {
         self.validate()?;
         let mut mismatches = Vec::new();
 

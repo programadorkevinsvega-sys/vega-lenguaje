@@ -1,4 +1,23 @@
-use super::*;
+use super::c_move_symbol;
+use super::c_owned_drop;
+use super::c_owned_type;
+use super::emit_list_helpers_for_type;
+use super::emit_owned_list_instance;
+use super::is_supported_map;
+use super::is_supported_recursive_list;
+use super::list_storage_type_for_element;
+use super::map_mangle;
+use super::map_types;
+use super::map_value_clone;
+use super::map_value_drop;
+use super::map_value_type;
+use super::option_payload_type;
+use super::option_type_name;
+use super::type_mangle;
+use super::BTreeSet;
+use super::ResourceSsaModule;
+use super::Type;
+use super::MAP_TEMPLATE;
 
 pub(super) fn emit_option_declaration(payload: &Type) -> Option<String> {
     if *payload == Type::I64 {
@@ -150,7 +169,7 @@ pub(super) fn emit_map_instance(ty: &Type) -> String {
 }
 
 pub(super) fn emit_map_helpers(resources: &ResourceSsaModule) -> String {
-    fn collect(ty: &Type, seen: &mut BTreeSet<Type>, output: &mut Vec<Type>) {
+    pub(super) fn collect(ty: &Type, seen: &mut BTreeSet<Type>, output: &mut Vec<Type>) {
         if let Some((key, value)) = map_types(ty) {
             collect(key, seen, output);
             collect(value, seen, output);

@@ -1,5 +1,11 @@
+use super::imports::{
+    fail, field, is_supported_option_type, is_supported_result_type, option_payload_type,
+    record_words, result_payload_words, result_types, BTreeSet, FunctionEmitter, LocalId,
+    OwnershipTerminator,
+};
+
 impl<'a> FunctionEmitter<'a> {
-    fn emit_try_terminator(
+    pub(super) fn emit_try_terminator(
         &mut self,
         terminator: &OwnershipTerminator,
         pending_moves: &mut BTreeSet<LocalId>,
@@ -95,7 +101,12 @@ impl<'a> FunctionEmitter<'a> {
                 self.emitted.insert(*try_value);
                 self.line(format!("jmp {}", self.block_label(*success)));
             }
-            _ => return Err(fail(self.function, "terminator dispatch inconsistente para Try ASM")),
+            _ => {
+                return Err(fail(
+                    self.function,
+                    "terminator dispatch inconsistente para Try ASM",
+                ))
+            }
         }
         Ok(())
     }

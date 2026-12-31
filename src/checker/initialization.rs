@@ -1,5 +1,14 @@
+use super::analysis_helpers::derives_copy;
+use super::liveness::compute_live_after;
+use super::{
+    Checker, Env, FnSig, Loan, LoanKind, OwnershipFacts, PlacePath, State, Ty, Var, COPY_BUILTINS,
+};
+use crate::ast::{FnDecl, Item, Mode, Program, TypeRef};
+use crate::typeck::TypeFacts;
+use std::collections::{HashMap, HashSet};
+
 impl Checker {
-    fn new(program: &Program, facts: TypeFacts) -> Self {
+    pub(super) fn new(program: &Program, facts: TypeFacts) -> Self {
         let mut copy_types: HashSet<String> = COPY_BUILTINS.iter().map(|s| s.to_string()).collect();
         for item in &program.items {
             match item {
@@ -116,7 +125,7 @@ impl Checker {
         c
     }
 
-    fn ty_of(&self, t: &TypeRef) -> Ty {
+    pub(super) fn ty_of(&self, t: &TypeRef) -> Ty {
         if t.name == "str" || t.name == "Slice" {
             Ty::View
         } else if self.copy_types.contains(&t.name) {
@@ -150,7 +159,7 @@ impl Checker {
         }
     }
 
-    fn run(&mut self, program: &Program) {
+    pub(super) fn run(&mut self, program: &Program) {
         for item in &program.items {
             match item {
                 Item::Fn(f) => self.check_fn(f, Ty::Unknown, f.name.clone()),

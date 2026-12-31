@@ -1,12 +1,28 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{OwnerId, OwnerIdentityRegistry, OwnerLocation, OwnerState};
+use crate::ownership_cfg::{LoanId, OwnershipTerminator};
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct FlowState {
-    locations: BTreeMap<OwnerLocation, OwnerId>,
-    transit: BTreeMap<OwnerLocation, OwnerId>,
-    states: BTreeMap<OwnerId, OwnerState>,
-    loans: BTreeMap<LoanId, (OwnerId, bool)>,
+pub(super) struct FlowState {
+    pub(super) locations: BTreeMap<OwnerLocation, OwnerId>,
+    pub(super) transit: BTreeMap<OwnerLocation, OwnerId>,
+    pub(super) states: BTreeMap<OwnerId, OwnerState>,
+    pub(super) loans: BTreeMap<LoanId, (OwnerId, bool)>,
 }
 
-fn take_owner(state: &mut FlowState, location: &OwnerLocation) -> Result<OwnerId, String> {
+pub(super) fn active_owner_ids(state: &FlowState) -> impl Iterator<Item = &OwnerId> {
+    state
+        .states
+        .keys()
+        .chain(state.locations.values())
+        .chain(state.transit.values())
+}
+
+pub(super) fn take_owner(
+    state: &mut FlowState,
+    location: &OwnerLocation,
+) -> Result<OwnerId, String> {
     let in_transit = state.transit.contains_key(location);
     let owner = state
         .transit
@@ -41,7 +57,7 @@ fn take_owner(state: &mut FlowState, location: &OwnerLocation) -> Result<OwnerId
     Ok(owner)
 }
 
-fn successors(terminator: &OwnershipTerminator) -> Vec<u32> {
+pub(super) fn successors(terminator: &OwnershipTerminator) -> Vec<u32> {
     match terminator {
         OwnershipTerminator::Jump(target) => vec![*target],
         OwnershipTerminator::Branch {
@@ -64,7 +80,7 @@ fn successors(terminator: &OwnershipTerminator) -> Vec<u32> {
     }
 }
 
-fn join_states(
+pub(super) fn join_states(
     left: &FlowState,
     right: &FlowState,
     function: u32,
@@ -107,10 +123,10 @@ fn join_states(
                     .copied()
                     .unwrap_or(OwnerState::Uninitialized);
                 let merged = match (sa, sb) {
+                    (OwnerState::Valid, OwnerState::Valid) => OwnerState::Valid,
+                    (OwnerState::InTransit, OwnerState::InTransit) => OwnerState::InTransit,
                     (OwnerState::Valid, OwnerState::InTransit)
-                    | (OwnerState::InTransit, OwnerState::Valid)
-                    | (OwnerState::Valid, OwnerState::Valid)
-                    | (OwnerState::InTransit, OwnerState::InTransit) => OwnerState::Valid,
+                    | (OwnerState::InTransit, OwnerState::Valid) => OwnerState::MaybeValid,
                     (OwnerState::BorrowedShared, OwnerState::BorrowedShared) => {
                         OwnerState::BorrowedShared
                     }

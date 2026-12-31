@@ -63,7 +63,7 @@ La rama integrada por el PR #8 ya contiene `src/owner_model.rs`, con `OwnerId`, 
 
 La auditoría de esa implementación identificó estas deudas que este PR debe cerrar:
 
-1. **Integración en verificación — IMPLEMENTADA:** `verified_ir::verify` valida Resource SSA y OwnerModel. La nueva ruta `verify_with_resources` exige que el objeto Resource SSA recibido sea idéntico al lowering canónico del frontend; producción conserva esa instancia y la entrega a C y ASM, sin reconstruir OwnerId de forma independiente.
+1. **Integración en verificación — IMPLEMENTADA EN EL PIPELINE:** `resource_ir::verify` valida Resource SSA y su OwnerModel. `verified_backend::verify_resource_bundle` valida la pareja Resource SSA/low-level contra el lowering canónico; producción conserva esa instancia y la entrega a C y ASM, sin reconstruir OwnerId de forma independiente. `verified_ir` verifica el frontend/CFG y la IR escalar, y no depende de Resource IR.
 2. **Phi/Projection — EN CERTIFICACIÓN:** Phi conserva claves estructurales tipadas. Projection ahora rechaza padres inexistentes o no propietarios; `verify_function_model` comprueba el orden determinista de índices y que cada payload resuelva un padre propietario mediante un binding inequívoco; los alias con varias identidades posibles se rechazan.
 3. **Transferencia interprocedimental:** comprobar llamador → parámetro `own` del callee y retorno callee → resultado del caller, incluyendo identidad, tipo, estado y transferencia única.
 4. **Reemplazos:** modelar explícitamente la destrucción del propietario anterior antes de instalar el nuevo; validar alias/propietario idéntico, fallos y caminos de control.
@@ -87,13 +87,13 @@ Estos hallazgos son una lista de trabajo, no una afirmación de que cada comport
 
 El camino de producción comprobado es:
 
-`main` → `ir_lowering::lower` → `resource_ir::lower_and_verify` → `verified_ir::verify_with_resources` → C/ASM reciben la misma instancia `ResourceSsaModule` con sus `OwnerFunction` y `OwnerId`. `verify_with_resources` compara el objeto recibido con el lowering canónico y rechaza cualquier alteración o sustitución.
+`main` → `ir_lowering::lower` → `VerifiedBackendModule::lower_and_verify` → `resource_ir::lower_and_verify` → `ir_pipeline::attach_runtime_instances` → `verified_backend::verify_resource_bundle` → C/ASM reciben el bundle que contiene la misma instancia `ResourceSsaModule` con sus `OwnerFunction` y `OwnerId`. La integración compara el low-level con el lowering canónico y rechaza cualquier alteración o sustitución; los emisores Resource directos mantienen esa comprobación.
 
 La verificación Resource SSA forma parte del gate anterior a codegen. C verifica la misma instancia y conserva sus identidades en `vega_owner_identity_manifest`; ASM verifica esa misma instancia y rechaza cualquier OwnerId que todavía no tenga lowering nativo. Ningún backend reconstruye ni inventa identidades.
 
 La implementación base de identidad conserva espacios separados por función y clase; índices SSA independientes de `ValueId`; `OwnerValueBinding` directo o por ubicación; Phi estructural; e IDs de asignación/elementos separados. El cierre sigue condicionado a que CI certifique la nueva conservación de Resource SSA, la validación Projection y los rechazos de extremo a extremo.
 
-Las pruebas anteriores cubren identidades estáticas/dinámicas, bindings, colisiones, namespaces y desbordamientos. Se añadió una regresión negativa que altera un OwnerId ya bajado y exige rechazo por `verified_ir`, C y ASM. La certificación final queda pendiente de CI verde sobre el commit que contiene estos cambios. El punto 2 permanece sin iniciar.
+Las pruebas anteriores cubren identidades estáticas/dinámicas, bindings, colisiones, namespaces y desbordamientos. Las regresiones de Resource SSA/low-level alterado exigen rechazo en la integración y en las rutas C/ASM; la regresión ASM de procedencia está en `verified_backend/tests/provenance.rs`. La certificación final queda pendiente de CI verde sobre el commit que contiene estos cambios. El punto 2 permanece sin iniciar.
 
 ## Evidencia de certificación del punto 1
 

@@ -1,17 +1,19 @@
-use super::*;
+use super::super::capability_inventory::{
+    classify_resource_instruction, classify_resource_terminator, AsmCapability,
+};
+use super::super::imports::Type;
+use super::option;
 
 #[test]
 fn every_resource_instruction_variant_has_an_explicit_inventory_decision() {
     use crate::owner_model::{OwnerId, OwnerIdentityKind};
     use crate::ownership_cfg::{LoanId, OwnershipTerminator, PlacePath};
+    use crate::resource_ir::ResourceInstructionKind as I;
     use crate::resource_ir::{
         AllocationId, ContainerKind, DynamicElementId, ElementRole, ListOperation,
         ListReadOperation, ListReadSignature, MapOperation, MapReadOperation,
     };
-    use crate::verified_ir::InstructionKind as I;
-    use crate::verified_ir::{
-        BinarySemantics, BorrowKind, FrontendPattern, OverflowMode, UnaryOp, ValueId,
-    };
+    use crate::verified_ir::{FrontendPattern, ValueId};
 
     let value = ValueId(0);
     let local = crate::verified_ir::LocalId(0);
@@ -92,6 +94,11 @@ fn every_resource_instruction_variant_has_an_explicit_inventory_decision() {
             source: value,
             owner_slot: Some(local),
         },
+        I::MapClone {
+            call: value,
+            source: value,
+            owner_slot: Some(local),
+        },
         I::MapInsert {
             container: value,
             key: value,
@@ -138,9 +145,14 @@ fn every_resource_instruction_variant_has_an_explicit_inventory_decision() {
         },
         I::BorrowOwner {
             place: place.clone(),
+            loan: LoanId(0),
+            holder: None,
             mutable: true,
         },
-        I::EndResourceBorrow { loan: LoanId(0) },
+        I::EndResourceBorrow {
+            loan: LoanId(0),
+            conditional: false,
+        },
         I::DropOwner {
             place: place.clone(),
             ty: Type::String,
@@ -169,61 +181,12 @@ fn every_resource_instruction_variant_has_an_explicit_inventory_decision() {
     ];
     for instruction in supported {
         assert_eq!(
-            classify_resource_instruction(&instruction),
+            classify_resource_instruction(&crate::resource_ir::ResourceInstruction {
+                result: None,
+                kind: instruction.clone(),
+            }),
             AsmCapability::Supported,
             "Resource instruction unexpectedly absent from Supported inventory: {instruction:?}"
-        );
-    }
-
-    let unsupported = I::MapClone {
-        call: value,
-        source: value,
-        owner_slot: Some(local),
-    };
-    assert!(matches!(
-        classify_resource_instruction(&unsupported),
-        AsmCapability::Unsupported(_)
-    ));
-
-    let scalar_unsupported = [
-        I::Const {
-            value: Constant::I64(1),
-        },
-        I::LoadCopy { local },
-        I::Store { local, value },
-        I::MoveOut { local },
-        I::Borrow {
-            local,
-            kind: BorrowKind::Shared,
-        },
-        I::EndBorrow { borrow: value },
-        I::Unary {
-            op: UnaryOp::Negate,
-            operand: value,
-            integer_overflow: Some(OverflowMode::Checked),
-        },
-        I::Binary {
-            op: crate::verified_ir::BinaryOp::Add,
-            left: value,
-            right: value,
-            semantics: BinarySemantics::Integer {
-                overflow: OverflowMode::Checked,
-            },
-        },
-        I::Call {
-            callee: "f".into(),
-            args: vec![value],
-        },
-        I::Print { value },
-        I::Drop { local },
-    ];
-    for instruction in scalar_unsupported {
-        assert!(
-            matches!(
-                classify_resource_instruction(&instruction),
-                AsmCapability::Unsupported(_)
-            ),
-            "Scalar instruction must not be admitted through Resource inventory: {instruction:?}"
         );
     }
 

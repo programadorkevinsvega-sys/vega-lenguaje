@@ -35,4 +35,4 @@ struct Generator<'a> {
     main_returns_result: bool,
 }
 
-pub use validation::generate;
+pub(crate) use validation::generate;

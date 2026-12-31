@@ -1,12 +1,12 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BasicBlock {
-    pub id: BlockId,
-    pub instructions: Vec<Instruction>,
-    pub terminator: Terminator,
+pub(crate) struct BasicBlock {
+    pub(crate) id: BlockId,
+    pub(crate) instructions: Vec<Instruction>,
+    pub(crate) terminator: Terminator,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Terminator {
+pub(crate) enum Terminator {
     Jump(BlockId),
     Branch {
         condition: ValueId,
@@ -21,61 +21,21 @@ pub enum Terminator {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Function {
-    pub name: String,
-    pub params: Vec<Parameter>,
-    pub return_type: Type,
+pub(crate) struct Function {
+    pub(crate) name: String,
+    pub(crate) params: Vec<Parameter>,
+    pub(crate) return_type: Type,
     /// Locals are indexed by LocalId; parameters are aliases into this table.
-    pub locals: Vec<LocalDecl>,
-    pub entry: BlockId,
+    pub(crate) locals: Vec<LocalDecl>,
+    pub(crate) entry: BlockId,
     /// Blocks are stored in dense BlockId order: blocks[n].id == BlockId(n).
-    pub blocks: Vec<BasicBlock>,
+    pub(crate) blocks: Vec<BasicBlock>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Module {
-    /// Low-level CFG functions used by hand-authored IR fixtures and future
-    /// backend lowering.
-    pub functions: Vec<Function>,
-    /// Structured, typed mirror lowered from a source Program. Backends are
-    /// gated on this module's independent verification during the migration.
-    pub frontend: Option<FrontendModule>,
-    /// Canonical Resource SSA linked to this exact verified module after the
-    /// resource lowering gate. Scalar SSA and resource operations therefore
-    /// travel as one immutable backend input rather than as unrelated values.
-    pub resource_ssa: Option<crate::resource_ir::ResourceSsaModule>,
-    /// Explicit resource instructions in the low-level module CFG, produced
-    /// by the verified Resource SSA transformation.
-    pub resource_low_level: Option<ResourceLowLevelModule>,
+pub(crate) struct ScalarLowLevelModule {
+    pub(crate) functions: Vec<Function>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ResourceLowLevelModule {
-    pub functions: Vec<ResourceLowLevelFunction>,
-    pub metadata: crate::resource_ir::ResourceModuleMetadata,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResourceLowLevelFunction {
-    pub name: String,
-    pub params: Vec<FrontendParameter>,
-    pub generic_params: Vec<String>,
-    pub generic_bounds: Vec<(String, Vec<String>)>,
-    pub attributes: Vec<(String, Vec<String>)>,
-    pub is_async: bool,
-    pub return_type: Type,
-    pub return_origin: Option<String>,
-    pub owner_model: crate::owner_model::OwnerFunction,
-    pub locals: Vec<(LocalId, Type, Option<ParamMode>)>,
-    pub values: Vec<crate::resource_ir::ResourceValue>,
-    pub temporary_values: Vec<(ValueId, LocalId)>,
-    pub blocks: Vec<ResourceLowLevelBlock>,
-    pub entry: BlockId,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResourceLowLevelBlock {
-    pub id: BlockId,
-    pub instructions: Vec<Instruction>,
-    pub terminator: crate::ownership_cfg::OwnershipTerminator,
-}
+use super::super::{BlockId, Instruction, LocalDecl, Type, ValueId};
+use super::low_level_core_models::Parameter;

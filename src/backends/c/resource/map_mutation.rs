@@ -1,4 +1,18 @@
-use super::*;
+use super::err;
+use super::is_supported_map;
+use super::local_name;
+use super::map_key_type;
+use super::map_mangle;
+use super::map_value_type;
+use super::option_payload_type;
+use super::owner_kind;
+use super::ssa_name;
+use super::supports_map_option_value;
+use super::FunctionEmitter;
+use super::ParamMode;
+use super::Result;
+use super::Type;
+use super::ValueId;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_map_mutation(

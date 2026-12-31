@@ -152,9 +152,10 @@ fn main():
     assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
     let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
         .unwrap_or_else(|errors| panic!("verified IR: {errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend verificada");
+    let frontend = &module;
     let resources = crate::resource_ir::lower_and_verify(frontend)
         .unwrap_or_else(|errors| panic!("Resource SSA: {errors:#?}"));
+    let low_level = crate::resource_ir::lower_to_low_level(&resources);
     let plans = crate::drop_glue::build_module_drop_plans(
         frontend,
         &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
@@ -169,7 +170,7 @@ fn main():
                 block.instructions.iter().any(|instruction| {
                     matches!(
                         instruction,
-                        crate::resource_ir::ResourceInstruction::AllocateString { .. }
+                        crate::resource_ir::ResourceInstruction { kind: crate::resource_ir::ResourceInstructionKind::AllocateString { .. }, .. }
                     )
                 })
             })),
@@ -179,14 +180,14 @@ fn main():
         crate::resource_c_codegen::support_error(&resources).is_some(),
         "las declaraciones genéricas deben permanecer fuera del subconjunto implementado"
     );
-    let direct_error = crate::resource_c_codegen::generate(frontend, &resources)
+    let direct_error = crate::resource_c_codegen::generate(&resources, &low_level)
         .expect_err("el emisor directo también debe rechazar módulos no soportados");
     assert!(
         direct_error.message.contains("sin lowering C completo"),
         "el emisor directo no debe permitir saltarse supports: {direct_error:#?}"
     );
 
-    let errors = generate_verified_with_resources(&module, &resources, &plans)
+    let errors = generate_verified_with_resources(&resources, &low_level, &plans)
         .expect_err("un módulo no soportado debe rechazarse, nunca compilarse desde AST");
     assert!(
         errors

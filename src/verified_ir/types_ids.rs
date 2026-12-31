@@ -1,20 +1,20 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ValueId(pub u32);
+pub(crate) struct ValueId(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct LocalId(pub u32);
+pub(crate) struct LocalId(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct BlockId(pub u32);
+pub(crate) struct BlockId(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum BorrowKind {
+pub(crate) enum BorrowKind {
     Shared,
     Mutable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ParamMode {
+pub(crate) enum ParamMode {
     Read,
     Mut,
     Own,
@@ -24,7 +24,7 @@ pub enum ParamMode {
 /// non-Copy owner at this layer; its concrete layout belongs to a later
 /// verified type-layout description and to the selected backend.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Type {
+pub(crate) enum Type {
     Unit,
     Bool,
     I64,
@@ -53,7 +53,7 @@ pub enum Type {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ValueOwnership {
+pub(crate) enum ValueOwnership {
     Copy,
     Owned,
     View,
@@ -61,7 +61,7 @@ pub enum ValueOwnership {
 }
 
 impl Type {
-    pub fn is_copy(&self) -> bool {
+    pub(crate) fn is_copy(&self) -> bool {
         matches!(self, Self::Unit | Self::Bool | Self::I64 | Self::F64)
             || matches!(
                 self,
@@ -79,7 +79,7 @@ impl Type {
             )
     }
 
-    pub fn is_reference(&self) -> bool {
+    pub(crate) fn is_reference(&self) -> bool {
         matches!(self, Self::Ref { .. })
             || matches!(
                 self,
@@ -90,7 +90,7 @@ impl Type {
             )
     }
 
-    pub fn is_resource(&self) -> bool {
+    pub(crate) fn is_resource(&self) -> bool {
         matches!(self, Self::String | Self::Resource(_))
             || matches!(
                 self,
@@ -101,7 +101,7 @@ impl Type {
             )
     }
 
-    pub fn is_known(&self) -> bool {
+    pub(crate) fn is_known(&self) -> bool {
         match self {
             Self::Unknown(_) => false,
             Self::Vega {

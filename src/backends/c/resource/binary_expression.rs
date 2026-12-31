@@ -1,4 +1,12 @@
-use super::*;
+use super::err;
+use super::local_name;
+use super::owner_kind;
+use super::ssa_name;
+use super::FrontendBinaryOp;
+use super::FunctionEmitter;
+use super::Result;
+use super::Type;
+use super::ValueId;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_binary_expression(

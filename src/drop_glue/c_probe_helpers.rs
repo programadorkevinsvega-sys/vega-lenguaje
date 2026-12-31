@@ -1,4 +1,7 @@
-fn ident(name: &str) -> String {
+use super::layout_model::VerifiedTypeLayouts;
+use crate::frontend_model::{FrontendTypeLayoutKind, LayoutType};
+use std::collections::BTreeSet;
+pub(super) fn ident(name: &str) -> String {
     let mut out = String::new();
     for (index, character) in name.chars().enumerate() {
         if character.is_ascii_alphanumeric() || character == '_' {
@@ -17,7 +20,7 @@ fn ident(name: &str) -> String {
     }
 }
 
-fn type_name(ty: &LayoutType) -> Result<String, String> {
+pub(super) fn type_name(ty: &LayoutType) -> Result<String, String> {
     match ty {
         LayoutType::Unit => Ok("uint8_t".into()),
         LayoutType::Bool => Ok("bool".into()),
@@ -47,7 +50,7 @@ fn type_name(ty: &LayoutType) -> Result<String, String> {
     }
 }
 
-fn emit_type_definition(
+pub(crate) fn emit_type_definition(
     ty: &LayoutType,
     layouts: &VerifiedTypeLayouts,
     emitted: &mut BTreeSet<LayoutType>,

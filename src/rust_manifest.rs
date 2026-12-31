@@ -19,13 +19,13 @@ mod sealed_manifest;
 #[path = "rust_manifest/tests.rs"]
 mod tests;
 
-pub struct RustBuildResult {
-    pub executable: PathBuf,
-    pub manifest: PathBuf,
-    pub fingerprint: String,
+pub(crate) struct RustBuildResult {
+    pub(crate) executable: PathBuf,
+    pub(crate) manifest: PathBuf,
+    pub(crate) fingerprint: String,
 }
 
-pub fn discover_manifest(source: &Path) -> Result<PathBuf, String> {
+pub(crate) fn discover_manifest(source: &Path) -> Result<PathBuf, String> {
     let start = source.parent().unwrap_or_else(|| Path::new("."));
     for directory in start.ancestors() {
         let candidate = directory.join("Cargo.toml");
@@ -41,4 +41,4 @@ pub fn discover_manifest(source: &Path) -> Result<PathBuf, String> {
     ))
 }
 
-pub use build::build_native;
+pub(crate) use build::build_native;

@@ -1,4 +1,8 @@
-use super::*;
+use super::imports::{
+    is_cloneable_map_type, is_supported_list_type, is_supported_map_type, is_supported_option_type,
+    is_supported_result_type, is_supported_struct_type, map_types, BTreeMap, LayoutType,
+    OwnershipTerminator, ResourceInstruction, ResourceInstructionKind, Type,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AsmCapability {
@@ -7,8 +11,8 @@ pub(super) enum AsmCapability {
 }
 
 pub(super) fn classify_resource_instruction(instruction: &ResourceInstruction) -> AsmCapability {
-    use crate::verified_ir::InstructionKind as I;
-    match instruction {
+    use ResourceInstructionKind as I;
+    match &instruction.kind {
         I::Allocate {
             kind: crate::resource_ir::ContainerKind::List | crate::resource_ir::ContainerKind::Map,
             ..
@@ -18,6 +22,7 @@ pub(super) fn classify_resource_instruction(instruction: &ResourceInstruction) -
         | I::ConstructResult { .. }
         | I::ListInsert { .. }
         | I::ListClone { .. }
+        | I::MapClone { .. }
         | I::MapInsert { .. }
         | I::MapRead { .. }
         | I::ListMutate { .. }
@@ -36,20 +41,6 @@ pub(super) fn classify_resource_instruction(instruction: &ResourceInstruction) -
         | I::Invoke { .. }
         | I::Evaluate(_)
         | I::AssumeVariant { .. } => AsmCapability::Supported,
-        I::MapClone { .. } => AsmCapability::Unsupported("MapClone no tiene lowering ASM"),
-        I::Const { .. }
-        | I::LoadCopy { .. }
-        | I::Store { .. }
-        | I::MoveOut { .. }
-        | I::Borrow { .. }
-        | I::EndBorrow { .. }
-        | I::Unary { .. }
-        | I::Binary { .. }
-        | I::Call { .. }
-        | I::Print { .. }
-        | I::Drop { .. } => {
-            AsmCapability::Unsupported("instrucción scalar fuera del dispatch Resource ASM")
-        }
     }
 }
 
@@ -186,6 +177,34 @@ pub(super) fn validate_asm_capability_inventory(
                         "backend ASM: {} bloque {} instrucción {} sin capacidad: {reason}",
                         function.name, block.id, index
                     ));
+                }
+                if let ResourceInstructionKind::MapClone { call, source, .. } = &instruction.kind {
+                    let call_value = function.values.iter().find(|value| value.id == *call);
+                    let source_value = function.values.iter().find(|value| value.id == *source);
+                    if !call_value
+                        .zip(source_value)
+                        .is_some_and(|(call, source)| {
+                            call.ty == source.ty
+                                && is_cloneable_map_type(&call.ty)
+                                && matches!(
+                                    &call.kind,
+                                    crate::resource_ir::ResourceValueOperation::Call {
+                                        callee: crate::resource_ir::ResourceCallable::Method {
+                                            receiver,
+                                            name,
+                                        },
+                                        arguments,
+                                        receiver_mode: Some(crate::verified_ir::ParamMode::Read),
+                                        ..
+                                    } if *receiver == source.id && name == "clone" && arguments.is_empty()
+                                )
+                        })
+                    {
+                        errors.push(format!(
+                            "backend ASM: {} MapClone no tiene clonación profunda verificada para la especialización",
+                            function.name
+                        ));
+                    }
                 }
             }
             if let AsmCapability::Unsupported(reason) =

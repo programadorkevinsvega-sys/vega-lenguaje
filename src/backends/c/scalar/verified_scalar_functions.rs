@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn emit_scalar_function_bodies(
-    module: &crate::verified_ir::Module,
+    module: &crate::verified_ir::ScalarLowLevelModule,
     symbols: &HashMap<String, String>,
 ) -> Result<String, Vec<CodegenError>> {
     use crate::verified_ir::Terminator as Term;

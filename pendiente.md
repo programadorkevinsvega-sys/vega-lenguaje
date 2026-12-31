@@ -1,0 +1,1 @@
+demuestra preservación formal frontend→IR→backend

@@ -11,30 +11,30 @@ mod parser;
 use parser::parse_contract;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum ContractOrigin {
+pub(crate) enum ContractOrigin {
     SelfValue,
     Param(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ExternalContract {
-    pub symbol: String,
-    pub receiver: Option<String>,
-    pub params: Vec<TypeRef>,
-    pub modes: Vec<Mode>,
-    pub ret: TypeRef,
-    pub self_mode: Option<Mode>,
-    pub from: Option<ContractOrigin>,
+pub(crate) struct ExternalContract {
+    pub(crate) symbol: String,
+    pub(crate) receiver: Option<String>,
+    pub(crate) params: Vec<TypeRef>,
+    pub(crate) modes: Vec<Mode>,
+    pub(crate) ret: TypeRef,
+    pub(crate) self_mode: Option<Mode>,
+    pub(crate) from: Option<ContractOrigin>,
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct ContractRegistry {
+pub(crate) struct ContractRegistry {
     functions: HashMap<String, ExternalContract>,
     methods: HashMap<(String, String), ExternalContract>,
 }
 
 impl ContractRegistry {
-    pub fn parse(source: &str) -> Result<Self, String> {
+    pub(crate) fn parse(source: &str) -> Result<Self, String> {
         let mut registry = Self::default();
         for (line_index, raw) in source.lines().enumerate() {
             let line = raw.split('#').next().unwrap_or("").trim();
@@ -59,22 +59,22 @@ impl ContractRegistry {
         Ok(registry)
     }
 
-    pub fn standard() -> Self {
+    pub(crate) fn standard() -> Self {
         Self::parse(include_str!("../contracts/externals.vgc"))
             .expect("los contratos estándar de Vega deben ser válidos")
     }
 
-    pub fn function(&self, symbol: &str) -> Option<&ExternalContract> {
+    pub(crate) fn function(&self, symbol: &str) -> Option<&ExternalContract> {
         self.functions.get(symbol)
     }
 
-    pub fn method(&self, receiver: &str, name: &str) -> Option<&ExternalContract> {
+    pub(crate) fn method(&self, receiver: &str, name: &str) -> Option<&ExternalContract> {
         self.methods.get(&(receiver.to_string(), name.to_string()))
     }
 
     /// Indica si existe al menos un método externo con este tipo receptor.
     /// Conserva los contratos exactos de manifiestos estándar.
-    pub fn has_receiver_type(&self, receiver: &str) -> bool {
+    pub(crate) fn has_receiver_type(&self, receiver: &str) -> bool {
         self.methods.keys().any(|(name, _)| name == receiver)
     }
 }

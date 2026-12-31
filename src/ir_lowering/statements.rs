@@ -1,9 +1,20 @@
+use crate::ast::{Expr, Pattern, Stmt, StmtKind};
+use crate::checker::OwnershipAccess;
+use crate::verified_ir::{FrontendStatement, FrontendStatementKind};
+
+use super::FunctionLowerer;
+use super::{is_upper, FrontendPattern, Literal};
+
 impl<'a> FunctionLowerer<'a> {
-    fn lower_statements(&mut self, statements: &[Stmt], scoped: bool) -> Vec<FrontendStatement> {
+    pub(super) fn lower_statements(
+        &mut self,
+        statements: &[Stmt],
+        scoped: bool,
+    ) -> Vec<FrontendStatement> {
         self.lower_statements_with_tail(statements, scoped, false)
     }
 
-    fn lower_statements_with_tail(
+    pub(super) fn lower_statements_with_tail(
         &mut self,
         statements: &[Stmt],
         scoped: bool,
@@ -25,7 +36,7 @@ impl<'a> FunctionLowerer<'a> {
         lowered
     }
 
-    fn lower_statement(
+    pub(super) fn lower_statement(
         &mut self,
         statement: &Stmt,
         implicit_return: bool,
@@ -168,7 +179,7 @@ impl<'a> FunctionLowerer<'a> {
         Some(FrontendStatement { kind })
     }
 
-    fn lower_pattern(&mut self, pattern: &Pattern) -> FrontendPattern {
+    pub(super) fn lower_pattern(&mut self, pattern: &Pattern) -> FrontendPattern {
         match pattern {
             Pattern::Wildcard => FrontendPattern::Wildcard,
             Pattern::Lit(Literal::Bool(value)) => FrontendPattern::Bool(*value),

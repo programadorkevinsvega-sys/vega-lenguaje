@@ -1,5 +1,15 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{
+    location_for_place, rebase_descendants, refine_owner_on_variant_branch,
+    take_owner_with_definitions, transfer_descendants, FlowState, OwnerAction, OwnerDefinition,
+    OwnerId, OwnerIdentityKind, OwnerIdentityRegistry, OwnerLocation, OwnerOrigin, OwnerState,
+};
+use crate::ownership_cfg::LoanId;
+use crate::verified_ir::{LocalId, ValueId};
+
 #[allow(clippy::too_many_arguments)]
-fn apply_action_state(
+pub(super) fn apply_action_state(
     action: &OwnerAction,
     state: &mut FlowState,
     definitions: &BTreeMap<OwnerId, OwnerDefinition>,

@@ -1,4 +1,14 @@
-use super::*;
+use super::c_owned_type;
+use super::err;
+use super::external_generic_symbol;
+use super::external_symbol;
+use super::local_name;
+use super::ssa_name;
+use super::FunctionEmitter;
+use super::ParamMode;
+use super::Result;
+use super::Type;
+use super::ValueId;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_external_call_expression(

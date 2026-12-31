@@ -4,7 +4,7 @@ use crate::ast::*;
 
 use super::{is_rust_ident, is_supported_abi_type, rust_type, Generator};
 
-pub fn generate(program: &Program) -> Result<String, String> {
+pub(crate) fn generate(program: &Program) -> Result<String, String> {
     let mut externs = Vec::new();
     let mut main = None;
 

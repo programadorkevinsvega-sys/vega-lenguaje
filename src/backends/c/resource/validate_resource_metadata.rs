@@ -1,4 +1,5 @@
-fn validate_resource_metadata(
+use super::{specialized_resource_layouts, ResourceSsaModule};
+pub(super) fn validate_resource_metadata(
     resources: &ResourceSsaModule,
 ) -> std::result::Result<Vec<crate::resource_ir::ResourceTypeLayout>, String> {
     use crate::verified_ir::DestructorContract;

@@ -5,7 +5,7 @@ use crate::ffi_toolchain::ResolvedCToolchain;
 use super::*;
 
 impl FfiManifest {
-    pub fn parse_and_validate(json: &str) -> Result<Self, String> {
+    pub(crate) fn parse_and_validate(json: &str) -> Result<Self, String> {
         let manifest: Self = serde_json::from_str(json)
             .map_err(|err| format!("JSON de manifiesto FFI inválido: {err}"))?;
         manifest.validate()?;
@@ -14,7 +14,7 @@ impl FfiManifest {
 
     /// Sella un borrador usando el toolchain C detectado en el entorno y la
     /// interfaz derivada directamente del AST del programa Vega.
-    pub fn seal_c_json(
+    pub(crate) fn seal_c_json(
         json: &str,
         toolchain: &ResolvedCToolchain,
         interface: InterfaceDescriptor,
@@ -37,7 +37,7 @@ impl FfiManifest {
         manifest.to_json_pretty()
     }
 
-    pub fn to_json_pretty(&self) -> Result<String, String> {
+    pub(crate) fn to_json_pretty(&self) -> Result<String, String> {
         serde_json::to_string_pretty(self)
             .map_err(|err| format!("no se pudo serializar el manifiesto FFI: {err}"))
     }
@@ -45,7 +45,7 @@ impl FfiManifest {
     /// Calcula SHA-256 sobre el manifiesto tipado con fingerprint vacío.
     /// El orden de campos está definido por las estructuras Rust y el orden
     /// de arrays es significativo.
-    pub fn calculate_fingerprint(&self) -> Result<String, String> {
+    pub(crate) fn calculate_fingerprint(&self) -> Result<String, String> {
         let mut normalized = self.clone();
         normalized.fingerprint.clear();
         let bytes = serde_json::to_vec(&normalized)
@@ -54,7 +54,7 @@ impl FfiManifest {
         Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
     }
 
-    pub fn refresh_fingerprint(&mut self) -> Result<(), String> {
+    pub(crate) fn refresh_fingerprint(&mut self) -> Result<(), String> {
         self.fingerprint = self.calculate_fingerprint()?;
         Ok(())
     }

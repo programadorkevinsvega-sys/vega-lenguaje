@@ -2,13 +2,13 @@ use super::expressions::{Expr, Literal};
 
 /// Sentencia con la línea (1-based) donde empieza.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Stmt {
-    pub kind: StmtKind,
-    pub line: usize,
+pub(crate) struct Stmt {
+    pub(crate) kind: StmtKind,
+    pub(crate) line: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum StmtKind {
+pub(crate) enum StmtKind {
     /// `var x = ...` o `x: Tipo = ...`.
     Let {
         name: String,
@@ -48,13 +48,13 @@ pub enum StmtKind {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Arm {
-    pub pattern: Pattern,
-    pub body: Vec<Stmt>,
+pub(crate) struct Arm {
+    pub(crate) pattern: Pattern,
+    pub(crate) body: Vec<Stmt>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Pattern {
+pub(crate) enum Pattern {
     Wildcard,
     Lit(Literal),
     /// Nombre suelto: variable nueva o variante sin datos; lo decide el

@@ -42,8 +42,8 @@ fn runtime_retires_each_dynamic_list_and_map_element_id_once() {
     assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
     let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
         .unwrap_or_else(|errors| panic!("lowering verificado: {errors:#?}"));
-    crate::verified_ir::verify(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend verificado");
+    crate::verified_ir::verify_frontend(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let frontend = &module;
     let plans = crate::drop_glue::build_module_drop_plans(
         frontend,
         &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
@@ -79,8 +79,15 @@ fn runtime_retires_each_dynamic_list_and_map_element_id_once() {
         ],
     }));
 
-    let mut generated = generate_verified(&module, &plans)
-        .unwrap_or_else(|errors| panic!("backend C verificado: {errors:#?}"));
+    let mut frontend = module;
+    let mut resources = crate::resource_ir::lower_and_verify(&frontend)
+        .unwrap_or_else(|errors| panic!("Resource SSA: {errors:#?}"));
+    crate::ir_pipeline::attach_runtime_instances(&mut frontend, &mut resources)
+        .unwrap_or_else(|errors| panic!("instancias Runtime: {errors:#?}"));
+    let low_level = crate::resource_ir::lower_to_low_level(&resources);
+    let mut generated =
+        crate::codegen::generate_verified_with_resources(&resources, &low_level, &plans)
+            .unwrap_or_else(|errors| panic!("backend C verificado: {errors:#?}"));
     assert!(
         generated.contains("lg_runtime_retire_id(&v->ids[i]);"),
         "{generated}"

@@ -1,13 +1,19 @@
-struct LowerOwnerOperationContext<'a> {
-    function: &'a FrontendFunction,
-    function_index: u32,
-    layouts: &'a [FrontendTypeLayout],
-    block: &'a crate::ownership_cfg::OwnershipBlock,
-    payloads_emitted: &'a mut BTreeSet<ValueId>,
-    actions: &'a mut Vec<OwnerAction>,
+use std::collections::BTreeSet;
+
+use super::{lower_owner_operation_bindings, lower_owner_operation_calls, OwnerAction};
+use crate::ownership_cfg::OwnershipOperation;
+use crate::verified_ir::{FrontendFunction, FrontendTypeLayout, ValueId};
+
+pub(super) struct LowerOwnerOperationContext<'a> {
+    pub(super) function: &'a FrontendFunction,
+    pub(super) function_index: u32,
+    pub(super) layouts: &'a [FrontendTypeLayout],
+    pub(super) block: &'a crate::ownership_cfg::OwnershipBlock,
+    pub(super) payloads_emitted: &'a mut BTreeSet<ValueId>,
+    pub(super) actions: &'a mut Vec<OwnerAction>,
 }
 
-fn lower_owner_operation_actions(
+pub(super) fn lower_owner_operation_actions(
     context: &mut LowerOwnerOperationContext<'_>,
     operation: &OwnershipOperation,
 ) -> Result<(), String> {
@@ -15,16 +21,14 @@ fn lower_owner_operation_actions(
         OwnershipOperation::Declare { .. }
         | OwnershipOperation::AssignLocal { .. }
         | OwnershipOperation::BindPattern { .. }
-        | OwnershipOperation::AssignPlace { .. } =>
-            lower_owner_operation_bindings(
-                context.function,
-                context.function_index,
-                context.payloads_emitted,
-                context.actions,
-                operation,
-            ),
-        OwnershipOperation::Invoke { .. }
-        | OwnershipOperation::Evaluate(_) =>
+        | OwnershipOperation::AssignPlace { .. } => lower_owner_operation_bindings(
+            context.function,
+            context.function_index,
+            context.payloads_emitted,
+            context.actions,
+            operation,
+        ),
+        OwnershipOperation::Invoke { .. } | OwnershipOperation::Evaluate(_) => {
             lower_owner_operation_calls(
                 context.function,
                 context.function_index,
@@ -33,6 +37,7 @@ fn lower_owner_operation_actions(
                 context.payloads_emitted,
                 context.actions,
                 operation,
-            ),
+            )
+        }
     }
 }

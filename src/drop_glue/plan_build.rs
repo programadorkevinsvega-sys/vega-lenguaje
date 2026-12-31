@@ -1,50 +1,29 @@
-pub fn layout_type_from_ir_type(ty: &crate::verified_ir::Type) -> Result<LayoutType, String> {
-    use crate::verified_ir::{Type, ValueOwnership};
-    match ty {
-        Type::Unit => Ok(LayoutType::Unit),
-        Type::Bool => Ok(LayoutType::Bool),
-        Type::I64 => Ok(LayoutType::I64),
-        Type::F64 => Ok(LayoutType::F64),
-        Type::String => Ok(LayoutType::String),
-        Type::Resource(name) => Ok(LayoutType::Named {
-            name: name.clone(),
-            args: Vec::new(),
-        }),
-        Type::Vega {
-            head,
-            args,
-            ownership,
-        } => {
-            if *ownership == ValueOwnership::View {
-                return Ok(LayoutType::View);
-            }
-            Ok(LayoutType::Named {
-                name: head.clone(),
-                args: args
-                    .iter()
-                    .map(layout_type_from_ir_type)
-                    .collect::<Result<Vec<_>, _>>()?,
-            })
-        }
-        Type::Ref { .. } => Ok(LayoutType::View),
-        Type::Function { .. } => Err("un Drop glue no acepta un tipo Function".into()),
-        Type::Unknown(name) => Err(format!("tipo desconocido '{}' en Drop glue", name)),
-        Type::AnyRead => Err("AnyRead no puede tener Drop glue".into()),
-    }
-}
-
-pub fn compute_layout_for_ir_type(
+use super::layout_model::VerifiedTypeLayouts;
+use super::layout_queries::{
+    compute_type_layout, layout_contains_deferred_async, layout_contains_rust_native_abi,
+};
+use super::layout_support::substitute;
+use super::layout_verifier::verify_type_layouts;
+use super::plan_model::{DropFieldCall, DropGlueBody, DropGluePlan};
+use super::plan_verifier::verify_drop_glue_plans;
+use super::target_layout_model::{ComputedTypeLayout, TargetDataLayout};
+#[cfg(test)]
+use crate::frontend_model::FrontendModule;
+use crate::frontend_model::{FrontendTypeLayout, FrontendTypeLayoutKind, LayoutType};
+pub(crate) use crate::layout_contracts::layout_type_from_ir_type;
+use std::collections::{BTreeMap, BTreeSet};
+pub(crate) fn compute_layout_for_ir_type(
     layouts: &VerifiedTypeLayouts,
-    ty: &crate::verified_ir::Type,
+    ty: &crate::frontend_model::Type,
     target: &TargetDataLayout,
 ) -> Result<ComputedTypeLayout, String> {
     let layout_type = layout_type_from_ir_type(ty)?;
     compute_type_layout(layouts, &layout_type, target)
 }
 
-pub fn build_drop_glue_for_type(
+pub(crate) fn build_drop_glue_for_type(
     layouts: &VerifiedTypeLayouts,
-    ty: &crate::verified_ir::Type,
+    ty: &crate::frontend_model::Type,
 ) -> Result<Option<DropGluePlan>, Vec<String>> {
     let root = layout_type_from_ir_type(ty).map_err(|message| vec![message])?;
     DropGluePlan::build(layouts, root)
@@ -54,7 +33,8 @@ pub fn build_drop_glue_for_type(
 /// monomorphization in a frontend module. This is the bridge from the
 /// compiler's concrete local/parameter types to verified layouts and plans;
 /// backend-specific emission still has to consume the returned plans.
-pub fn build_module_drop_plans(
+#[cfg(test)]
+pub(crate) fn build_module_drop_plans(
     module: &FrontendModule,
     target: &TargetDataLayout,
 ) -> Result<BTreeMap<LayoutType, DropGluePlan>, Vec<String>> {
@@ -89,40 +69,15 @@ pub fn build_module_drop_plans(
 /// Validates type-layout facts carried by the self-contained Resource module.
 /// The conversion is structural and does not consult an AST or frontend
 /// snapshot.
-pub fn verify_resource_type_layouts(
+pub(crate) fn verify_resource_type_layouts(
     layouts: &[crate::resource_ir::ResourceTypeLayout],
 ) -> Result<VerifiedTypeLayouts, Vec<String>> {
-    let frontend_layouts = layouts
-        .iter()
-        .map(|layout| FrontendTypeLayout {
-            name: layout.name.clone(),
-            generic_params: layout.generic_params.clone(),
-            derives_copy: layout.derives_copy,
-            kind: match &layout.kind {
-                crate::resource_ir::ResourceTypeLayoutKind::Struct { fields } => {
-                    FrontendTypeLayoutKind::Struct {
-                        fields: fields.clone(),
-                    }
-                }
-                crate::resource_ir::ResourceTypeLayoutKind::Enum { variants } => {
-                    FrontendTypeLayoutKind::Enum {
-                        variants: variants.clone(),
-                    }
-                }
-                crate::resource_ir::ResourceTypeLayoutKind::Opaque { destructor } => {
-                    FrontendTypeLayoutKind::Opaque {
-                        destructor: destructor.clone(),
-                    }
-                }
-            },
-        })
-        .collect::<Vec<_>>();
-    verify_type_layouts(&frontend_layouts)
+    verify_type_layouts(layouts)
 }
 
 /// Builds concrete Drop plans only from the verified Resource SSA function
 /// signatures/locals/values and its extracted layout metadata.
-pub fn build_resource_module_drop_plans(
+pub(crate) fn build_resource_module_drop_plans(
     module: &crate::resource_ir::ResourceSsaModule,
     target: &TargetDataLayout,
 ) -> Result<BTreeMap<LayoutType, DropGluePlan>, Vec<String>> {
@@ -218,6 +173,7 @@ fn build_drop_plans_for_roots(
     }
 
     if errors.is_empty() {
+        verify_drop_glue_plans(verified_layouts, &plans)?;
         Ok(plans)
     } else {
         errors.sort();

@@ -1,5 +1,11 @@
+use super::analysis_helpers::place_path;
+use super::liveness_support::expr_uses;
+use super::{Checker, Ctx, Env, OwnershipAccess, PlacePath, State, Ty, Var};
+use crate::ast::Expr;
+use std::collections::HashSet;
+
 impl Checker {
-    fn eval(&mut self, e: &Expr, ctx: Ctx, env: &mut Env) {
+    pub(super) fn eval(&mut self, e: &Expr, ctx: Ctx, env: &mut Env) {
         self.record_expression_access(
             e,
             match ctx {

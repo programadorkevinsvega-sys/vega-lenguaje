@@ -1,3 +1,12 @@
+use super::super::transfer_event::transfer_event;
+use super::super::{
+    lower_function, verify, FlowState, FrontendBorrowContract, FrontendExpression,
+    FrontendExpressionKind, FrontendFunction, FrontendStatement, FrontendStatementKind, LocalId,
+    OwnershipCfg, OwnershipEvent, OwnershipTerminator, ParamMode, PlacePath, PlaceState, Type,
+    ValueId,
+};
+use super::support::cfg_fixture;
+
 #[test]
 fn lowers_if_match_while_for_break_continue_and_return_to_real_cfg() {
     let function = cfg_fixture();
@@ -58,7 +67,7 @@ fn verifier_rejects_move_from_read_or_mut_parameter() {
 fn persistent_loan_ends_after_its_holder_last_use() {
     let string_ty = Type::String;
     let view_ty = Type::Ref {
-        kind: crate::verified_ir::BorrowKind::Shared,
+        kind: crate::frontend_model::BorrowKind::Shared,
         pointee: Box::new(Type::String),
     };
     let borrow_contract = FrontendBorrowContract {
@@ -68,7 +77,7 @@ fn persistent_loan_ends_after_its_holder_last_use() {
     };
     let caller = FrontendFunction {
         name: "caller".to_string(),
-        params: vec![crate::verified_ir::FrontendParameter {
+        params: vec![crate::frontend_model::FrontendParameter {
             local: LocalId(0),
             mode: ParamMode::Own,
         }],
@@ -79,14 +88,14 @@ fn persistent_loan_ends_after_its_holder_last_use() {
         return_type: Type::Unit,
         return_origin: None,
         locals: vec![
-            crate::verified_ir::FrontendLocal {
+            crate::frontend_model::FrontendLocal {
                 id: LocalId(0),
                 name: "owned".to_string(),
                 ty: string_ty.clone(),
                 mutable: true,
                 parameter: Some(ParamMode::Own),
             },
-            crate::verified_ir::FrontendLocal {
+            crate::frontend_model::FrontendLocal {
                 id: LocalId(1),
                 name: "view".to_string(),
                 ty: view_ty.clone(),
@@ -98,15 +107,15 @@ fn persistent_loan_ends_after_its_holder_last_use() {
             FrontendExpression {
                 id: ValueId(0),
                 ty: string_ty.clone(),
-                access: crate::verified_ir::FrontendAccess::Read,
+                access: crate::frontend_model::FrontendAccess::Read,
                 kind: FrontendExpressionKind::Local(LocalId(0)),
             },
             FrontendExpression {
                 id: ValueId(1),
                 ty: view_ty.clone(),
-                access: crate::verified_ir::FrontendAccess::Read,
+                access: crate::frontend_model::FrontendAccess::Read,
                 kind: FrontendExpressionKind::Call {
-                    callee: crate::verified_ir::FrontendCallable::Named(
+                    callee: crate::frontend_model::FrontendCallable::Named(
                         "rust_math::borrow_text".to_string(),
                     ),
                     arguments: vec![ValueId(0)],
@@ -118,13 +127,13 @@ fn persistent_loan_ends_after_its_holder_last_use() {
             FrontendExpression {
                 id: ValueId(2),
                 ty: view_ty.clone(),
-                access: crate::verified_ir::FrontendAccess::Read,
+                access: crate::frontend_model::FrontendAccess::Read,
                 kind: FrontendExpressionKind::Local(LocalId(1)),
             },
             FrontendExpression {
                 id: ValueId(3),
                 ty: view_ty,
-                access: crate::verified_ir::FrontendAccess::Read,
+                access: crate::frontend_model::FrontendAccess::Read,
                 kind: FrontendExpressionKind::Local(LocalId(1)),
             },
         ],
@@ -196,7 +205,7 @@ fn persistent_loan_ends_after_its_holder_last_use() {
     // mutable, en lugar de convertirla silenciosamente en compartida.
     let mut mutable_caller = caller.clone();
     let mutable_view_ty = Type::Ref {
-        kind: crate::verified_ir::BorrowKind::Mutable,
+        kind: crate::frontend_model::BorrowKind::Mutable,
         pointee: Box::new(Type::String),
     };
     mutable_caller.locals[1].ty = mutable_view_ty.clone();

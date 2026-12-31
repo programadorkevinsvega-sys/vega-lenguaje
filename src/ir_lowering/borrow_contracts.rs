@@ -1,4 +1,9 @@
-fn collect_borrow_contracts(program: &Program) -> Vec<verified_ir::FrontendBorrowContract> {
+use crate::ast::{Item, Program};
+use crate::verified_ir;
+
+pub(crate) fn collect_borrow_contracts(
+    program: &Program,
+) -> Vec<verified_ir::FrontendBorrowContract> {
     let mut contracts = Vec::new();
     for item in &program.items {
         let Item::Extern(external) = item else {

@@ -1,27 +1,27 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TargetArchitecture {
+pub(crate) enum TargetArchitecture {
     X86_64,
     AArch64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CallingConvention {
+pub(crate) enum CallingConvention {
     SystemV,
     Aapcs64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TargetAbiProfile {
-    pub triple: String,
-    pub architecture: TargetArchitecture,
-    pub pointer_width: u8,
-    pub little_endian: bool,
-    pub stack_alignment: u8,
-    pub calling_convention: CallingConvention,
+pub(crate) struct TargetAbiProfile {
+    pub(crate) triple: String,
+    pub(crate) architecture: TargetArchitecture,
+    pub(crate) pointer_width: u8,
+    pub(crate) little_endian: bool,
+    pub(crate) stack_alignment: u8,
+    pub(crate) calling_convention: CallingConvention,
 }
 
 impl TargetAbiProfile {
-    pub fn x86_64_linux() -> Self {
+    pub(crate) fn x86_64_linux() -> Self {
         Self {
             triple: "x86_64-unknown-linux-gnu".into(),
             architecture: TargetArchitecture::X86_64,
@@ -32,7 +32,7 @@ impl TargetAbiProfile {
         }
     }
 
-    pub fn aarch64_linux() -> Self {
+    pub(crate) fn aarch64_linux() -> Self {
         Self {
             triple: "aarch64-unknown-linux-gnu".into(),
             architecture: TargetArchitecture::AArch64,
@@ -43,7 +43,7 @@ impl TargetAbiProfile {
         }
     }
 
-    pub fn verify(&self) -> Result<(), Vec<String>> {
+    pub(crate) fn verify(&self) -> Result<(), Vec<String>> {
         let mut errors = Vec::new();
         if self.triple.is_empty() {
             errors.push("perfil ABI sin target triple".into());

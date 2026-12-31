@@ -1,84 +1,90 @@
-const MAX_CALL_DEPTH: usize = 64;
+use super::place_helpers::{drop_value_contains_owner, place_is_within};
+use crate::drop_glue::{DropGluePlan, DropPathExit, DropRuntime, DropValue};
+use crate::ownership_cfg::{PlacePath, Projection};
+use crate::verified_ir::{FrontendModule, LayoutType, Type, ValueId};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) const MAX_CALL_DEPTH: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DropOwnerId(pub u64);
+pub(crate) struct DropOwnerId(pub u64);
 
 /// Owner identities for projections relative to a transferred aggregate.
-pub type DropOwnerPathIds = Vec<(Vec<Projection>, DropOwnerId)>;
+pub(crate) type DropOwnerPathIds = Vec<(Vec<Projection>, DropOwnerId)>;
 
 /// Nested owner identities grouped by positional call argument.
-pub type DropArgumentOwnerPathIds = Vec<(usize, DropOwnerPathIds)>;
+pub(crate) type DropArgumentOwnerPathIds = Vec<(usize, DropOwnerPathIds)>;
 
 #[derive(Debug)]
-pub struct DropProgramOwnedValue {
-    pub identity: DropOwnerId,
-    pub value: DropValue,
-    pub child_identities: Vec<(Vec<Projection>, DropOwnerId)>,
+pub(crate) struct DropProgramOwnedValue {
+    pub(crate) identity: DropOwnerId,
+    pub(crate) value: DropValue,
+    pub(crate) child_identities: Vec<(Vec<Projection>, DropOwnerId)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DropCallTrace {
-    pub caller: String,
-    pub call: ValueId,
-    pub callee: String,
-    pub receiver_owner: Option<DropOwnerId>,
-    pub receiver_child_owners: DropOwnerPathIds,
-    pub argument_owners: Vec<(usize, DropOwnerId)>,
-    pub argument_child_owners: DropArgumentOwnerPathIds,
-    pub returned_owner: Option<DropOwnerId>,
-    pub returned_child_owners: DropOwnerPathIds,
+pub(crate) struct DropCallTrace {
+    pub(crate) caller: String,
+    pub(crate) call: ValueId,
+    pub(crate) callee: String,
+    pub(crate) receiver_owner: Option<DropOwnerId>,
+    pub(crate) receiver_child_owners: DropOwnerPathIds,
+    pub(crate) argument_owners: Vec<(usize, DropOwnerId)>,
+    pub(crate) argument_child_owners: DropArgumentOwnerPathIds,
+    pub(crate) returned_owner: Option<DropOwnerId>,
+    pub(crate) returned_child_owners: DropOwnerPathIds,
 }
 
 #[derive(Debug)]
-pub struct DropProgramResult {
-    pub exit: DropPathExit,
-    pub returned: Option<DropProgramOwnedValue>,
-    pub calls: Vec<DropCallTrace>,
-    pub destroyed_owners: Vec<DropOwnerId>,
+pub(crate) struct DropProgramResult {
+    pub(crate) exit: DropPathExit,
+    pub(crate) returned: Option<DropProgramOwnedValue>,
+    pub(crate) calls: Vec<DropCallTrace>,
+    pub(crate) destroyed_owners: Vec<DropOwnerId>,
     /// Frames cleaned after a panic/Unreachable, ordered inner-most first.
-    pub unwound_frames: Vec<String>,
-    pub max_call_depth: usize,
+    pub(crate) unwound_frames: Vec<String>,
+    pub(crate) max_call_depth: usize,
 }
 
-pub type DropProgramPaths = BTreeMap<String, Vec<u32>>;
+pub(crate) type DropProgramPaths = BTreeMap<String, Vec<u32>>;
 
 #[derive(Debug)]
-struct PendingValue {
-    source: PlacePath,
-    ty: Type,
-    value: DropValue,
-    owners: BTreeMap<Vec<Projection>, DropOwnerId>,
+pub(crate) struct PendingValue {
+    pub(crate) source: PlacePath,
+    pub(crate) ty: Type,
+    pub(crate) value: DropValue,
+    pub(crate) owners: BTreeMap<Vec<Projection>, DropOwnerId>,
 }
 
 #[derive(Default)]
-struct PendingCallTransfers {
-    receiver: Option<PendingValue>,
-    arguments: BTreeMap<usize, PendingValue>,
+pub(crate) struct PendingCallTransfers {
+    pub(crate) receiver: Option<PendingValue>,
+    pub(crate) arguments: BTreeMap<usize, PendingValue>,
 }
 
-struct FrameOutcome {
-    exit: DropPathExit,
-    returned: Option<PendingValue>,
+pub(crate) struct FrameOutcome {
+    pub(crate) exit: DropPathExit,
+    pub(crate) returned: Option<PendingValue>,
 }
 
-struct ExecutionContext<'a, R: DropRuntime> {
-    module: &'a FrontendModule,
-    paths: &'a DropProgramPaths,
-    plans: &'a BTreeMap<LayoutType, DropGluePlan>,
-    runtime: &'a mut R,
-    state: &'a mut ExecutionState,
+pub(crate) struct ExecutionContext<'a, R: DropRuntime> {
+    pub(crate) module: &'a FrontendModule,
+    pub(crate) paths: &'a DropProgramPaths,
+    pub(crate) plans: &'a BTreeMap<LayoutType, DropGluePlan>,
+    pub(crate) runtime: &'a mut R,
+    pub(crate) state: &'a mut ExecutionState,
 }
 
 #[derive(Default)]
-struct ExecutionState {
-    next_owner_id: u64,
-    active: BTreeSet<DropOwnerId>,
-    in_transit: BTreeSet<DropOwnerId>,
-    destroyed: BTreeSet<DropOwnerId>,
-    escaped: BTreeSet<DropOwnerId>,
-    calls: Vec<DropCallTrace>,
-    unwound_frames: Vec<String>,
-    max_call_depth: usize,
+pub(crate) struct ExecutionState {
+    pub(crate) next_owner_id: u64,
+    pub(crate) active: BTreeSet<DropOwnerId>,
+    pub(crate) in_transit: BTreeSet<DropOwnerId>,
+    pub(crate) destroyed: BTreeSet<DropOwnerId>,
+    pub(crate) escaped: BTreeSet<DropOwnerId>,
+    pub(crate) calls: Vec<DropCallTrace>,
+    pub(crate) unwound_frames: Vec<String>,
+    pub(crate) max_call_depth: usize,
 }
 
 impl ExecutionState {
@@ -91,7 +97,7 @@ impl ExecutionState {
         id
     }
 
-    fn register_owner_tree(
+    pub(super) fn register_owner_tree(
         &mut self,
         place: &PlacePath,
         value: &DropValue,
@@ -150,9 +156,9 @@ impl ExecutionState {
             // Option/Result/List/Map have no statically addressable child
             // projection in PlacePath v0; retain their aggregate identity.
             DropValue::Unit
-            | DropValue::Bool(_)
-            | DropValue::I64(_)
-            | DropValue::F64(_)
+            | DropValue::Bool
+            | DropValue::I64
+            | DropValue::F64
             | DropValue::String(_)
             | DropValue::StringBuffer { .. }
             | DropValue::Error(_)
@@ -167,7 +173,7 @@ impl ExecutionState {
         }
     }
 
-    fn take_owner_subtree(
+    pub(super) fn take_owner_subtree(
         &mut self,
         source: &PlacePath,
         owners: &mut BTreeMap<PlacePath, DropOwnerId>,
@@ -204,7 +210,7 @@ impl ExecutionState {
         Ok(relative)
     }
 
-    fn install_owner_subtree(
+    pub(super) fn install_owner_subtree(
         &mut self,
         destination: &PlacePath,
         relative: BTreeMap<Vec<Projection>, DropOwnerId>,
@@ -235,7 +241,7 @@ impl ExecutionState {
         Ok(())
     }
 
-    fn mark_destroyed(
+    pub(super) fn mark_destroyed(
         &mut self,
         place: &PlacePath,
         owners: &mut BTreeMap<PlacePath, DropOwnerId>,
@@ -261,7 +267,7 @@ impl ExecutionState {
         Ok(())
     }
 
-    fn escape_returned(&mut self, value: &PendingValue) -> Result<(), String> {
+    pub(super) fn escape_returned(&mut self, value: &PendingValue) -> Result<(), String> {
         for id in value.owners.values() {
             if !self.in_transit.remove(id) {
                 return Err(format!(
@@ -274,4 +280,3 @@ impl ExecutionState {
         Ok(())
     }
 }
-

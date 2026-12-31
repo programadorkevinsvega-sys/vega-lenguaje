@@ -1,19 +1,23 @@
-use super::*;
+use super::super::{
+    FrontendExpression, FrontendExpressionKind, FrontendFunction, FrontendPattern,
+    FrontendStatement, FrontendStatementKind, LocalId, OwnershipBlock, OwnershipCfg,
+    OwnershipEvent, OwnershipInstruction, OwnershipTerminator, ParamMode, PlacePath, Type, ValueId,
+};
 
-fn cfg_fixture() -> FrontendFunction {
+pub(super) fn cfg_fixture() -> FrontendFunction {
     let list_ty = Type::Vega {
         head: "List".to_string(),
         args: vec![Type::I64],
-        ownership: crate::verified_ir::ValueOwnership::Owned,
+        ownership: crate::frontend_model::ValueOwnership::Owned,
     };
     FrontendFunction {
         name: "cfg_fixture".to_string(),
         params: vec![
-            crate::verified_ir::FrontendParameter {
+            crate::frontend_model::FrontendParameter {
                 local: LocalId(0),
                 mode: ParamMode::Read,
             },
-            crate::verified_ir::FrontendParameter {
+            crate::frontend_model::FrontendParameter {
                 local: LocalId(1),
                 mode: ParamMode::Own,
             },
@@ -25,21 +29,21 @@ fn cfg_fixture() -> FrontendFunction {
         return_type: Type::Unit,
         return_origin: None,
         locals: vec![
-            crate::verified_ir::FrontendLocal {
+            crate::frontend_model::FrontendLocal {
                 id: LocalId(0),
                 name: "condition".to_string(),
                 ty: Type::Bool,
                 mutable: false,
                 parameter: Some(ParamMode::Read),
             },
-            crate::verified_ir::FrontendLocal {
+            crate::frontend_model::FrontendLocal {
                 id: LocalId(1),
                 name: "items".to_string(),
                 ty: list_ty,
                 mutable: true,
                 parameter: Some(ParamMode::Own),
             },
-            crate::verified_ir::FrontendLocal {
+            crate::frontend_model::FrontendLocal {
                 id: LocalId(2),
                 name: "item".to_string(),
                 ty: Type::I64,
@@ -51,7 +55,7 @@ fn cfg_fixture() -> FrontendFunction {
             FrontendExpression {
                 id: ValueId(0),
                 ty: Type::Bool,
-                access: crate::verified_ir::FrontendAccess::Read,
+                access: crate::frontend_model::FrontendAccess::Read,
                 kind: FrontendExpressionKind::Local(LocalId(0)),
             },
             FrontendExpression {
@@ -59,9 +63,9 @@ fn cfg_fixture() -> FrontendFunction {
                 ty: Type::Vega {
                     head: "List".to_string(),
                     args: vec![Type::I64],
-                    ownership: crate::verified_ir::ValueOwnership::Owned,
+                    ownership: crate::frontend_model::ValueOwnership::Owned,
                 },
-                access: crate::verified_ir::FrontendAccess::Read,
+                access: crate::frontend_model::FrontendAccess::Read,
                 kind: FrontendExpressionKind::Local(LocalId(1)),
             },
         ],
@@ -114,7 +118,7 @@ fn cfg_fixture() -> FrontendFunction {
     }
 }
 
-fn branch_drop_cfg(function: &FrontendFunction, join_drop_count: usize) -> OwnershipCfg {
+pub(super) fn branch_drop_cfg(function: &FrontendFunction, join_drop_count: usize) -> OwnershipCfg {
     let place = PlacePath::root(LocalId(1));
     let ty = function.locals[1].ty.clone();
     let join_instructions: Vec<OwnershipInstruction> = (0..join_drop_count)

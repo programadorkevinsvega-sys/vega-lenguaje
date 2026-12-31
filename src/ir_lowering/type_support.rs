@@ -1,4 +1,5 @@
-fn collect_module_names(program: &Program) -> HashSet<String> {
+use super::{Item, Program};
+pub(super) fn collect_module_names(program: &Program) -> HashSet<String> {
     let mut modules = HashSet::new();
     for item in &program.items {
         match item {
@@ -16,7 +17,7 @@ fn collect_module_names(program: &Program) -> HashSet<String> {
     modules
 }
 
-fn collect_copy_types(program: &Program) -> HashSet<String> {
+pub(super) fn collect_copy_types(program: &Program) -> HashSet<String> {
     let mut names: HashSet<String> = [
         "Unit", "Bool", "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16",
         "UInt32", "UInt64", "Float", "Float32", "Float64", "Char",
@@ -38,13 +39,13 @@ fn collect_copy_types(program: &Program) -> HashSet<String> {
     names
 }
 
-fn derives_copy(attrs: &[ast::Attr]) -> bool {
+pub(crate) fn derives_copy(attrs: &[ast::Attr]) -> bool {
     attrs.iter().any(|attribute| {
         attribute.name == "derive" && attribute.args.iter().any(|trait_name| trait_name == "Copy")
     })
 }
 
-fn param_mode(mode: Mode) -> ParamMode {
+pub(super) fn param_mode(mode: Mode) -> ParamMode {
     match mode {
         Mode::Read => ParamMode::Read,
         Mode::Mut => ParamMode::Mut,
@@ -52,7 +53,7 @@ fn param_mode(mode: Mode) -> ParamMode {
     }
 }
 
-fn param_mode_from_access(access: OwnershipAccess) -> ParamMode {
+pub(super) fn param_mode_from_access(access: OwnershipAccess) -> ParamMode {
     match access {
         OwnershipAccess::Read => ParamMode::Read,
         OwnershipAccess::Mut => ParamMode::Mut,
@@ -60,7 +61,7 @@ fn param_mode_from_access(access: OwnershipAccess) -> ParamMode {
     }
 }
 
-fn frontend_access(access: OwnershipAccess) -> FrontendAccess {
+pub(crate) fn frontend_access(access: OwnershipAccess) -> FrontendAccess {
     match access {
         OwnershipAccess::Read => FrontendAccess::Read,
         OwnershipAccess::Mut => FrontendAccess::Mut,
@@ -68,6 +69,11 @@ fn frontend_access(access: OwnershipAccess) -> FrontendAccess {
     }
 }
 
-fn is_upper(name: &str) -> bool {
+pub(crate) fn is_upper(name: &str) -> bool {
     name.chars().next().is_some_and(char::is_uppercase)
 }
+use std::collections::HashSet;
+
+use crate::ast::{self, Mode};
+use crate::checker::OwnershipAccess;
+use crate::verified_ir::{FrontendAccess, ParamMode};

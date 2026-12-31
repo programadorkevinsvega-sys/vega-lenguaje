@@ -10,7 +10,7 @@ pub(super) fn specialize_functions(
     Ok(specialize_functions_with_metadata(functions)?.functions)
 }
 
-pub fn specialize_functions_with_metadata(
+pub(crate) fn specialize_functions_with_metadata(
     functions: Vec<FrontendFunction>,
 ) -> Result<SpecializationOutput, Vec<String>> {
     let mut templates = BTreeMap::new();

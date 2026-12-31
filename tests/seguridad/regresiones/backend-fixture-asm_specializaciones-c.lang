@@ -1,0 +1,14 @@
+fn main():
+    var flags: List[Bool] = [true, false]
+    print(flags.len())
+
+    var labels: Map[Int, String] = {1: "one", 2: "two"}
+    print(labels.len())
+    labels.insert(3, "three")
+    print(labels.len())
+    var copied: Map[Int, String] = labels.clone()
+    labels.clear()
+    print(copied.len())
+    copied = labels.clone()
+    labels.clear()
+    print(copied.len())

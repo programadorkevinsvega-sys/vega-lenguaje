@@ -20,3 +20,4 @@ fn main():
     copia = inv.clone()
     inv.clear()
     print(to_string(copia.len()) + " " + to_string(inv.len()))
+    print(copia[2])

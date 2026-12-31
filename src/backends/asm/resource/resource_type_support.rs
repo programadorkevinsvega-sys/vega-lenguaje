@@ -1,4 +1,11 @@
-fn is_supported_list_type(ty: &Type) -> bool {
+use super::imports::{
+    drop_body_for_layout, is_list_type, is_map_type, is_nominal_struct_type,
+    is_supported_struct_type, layout_words, list_element_type, map_types, record_words,
+    struct_fields_for_type, type_from_layout, BTreeMap, BTreeSet, LayoutType, ParamMode, Type,
+    LIST_I64_WORDS, MAP_I64_WORDS, STRING_WORDS,
+};
+
+pub(super) fn is_supported_list_type(ty: &Type) -> bool {
     let Some(element) = list_element_type(ty) else {
         return false;
     };
@@ -11,7 +18,7 @@ fn is_supported_list_type(ty: &Type) -> bool {
     }
 }
 
-fn is_supported_map_type(ty: &Type) -> bool {
+pub(super) fn is_supported_map_type(ty: &Type) -> bool {
     let Some((key, value)) = map_types(ty) else {
         return false;
     };
@@ -25,14 +32,29 @@ fn is_supported_map_type(ty: &Type) -> bool {
         }
 }
 
-fn option_payload_type(ty: &Type) -> Option<&Type> {
+pub(super) fn is_cloneable_map_type(ty: &Type) -> bool {
+    let Some((key, value)) = map_types(ty) else {
+        return false;
+    };
+    is_map_type(ty) && matches!(key, Type::I64 | Type::String) && is_cloneable_map_value(value)
+}
+
+fn is_cloneable_map_value(ty: &Type) -> bool {
+    matches!(ty, Type::I64 | Type::Bool | Type::String)
+        || list_element_type(ty).is_some_and(is_cloneable_map_value)
+        || map_types(ty).is_some_and(|(key, value)| {
+            matches!(key, Type::I64 | Type::String) && is_cloneable_map_value(value)
+        })
+}
+
+pub(super) fn option_payload_type(ty: &Type) -> Option<&Type> {
     match ty {
         Type::Vega { head, args, .. } if head == "Option" && args.len() == 1 => args.first(),
         _ => None,
     }
 }
 
-fn result_types(ty: &Type) -> Option<(&Type, &Type)> {
+pub(super) fn result_types(ty: &Type) -> Option<(&Type, &Type)> {
     match ty {
         Type::Vega { head, args, .. } if head == "Result" && args.len() == 2 => {
             Some((&args[0], &args[1]))
@@ -41,12 +63,12 @@ fn result_types(ty: &Type) -> Option<(&Type, &Type)> {
     }
 }
 
-fn is_error_type(ty: &Type) -> bool {
+pub(super) fn is_error_type(ty: &Type) -> bool {
     matches!(ty, Type::Resource(name) if name == "Error")
         || matches!(ty, Type::Vega { head, args, .. } if head == "Error" && args.is_empty())
 }
 
-fn result_payload_supported(
+pub(super) fn result_payload_supported(
     ty: &Type,
     plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
 ) -> bool {
@@ -62,7 +84,7 @@ fn result_payload_supported(
         })
 }
 
-fn is_supported_result_type(
+pub(super) fn is_supported_result_type(
     ty: &Type,
     plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
 ) -> bool {
@@ -80,7 +102,7 @@ fn is_supported_result_type(
     })
 }
 
-fn is_supported_option_type(ty: &Type) -> bool {
+pub(super) fn is_supported_option_type(ty: &Type) -> bool {
     option_payload_type(ty).is_some_and(|payload| {
         matches!(payload, Type::I64 | Type::Bool)
             || *payload == Type::String
@@ -89,7 +111,7 @@ fn is_supported_option_type(ty: &Type) -> bool {
     })
 }
 
-fn frame_width(
+pub(super) fn frame_width(
     ty: &Type,
     mode: Option<ParamMode>,
     plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
@@ -117,7 +139,7 @@ fn frame_width(
     }
 }
 
-fn result_payload_words(
+pub(super) fn result_payload_words(
     ty: &Type,
     plans: &BTreeMap<LayoutType, crate::drop_glue::DropGluePlan>,
 ) -> Option<usize> {
@@ -127,7 +149,7 @@ fn result_payload_words(
     layout_words(&layout_type(ty)?, plans)
 }
 
-fn layout_type(ty: &Type) -> Option<LayoutType> {
+pub(super) fn layout_type(ty: &Type) -> Option<LayoutType> {
     match ty {
         Type::Bool => Some(LayoutType::Bool),
         Type::I64 => Some(LayoutType::I64),
@@ -145,7 +167,7 @@ fn layout_type(ty: &Type) -> Option<LayoutType> {
     }
 }
 
-fn list_type_for(element: &Type) -> Type {
+pub(super) fn list_type_for(element: &Type) -> Type {
     Type::Vega {
         head: "List".into(),
         args: vec![element.clone()],
@@ -153,7 +175,7 @@ fn list_type_for(element: &Type) -> Type {
     }
 }
 
-fn collect_runtime_types(
+pub(super) fn collect_runtime_types(
     ty: &Type,
     maps: &mut BTreeSet<Type>,
     lists: &mut BTreeSet<Type>,
@@ -198,4 +220,3 @@ fn collect_runtime_types(
         }
     }
 }
-

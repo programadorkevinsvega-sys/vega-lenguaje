@@ -1,4 +1,13 @@
-use super::*;
+use super::c_move_symbol;
+use super::c_owned_drop;
+use super::err;
+use super::local_name;
+use super::option_payload_type;
+use super::result_types;
+use super::ssa_name;
+use super::FunctionEmitter;
+use super::Result;
+use super::Type;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_try_terminator(

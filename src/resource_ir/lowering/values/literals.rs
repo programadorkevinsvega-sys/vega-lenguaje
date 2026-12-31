@@ -1,8 +1,8 @@
 use super::super::LoweringState;
+use crate::frontend_model::LocalId;
+use crate::frontend_model::{FrontendExpressionKind, Type, ValueId};
 use crate::resource_ir::{allocation_id, string_payload, ContainerKind, DynamicElementId};
-use crate::resource_ir::{ElementRole, ResourceInstruction};
-use crate::verified_ir::LocalId;
-use crate::verified_ir::{FrontendExpressionKind, Type, ValueId};
+use crate::resource_ir::{ElementRole, ResourceInstruction, ResourceInstructionKind};
 
 pub(super) fn emit_literal_value(
     state: &LoweringState<'_>,
@@ -32,14 +32,17 @@ pub(super) fn emit_literal_value(
                         id.0
                     )
                 })?;
-            output.push(ResourceInstruction::AllocateString {
-                allocation: allocation_id(state.function_index, id),
-                value: id,
-                owner_slot,
-                owner,
-                bytes,
-                byte_len,
-                capacity: byte_len,
+            output.push(ResourceInstruction {
+                result: None,
+                kind: ResourceInstructionKind::AllocateString {
+                    allocation: allocation_id(state.function_index, id),
+                    value: id,
+                    owner_slot,
+                    owner,
+                    bytes,
+                    byte_len,
+                    capacity: byte_len,
+                },
             });
         }
         FrontendExpressionKind::List(items) => {
@@ -50,23 +53,29 @@ pub(super) fn emit_literal_value(
                     id.0
                 ));
             }
-            output.push(ResourceInstruction::Allocate {
-                allocation: allocation_id(state.function_index, id),
-                value: id,
-                owner_slot,
-                kind: ContainerKind::List,
-                capacity: u32::try_from(items.len())
-                    .map_err(|_| "List literal excede el límite de IR".to_string())?,
+            output.push(ResourceInstruction {
+                result: None,
+                kind: ResourceInstructionKind::Allocate {
+                    allocation: allocation_id(state.function_index, id),
+                    value: id,
+                    owner_slot,
+                    kind: ContainerKind::List,
+                    capacity: u32::try_from(items.len())
+                        .map_err(|_| "List literal excede el límite de IR".to_string())?,
+                },
             });
             for (ordinal, element) in items.iter().enumerate() {
-                output.push(ResourceInstruction::ListInsert {
-                    container: id,
-                    element: *element,
-                    id: DynamicElementId {
+                output.push(ResourceInstruction {
+                    result: None,
+                    kind: ResourceInstructionKind::ListInsert {
                         container: id,
-                        ordinal: u32::try_from(ordinal)
-                            .map_err(|_| "demasiados elementos en List".to_string())?,
-                        role: ElementRole::ListValue,
+                        element: *element,
+                        id: DynamicElementId {
+                            container: id,
+                            ordinal: u32::try_from(ordinal)
+                                .map_err(|_| "demasiados elementos en List".to_string())?,
+                            role: ElementRole::ListValue,
+                        },
                     },
                 });
             }
@@ -79,30 +88,36 @@ pub(super) fn emit_literal_value(
                     id.0
                 ));
             }
-            output.push(ResourceInstruction::Allocate {
-                allocation: allocation_id(state.function_index, id),
-                value: id,
-                owner_slot,
-                kind: ContainerKind::Map,
-                capacity: u32::try_from(entries.len())
-                    .map_err(|_| "Map literal excede el límite de IR".to_string())?,
+            output.push(ResourceInstruction {
+                result: None,
+                kind: ResourceInstructionKind::Allocate {
+                    allocation: allocation_id(state.function_index, id),
+                    value: id,
+                    owner_slot,
+                    kind: ContainerKind::Map,
+                    capacity: u32::try_from(entries.len())
+                        .map_err(|_| "Map literal excede el límite de IR".to_string())?,
+                },
             });
             for (ordinal, (key, value)) in entries.iter().enumerate() {
                 let ordinal =
                     u32::try_from(ordinal).map_err(|_| "demasiadas entradas en Map".to_string())?;
-                output.push(ResourceInstruction::MapInsert {
-                    container: id,
-                    key: *key,
-                    value: *value,
-                    key_id: DynamicElementId {
+                output.push(ResourceInstruction {
+                    result: None,
+                    kind: ResourceInstructionKind::MapInsert {
                         container: id,
-                        ordinal,
-                        role: ElementRole::MapKey,
-                    },
-                    value_id: DynamicElementId {
-                        container: id,
-                        ordinal,
-                        role: ElementRole::MapValue,
+                        key: *key,
+                        value: *value,
+                        key_id: DynamicElementId {
+                            container: id,
+                            ordinal,
+                            role: ElementRole::MapKey,
+                        },
+                        value_id: DynamicElementId {
+                            container: id,
+                            ordinal,
+                            role: ElementRole::MapValue,
+                        },
                     },
                 });
             }

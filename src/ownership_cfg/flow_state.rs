@@ -1,19 +1,56 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::join_place_state::join_place_state;
+use super::place_state::PlaceState;
+use super::{LoanId, LocalId, PlacePath};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LoanKind {
+    Shared,
+    Mutable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ActiveLoan {
+    pub(super) origins: BTreeSet<PlacePath>,
+    pub(super) kind: LoanKind,
+    pub(super) holder: Option<LocalId>,
+    /// IDs creados en ramas distintas que convergieron en la misma vista.
+    pub(super) ids: BTreeSet<LoanId>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct LoanRequest<'a> {
+    pub(super) id: LoanId,
+    pub(super) origin: &'a PlacePath,
+    pub(super) holder: Option<LocalId>,
+    pub(super) kind: LoanKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub(super) struct FlowState {
+    pub(super) places: BTreeMap<PlacePath, PlaceState>,
+    pub(super) loans: BTreeMap<LoanId, ActiveLoan>,
+    pub(super) variants: BTreeMap<PlacePath, String>,
+    pub(super) incompatible_loans: bool,
+}
+
 impl FlowState {
-    fn root_state(&self, local: LocalId) -> PlaceState {
+    pub(super) fn root_state(&self, local: LocalId) -> PlaceState {
         self.places
             .get(&PlacePath::root(local))
             .copied()
             .unwrap_or(PlaceState::Uninitialized)
     }
 
-    fn state_of(&self, place: &PlacePath) -> PlaceState {
+    pub(super) fn state_of(&self, place: &PlacePath) -> PlaceState {
         if let Some(state) = self.places.get(place) {
             return *state;
         }
         self.root_state(place.local)
     }
 
-    fn join(&self, other: &Self) -> Self {
+    pub(super) fn join(&self, other: &Self) -> Self {
         let mut places = BTreeMap::new();
         let mut keys = BTreeSet::new();
         keys.extend(self.places.keys().cloned());
@@ -123,11 +160,11 @@ impl FlowState {
         }
     }
 
-    fn contains_loan(&self, id: LoanId) -> bool {
+    pub(super) fn contains_loan(&self, id: LoanId) -> bool {
         self.loans.values().any(|loan| loan.ids.contains(&id))
     }
 
-    fn remove_loan(&mut self, id: LoanId) -> Option<ActiveLoan> {
+    pub(super) fn remove_loan(&mut self, id: LoanId) -> Option<ActiveLoan> {
         let key = self
             .loans
             .iter()

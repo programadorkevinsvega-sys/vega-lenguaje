@@ -1,4 +1,16 @@
-use super::*;
+use crate::verified_ir::{
+    verify, BasicBlock, BlockId, Diagnostic, Function, Instruction, InstructionKind, LocalDecl,
+    Parameter, ScalarLowLevelModule, Terminator, Type, ValueDef, ValueId,
+};
+
+#[path = "tests/cases_01.rs"]
+mod cases_01;
+#[path = "tests/cases_02.rs"]
+mod cases_02;
+#[path = "tests/cases_03.rs"]
+mod cases_03;
+#[path = "tests/frontend_module_verification.rs"]
+mod frontend_module_verification;
 
 fn def(id: u32, ty: Type) -> Option<ValueDef> {
     Some(ValueDef {
@@ -45,11 +57,8 @@ fn function(
 }
 
 fn verified(function: Function) -> Result<(), Vec<Diagnostic>> {
-    verify(&Module {
+    verify(&ScalarLowLevelModule {
         functions: vec![function],
-        frontend: None,
-        resource_ssa: None,
-        resource_low_level: None,
     })
 }
 
@@ -58,7 +67,3 @@ fn has_error(result: Result<(), Vec<Diagnostic>>, fragment: &str) -> bool {
         .err()
         .is_some_and(|errors| errors.iter().any(|error| error.message.contains(fragment)))
 }
-
-include!("tests/cases_01.rs");
-include!("tests/cases_02.rs");
-include!("tests/cases_03.rs");

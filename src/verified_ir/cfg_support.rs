@@ -1,4 +1,4 @@
-fn build_cfg(
+pub(super) fn build_cfg(
     function: &Function,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> (Vec<Vec<BlockId>>, Vec<Vec<BlockId>>, bool) {
@@ -57,7 +57,7 @@ fn build_cfg(
     (predecessors, successors, valid)
 }
 
-fn reachable_blocks(entry: BlockId, successors: &[Vec<BlockId>]) -> BTreeSet<BlockId> {
+pub(super) fn reachable_blocks(entry: BlockId, successors: &[Vec<BlockId>]) -> BTreeSet<BlockId> {
     let mut reachable = BTreeSet::new();
     let mut queue = VecDeque::new();
     queue.push_back(entry);
@@ -73,7 +73,7 @@ fn reachable_blocks(entry: BlockId, successors: &[Vec<BlockId>]) -> BTreeSet<Blo
     reachable
 }
 
-fn compute_dominators(
+pub(super) fn compute_dominators(
     entry: BlockId,
     predecessors: &[Vec<BlockId>],
     reachable: &BTreeSet<BlockId>,
@@ -112,3 +112,5 @@ fn compute_dominators(
     }
     dominators
 }
+use super::{BlockId, Diagnostic, Function, Terminator};
+use std::collections::{BTreeSet, VecDeque};

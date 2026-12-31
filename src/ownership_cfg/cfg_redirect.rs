@@ -1,4 +1,6 @@
-fn redirect_edge(terminator: &mut OwnershipTerminator, old: u32, new: u32) {
+use super::OwnershipTerminator;
+
+pub(super) fn redirect_edge(terminator: &mut OwnershipTerminator, old: u32, new: u32) {
     match terminator {
         OwnershipTerminator::Jump(target) if *target == old => *target = new,
         OwnershipTerminator::Branch {

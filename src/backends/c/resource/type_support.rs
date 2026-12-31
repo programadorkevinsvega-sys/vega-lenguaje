@@ -1,4 +1,6 @@
-use super::*;
+use super::ident;
+use super::BTreeSet;
+use super::Type;
 
 pub(super) fn is_list_i64(ty: &Type) -> bool {
     matches!(
@@ -190,6 +192,20 @@ pub(super) fn is_supported_map(ty: &Type) -> bool {
     ) && map_types(ty).is_some_and(|(key, value)| {
         matches!(key, Type::I64 | Type::String) && supported_map_value(value)
     })
+}
+
+pub(super) fn is_cloneable_map(ty: &Type) -> bool {
+    map_types(ty).is_some_and(|(key, value)| {
+        matches!(key, Type::I64 | Type::String) && is_cloneable_map_value(value)
+    })
+}
+
+fn is_cloneable_map_value(ty: &Type) -> bool {
+    matches!(ty, Type::I64 | Type::Bool | Type::String)
+        || list_element_type(ty).is_some_and(is_cloneable_map_value)
+        || map_types(ty).is_some_and(|(key, value)| {
+            matches!(key, Type::I64 | Type::String) && is_cloneable_map_value(value)
+        })
 }
 
 pub(super) fn result_types(ty: &Type) -> Option<(&Type, &Type)> {

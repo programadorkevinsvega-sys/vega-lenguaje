@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 const PROTOCOL_VERSION: &str = "2025-11-25";
 
-pub fn serve() -> Result<(), String> {
+pub(crate) fn serve() -> Result<(), String> {
     let workspace = std::env::current_dir()
         .and_then(|path| path.canonicalize())
         .map_err(|error| format!("no se pudo resolver workspace: {error}"))?;

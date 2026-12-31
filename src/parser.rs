@@ -20,10 +20,10 @@ mod signatures;
 mod statements;
 
 #[derive(Debug)]
-pub struct ParseError {
-    pub msg: String,
-    pub line: usize,
-    pub col: usize,
+pub(crate) struct ParseError {
+    pub(crate) msg: String,
+    pub(crate) line: usize,
+    pub(crate) col: usize,
 }
 
 impl fmt::Display for ParseError {
@@ -40,13 +40,13 @@ impl std::error::Error for ParseError {}
 
 type PResult<T> = Result<T, ParseError>;
 
-pub struct Parser {
+pub(crate) struct Parser {
     tokens: Vec<Token>,
     pos: usize,
 }
 
 impl Parser {
-    pub fn new(mut tokens: Vec<Token>) -> Self {
+    pub(crate) fn new(mut tokens: Vec<Token>) -> Self {
         if tokens.is_empty() {
             tokens.push(Token {
                 kind: K::Eof,
@@ -57,7 +57,7 @@ impl Parser {
         Parser { tokens, pos: 0 }
     }
 
-    pub fn parse_program(&mut self) -> PResult<Program> {
+    pub(crate) fn parse_program(&mut self) -> PResult<Program> {
         let mut items = Vec::new();
         while !self.check(&K::Eof) {
             items.push(self.item()?);

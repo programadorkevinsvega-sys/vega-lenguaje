@@ -1,9 +1,29 @@
-use super::*;
+use super::auxiliary_list_types;
+use super::is_error_type;
+use super::is_list_string;
+use super::is_nominal_owned_type;
+use super::is_supported_list;
+use super::is_supported_map;
+use super::is_supported_option;
+use super::is_supported_recursive_list;
+use super::is_supported_result;
+use super::known_resource_function_names;
+use super::list_elements_have_verified_struct_layout;
+use super::method_call_support_error;
+use super::named_call_support_error;
+use super::resource_instruction_error;
+use super::resource_layout_name_sets;
+use super::resource_terminator_error;
+use super::resource_value_support_error;
+use super::validate_resource_metadata;
+use super::ParamMode;
+use super::ResourceSsaModule;
+use super::Type;
 
 /// Selects the AST-free emitter only when every declaration, expression,
 /// terminator and Resource SSA instruction belongs to the implemented subset.
 /// This is a capability predicate, not permission to fall back to AST codegen.
-pub fn support_error(resources: &ResourceSsaModule) -> Option<String> {
+pub(crate) fn support_error(resources: &ResourceSsaModule) -> Option<String> {
     use crate::verified_ir::ValueOwnership;
     let metadata = &resources.metadata;
     let concrete_layouts = match validate_resource_metadata(resources) {

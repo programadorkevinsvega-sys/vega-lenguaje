@@ -1,5 +1,5 @@
 impl<'a> ScalarSsaLowerer<'a> {
-    fn lower_terminator(
+    pub(crate) fn lower_terminator(
         &mut self,
         block: u32,
         terminator: &crate::ownership_cfg::OwnershipTerminator,
@@ -52,6 +52,9 @@ impl<'a> ScalarSsaLowerer<'a> {
                 );
                 Terminator::Unreachable
             }
-            }
         }
+    }
 }
+use super::super::super::{BlockId, Instruction, Terminator, ValueId};
+use super::BTreeMap;
+use super::ScalarSsaLowerer;

@@ -125,3 +125,9 @@ fn main():
     let errors = errores(source);
     assert!(errors.is_empty(), "{:?}", errors);
 }
+use super::super::liveness::compute_live_after;
+use super::support::{contiene, errores, CONSUMIR};
+use super::{
+    Access, Checker, Env, Expr, HashMap, HashSet, Lexer, Loan, LoanKind, Parser, PlacePath,
+};
+use crate::ast::{Item, StmtKind};

@@ -1,8 +1,8 @@
-use super::*;
-use crate::resource_ir::{ResourceAccess, ResourceValue, ResourceValueOperation};
-use crate::verified_ir::{Constant, InstructionKind};
+use super::imports::{OwnershipTerminator, Type};
+use crate::resource_ir::ResourceInstructionKind;
+use crate::resource_ir::{ResourceValue, ResourceValueOperation};
 
-fn fixture_resources(path: &std::path::Path) -> crate::resource_ir::ResourceSsaModule {
+pub(super) fn fixture_resources(path: &std::path::Path) -> crate::resource_ir::ResourceSsaModule {
     let source = std::fs::read_to_string(path).expect("read fixture");
     let tokens = crate::lexer::Lexer::new(&source)
         .tokenize()
@@ -22,14 +22,18 @@ fn fixture_resources(path: &std::path::Path) -> crate::resource_ir::ResourceSsaM
         ownership_errors.is_empty(),
         "{path:?}: {ownership_errors:#?}"
     );
-    crate::ir_lowering::lower(&program, &facts, &ownership_facts)
-        .expect("verified IR")
-        .resource_ssa
-        .expect("Resource SSA")
+    let frontend =
+        crate::ir_lowering::lower(&program, &facts, &ownership_facts).expect("verified frontend");
+    let mut resources =
+        crate::resource_ir::lower_and_verify(&frontend).expect("Resource SSA verificada");
+    let mut frontend = frontend;
+    crate::ir_pipeline::attach_runtime_instances(&mut frontend, &mut resources)
+        .expect("instancias Runtime verificadas");
+    resources
 }
 
-fn instruction_tag(instruction: &InstructionKind) -> &'static str {
-    use InstructionKind as I;
+pub(super) fn instruction_tag(instruction: &ResourceInstructionKind) -> &'static str {
+    use ResourceInstructionKind as I;
     match instruction {
         I::Allocate {
             kind: crate::resource_ir::ContainerKind::List,
@@ -63,21 +67,10 @@ fn instruction_tag(instruction: &InstructionKind) -> &'static str {
         I::Evaluate(_) => "Evaluate",
         I::AssumeVariant { .. } => "AssumeVariant",
         I::MapClone { .. } => "MapClone",
-        I::Const { .. } => "Const",
-        I::LoadCopy { .. } => "LoadCopy",
-        I::Store { .. } => "Store",
-        I::MoveOut { .. } => "MoveOut",
-        I::Borrow { .. } => "Borrow",
-        I::EndBorrow { .. } => "EndBorrow",
-        I::Unary { .. } => "Unary",
-        I::Binary { .. } => "Binary",
-        I::Call { .. } => "Call",
-        I::Print { .. } => "Print",
-        I::Drop { .. } => "Drop",
     }
 }
 
-fn value_tag(value: &ResourceValue) -> String {
+pub(super) fn value_tag(value: &ResourceValue) -> String {
     use ResourceValueOperation as V;
     match &value.kind {
         V::Bool(_) => "Value.Bool".into(),
@@ -101,7 +94,7 @@ fn value_tag(value: &ResourceValue) -> String {
     }
 }
 
-fn terminator_tag(terminator: &OwnershipTerminator) -> &'static str {
+pub(super) fn terminator_tag(terminator: &OwnershipTerminator) -> &'static str {
     match terminator {
         OwnershipTerminator::Jump(_) => "Terminator.Jump",
         OwnershipTerminator::Branch { .. } => "Terminator.Branch",
@@ -114,8 +107,8 @@ fn terminator_tag(terminator: &OwnershipTerminator) -> &'static str {
     }
 }
 
-fn instruction_mentions_type(
-    instruction: &InstructionKind,
+pub(super) fn instruction_mentions_type(
+    instruction: &ResourceInstructionKind,
     function: &crate::resource_ir::ResourceSsaFunction,
     specialization: &str,
 ) -> bool {
@@ -141,7 +134,7 @@ fn instruction_mentions_type(
             .values
             .iter()
             .any(|value| type_key(&value.ty) == specialization);
-    use InstructionKind as I;
+    use ResourceInstructionKind as I;
     match instruction {
         I::Allocate { value, .. } | I::AllocateString { value, .. } => value_has_type(*value),
         I::ConstructStruct {
@@ -207,21 +200,10 @@ fn instruction_mentions_type(
             value_has_type(*target) || value_has_type(*value) || function_has_type
         }
         I::Invoke { call } | I::Evaluate(call) => value_has_type(*call),
-        I::Const { .. }
-        | I::LoadCopy { .. }
-        | I::Store { .. }
-        | I::MoveOut { .. }
-        | I::Borrow { .. }
-        | I::EndBorrow { .. }
-        | I::Unary { .. }
-        | I::Binary { .. }
-        | I::Call { .. }
-        | I::Print { .. }
-        | I::Drop { .. } => false,
     }
 }
 
-fn type_key(ty: &Type) -> String {
+pub(super) fn type_key(ty: &Type) -> String {
     match ty {
         Type::Unit => "Unit".into(),
         Type::Bool => "Bool".into(),
@@ -239,7 +221,7 @@ fn type_key(ty: &Type) -> String {
     }
 }
 
-fn option(inner: Type) -> Type {
+pub(super) fn option(inner: Type) -> Type {
     Type::Vega {
         head: "Option".into(),
         args: vec![inner],

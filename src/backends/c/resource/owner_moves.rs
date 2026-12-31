@@ -1,9 +1,22 @@
-use super::*;
+use super::c_move_symbol;
+use super::err;
+use super::ident;
+use super::local_name;
+use super::option_payload_type;
+use super::result_types;
+use super::FunctionEmitter;
+use super::ParamMode;
+use super::Result;
+use super::Type;
+use super::{ResourceInstruction, ResourceInstructionKind};
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_owner_move(&mut self, instruction: &ResourceInstruction) -> Result<()> {
         match instruction {
-            ResourceInstruction::MoveOwner { place } => {
+            ResourceInstruction {
+                kind: ResourceInstructionKind::MoveOwner { place },
+                ..
+            } => {
                 let (_, mode) = self.local_type(place.local)?;
                 if mode == Some(ParamMode::Read) {
                     return Err(err(

@@ -26,13 +26,12 @@ fn verified_resource_emission_does_not_consult_provenance_frontend() {
     assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
     let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
         .expect("frontend verificado");
-    let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
-        .expect("bundle Resource verificado");
+    let backend = verified_backend(module);
     let expected = generate_from_verified_backend(&backend).expect("C canónico");
 
     let resources = backend.resources().clone();
     let low_level = backend.resource_low_level().clone();
-    let detached = emit_resource_module(&resources, backend.drop_plans(), Some(&low_level))
+    let detached = emit_resource_module(&resources, backend.drop_plans(), &low_level)
         .expect("la emisión consume únicamente Resource verificada");
     assert_eq!(detached, expected);
 }
@@ -48,7 +47,9 @@ fn ast_free_c_backend_emits_from_verified_scalar_ir_only() {
     let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
         .unwrap_or_else(|errors| panic!("lowering verificado: {errors:#?}"));
 
-    let generated = generate_verified_ir(&module, &std::collections::BTreeMap::new())
+    let scalar =
+        crate::verified_ir::lower_scalar_frontend(&module).expect("SSA escalar verificada");
+    let generated = generate_verified_ir(&scalar, &std::collections::BTreeMap::new())
         .unwrap_or_else(|errors| panic!("backend C AST-free: {errors:#?}"));
     assert!(generated.contains("int main(void)"), "{generated}");
     assert!(generated.contains("printf(\"%lld\\n\""), "{generated}");
@@ -73,13 +74,19 @@ fn main():
 
     let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
         .unwrap_or_else(|errors| panic!("lowering verificado: {errors:#?}"));
-    crate::verified_ir::verify(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend verificado");
+    crate::verified_ir::verify_frontend(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let frontend = &module;
     let plans = crate::drop_glue::build_module_drop_plans(
         frontend,
         &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
     )
     .unwrap_or_else(|errors| panic!("planes Drop FFI: {errors:#?}"));
+    let mut frontend = module;
+    let mut resources = crate::resource_ir::lower_and_verify(&frontend)
+        .unwrap_or_else(|errors| panic!("Resource SSA FFI: {errors:#?}"));
+    crate::ir_pipeline::attach_runtime_instances(&mut frontend, &mut resources)
+        .unwrap_or_else(|errors| panic!("instancias Runtime FFI: {errors:#?}"));
+    let low_level = crate::resource_ir::lower_to_low_level(&resources);
 
     let root = crate::verified_ir::LayoutType::Named {
         name: "store.Buffer".into(),
@@ -93,7 +100,7 @@ fn main():
         ) if symbol == "vega_store_Buffer_drop"
     )));
 
-    let generated = generate_verified(&module, &plans)
+    let generated = generate_verified_with_resources(&resources, &low_level, &plans)
         .unwrap_or_else(|errors| panic!("backend C verificado: {errors:#?}"));
     assert!(
         generated.contains("extern void vega_store_Buffer_drop(void *)"),
@@ -111,8 +118,12 @@ fn main():
         generated
     );
 
-    let error = generate_verified(&module, &std::collections::BTreeMap::new())
-        .expect_err("el backend C no debe emitir un recurso FFI sin su plan Drop");
+    let error = generate_verified_with_resources(
+        &resources,
+        &low_level,
+        &std::collections::BTreeMap::new(),
+    )
+    .expect_err("el backend C no debe emitir un recurso FFI sin su plan Drop");
     assert!(
         error
             .iter()

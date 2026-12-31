@@ -1,4 +1,18 @@
-use super::*;
+use super::err;
+use super::ident;
+use super::is_list_i64;
+use super::is_list_string;
+use super::is_nominal_owned_type;
+use super::is_supported_list;
+use super::is_supported_map;
+use super::local_name;
+use super::owned_list_type;
+use super::ssa_name;
+use super::FunctionEmitter;
+use super::ParamMode;
+use super::Result;
+use super::Type;
+use super::ValueId;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn local_access(&self, local: crate::verified_ir::LocalId) -> String {

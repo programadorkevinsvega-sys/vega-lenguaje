@@ -1,5 +1,9 @@
+use super::analysis_helpers::{merge, pattern_names, place_path, root_name};
+use super::{Access, Checker, Ctx, Env, Loan, LoanKind, OwnershipAccess, State, Ty, Var};
+use crate::ast::{Expr, Stmt, StmtKind};
+
 impl Checker {
-    fn stmt(&mut self, s: &Stmt, env: &mut Env) -> bool {
+    pub(super) fn stmt(&mut self, s: &Stmt, env: &mut Env) -> bool {
         self.cur_line = s.line;
         match &s.kind {
             StmtKind::Let {

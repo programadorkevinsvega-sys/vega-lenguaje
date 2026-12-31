@@ -1,4 +1,6 @@
-fn run_ffi_manifest(options: &CliOptions) {
+use super::cli_options::CliOptions;
+
+pub(crate) fn run_ffi_manifest(options: &CliOptions) {
     if options.manifest_path.is_some() && options.seal_manifest_path.is_some() {
         eprintln!("elige --seal-ffi-manifest o --check-ffi-manifest, no ambos");
         std::process::exit(2);

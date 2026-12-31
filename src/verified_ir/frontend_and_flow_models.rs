@@ -1,15 +1,8 @@
-include!("frontend_models.rs");
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Diagnostic {
-    pub function: String,
-    pub block: Option<BlockId>,
-    pub instruction: Option<usize>,
-    pub message: String,
-}
+use super::{BlockId, Function};
+pub(crate) use crate::frontend_model::Diagnostic;
 
 impl Diagnostic {
-    fn function(function: &Function, message: impl Into<String>) -> Self {
+    pub(crate) fn function(function: &Function, message: impl Into<String>) -> Self {
         Self {
             function: function.name.clone(),
             block: None,
@@ -18,7 +11,7 @@ impl Diagnostic {
         }
     }
 
-    fn at(
+    pub(crate) fn at(
         function: &Function,
         block: BlockId,
         instruction: Option<usize>,

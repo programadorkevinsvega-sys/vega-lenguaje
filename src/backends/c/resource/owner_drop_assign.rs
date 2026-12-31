@@ -1,4 +1,18 @@
-use super::*;
+use super::c_move_symbol;
+use super::c_owned_drop;
+use super::c_owned_type;
+use super::err;
+use super::ident;
+use super::is_option_i64;
+use super::local_name;
+use super::map_types;
+use super::ssa_name;
+use super::BTreeSet;
+use super::FunctionEmitter;
+use super::ParamMode;
+use super::Result;
+use super::Type;
+use super::{ResourceInstruction, ResourceInstructionKind};
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_owner_drop_assign(
@@ -7,7 +21,10 @@ impl<'a> FunctionEmitter<'a> {
         terminator: &crate::ownership_cfg::OwnershipTerminator,
     ) -> Result<()> {
         match instruction {
-            ResourceInstruction::DropOwner { place, ty, .. } => {
+            ResourceInstruction {
+                kind: ResourceInstructionKind::DropOwner { place, ty, .. },
+                ..
+            } => {
                 if self.for_struct_bindings.contains_key(&place.local) {
                     return Ok(());
                 }
@@ -75,6 +92,7 @@ impl<'a> FunctionEmitter<'a> {
                     let temporary_value = self.value_slots.iter().find_map(|(value, temporary)| {
                         (*temporary == place.local).then_some(*value)
                     });
+                    let values_using_local = self.values_using_local(place.local);
                     let consumer = temporary_value.and_then(|temporary| {
                         self.resource
                             .values
@@ -85,11 +103,7 @@ impl<'a> FunctionEmitter<'a> {
                                     expression.kind,
                                     crate::resource_ir::ResourceValueOperation::Binary { .. }
                                         | crate::resource_ir::ResourceValueOperation::Index { .. }
-                                ) && self.value_uses_local(
-                                    expression.id,
-                                    place.local,
-                                    &mut BTreeSet::new(),
-                                )
+                                ) && values_using_local.contains(&expression.id)
                             })
                             .map(|expression| expression.id)
                     });
@@ -128,7 +142,10 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 Ok(())
             }
-            ResourceInstruction::AssignLocal { local, value } => {
+            ResourceInstruction {
+                kind: ResourceInstructionKind::AssignLocal { local, value },
+                ..
+            } => {
                 let (ty, mode) = self.local_type(*local)?;
                 if mode == Some(ParamMode::Read) || ty.is_resource() {
                     return Err(err(
@@ -169,10 +186,14 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 Ok(())
             }
-            ResourceInstruction::AssignOwner {
-                local,
-                value,
-                replaces_owner,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::AssignOwner {
+                        local,
+                        value,
+                        replaces_owner,
+                    },
+                ..
             } => {
                 let (ty, mode) = self.local_type(*local)?;
                 if mode == Some(ParamMode::Read) {

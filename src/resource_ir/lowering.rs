@@ -1,5 +1,5 @@
 use super::*;
-use crate::verified_ir::{FrontendFunction, FrontendModule, FrontendTypeLayout};
+use crate::frontend_model::{FrontendFunction, FrontendModule, FrontendTypeLayout};
 use std::collections::BTreeSet;
 
 mod blocks;
@@ -12,7 +12,7 @@ struct LoweringState<'a> {
     function: &'a FrontendFunction,
     function_index: usize,
     owner_model: &'a crate::owner_model::OwnerFunction,
-    emitted: BTreeSet<crate::verified_ir::ValueId>,
+    emitted: BTreeSet<crate::frontend_model::ValueId>,
 }
 
 fn lower_function(
@@ -68,7 +68,7 @@ fn lower_function(
     })
 }
 
-pub fn lower(module: &FrontendModule) -> Result<ResourceSsaModule, Vec<ResourceIrError>> {
+pub(crate) fn lower(module: &FrontendModule) -> Result<ResourceSsaModule, Vec<ResourceIrError>> {
     let mut functions = Vec::with_capacity(module.functions.len());
     let mut errors = Vec::new();
     for (index, function) in module.functions.iter().enumerate() {

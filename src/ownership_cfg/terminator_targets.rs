@@ -1,4 +1,6 @@
-fn terminator_targets(terminator: &OwnershipTerminator) -> Vec<u32> {
+use super::OwnershipTerminator;
+
+pub(super) fn terminator_targets(terminator: &OwnershipTerminator) -> Vec<u32> {
     match terminator {
         OwnershipTerminator::Jump(target) => vec![*target],
         OwnershipTerminator::Branch {

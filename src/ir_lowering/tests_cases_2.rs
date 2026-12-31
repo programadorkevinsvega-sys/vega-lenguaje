@@ -1,3 +1,6 @@
+use super::compile_and_run_verified_c;
+use super::lower_and_verify_source;
+
 #[test]
 fn resource_ssa_c_backend_owns_string_map_keys_and_keys_results() {
     let source = r#"
@@ -22,16 +25,21 @@ fn main():
     values.clear()
     print(values.is_empty())
 "#;
-    let module = lower_and_verify_source(source)
+    let mut frontend = lower_and_verify_source(source)
         .unwrap_or_else(|errors| panic!("lowering de Map[String, Int]: {errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend verificada");
+    let mut resources = crate::resource_ir::lower_and_verify(&frontend)
+        .unwrap_or_else(|errors| panic!("Resource SSA Map[String, Int]: {errors:#?}"));
+    crate::ir_pipeline::attach_runtime_instances(&mut frontend, &mut resources)
+        .unwrap_or_else(|errors| panic!("instancias Runtime Map[String, Int]: {errors:#?}"));
+    let low_level = crate::resource_ir::lower_to_low_level(&resources);
     let plans = crate::drop_glue::build_module_drop_plans(
-        frontend,
+        &frontend,
         &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
     )
     .unwrap_or_else(|errors| panic!("Drop plans Map[String, Int]: {errors:#?}"));
-    let generated = crate::codegen::generate_verified(&module, &plans)
-        .unwrap_or_else(|errors| panic!("C desde Resource SSA Map[String, Int]: {errors:#?}"));
+    let generated =
+        crate::codegen::generate_verified_with_resources(&resources, &low_level, &plans)
+            .unwrap_or_else(|errors| panic!("C desde Resource SSA Map[String, Int]: {errors:#?}"));
     let generated = format!(
             "#define LG_TEST_MEMORY_ACCOUNTING\n{generated}\n\
              static void __attribute__((destructor)) verify_string_map_runtime_accounting(void) {{\n\
@@ -148,20 +156,23 @@ fn main():
     print(removed_nested_string.unwrap())
     outer_map.clear()
 "#;
-    let module = lower_and_verify_source(source)
+    let mut frontend = lower_and_verify_source(source)
         .unwrap_or_else(|errors| panic!("lowering de Map propietario/anidado: {errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend verificado");
-    let resources = crate::resource_ir::lower_and_verify(frontend)
+    let mut resources = crate::resource_ir::lower_and_verify(&frontend)
         .unwrap_or_else(|errors| panic!("Resource SSA Map propietario/anidado: {errors:#?}"));
+    crate::ir_pipeline::attach_runtime_instances(&mut frontend, &mut resources)
+        .unwrap_or_else(|errors| panic!("instancias Runtime: {errors:#?}"));
     let plans = crate::drop_glue::build_module_drop_plans(
-        frontend,
+        &frontend,
         &crate::drop_glue::TargetDataLayout::x86_64_sysv(),
     )
     .unwrap_or_else(|errors| panic!("Drop plans Map propietario/anidado: {errors:#?}"));
-    let generated = crate::codegen::generate_verified_with_resources(&module, &resources, &plans)
-        .unwrap_or_else(|errors| {
-            panic!("C desde Resource SSA Map propietario/anidado: {errors:#?}")
-        });
+    let low_level = crate::resource_ir::lower_to_low_level(&resources);
+    let generated =
+        crate::codegen::generate_verified_with_resources(&resources, &low_level, &plans)
+            .unwrap_or_else(|errors| {
+                panic!("C desde Resource SSA Map propietario/anidado: {errors:#?}")
+            });
     let generated = format!(
             "#define LG_TEST_MEMORY_ACCOUNTING\n{generated}\n\
              static void __attribute__((destructor)) verify_owned_map_runtime_accounting(void) {{\n\
@@ -190,7 +201,7 @@ fn resource_ssa_c_backend_rejects_map_keys_without_verified_hash_eq() {
         "fn main():\n    var values: Map[Int, Int] = {}\n    values.insert(1, 2)\n",
     )
     .unwrap_or_else(|errors| panic!("lowering de Map[Int, Int]: {errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend verificado");
+    let frontend = &module;
     let mut resources = crate::resource_ir::lower_and_verify(frontend)
         .unwrap_or_else(|errors| panic!("Resource SSA Map: {errors:#?}"));
     let map_type = crate::verified_ir::Type::Vega {
@@ -209,7 +220,8 @@ fn resource_ssa_c_backend_rejects_map_keys_without_verified_hash_eq() {
         )
         .expect("Map local");
     *ty = map_type;
-    let error = crate::resource_c_codegen::generate(frontend, &resources)
+    let low_level = crate::resource_ir::lower_to_low_level(&resources);
+    let error = crate::resource_c_codegen::generate(&resources, &low_level)
         .expect_err("Map con clave Bool debe rechazarse");
     assert!(
         error.message.contains("no verified Hash/Eq implementation"),
@@ -219,31 +231,22 @@ fn resource_ssa_c_backend_rejects_map_keys_without_verified_hash_eq() {
 }
 
 #[test]
-fn resource_ssa_c_emitter_rejects_valid_ir_from_another_frontend() {
-    let module = lower_and_verify_source("fn main():\n    print(\"a\")\n")
+fn resource_ssa_c_emitter_rejects_low_level_from_another_resource_module() {
+    let first = lower_and_verify_source("fn main():\n    print(\"a\")\n")
         .unwrap_or_else(|errors| panic!("lowering de String: {errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend verificado");
-    let mut resources = crate::resource_ir::lower_and_verify(frontend)
+    let resources = crate::resource_ir::lower_and_verify(&first)
         .unwrap_or_else(|errors| panic!("Resource SSA String: {errors:#?}"));
-    let allocation = resources.functions[0]
-        .blocks
-        .iter_mut()
-        .flat_map(|block| &mut block.instructions)
-        .find_map(|instruction| match instruction {
-            crate::resource_ir::ResourceInstruction::AllocateString { bytes, .. } => Some(bytes),
-            _ => None,
-        })
-        .expect("AllocateString");
-    allocation[0] = b'b';
-    crate::resource_ir::verify(&resources)
-        .expect("la alteración conserva la validez interna de Resource SSA");
-
-    let error = crate::resource_c_codegen::generate(frontend, &resources)
-        .expect_err("el emisor no debe consumir Resource SSA ajena al frontend");
+    let second = lower_and_verify_source("fn main():\n    print(\"b\")\n")
+        .unwrap_or_else(|errors| panic!("segundo frontend String: {errors:#?}"));
+    let second_resources =
+        crate::resource_ir::lower_and_verify(&second).expect("segunda Resource SSA String");
+    let second_low_level = crate::resource_ir::lower_to_low_level(&second_resources);
+    let error = crate::resource_c_codegen::generate(&resources, &second_low_level)
+        .expect_err("el emisor debe rechazar Resource SSA con low-level ajeno");
     assert!(
         error
             .message
-            .contains("no corresponde exactamente al frontend"),
+            .contains("no corresponden a la Resource SSA enlazada"),
         "{}",
         error.message
     );

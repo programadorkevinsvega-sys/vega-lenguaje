@@ -1,6 +1,7 @@
+use super::liveness_support::{expr_uses, pattern_bound_names};
 /// Calcula live-in y registra live-out por línea. Las ramas unen sus
 /// necesidades; los bucles resuelven su ecuación hasta estabilizarse.
-fn compute_live_after(
+pub(super) fn compute_live_after(
     stmts: &[Stmt],
     live_out: &HashSet<String>,
     after: &mut HashMap<usize, HashSet<String>>,
@@ -117,3 +118,5 @@ fn compute_live_after(
     }
     live
 }
+use crate::ast::{Expr, Stmt, StmtKind};
+use std::collections::{HashMap, HashSet};

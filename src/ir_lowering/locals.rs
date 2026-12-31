@@ -1,5 +1,10 @@
+use crate::verified_ir::{FrontendLocal, LocalId, ParamMode, Type};
+use std::collections::HashMap;
+
+use super::FunctionLowerer;
+
 impl<'a> FunctionLowerer<'a> {
-    fn add_local(
+    pub(super) fn add_local(
         &mut self,
         name: &str,
         ty: Type,
@@ -20,18 +25,18 @@ impl<'a> FunctionLowerer<'a> {
         id
     }
 
-    fn lookup_local(&self, name: &str) -> Option<LocalId> {
+    pub(super) fn lookup_local(&self, name: &str) -> Option<LocalId> {
         self.scopes
             .iter()
             .rev()
             .find_map(|scope| scope.get(name).copied())
     }
 
-    fn push_scope(&mut self) {
+    pub(super) fn push_scope(&mut self) {
         self.scopes.push(HashMap::new());
     }
 
-    fn pop_scope(&mut self) {
+    pub(super) fn pop_scope(&mut self) {
         if self.scopes.len() > 1 {
             self.scopes.pop();
         }

@@ -1,9 +1,25 @@
-use super::*;
+use super::c_move_symbol;
+use super::err;
+use super::ident;
+use super::is_supported_option;
+use super::is_supported_result;
+use super::layout_type_resource_type;
+use super::local_name;
+use super::option_payload_type;
+use super::result_types;
+use super::type_mangle;
+use super::FunctionEmitter;
+use super::ParamMode;
+use super::Result;
+use super::{ResourceInstruction, ResourceInstructionKind};
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_owner_reads(&mut self, instruction: &ResourceInstruction) -> Result<()> {
         match instruction {
-            ResourceInstruction::ReadOwner { place } => {
+            ResourceInstruction {
+                kind: ResourceInstructionKind::ReadOwner { place },
+                ..
+            } => {
                 if let [crate::ownership_cfg::Projection::VariantField { variant, index }] =
                     place.projections.as_slice()
                 {
@@ -75,7 +91,10 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 Ok(())
             }
-            ResourceInstruction::InitializeOwner { place } => {
+            ResourceInstruction {
+                kind: ResourceInstructionKind::InitializeOwner { place },
+                ..
+            } => {
                 if let Some((source, source_type)) = self.pending_pattern_reads.pop() {
                     let (target_type, mode) = self.local_type(place.local)?;
                     if target_type != &source_type || mode == Some(ParamMode::Read) {
@@ -104,9 +123,18 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 Ok(())
             }
-            ResourceInstruction::BorrowOwner { .. }
-            | ResourceInstruction::EndResourceBorrow { .. } => Ok(()),
-            ResourceInstruction::AssumeVariant { place, variant } => {
+            ResourceInstruction {
+                kind: ResourceInstructionKind::BorrowOwner { .. },
+                ..
+            }
+            | ResourceInstruction {
+                kind: ResourceInstructionKind::EndResourceBorrow { .. },
+                ..
+            } => Ok(()),
+            ResourceInstruction {
+                kind: ResourceInstructionKind::AssumeVariant { place, variant },
+                ..
+            } => {
                 let ty = self.local_type(place.local)?.0;
                 let supported_option =
                     is_supported_option(ty) && matches!(variant.as_str(), "Some" | "None");

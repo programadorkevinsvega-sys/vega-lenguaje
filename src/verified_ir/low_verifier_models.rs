@@ -1,59 +1,41 @@
 #[derive(Clone, Debug)]
-struct Signature {
-    params: Vec<(Type, ParamMode)>,
-    return_type: Type,
+pub(super) struct Signature {
+    pub(super) params: Vec<(Type, ParamMode)>,
+    pub(super) return_type: Type,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Definition {
-    ty_index: usize,
-    block: BlockId,
-    instruction: usize,
+pub(super) struct Definition {
+    pub(super) ty_index: usize,
+    pub(super) block: BlockId,
+    pub(super) instruction: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Loan {
-    local: LocalId,
-    kind: BorrowKind,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LocalState {
+pub(super) enum LocalState {
     Uninitialized,
     Initialized,
-    Moved,
-    Dropped,
     Unavailable,
     MaybeInitialized,
-    BorrowedRead,
-    BorrowedMut,
 }
 
 impl LocalState {
-    fn is_initialized(self) -> bool {
-        matches!(
-            self,
-            Self::Initialized | Self::BorrowedRead | Self::BorrowedMut
-        )
+    pub(super) fn is_initialized(self) -> bool {
+        matches!(self, Self::Initialized)
     }
 
-    fn is_definitely_uninitialized(self) -> bool {
-        matches!(
-            self,
-            Self::Uninitialized | Self::Moved | Self::Dropped | Self::Unavailable
-        )
+    pub(super) fn is_definitely_uninitialized(self) -> bool {
+        matches!(self, Self::Uninitialized | Self::Unavailable)
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct FlowState {
-    locals: Vec<LocalState>,
-    loans: BTreeMap<ValueId, Loan>,
-    incompatible_loan_merge: bool,
+pub(super) struct FlowState {
+    pub(super) locals: Vec<LocalState>,
 }
 
 impl FlowState {
-    fn join(&self, other: &Self) -> Self {
+    pub(super) fn join(&self, other: &Self) -> Self {
         let locals = self
             .locals
             .iter()
@@ -70,29 +52,21 @@ impl FlowState {
             })
             .collect();
 
-        let mut loans = self.loans.clone();
-        for (id, loan) in &other.loans {
-            loans.insert(*id, *loan);
-        }
-
-        Self {
-            locals,
-            loans,
-            incompatible_loan_merge: self.incompatible_loan_merge
-                || other.incompatible_loan_merge
-                || self.loans != other.loans,
-        }
+        Self { locals }
     }
 }
 
 #[derive(Clone, Debug)]
-struct FunctionContext<'a> {
-    function: &'a Function,
-    signatures: &'a BTreeMap<String, Signature>,
-    definitions: BTreeMap<ValueId, Definition>,
-    value_types: Vec<Type>,
-    parameter_modes: BTreeMap<LocalId, ParamMode>,
-    successors: Vec<Vec<BlockId>>,
-    dominators: Vec<BTreeSet<BlockId>>,
-    borrow_sources: BTreeMap<ValueId, Loan>,
+pub(super) struct FunctionContext<'a> {
+    pub(super) function: &'a Function,
+    pub(super) signatures: &'a BTreeMap<String, Signature>,
+    pub(super) definitions: BTreeMap<ValueId, Definition>,
+    pub(super) value_types: Vec<Type>,
+    pub(super) parameter_modes: BTreeMap<LocalId, ParamMode>,
+    pub(super) successors: Vec<Vec<BlockId>>,
+    pub(super) dominators: Vec<BTreeSet<BlockId>>,
 }
+use super::low_level_models::Function;
+use super::BTreeSet;
+use super::{BlockId, LocalId, ParamMode, Type, ValueId};
+use std::collections::BTreeMap;

@@ -1,4 +1,4 @@
-fn merge(base: &Env, envs: &[Env]) -> Env {
+pub(super) fn merge(base: &Env, envs: &[Env]) -> Env {
     let mut out = base.clone();
     if envs.is_empty() {
         return out;
@@ -62,18 +62,18 @@ fn merge(base: &Env, envs: &[Env]) -> Env {
     out
 }
 
-fn is_upper(s: &str) -> bool {
+pub(super) fn is_upper(s: &str) -> bool {
     s.chars().next().is_some_and(|c| c.is_uppercase())
 }
 
-fn derives_copy(attrs: &[Attr]) -> bool {
+pub(super) fn derives_copy(attrs: &[Attr]) -> bool {
     attrs
         .iter()
         .any(|a| a.name == "derive" && a.args.iter().any(|x| x == "Copy"))
 }
 
 /// Variable raíz de un lugar: `a`, `a.b`, `a[i].c` → "a".
-fn root_name(e: &Expr) -> Option<String> {
+pub(super) fn root_name(e: &Expr) -> Option<String> {
     match e {
         Expr::Name(n) => Some(n.clone()),
         Expr::Field { obj, .. } => root_name(obj),
@@ -84,7 +84,7 @@ fn root_name(e: &Expr) -> Option<String> {
 
 /// Descompone un lugar en raíz y proyecciones. Los índices se consideran
 /// potencialmente aliasados hasta disponer de una prueba de disjunción.
-fn format_place(place: &PlacePath) -> String {
+pub(super) fn format_place(place: &PlacePath) -> String {
     let mut value = place.root.clone();
     for projection in &place.projections {
         match projection {
@@ -95,7 +95,7 @@ fn format_place(place: &PlacePath) -> String {
     value
 }
 
-fn place_path(e: &Expr) -> Option<PlacePath> {
+pub(super) fn place_path(e: &Expr) -> Option<PlacePath> {
     match e {
         Expr::Name(n) => Some(PlacePath {
             root: n.clone(),
@@ -117,7 +117,7 @@ fn place_path(e: &Expr) -> Option<PlacePath> {
 
 /// Nombres que introduce un patrón (los nombres con mayúscula inicial se
 /// consideran variantes sin datos, no variables).
-fn pattern_names(p: &Pattern, out: &mut Vec<String>) {
+pub(super) fn pattern_names(p: &Pattern, out: &mut Vec<String>) {
     match p {
         Pattern::Bind(n) => {
             if !is_upper(n) {
@@ -131,4 +131,17 @@ fn pattern_names(p: &Pattern, out: &mut Vec<String>) {
         }
         _ => {}
     }
+}
+use super::{Env, PlacePath, Projection, State};
+use crate::ast::{Attr, Expr, Pattern};
+use std::collections::HashSet;
+
+pub(in crate::checker) fn places_overlap(a: &PlacePath, b: &PlacePath) -> bool {
+    if a.root != b.root {
+        return false;
+    }
+    a.projections
+        .iter()
+        .zip(&b.projections)
+        .all(|(left, right)| left == right)
 }

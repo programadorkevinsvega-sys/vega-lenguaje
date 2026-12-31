@@ -1,4 +1,6 @@
-fn join_place_state(left: PlaceState, right: PlaceState) -> PlaceState {
+use super::place_state::PlaceState;
+
+pub(super) fn join_place_state(left: PlaceState, right: PlaceState) -> PlaceState {
     if left == right {
         return left;
     }

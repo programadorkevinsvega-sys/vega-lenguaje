@@ -1,6 +1,6 @@
 use super::super::*;
 use super::LoweringState;
-use crate::verified_ir::{FrontendCallable, FrontendExpressionKind, ValueId};
+use crate::frontend_model::{FrontendCallable, FrontendExpressionKind, ValueId};
 
 mod calls;
 mod literals;

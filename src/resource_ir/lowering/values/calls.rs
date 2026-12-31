@@ -1,8 +1,8 @@
 use super::super::LoweringState;
-use crate::resource_ir::ResourceInstruction;
-use crate::verified_ir::{
+use crate::frontend_model::{
     FrontendCallable, FrontendExpression, FrontendExpressionKind, ParamMode, Type, ValueId,
 };
+use crate::resource_ir::{ResourceInstruction, ResourceInstructionKind};
 
 mod list;
 mod map;
@@ -13,14 +13,14 @@ pub(super) struct MethodCall<'a> {
     pub(super) name: &'a str,
     pub(super) arguments: &'a [ValueId],
     pub(super) receiver_mode: Option<ParamMode>,
-    pub(super) owner_slot: Option<crate::verified_ir::LocalId>,
+    pub(super) owner_slot: Option<crate::frontend_model::LocalId>,
     pub(super) receiver_type: &'a Type,
 }
 
 pub(super) fn emit_named_constructor(
     expression: &FrontendExpression,
     id: ValueId,
-    owner_slot: Option<crate::verified_ir::LocalId>,
+    owner_slot: Option<crate::frontend_model::LocalId>,
     output: &mut Vec<ResourceInstruction>,
 ) -> Result<(), String> {
     let FrontendExpressionKind::Call {
@@ -36,7 +36,7 @@ pub(super) fn emit_named_constructor(
         Type::Vega {
             head,
             args,
-            ownership: crate::verified_ir::ValueOwnership::Owned
+            ownership: crate::frontend_model::ValueOwnership::Owned
         } if head == "Result" && args.len() == 2 && matches!(name.as_str(), "Ok" | "Err")
     ) {
         let payload = arguments.first().copied().ok_or_else(|| {
@@ -51,25 +51,31 @@ pub(super) fn emit_named_constructor(
                 name
             ));
         }
-        output.push(ResourceInstruction::ConstructResult {
-            value: id,
-            variant: name.clone(),
-            payload,
-            owner_slot,
+        output.push(ResourceInstruction {
+            result: None,
+            kind: ResourceInstructionKind::ConstructResult {
+                value: id,
+                variant: name.clone(),
+                payload,
+                owner_slot,
+            },
         });
     } else if matches!(
         &expression.ty,
         Type::Vega {
             head,
-            ownership: crate::verified_ir::ValueOwnership::Owned,
+            ownership: crate::frontend_model::ValueOwnership::Owned,
             ..
         } if head == name
     ) {
-        output.push(ResourceInstruction::ConstructStruct {
-            value: id,
-            name: name.clone(),
-            arguments: arguments.clone(),
-            owner_slot,
+        output.push(ResourceInstruction {
+            result: None,
+            kind: ResourceInstructionKind::ConstructStruct {
+                value: id,
+                name: name.clone(),
+                arguments: arguments.clone(),
+                owner_slot,
+            },
         });
     }
     Ok(())

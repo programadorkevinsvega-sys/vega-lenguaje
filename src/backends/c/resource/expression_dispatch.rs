@@ -1,7 +1,57 @@
-use super::*;
+use super::c_owned_type;
+use super::err;
+use super::ident;
+use super::is_supported_option;
+use super::local_name;
+use super::ssa_name;
+use super::type_mangle;
+use super::FunctionEmitter;
+use super::Result;
+use super::Type;
+use super::ValueId;
+use std::collections::BTreeSet;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_expression(&mut self, id: ValueId) -> Result<()> {
+        if self.emitted.contains(&id) || self.executed_list_mutations.contains(&id) {
+            self.emit_deferred_expression_drops(id)?;
+            return Ok(());
+        }
+        let mut stack = vec![(id, false)];
+        let mut active = BTreeSet::new();
+        let mut completed = BTreeSet::new();
+        while let Some((current, expanded)) = stack.pop() {
+            if self.emitted.contains(&current) || self.executed_list_mutations.contains(&current) {
+                continue;
+            }
+            if expanded {
+                active.remove(&current);
+                if completed.insert(current) {
+                    self.emit_expression_once(current)?;
+                }
+                continue;
+            }
+            if completed.contains(&current) {
+                continue;
+            }
+            if !active.insert(current) {
+                return Err(err(
+                    &self.source.name,
+                    format!("ciclo al emitir Resource ValueId {}", current.0),
+                ));
+            }
+            let operands = self.expression(current)?.kind.evaluation_operands();
+            stack.push((current, true));
+            for operand in operands.into_iter().rev() {
+                if !self.emitted.contains(&operand) {
+                    stack.push((operand, false));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_expression_once(&mut self, id: ValueId) -> Result<()> {
         if self.emitted.contains(&id) || self.executed_list_mutations.contains(&id) {
             self.emit_deferred_expression_drops(id)?;
             return Ok(());

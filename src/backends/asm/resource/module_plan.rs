@@ -1,4 +1,10 @@
-use super::*;
+use super::imports::{
+    collect_runtime_types, fail, is_error_type, is_supported_list_type, is_supported_map_type,
+    is_supported_option_type, is_supported_result_type, is_supported_struct_type, layout_type,
+    map_types, result_types, struct_fields_for_type, AllocationId, BTreeMap, BTreeSet, HashMap,
+    LayoutType, Literal, ParamMode, ResourceInstruction, Type,
+};
+use crate::resource_ir::ResourceInstructionKind;
 
 pub(super) struct ResourceModulePlan {
     pub(super) symbols: HashMap<String, String>,
@@ -25,7 +31,7 @@ pub(super) fn build_module_plan(
     let mut runtime_lists = BTreeSet::new();
     for function in &resources.functions {
         let resource_function = function;
-        let assembly_symbol = crate::asm_codegen::symbol(&function.name);
+        let assembly_symbol = crate::asm_abi::symbol(&function.name);
         if symbols
             .insert(function.name.clone(), assembly_symbol.clone())
             .is_some()
@@ -210,8 +216,12 @@ pub(super) fn build_module_plan(
         }
         for block in &resource_function.blocks {
             for instruction in &block.instructions {
-                if let ResourceInstruction::AllocateString {
-                    allocation, bytes, ..
+                if let ResourceInstruction {
+                    kind:
+                        ResourceInstructionKind::AllocateString {
+                            allocation, bytes, ..
+                        },
+                    ..
                 } = instruction
                 {
                     let label = format!(".Lvega_string_{}", allocation.0);

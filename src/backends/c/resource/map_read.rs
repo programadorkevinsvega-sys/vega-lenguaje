@@ -1,4 +1,22 @@
-use super::*;
+use super::err;
+use super::is_list_i64;
+use super::is_list_string;
+use super::is_supported_list;
+use super::is_supported_map;
+use super::list_element_type;
+use super::local_name;
+use super::map_key_type;
+use super::map_mangle;
+use super::map_value_type;
+use super::option_payload_type;
+use super::owned_list_type;
+use super::owner_kind;
+use super::ssa_name;
+use super::supports_map_option_value;
+use super::FunctionEmitter;
+use super::Result;
+use super::Type;
+use super::ValueId;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_map_read(

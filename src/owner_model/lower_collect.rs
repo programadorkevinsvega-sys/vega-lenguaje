@@ -1,7 +1,17 @@
-type OwnerDefinitionsAndInit =
-    (Vec<OwnerDefinition>, BTreeMap<(u32, usize), OwnerId>, u32);
+use std::collections::{BTreeMap, BTreeSet};
 
-fn collect_definitions_and_init_owners(
+use super::{
+    is_owned_value, location_for_place, location_for_value, owner_id, value_definition,
+    variant_payload_types, OwnerDefinition, OwnerId, OwnerIdentityKind, OwnerLocation, OwnerOrigin,
+};
+use crate::ownership_cfg::{LoanId, OwnershipEvent, OwnershipInstruction, OwnershipOperation};
+use crate::verified_ir::{
+    FrontendExpressionKind, FrontendFunction, FrontendTypeLayout, LocalId, ParamMode,
+};
+
+type OwnerDefinitionsAndInit = (Vec<OwnerDefinition>, BTreeMap<(u32, usize), OwnerId>, u32);
+
+pub(super) fn collect_definitions_and_init_owners(
     function: &FrontendFunction,
     function_index: u32,
 ) -> Result<OwnerDefinitionsAndInit, String> {
@@ -98,7 +108,7 @@ fn collect_definitions_and_init_owners(
     Ok((definitions, init_owners, next_owner_index))
 }
 
-fn collect_owner_local_refs(
+pub(super) fn collect_owner_local_refs(
     function: &FrontendFunction,
     function_index: u32,
     definitions: &mut Vec<OwnerDefinition>,
@@ -163,7 +173,7 @@ fn collect_owner_local_refs(
     Ok(next_owner_index)
 }
 
-fn collect_tracking(
+pub(super) fn collect_tracking(
     function: &FrontendFunction,
     layouts: &[FrontendTypeLayout],
     definitions: &[OwnerDefinition],

@@ -3,7 +3,7 @@ use super::*;
 /// Emite una cabecera C autocontenida para los adaptadores nativos del ABI FFI.
 /// Incluye los tipos exactos que el backend genera y solo las declaraciones
 /// externas (no los prototipos estáticos de las funciones Vega).
-pub fn generate_ffi_header(program: &Program) -> Result<String, Vec<CodegenError>> {
+pub(crate) fn generate_ffi_header(program: &Program) -> Result<String, Vec<CodegenError>> {
     let mut g = Gen::new();
     g.run(program);
     g.errors

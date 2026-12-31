@@ -1,4 +1,11 @@
-fn collect_type_layouts(program: &Program) -> Vec<verified_ir::FrontendTypeLayout> {
+use super::derives_copy;
+use std::collections::HashSet;
+
+use crate::ast;
+use crate::ast::{Item, Program, TypeRef};
+use crate::verified_ir;
+
+pub(super) fn collect_type_layouts(program: &Program) -> Vec<verified_ir::FrontendTypeLayout> {
     use verified_ir::{
         DestructorContract, FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField,
         LayoutGenericParameter, LayoutType, LayoutVariant,

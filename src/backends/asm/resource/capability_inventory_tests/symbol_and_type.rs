@@ -1,4 +1,11 @@
-use super::*;
+use super::super::capability_inventory::{
+    classify_asm_type, classify_resource_instruction, classify_resource_value, AsmCapability,
+};
+use super::super::imports::Type;
+use super::option;
+use crate::resource_ir::{ResourceAccess, ResourceValue, ResourceValueOperation};
+use crate::resource_ir::{ResourceInstruction, ResourceInstructionKind};
+use std::collections::BTreeMap;
 
 #[test]
 fn symbol_inventory_matches_the_only_symbol_lowered_by_resource_asm() {
@@ -30,22 +37,19 @@ fn symbol_inventory_matches_the_only_symbol_lowered_by_resource_asm() {
 }
 
 #[test]
-fn instruction_inventory_rejects_scalar_variants_outside_resource_dispatch() {
+fn instruction_inventory_classifies_resource_operations() {
     assert!(matches!(
-        classify_resource_instruction(&InstructionKind::Allocate {
-            allocation: crate::resource_ir::AllocationId(0),
-            value: crate::verified_ir::ValueId(0),
-            owner_slot: None,
-            kind: crate::resource_ir::ContainerKind::List,
-            capacity: 0,
+        classify_resource_instruction(&ResourceInstruction {
+            result: None,
+            kind: ResourceInstructionKind::Allocate {
+                allocation: crate::resource_ir::AllocationId(0),
+                value: crate::verified_ir::ValueId(0),
+                owner_slot: None,
+                kind: crate::resource_ir::ContainerKind::List,
+                capacity: 0,
+            },
         }),
         AsmCapability::Supported
-    ));
-    assert!(matches!(
-        classify_resource_instruction(&InstructionKind::Const {
-            value: Constant::I64(1),
-        }),
-        AsmCapability::Unsupported(_)
     ));
 }
 

@@ -1,4 +1,4 @@
-fn signature_of(function: &Function) -> Signature {
+pub(super) fn signature_of(function: &Function) -> Signature {
     let params = function
         .params
         .iter()
@@ -18,7 +18,7 @@ fn signature_of(function: &Function) -> Signature {
     }
 }
 
-fn verify_function(
+pub(super) fn verify_function(
     function: &Function,
     signatures: &BTreeMap<String, Signature>,
     diagnostics: &mut Vec<Diagnostic>,
@@ -68,6 +68,15 @@ fn verify_function(
                 format!("el parámetro '{}' tiene un tipo no válido", local.name),
             ));
         }
+        if parameter.mode != ParamMode::Read {
+            diagnostics.push(Diagnostic::function(
+                function,
+                format!(
+                    "el parámetro '{}' usa {:?}; Scalar SSA solo admite read",
+                    local.name, parameter.mode
+                ),
+            ));
+        }
         if parameter.mode == ParamMode::Mut && !local.mutable {
             diagnostics.push(Diagnostic::function(
                 function,
@@ -105,12 +114,12 @@ fn verify_function(
                 ),
             ));
         }
-        if matches!(&local.ty, Type::Resource(name) if name.trim().is_empty()) {
+        if local.ty.is_resource() {
             diagnostics.push(Diagnostic::function(
                 function,
                 format!(
-                    "el local '{}' declara un recurso sin nombre de tipo",
-                    local.name
+                    "el local '{}' es propietario y no está admitido en Scalar SSA",
+                    local.name,
                 ),
             ));
         }
@@ -177,23 +186,6 @@ fn verify_function(
         }
     }
 
-    let mut borrow_sources = BTreeMap::new();
-    for block in &function.blocks {
-        for instruction in &block.instructions {
-            if let (Some(result), InstructionKind::Borrow { local, kind }) =
-                (&instruction.result, &instruction.kind)
-            {
-                borrow_sources.insert(
-                    result.id,
-                    Loan {
-                        local: *local,
-                        kind: *kind,
-                    },
-                );
-            }
-        }
-    }
-
     let context = FunctionContext {
         function,
         signatures,
@@ -202,11 +194,18 @@ fn verify_function(
         parameter_modes,
         successors,
         dominators,
-        borrow_sources,
     };
 
     verify_value_uses(&context, diagnostics);
     verify_instruction_types(&context, diagnostics);
-    verify_owned_temporaries(&context, diagnostics);
     verify_flow(&context, &reachable, diagnostics);
 }
+use super::cfg_support::{build_cfg, compute_dominators, reachable_blocks};
+use super::flow_verifier::verify_flow;
+use super::frontend_support_and_binary::valid_type;
+use super::low_verifier_models::{Definition, FunctionContext, Signature};
+use super::value_instruction_support::verify_instruction_types;
+use super::value_instruction_support::verify_value_uses;
+use super::Function;
+use super::{Diagnostic, ParamMode, Type};
+use std::collections::{BTreeMap, BTreeSet};

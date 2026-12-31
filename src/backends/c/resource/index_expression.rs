@@ -1,4 +1,13 @@
-use super::*;
+use super::err;
+use super::is_list_i64;
+use super::is_supported_map;
+use super::map_mangle;
+use super::map_types;
+use super::ssa_name;
+use super::FunctionEmitter;
+use super::Result;
+use super::Type;
+use super::ValueId;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_index_expression(
@@ -21,10 +30,14 @@ impl<'a> FunctionEmitter<'a> {
                 ));
             }
             if *value_type == Type::String {
-                return Err(err(
-                    &self.source.name,
-                    "Map[String payload].index solo se materializa como vista read",
-                ));
+                return if self.expression(id)?.access == crate::resource_ir::ResourceAccess::Read {
+                    Ok(())
+                } else {
+                    Err(err(
+                        &self.source.name,
+                        "Map[String payload].index solo se materializa como vista read",
+                    ))
+                };
             }
             let map = self.map_view_expression(base)?;
             let key = if *key_type == Type::String {

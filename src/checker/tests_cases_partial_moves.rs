@@ -147,3 +147,4 @@ fn metodo_externo_aplica_ownership_del_receptor() {
     let e = errores(src);
     assert!(contiene(&e, "se usa después de haberse movido"), "{:?}", e);
 }
+use super::support::{contiene, errores};

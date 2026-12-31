@@ -1,4 +1,13 @@
-fn finalize_owner_blocks(
+use std::collections::BTreeSet;
+
+use super::{
+    expr, is_descendant, is_materialized_expression, is_owned_value, location_for_place,
+    location_for_value, value_definition, OwnerAction, OwnerBlock, OwnerLocation,
+};
+use crate::ownership_cfg::OwnershipTerminator;
+use crate::verified_ir::{FrontendExpressionKind, FrontendFunction, Type};
+
+pub(super) fn finalize_owner_blocks(
     function: &FrontendFunction,
     function_index: u32,
     tracked_locations: &BTreeSet<OwnerLocation>,

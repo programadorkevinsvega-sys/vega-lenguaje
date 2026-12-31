@@ -1,5 +1,13 @@
+use std::collections::{BTreeSet, VecDeque};
+
+use super::cfg_liveness::compute_liveness;
+use super::cfg_successors::cfg_successors;
+use super::event_use_def::event_use_def;
+use super::graph_instruction::instruction_event;
+use super::{Builder, LoanId, OwnershipEvent, OwnershipInstruction, OwnershipTerminator};
+
 impl<'a> Builder<'a> {
-    fn insert_last_use_end_borrows(&mut self) {
+    pub(super) fn insert_last_use_end_borrows(&mut self) {
         let mut persistent_index = 0;
         while persistent_index < self.persistent_loans.len() {
             let persistent = self.persistent_loans[persistent_index].clone();
@@ -142,7 +150,7 @@ impl<'a> Builder<'a> {
         );
     }
 
-    fn prune_unreachable_blocks(&mut self) {
+    pub(super) fn prune_unreachable_blocks(&mut self) {
         let successors = cfg_successors(&self.cfg);
         let mut reachable = BTreeSet::new();
         let mut queue = VecDeque::from([self.cfg.entry]);

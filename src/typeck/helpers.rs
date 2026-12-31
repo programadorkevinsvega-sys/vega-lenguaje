@@ -96,6 +96,10 @@ pub(super) fn builtin_method(n: &str, targs: &[Type], name: &str) -> Option<(Vec
     let t1 = targs.get(1).cloned().unwrap_or(Type::Dyn);
     let selfty = Type::Con(n.to_string(), targs.to_vec());
     match (n, name) {
+        ("Int", "wrapping_add" | "wrapping_sub" | "wrapping_mul") => {
+            Some((vec![con0("Int")], con0("Int")))
+        }
+        ("Int", "wrapping_neg") => Some((vec![], con0("Int"))),
         ("List", "len") => Some((vec![], con0("Int"))),
         ("List", "is_empty") => Some((vec![], con0("Bool"))),
         ("List", "push") => Some((vec![t0], unit())),

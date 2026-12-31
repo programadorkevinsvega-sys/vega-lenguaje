@@ -1,3 +1,11 @@
+use crate::checker;
+use crate::lexer::Lexer;
+use crate::parser::Parser;
+
+use super::super::lower;
+use super::{lower_and_verify_source, verify_source};
+use crate::verified_ir::ValueId;
+
 #[test]
 fn canonical_gate_rejects_mismatched_map_calls_or_containers() {
     let source = r#"
@@ -8,9 +16,10 @@ fn main():
 "#;
     let module = lower_and_verify_source(source)
         .unwrap_or_else(|errors| panic!("lowering de Map: {errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend verificada");
+    let frontend = &module;
     let resource = crate::resource_ir::lower_and_verify(frontend)
         .unwrap_or_else(|errors| panic!("Resource SSA Map: {errors:#?}"));
+    let resource_low_level = crate::resource_ir::lower_to_low_level(&resource);
 
     let mut wrong_read_call = resource.clone();
     let read = wrong_read_call.functions[0]
@@ -18,13 +27,17 @@ fn main():
         .iter_mut()
         .flat_map(|block| &mut block.instructions)
         .find_map(|instruction| match instruction {
-            crate::resource_ir::ResourceInstruction::MapRead { call, .. } => Some(call),
+            crate::resource_ir::ResourceInstruction {
+                kind: crate::resource_ir::ResourceInstructionKind::MapRead { call, .. },
+                ..
+            } => Some(call),
             _ => None,
         })
         .expect("MapRead");
     *read = ValueId(u32::MAX);
     assert!(
-        verified_ir::verify_with_resources(&module, &wrong_read_call).is_err(),
+        crate::verified_backend::verify_resource_bundle(&wrong_read_call, &resource_low_level,)
+            .is_err(),
         "el gate canónico debe rechazar un call MapRead inexistente"
     );
 
@@ -34,9 +47,13 @@ fn main():
         .iter_mut()
         .flat_map(|block| &mut block.instructions)
         .find_map(|instruction| match instruction {
-            crate::resource_ir::ResourceInstruction::MapMutate {
-                container,
-                operation: crate::resource_ir::MapOperation::Insert,
+            crate::resource_ir::ResourceInstruction {
+                kind:
+                    crate::resource_ir::ResourceInstructionKind::MapMutate {
+                        container,
+                        operation: crate::resource_ir::MapOperation::Insert,
+                        ..
+                    },
                 ..
             } => Some(container),
             _ => None,
@@ -44,7 +61,11 @@ fn main():
         .expect("MapMutate Insert");
     *mutation = ValueId(0);
     assert!(
-        verified_ir::verify_with_resources(&module, &wrong_mutation_container).is_err(),
+        crate::verified_backend::verify_resource_bundle(
+            &wrong_mutation_container,
+            &resource_low_level,
+        )
+        .is_err(),
         "el gate canónico debe rechazar un contenedor MapMutate alterado"
     );
 }
@@ -88,7 +109,7 @@ fn main():
 "#;
     let module = lower_and_verify_source(source)
         .unwrap_or_else(|errors| panic!("pipeline rechazó el programa válido: {errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend verificado");
+    let frontend = &module;
     let resource = crate::resource_ir::lower_and_verify(frontend)
         .unwrap_or_else(|errors| panic!("Resource SSA/OwnerModel: {errors:#?}"));
 
@@ -146,7 +167,6 @@ fn main():
                         crate::owner_model::OwnerIdentityKind::LocalStorage
                     );
                 }
-                _ => {}
             }
         }
     }
@@ -194,7 +214,10 @@ fn main():
         .flat_map(|block| &block.instructions)
         .any(|instruction| matches!(
             instruction,
-            crate::resource_ir::ResourceInstruction::Allocate { .. }
+            crate::resource_ir::ResourceInstruction {
+                kind: crate::resource_ir::ResourceInstructionKind::Allocate { .. },
+                ..
+            }
         )));
 }
 
@@ -217,7 +240,7 @@ fn main():
     assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
     let module = lower(&program, &type_facts, &ownership_facts)
         .unwrap_or_else(|errors| panic!("lowering: {errors:#?}"));
-    let frontend = module.frontend.as_ref().expect("frontend");
+    let frontend = &module;
     let mut resources = crate::resource_ir::lower_and_verify(frontend)
         .unwrap_or_else(|errors| panic!("Resource SSA: {errors:#?}"));
     let owner_function = resources
@@ -233,20 +256,21 @@ fn main():
         .clone();
     owner_function.owner_model.definitions.push(duplicate);
 
-    let verified = verified_ir::verify_with_resources(&module, &resources);
+    let resource_low_level = crate::resource_ir::lower_to_low_level(&resources);
+    let verified = crate::verified_backend::verify_resource_bundle(&resources, &resource_low_level);
     assert!(
         verified.is_err(),
         "el verificador aceptó un OwnerId duplicado"
     );
     let c = crate::codegen::generate_verified_with_resources(
-        &module,
         &resources,
+        &resource_low_level,
         &std::collections::BTreeMap::new(),
     );
     assert!(c.is_err(), "backend C aceptó un OwnerId inválido");
     let asm = crate::asm_codegen::generate_verified_with_resources(
-        &module,
         &resources,
+        &resource_low_level,
         &std::collections::BTreeMap::new(),
     );
     assert!(asm.is_err(), "backend ASM aceptó un OwnerId inválido");

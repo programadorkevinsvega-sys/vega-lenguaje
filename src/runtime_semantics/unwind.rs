@@ -3,20 +3,20 @@ use std::collections::BTreeSet;
 use super::LifecycleRuntime;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FrameCleanup {
+pub(crate) enum FrameCleanup {
     EndLoan { loan_id: u64 },
     DropLocal { local_id: u32, drop_plan: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UnwindFramePlan {
-    pub frame_id: u64,
+pub(crate) struct UnwindFramePlan {
+    pub(crate) frame_id: u64,
     /// Actions are already ordered in reverse acquisition/initialization order.
-    pub cleanup: Vec<FrameCleanup>,
+    pub(crate) cleanup: Vec<FrameCleanup>,
 }
 
 impl UnwindFramePlan {
-    pub fn verify(&self) -> Result<(), Vec<String>> {
+    pub(crate) fn verify(&self) -> Result<(), Vec<String>> {
         let mut errors = Vec::new();
         let mut loans = BTreeSet::new();
         let mut locals = BTreeSet::new();
@@ -58,13 +58,13 @@ impl UnwindFramePlan {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UnwindPlan {
+pub(crate) struct UnwindPlan {
     /// Frames are ordered from the currently executing frame to its callers.
-    pub frames: Vec<UnwindFramePlan>,
+    pub(crate) frames: Vec<UnwindFramePlan>,
 }
 
 impl UnwindPlan {
-    pub fn verify(&self) -> Result<(), Vec<String>> {
+    pub(crate) fn verify(&self) -> Result<(), Vec<String>> {
         let mut errors = Vec::new();
         let mut frame_ids = BTreeSet::new();
         for frame in &self.frames {
@@ -82,7 +82,7 @@ impl UnwindPlan {
         }
     }
 
-    pub fn cleanup_sequence(&self) -> Result<Vec<(u64, FrameCleanup)>, Vec<String>> {
+    pub(crate) fn cleanup_sequence(&self) -> Result<Vec<(u64, FrameCleanup)>, Vec<String>> {
         self.verify()?;
         Ok(self
             .frames
@@ -98,7 +98,7 @@ impl UnwindPlan {
     }
 }
 
-pub fn execute_unwind(
+pub(crate) fn execute_unwind(
     plan: UnwindPlan,
     runtime: &mut impl LifecycleRuntime,
 ) -> Result<(), Vec<String>> {

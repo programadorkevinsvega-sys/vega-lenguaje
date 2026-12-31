@@ -1,5 +1,11 @@
+use super::FunctionLowerer;
+use super::{frontend_access, Expr, FrontendAccess, OwnershipAccess, ParamMode};
+use crate::ast::TypeRef;
+use crate::typeck::{Type as CheckedType, VarKind};
+use crate::verified_ir::{self, Type, ValueOwnership};
+
 impl<'a> FunctionLowerer<'a> {
-    fn type_ref(&self, ty: &TypeRef) -> Type {
+    pub(super) fn type_ref(&self, ty: &TypeRef) -> Type {
         if ty.name == "str" {
             return Type::Ref {
                 kind: verified_ir::BorrowKind::Shared,
@@ -22,7 +28,7 @@ impl<'a> FunctionLowerer<'a> {
         self.named_type(&ty.name, args)
     }
 
-    fn checked_type(&self, ty: &CheckedType) -> Type {
+    pub(super) fn checked_type(&self, ty: &CheckedType) -> Type {
         match ty {
             CheckedType::Con(name, args) => {
                 let args = args
@@ -57,7 +63,7 @@ impl<'a> FunctionLowerer<'a> {
         }
     }
 
-    fn named_type(&self, name: &str, args: Vec<Type>) -> Type {
+    pub(super) fn named_type(&self, name: &str, args: Vec<Type>) -> Type {
         match name {
             "Unit" => Type::Unit,
             "Bool" => Type::Bool,
@@ -82,7 +88,7 @@ impl<'a> FunctionLowerer<'a> {
         }
     }
 
-    fn expression_type(&self, expression: &Expr) -> Option<Type> {
+    pub(super) fn expression_type(&self, expression: &Expr) -> Option<Type> {
         let key = self.fact_key(expression);
         self.type_facts.expression_types.get(&key).map(|ty| {
             let checked = self.checked_type(ty);
@@ -93,7 +99,7 @@ impl<'a> FunctionLowerer<'a> {
         })
     }
 
-    fn binding_type(&self, name: &str, fallback: Type) -> Type {
+    pub(super) fn binding_type(&self, name: &str, fallback: Type) -> Type {
         let key = (self.label.clone(), name.to_string());
         let ty = self
             .type_facts
@@ -107,7 +113,7 @@ impl<'a> FunctionLowerer<'a> {
         }
     }
 
-    fn with_ownership_kind(ty: Type, kind: VarKind) -> Type {
+    pub(super) fn with_ownership_kind(ty: Type, kind: VarKind) -> Type {
         match ty {
             Type::Vega { head, args, .. } => Type::Vega {
                 head,
@@ -122,7 +128,12 @@ impl<'a> FunctionLowerer<'a> {
         }
     }
 
-    fn checked_argument_type(&self, ty: &CheckedType, mode: ParamMode, kind: VarKind) -> Type {
+    pub(super) fn checked_argument_type(
+        &self,
+        ty: &CheckedType,
+        mode: ParamMode,
+        kind: VarKind,
+    ) -> Type {
         let checked = match ty {
             CheckedType::Dyn if mode == ParamMode::Read => Type::AnyRead,
             _ => self.checked_type(ty),
@@ -130,7 +141,7 @@ impl<'a> FunctionLowerer<'a> {
         Self::with_ownership_kind(checked, kind)
     }
 
-    fn access_for(
+    pub(super) fn access_for(
         &self,
         expression: &Expr,
         override_access: Option<OwnershipAccess>,

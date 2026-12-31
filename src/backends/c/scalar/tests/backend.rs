@@ -132,9 +132,8 @@ fn c_y_asm_consumen_la_misma_ir_ssa_escalar() {
 
     let module = crate::ir_lowering::lower(&program, &type_facts, &ownership_facts)
         .unwrap_or_else(|errors| panic!("lowering verificado: {errors:#?}"));
-    crate::verified_ir::verify(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
-    let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
-        .unwrap_or_else(|errors| panic!("entrada backend común: {errors:#?}"));
+    crate::verified_ir::verify_frontend(&module).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let backend = verified_backend(module);
     let low_level = backend.scalar_ssa().expect("SSA escalar común verificada");
     let c = generate_from_verified_backend(&backend)
         .unwrap_or_else(|errors| panic!("backend C SSA de producción: {errors:#?}"));
@@ -146,18 +145,17 @@ fn c_y_asm_consumen_la_misma_ir_ssa_escalar() {
     assert!(assembly.contains(".Lvega_"));
     assert!(assembly.contains("addq %rcx, %rax"));
     assert!(low_level.functions.iter().all(|function| {
-        function
-            .blocks
-            .iter()
-            .flat_map(|block| &block.instructions)
-            .all(|instruction| {
-                !matches!(
-                    instruction.kind,
-                    crate::verified_ir::InstructionKind::MoveOut { .. }
-                        | crate::verified_ir::InstructionKind::Borrow { .. }
-                        | crate::verified_ir::InstructionKind::Drop { .. }
-                )
-            })
+        function.locals.iter().all(|local| local.ty.is_copy())
+            && function
+                .blocks
+                .iter()
+                .flat_map(|block| &block.instructions)
+                .all(|instruction| {
+                    instruction
+                        .result
+                        .as_ref()
+                        .is_none_or(|result| result.ty.is_copy())
+                })
     }));
 
     if Command::new("cc").arg("--version").output().is_err() {

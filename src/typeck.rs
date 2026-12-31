@@ -45,7 +45,7 @@ const STD_TRAITS: [&str; 9] = [
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Type {
+pub(crate) enum Type {
     Con(String, Vec<Type>),
     Fn(Vec<Type>, Box<Type>),
     Var(usize),
@@ -56,10 +56,10 @@ pub enum Type {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct TypeError {
-    pub func: String,
-    pub line: usize,
-    pub msg: String,
+pub(crate) struct TypeError {
+    pub(crate) func: String,
+    pub(crate) line: usize,
+    pub(crate) msg: String,
 }
 
 impl fmt::Display for TypeError {
@@ -81,7 +81,7 @@ impl std::error::Error for TypeError {}
 /// Clase de una variable según su tipo inferido (la usa el verificador de
 /// ownership para saber qué se copia y qué se mueve).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum VarKind {
+pub(crate) enum VarKind {
     Copy,
     Owned,
     Unknown,
@@ -91,38 +91,38 @@ pub enum VarKind {
 /// (función, variable); la función es `nombre` o `Tipo.método`. Si una misma
 /// variable se declara con tipos distintos en una función, queda `Unknown`.
 #[derive(Default, Debug, Clone)]
-pub struct TypeFacts {
-    pub kinds: HashMap<(String, String), VarKind>,
+pub(crate) struct TypeFacts {
+    pub(crate) kinds: HashMap<(String, String), VarKind>,
     /// Nombre del tipo ("List", "User", ...) o "?" si no se conoce.
-    pub heads: HashMap<(String, String), String>,
+    pub(crate) heads: HashMap<(String, String), String>,
     /// Tipo concreto final por variable. Conserva argumentos genéricos además
     /// del head/kind, con Dyn cuando distintos bindings del mismo nombre se mezclan.
-    pub variable_types: HashMap<(String, String), Type>,
+    pub(crate) variable_types: HashMap<(String, String), Type>,
     /// Tipo ya resuelto de cada Expr del AST actual. La clave es la identidad
     /// del nodo dentro del Program inmutable durante esta compilación; nunca se
     /// serializa ni se conserva después de destruir el AST.
-    pub expression_types: HashMap<usize, Type>,
+    pub(crate) expression_types: HashMap<usize, Type>,
     /// Clasificación Copy/Owned ya calculada por typeck para cada expresión.
-    pub expression_kinds: HashMap<usize, VarKind>,
+    pub(crate) expression_kinds: HashMap<usize, VarKind>,
     /// Clasificación del tipo de retorno de cada función/método.
-    pub return_kinds: HashMap<String, VarKind>,
+    pub(crate) return_kinds: HashMap<String, VarKind>,
     /// Implementaciones From concretas resueltas por el análisis semántico:
     /// (head del origen, head del destino) -> etiqueta verificada del método.
     /// Las claves son nombres de tipos Vega, no decisiones reconstruidas por
     /// los backends.
-    pub from_conversions: HashMap<(Type, Type), String>,
+    pub(crate) from_conversions: HashMap<(Type, Type), String>,
     /// Tipos esperados y su clasificación Copy/Owned, resueltos por typeck.
-    pub expected_argument_types: HashMap<usize, Type>,
-    pub expected_argument_kinds: HashMap<usize, VarKind>,
+    pub(crate) expected_argument_types: HashMap<usize, Type>,
+    pub(crate) expected_argument_kinds: HashMap<usize, VarKind>,
     /// Contratos exactos usados para verificar las llamadas externas.
-    pub contracts: ContractRegistry,
+    pub(crate) contracts: ContractRegistry,
 }
 
-pub fn analyze(program: &Program) -> (Vec<TypeError>, TypeFacts) {
+pub(crate) fn analyze(program: &Program) -> (Vec<TypeError>, TypeFacts) {
     analyze_with_contracts(program, ContractRegistry::standard())
 }
 
-pub fn analyze_with_contracts(
+pub(crate) fn analyze_with_contracts(
     program: &Program,
     contracts: ContractRegistry,
 ) -> (Vec<TypeError>, TypeFacts) {
@@ -135,7 +135,7 @@ pub fn analyze_with_contracts(
 }
 
 #[allow(dead_code)]
-pub fn check_types(program: &Program) -> Vec<TypeError> {
+pub(crate) fn check_types(program: &Program) -> Vec<TypeError> {
     analyze(program).0
 }
 

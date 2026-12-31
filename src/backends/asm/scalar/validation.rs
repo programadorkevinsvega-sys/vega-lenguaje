@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use super::{symbol, ARG_REGS};
 
 pub(super) fn validate_module(
-    module: &crate::verified_ir::Module,
+    module: &crate::verified_ir::ScalarLowLevelModule,
 ) -> Result<HashMap<String, String>, Vec<String>> {
     use crate::verified_ir::Type;
 

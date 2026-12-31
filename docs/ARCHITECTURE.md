@@ -27,20 +27,45 @@ are moved; it does not by itself establish a new semantic layer.
 | Area | Current modules and ownership |
 |---|---|
 | CLI and orchestration | `main.rs` preserves the binary entry point and module declarations; CLI options, special modes, source orchestration, and C/ASM/Rust dispatch are composed in bounded modules under `main/`. |
-| Frontend | `ast.rs` re-exports program/declaration/statement/expression models from `ast/`; `lexer.rs` delegates tokens, scanning, and indentation to `lexer/`; `parser.rs` preserves the parser API and delegates declaration, signature, external, nominal-type, statement, pattern, and expression methods to same-scope implementations under `parser/`, with tests in `parser/tests.rs`. `typeck.rs` preserves its type/facts APIs and delegates unification, facts, FFI checks, declaration registration, statements, patterns, inference, calls, and tests to focused modules under `typeck/`; `checker.rs` preserves the ownership-checker API and composes same-module implementation, liveness, analysis-helper, and test fragments under `checker/`. |
+| Frontend | `ast.rs` re-exports program/declaration/statement/expression models from `ast/`; `lexer.rs` delegates tokens, scanning, and indentation to `lexer/`; `parser.rs` preserves the parser API and delegates declaration, signature, external, nominal-type, statement, pattern, and expression methods to same-scope implementations under `parser/`, with tests in `parser/tests.rs`. `typeck.rs` preserves its type/facts APIs and delegates unification, facts, FFI checks, declaration registration, statements, patterns, inference, calls, and tests to focused modules under `typeck/`; `checker.rs` preserves the ownership-checker API and now declares implementation, liveness, analysis-helper, and test modules under `checker/` instead of textual `include!` fragments. |
 | Contracts and native toolchains | `contracts.rs` owns the registry API and delegates parsing/tests to `contracts/`; `ffi_manifest.rs` is the facade for the manifest model, operations, validation, and AST interface derivation, with bounded tests under `ffi_manifest/`; `rust_manifest.rs` preserves Rust-native manifest discovery/build APIs and delegates Cargo context, metadata, descriptors, fingerprints, sealed-manifest writing, build orchestration, and tests to `rust_manifest/`; `ffi_toolchain.rs`, `rust_toolchain.rs`. |
-| Ownership and destruction | `ownership_cfg.rs` preserves the public CFG API and composes same-module FlowState, Builder, liveness, verification, transfer, and test fragments under `ownership_cfg/`; `owner_model.rs` preserves public owner identities/actions/models and composes models, lowering, verification, action, flow, and test fragments under `owner_model/`, with `owner_model/identity.rs` for dynamic identity allocation. `drop_glue.rs` preserves its public API with bounded responsibility fragments. CFG path execution and layout verification remain in `drop_glue/verified_path.rs` and `drop_glue/layout_verifier.rs`, with bounded tests under `drop_glue/tests/`. `multi_function_drop.rs` includes module-scope executor helpers under `multi_function_drop/execute_frame/` and focused same-scope test fragments under `multi_function_drop/tests/`. |
-| IR and verification | `ir.rs` exposes scalar IR models; `ir/lowering.rs` owns lowering with separate statement/expression visitors. `monomorphize.rs` preserves the specialization API and delegates inference, substitution, runtime instances, and type identity helpers to `monomorphize/`. `verified_ir.rs` preserves the model/verifier/scalar-lowering APIs and composes bounded models, CFG, frontend, flow, instruction, call-expression, scalar lowering, and test fragments under `verified_ir/`. `resource_ir.rs` preserves the Resource SSA API and delegates its model, support utilities, lowering, verification, low-level conversions, and tests to `resource_ir/`. `ir_lowering.rs` preserves the AST-to-verified-frontend facade and composes same-module expression-origin, module metadata/layout, `FunctionLowerer`, and test fragments under `ir_lowering/`; Resource SSA and `verified_backend.rs` remain distinct representations and must not be collapsed into one presumed lowering. |
-| C backend | `backends/c/scalar.rs` (formerly `codegen.rs`) remains the compatibility facade for focused generator, SSA, Drop/FFI, expression, collection, method, statement, and test modules under `backends/c/scalar/`. `backends/c/resource.rs` (formerly `resource_c_codegen.rs`) has focused type/layout/runtime, collection, expression, and control-flow children under `backends/c/resource/`; the Resource SSA emitter is still being decomposed. |
-| ASM backend | `backends/asm/scalar.rs` (formerly `asm_codegen.rs`) remains the scalar compatibility facade; validation, function/frame emission, terminators, and preserved tests live under `backends/asm/scalar/`. `backends/asm/resource.rs` (formerly `asm_string_codegen.rs`) delegates input validation/module planning and bounded same-scope instruction, call, terminator, and function-emitter fragments under `backends/asm/resource/`. Its runtime generator in `resource/runtime.rs` composes fixed assembly fragments (`.s`) and parameterized List/Map templates (`.tmpl`) from `resource/runtime/templates/`; the source fragments retain their original ordering and are individually bounded. Capability-inventory classification and tests also live in child files. |
+| Ownership and destruction | `ownership_cfg.rs` preserves the public CFG API and composes same-module FlowState, Builder, liveness, verification, transfer, and test fragments under `ownership_cfg/`; `owner_model.rs` preserves public owner identities/actions/models and composes models, lowering, verification, action, flow, and test fragments under `owner_model/`, with `owner_model/identity.rs` for dynamic identity allocation. `drop_glue.rs` is a declarations/re-exports facade: layout, plan, target-layout, and runtime models are owned by their model modules; layout calculation and an independent plan verifier are separate; ownership-path resolution/transfers, Drop execution, runtime integration, CFG harness, and C probe are separate modules. The verifier derives expected plan bodies by traversing verified layouts without calling the plan builder; plan construction and C/ASM input boundaries invoke it. Production children import sibling or domain types directly, not private imports from the facade. `multi_function_drop.rs` is a facade over real Rust modules for state/identities, frame execution, call resolution/transfers, unwind cleanup, place helpers, and focused tests under `multi_function_drop/`; child modules import their dependencies directly rather than borrowing imports from the facade. |
+| IR and verification | `ir.rs` exposes scalar IR models; `ir/lowering.rs` owns lowering with separate statement/expression visitors. `monomorphize.rs` preserves the specialization API and delegates inference, substitution, runtime instances, and type identity helpers to `monomorphize/`. `ir_pipeline.rs` coordinates post-frontend runtime-instance attachment and verifies frontend and Resource representations at that integration point. `verified_ir.rs` preserves the frontend/scalar model and verifier APIs and composes bounded models, CFG, frontend, flow, instruction, call-expression, scalar lowering, and test fragments under `verified_ir/`; it does not depend on Resource IR. `resource_ir.rs` owns the Resource SSA and Resource low-level models and delegates model, support utilities, lowering, verification, conversions, and tests to `resource_ir/`. `verified_backend.rs` owns bundle construction and the combined Resource SSA/low-level compatibility check (`verify_resource_bundle`) before backend emission. `ir_lowering.rs` preserves the AST-to-verified-frontend facade; `ir_lowering/` separates module construction, function preparation/lowering, declarations, locals, type/ownership facts, layouts, external metadata, borrow contracts, expression origins, and expression/statement lowering. Production uses `lower_for_backend` to relate each lowered function to its source and checked facts before yielding a private-field `LoweredFrontendModule`; the internal lowering still constructs `FrontendModule`. Resource SSA, runtime coordination, Drop planning, and backend emission remain distinct stages. |
+| C backend | `backends/c/scalar.rs` (formerly `codegen.rs`) is the compatibility facade for scalar SSA, Drop/FFI, expression, collection, method, statement, and test modules under `backends/c/scalar/`; its AST generator entry points are test-only. `backends/c/resource.rs` (formerly `resource_c_codegen.rs`) separates verified input validation, Resource instruction/function emission, type/layout handling, ownership/Drop, calls, expressions, terminators, collections, and runtime helpers under `backends/c/resource/`. The verified C bundle path separately validates Resource/layout/Drop inputs and assembles runtime plus final C output in `scalar/resource_module_validation.rs` and `scalar/resource_module_emission.rs`. |
+| ASM backend | `backends/asm/scalar.rs` (formerly `asm_codegen.rs`) preserves the scalar facade and delegates API/dispatch, validation, final emission, function/frame generation, terminators, and tests to `backends/asm/scalar/`. `backends/asm/resource.rs` (formerly `asm_string_codegen.rs`) delegates input validation/module planning and bounded instruction, call, terminator, and function-emitter modules under `backends/asm/resource/`. Resource expression/value, String, binary-operation, Map read/mutation, List, collection-transfer, ownership-transfer, aggregate-construction, and Drop emission live in named function-emitter modules rather than numbered fragments. Its runtime generator in `resource/runtime.rs` composes fixed assembly fragments (`.s`) and parameterized List/Map templates (`.tmpl`) from `resource/runtime/templates/`; the source fragments retain their original ordering and are individually bounded. Capability-inventory classification and tests also live in child files. |
 | Native Rust backend | `rust_codegen.rs` preserves the generation API and delegates validation, scope/type tracking, statement emission, expression/call emission, and Rust type/path helpers to focused modules under `rust_codegen/`; the separate Cargo/rustc route remains independent of C. |
 | Developer/agent tooling | `dxax.rs` re-exports capability, diagnostic and symbol producers from focused children; `mcp_server.rs` remains separate. |
 | Runtime | `runtime.rs` composes the legacy C runtime sections under `runtime/`; `runtime.h` is a compatibility umbrella over the ordered C runtime fragments under `runtime_c/`, which the scalar backend concatenates into generated programs. `runtime_semantics.rs` re-exports separate Rust dynamic-container, monomorphization, unwind, async-cancellation, and ABI-profile models. |
 | Tests | Rust unit tests are currently mostly colocated in source modules; end-to-end and security checks live under `tests/`, especially `tests/seguridad/`. |
 
+## Continuation boundaries
+
+- `frontend_model.rs` owns shared frontend/CFG/identity models. Verified IR,
+  Ownership CFG, Resource IR, and lowering consume those shared contracts rather
+  than duplicating model definitions.
+- `layout_contracts.rs` owns target-independent layout contracts and
+  verification. Drop glue builds plans over those verified layouts and does not
+  own the canonical layout model.
+- ASM scalar and ASM Resource share ABI symbols through
+  `backends/asm/abi.rs`; neither backend direction imports the other for ABI
+  constants.
+- `ir_pipeline.rs` is productive post-frontend coordination. It attaches
+  monomorphized runtime instances and invokes verification; it is not a test
+  harness.
+- `multi_function_drop.rs` is a test harness behind `cfg(test)`. It exercises
+  call-frame, unwind, and nested Drop behavior from the verified Drop modules.
+
 These are observed ownership groupings by file and existing documentation.
-The dependency graph has not yet been exhaustively measured, so this document
-does not claim that all cycles or excessive coupling have been eliminated.
+`tests/architecture/test_module_boundaries.py` builds the Rust-AST-based
+`architecture_boundaries` checker and validates the current module graph
+against `tests/architecture/boundaries.json`, with production and test edges
+kept separate. Using the manifest's root-layer labels, the checker rejects
+cross-layer cycles and explicit forbidden dependencies, including
+`verified-ir` → `resource-ir`. This is structural
+dependency evidence, not proof of semantic independence or formal
+certification. The current Fase I source census and its static dependency
+candidates are recorded in
+[ARCHITECTURE_REAL_MODULES_INVENTORY.md](ARCHITECTURE_REAL_MODULES_INVENTORY.md).
 
 ## Current source layout
 
@@ -172,8 +197,26 @@ src/
 ├── owner_model/
 │   └── identity.rs
 ├── drop_glue/
+│   ├── layout_model.rs
+│   ├── layout_compute_helpers.rs
+│   ├── layout_map_compute.rs
+│   ├── layout_named_compute.rs
+│   ├── layout_queries.rs
+│   ├── layout_support.rs
+│   ├── layout_type_compute.rs
 │   ├── layout_verifier.rs
+│   ├── plan_build.rs
+│   ├── plan_builder.rs
+│   ├── plan_model.rs
+│   ├── plan_verifier.rs
+│   ├── path_place.rs
+│   ├── path_transfers.rs
+│   ├── drop_execution.rs
+│   ├── runtime_api.rs
+│   ├── runtime_model.rs
+│   ├── target_layout_model.rs
 │   ├── verified_path.rs
+│   ├── c_probe.rs
 │   ├── tests.rs
 │   └── tests/
 │       └── cases_*.rs
@@ -303,12 +346,12 @@ lines; physical counts are reported separately by the mandatory test.
 | `asm_string_codegen.rs` | 8,900 | Initial runtime and test extractions are underway; split the remaining emitter by cohesive responsibilities. |
 | `codegen.rs` | 6,264 | Initial scalar C emission split is complete; review coupling and continue extracting only where a concrete responsibility remains. |
 | `verified_ir.rs` | 5,014 | Completed: preserved models, independent verifier, and scalar lowering APIs while composing bounded fragments under `verified_ir/`. The root facade is 37 physical/logical lines; all 18 verified-IR focalized tests pass. |
-| `drop_glue.rs` | 4,964 | Separate plan/model/verification responsibilities without changing Drop contracts. |
+| `drop_glue.rs` | 4,964 | Completed 5.7: facade contains only module declarations/re-exports; models, layout computation/verification, plan construction/verification, transfers, execution, runtime API/model, and harness are separated. An independent traversal verifies plan bodies against layouts at construction and C/ASM input boundaries. |
 | `owner_model.rs` | 3,718 | Completed: preserved public owner identities/actions/models and split model definitions, lowering, verification, flow, Event/Operation lowering, and test fragments under `owner_model/`. The current facade is 205 physical / 205 logical in the latest observed split; all 19 owner-model tests pass. |
-| `ownership_cfg.rs` | 3,700 | Completed: preserved models and public CFG/lowering/verifier APIs while composing FlowState, Builder, liveness, verification, transfer, and test fragments under `ownership_cfg/`. The current facade is 270 logical / 347 physical lines; all 23 ownership CFG tests pass. |
-| `ir_lowering.rs` | 3,084 | Completed: preserved the lowering facade and split metadata, layout, expression, statement, ownership-fact, and test responsibilities under `ir_lowering/`. The current facade is 138 logical / 161 physical lines; all 30 lowering tests pass. |
+| `ownership_cfg.rs` | 3,700 | Completed: the thin facade preserves the public CFG/lowering/verifier APIs; `ownership_cfg::model` exposes fundamental types separately, while Builder, flow state, expression/instruction lowering, liveness, edge cleanup, transfer, successor resolution, verification, and tests are split into responsibility modules. `PlaceState` is independent of its join operation; all 23 ownership CFG tests pass. |
+| `ir_lowering.rs` | 3,084 | Completed: the facade produces `FrontendModule`; `ir_lowering/` separates module construction, function preparation/lowering, declarations, locals, semantic facts, layouts, external metadata, borrow contracts, expression origins, and expression/statement lowering. Post-lowering runtime-instance orchestration lives in `ir_pipeline.rs`. |
 | `typeck.rs` | 2,708 | Preserve type facts and diagnostic behavior. |
-| `checker.rs` | 2,676 | Completed: composed same-module implementation, liveness, analysis-helper, and test fragments under `checker/`; preserves the ownership API and both verification barriers. The current facade is 271 logical / 350 physical lines, and all 61 checker tests pass. |
+| `checker.rs` | 2,676 | Completed: declares implementation, liveness, analysis-helper, and test modules under `checker/` instead of textual `include!` fragments; preserves the ownership API and both verification barriers. The current facade is within the 300-logical-line limit, and all 61 checker tests pass. |
 
 This architecture map does not carry evolving source-scan totals. The dated
 current result, including commit, measurement time, and logical/physical

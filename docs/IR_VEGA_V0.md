@@ -1,6 +1,6 @@
 # IR intermedia verificada de Vega — especificación v0
 
-> Estado: el modelo/verificador low-level CFG/SSA está implementado en `src/verified_ir.rs`; las rutas escalares y Resource mantienen subconjuntos y dispatch específicos por backend. `ResourceSsaModule` y `ResourceLowLevelModule` no retienen snapshots frontend. La verificación Resource valida sus funciones, OwnerModel, metadata y layouts autocontenidos. `VerifiedBackendModule::lower_and_verify` exige las representaciones previamente bajadas y verificadas, y deriva planes Drop desde Resource SSA/metadata. El pipeline fuente todavía traduce el frontend a Resource SSA, como corresponde a una etapa de lowering, pero el verificador Resource y la frontera de backend ya no vuelven a derivar ni consultan el frontend. Esto acredita desacoplamiento de esas verificaciones, no una demostración matemática de equivalencia. Los backends rechazan por subset; esta representación no declara que toda operación tenga lowering nativo en cada backend. Rust usa su ruta Cargo/rustc.
+> Estado: el modelo/verificador low-level CFG/SSA está implementado en `src/verified_ir.rs`; las rutas escalares y Resource mantienen subconjuntos y dispatch específicos por backend. La ruta productiva usa `ir_lowering::lower_for_backend`, que coteja cada función con su AST y `TypeFacts`/`OwnershipFacts` y entrega un `LoweredFrontendModule` con campos privados. La única frontera productiva del bundle es `VerifiedBackendModule::lower_and_verify(lowered)`: valida el frontend en `verified_ir`, deriva Resource SSA, comprueba relaciones estructurales frontend→Resource SSA y Resource SSA→Resource Low-Level, deriva la vista escalar cuando aplica y verifica layouts/Drop. `verified_ir` no depende de Resource IR. `verify_resource_low_level_relation` coteja independientemente identidad, firmas, ValueId, operaciones, OwnerModel, CFG y metadata; no vuelve a ejecutar el lowering que produce el low-level. Los backends validan el bundle antes de emitir. El bundle no conserva el frontend. Las relaciones y consistencias tienen regresiones ejecutables, pero no demuestran preservación matemática frontend→ejecutable. Rust usa su ruta Cargo/rustc.
 
 La etapa posterior de demostración formal se define en [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md). La formalización probará relaciones de preservación sobre esta IR y Resource SSA canónicas; no introduce una IR formal ejecutable paralela ni cambia sus límites actuales. Véase [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md) y el gate de inicio en [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md).
 
@@ -8,9 +8,9 @@ Las futuras operaciones paralelas/vectoriales y de acelerador deberán incorpora
 
 ## Límite actual de procedencia y desacoplamiento
 
-La procedencia frontend puede conservarse en el objeto de compilación para diagnóstico/auditoría, pero no forma parte de Resource SSA ni es fuente de decisiones semánticas del verificador o generador. `ResourceSsaModule` verifica sus propios datos; la frontera de backend valida Resource SSA y low-level ya adjuntas, y calcula layouts/Drop desde metadata Resource. Las pruebas de desacoplamiento deben eliminar `Module.frontend` antes de validar y emitir, y deben comprobar que alterar metadata o Resource SSA inválidas se rechaza.
+La procedencia frontend se usa durante lowering y validación, pero no forma parte de Resource SSA ni es fuente de decisiones semánticas del generador. `VerifiedBackendModule::lower_and_verify` recibe el resultado tipado de `ir_lowering::lower_for_backend`, deriva sus representaciones y planes Drop, vuelve a validarlas y conserva solo el bundle. No acepta Scalar SSA, Resource SSA ni Resource Low-Level como argumentos independientes. `ResourceSsaModule` verifica sus propios datos; la relación directa coteja frontend y Resource SSA antes de descartar el frontend; `verify_resource_bundle` valida Resource SSA y llama a una relación independiente de campos entre Resource SSA y Resource Low-Level. Los emisores C/ASM directos repiten ese gate. En la ruta Resource actual, los emisores recorren Resource SSA para generar sus instrucciones nativas; Resource Low-Level queda enlazada y validada, pero no es todavía la fuente única de operaciones de codegen. La relación conserva especializaciones tipadas ya seleccionadas, pero no demuestra desde el AST la corrección general de cada sustitución genérica ni todos los efectos operacionales Resource. Alterar metadata, Resource SSA o low-level se rechaza antes de emitir.
 
-La finalización exige un bundle autocontenido con declaraciones tipadas, firmas, layouts, contratos externos/borrow y planes Drop verificados. Los tests deben mutar o eliminar la procedencia frontend y demostrar que verificación/emisión no dependen de ella, o rechazar de forma explícita una inconsistencia semántica. Hasta entonces queda como dependencia pendiente del gate P0.
+El bundle atómico mantiene juntas declaraciones tipadas, firmas, layouts, contratos externos/borrow y planes Drop verificados. Esta correlación de procedencia no prueba por sí misma que el lowering preserve la semántica frontend; esa obligación permanece pendiente del gate P0 y de la verificación formal prevista.
 
 ## 1. Objetivo y reglas
 
@@ -21,14 +21,14 @@ Su contrato es preservar la semántica ya comprobada por el frontend y hacer exp
 Reglas obligatorias:
 
 1. El frontend es quien decide si un programa Vega es válido. La IR no inventa contratos ni deduce reglas de ownership a partir de nombres.
-2. Todo módulo IR debe pasar \`verified_ir::verify\` antes de que un backend pueda consumirlo.
+2. Cada representación debe pasar su verificador tipado antes de que un backend pueda consumirla: \`verified_ir::verify_frontend\` y \`verified_ir::verify\` para frontend/scalar, \`resource_ir::verify\` para Resource SSA y \`verified_backend::verify_resource_bundle\` para la pareja Resource SSA/Resource low-level.
 3. Un backend no puede cambiar ni eliminar una operación de movimiento, préstamo, liberación, comprobación o efecto para conseguir generar código.
 4. Una instrucción o tipo que el verificador no admita se rechaza. No hay conversión a punteros o enteros genéricos ni fallback a otro backend.
 5. Esta especificación describe el subconjunto v0 realmente modelado, no afirma que todos los tipos de Vega ya se puedan bajar a esta IR.
 
 ## 2. Modelo estructural
 
-La estructura pública de \`Module\` es una lista de funciones. Cada función contiene:
+La estructura pública de \`ScalarLowLevelModule\` es una lista de funciones escalares. Esta representación es independiente de \`FrontendModule\`, \`ResourceSsaModule\` y \`ResourceLowLevelModule\`. Cada función escalar contiene:
 
 - Un nombre único.
 - Una lista ordenada de parámetros, cada uno asociado a un local y un modo de ownership.
@@ -97,25 +97,28 @@ Todas las instrucciones productoras declaran un \`ValueDef { id, ty }\`. El veri
 | \`Const(value)\` | Produce Bool, I64 o F64 a partir de un literal tipado |
 | \`LoadCopy(local)\` | Lee un local inicializado cuyo tipo sea Copy |
 | \`Store(local, value)\` | Escribe un valor del mismo tipo en un local mutable |
-| \`MoveOut(local)\` | Transfiere el recurso propietario del local y lo deja movido |
-| \`Borrow(local, Shared)\` | Crea un préstamo compartido del local |
-| \`Borrow(local, Mutable)\` | Crea un préstamo mutable exclusivo |
-| \`EndBorrow(value)\` | Finaliza el préstamo creado por un Borrow anterior |
 | \`Unary(op, value)\` | Operación unaria tipada |
 | \`Binary(op, left, right, semantics)\` | Operación binaria tipada con política semántica explícita |
 | \`Call(callee, args)\` | Llamada directa a una firma conocida |
-| \`Drop(local)\` | Destruye el recurso propietario inicializado del local |
+| \`Print(value)\` | Efecto explícito de salida escalar |
+
+\`ScalarLowLevelModule\` solo acepta el subconjunto escalar Copy. No contiene
+operaciones \`MoveOut\`, \`Borrow\`, \`EndBorrow\` ni \`Drop\`, y rechaza locales
+propietarios y referencias almacenadas. Esos nombres pertenecen a la
+representación escalar histórica, no a las instrucciones vigentes de Scalar SSA.
+Los movimientos, préstamos, llamadas propietarias y destrucciones actuales
+pertenecen al CFG de ownership frontend, al \`OwnerModel\` y a las operaciones
+verificadas de Resource SSA; no se reconstruyen ni se verifican en Scalar SSA.
 
 ### 5.1 Operaciones y aritmética
 
 Las operaciones unarias v0 son negación numérica y negación lógica. La negación de I64 requiere declarar \`OverflowMode::Checked\` o \`OverflowMode::Wrapping\`; la negación F64 y la operación lógica no admiten una política de overflow.
 
-Las operaciones binarias v0 incluyen suma, resta, multiplicación, igualdad/desigualdad, comparaciones, AND y OR. Cada una requiere la semántica apropiada:
+Las operaciones binarias v0 incluyen suma, resta, multiplicación, igualdad/desigualdad y comparaciones. AND/OR conservan short-circuit y se representan mediante ramas CFG; no son instrucciones binarias escalares. Cada operación binaria requiere la semántica apropiada:
 
 - \`Integer { overflow }\`: aritmética I64.
 - \`IntegerComparison\`: comparación de enteros sin política de overflow.
 - \`FloatIeee\`: operaciones y comparaciones F64 IEEE-754.
-- \`Boolean\`: AND/OR de Bool.
 - \`Equality\`: igualdad de tipos Copy compatibles.
 
 La IR transporta la política de overflow elegida por el frontend; no la elige el backend. La especificación del lenguaje debe determinar esa política antes de bajar operaciones aritméticas. División y módulo no forman parte de la IR v0 hasta que Vega establezca normativamente su comportamiento ante división por cero y overflow.
@@ -133,9 +136,16 @@ El grafo debe tener destinos existentes, un único bloque de entrada y ningún b
 
 \`Unreachable\` no significa que sea lícito omitir destructores. Antes de ese terminador se deben destruir o transferir los recursos locales y finalizar los préstamos activos. El significado de panic/unwind debe quedar representado mediante instrucciones y contratos explícitos; nunca se presupone.
 
-## 7. Reglas de ownership, préstamos y liberación
+## 7. Ownership en el pipeline de producción
 
-El verificador mantiene un estado por local y un conjunto de préstamos activos.
+Las reglas semánticas de propiedad se comprueban primero por el ownership
+checker y quedan explícitas en \`Ownership CFG\`. \`OwnerModel\` y Resource SSA
+representan y verifican identidades, ubicaciones, movimientos, préstamos,
+transferencias y Drop. El verificador de Scalar SSA no mantiene estado de
+ownership: solo acepta locales y valores Copy.
+
+El análisis de ownership mantiene estado por lugar (incluidas las proyecciones
+de campos) y un conjunto de préstamos activos.
 
 Estados de locales:
 
@@ -150,7 +160,7 @@ Estados de locales:
 Reglas:
 
 1. Solo un local inicializado se puede leer, mover, prestar o destruir.
-2. \`MoveOut\` solo se permite para un recurso propietario. No se puede mover un parámetro \`Read\` o \`Mut\`.
+2. El evento \`Move { place }\` del Ownership CFG solo se permite para un recurso propietario. No se puede mover un parámetro \`Read\` o \`Mut\`. \`MoveOut\` es el nombre histórico de la representación escalar anterior, no una operación vigente de Scalar SSA.
 3. \`Drop\` solo se permite para un propietario que todavía esté inicializado. El segundo Drop se rechaza.
 4. Un local propietario no se puede sobrescribir mientras conserve el dueño anterior. Primero debe moverse o destruirse.
 5. Un propietario que llega a Return o Unreachable debe haber sido movido o destruido exactamente en ese camino.
@@ -162,9 +172,21 @@ Reglas:
 11. Las llamadas deben tener una firma verificable y no pueden introducir aliasing mutable incompatible.
 12. Los valores propietarios temporales se consumen exactamente una vez y en su bloque de definición; se guardan en locales para cruzar bloques.
 
-El análisis de locales se ejecuta como análisis de flujo hacia delante hasta alcanzar un punto fijo. No se limita a una única pasada ni asume que el cuerpo de un bucle se ejecuta una sola vez.
+Los análisis de Ownership CFG y OwnerModel se ejecutan como análisis de flujo
+hacia delante hasta alcanzar un punto fijo. No se limitan a una única pasada ni
+asumen que el cuerpo de un bucle se ejecuta una sola vez.
 
-## 8. Verificador independiente
+### 7.1 Representaciones actuales e históricas de ownership
+
+- **Representación escalar histórica:** \`MoveOut\`, \`Borrow\`, \`EndBorrow\` y \`Drop\` aparecían en una forma anterior de la IR escalar. No son variantes del \`ScalarLowLevelModule\` vigente.
+- **Scalar SSA vigente:** admite el subconjunto Copy descrito en la sección 5; no modela ownership ni toma decisiones de destrucción.
+- **Ownership CFG:** expresa en orden los eventos \`Move\`, \`BorrowShared\`, \`BorrowMut\`, \`EndBorrow\` y \`Drop\`, junto con las operaciones y terminadores del frontend verificado.
+- **OwnerModel:** representa identidades \`OwnerId\`, ubicaciones, transiciones, préstamos, transferencias y acciones de Drop. \`UnwrapTry\` deriva el payload de un padre \`Result\` activo; una ubicación o identidad padre ausente o ambigua se rechaza.
+- **Resource SSA:** conserva las operaciones Resource, efectos de ownership, metadata, layouts y el OwnerModel verificado. El grafo de expresiones `ValueId` es acíclico; el verificador rechaza referencias inexistentes y ciclos. Los emisores recorren iterativamente las dependencias de evaluación para que la profundidad del grafo no determine la profundidad de la pila.
+- **Resource Low-Level:** deriva actualmente mediante copia de tipos, valores, instrucciones y CFG, con `u32` de bloque representado como `BlockId`. La relación independiente compara los campos semánticos y conserva el OwnerModel; el emisor Resource actual sigue recorriendo Resource SSA después de validar la pareja.
+- **Drop:** los planes \`DropGluePlan\` se derivan de Resource SSA y metadata verificada; la emisión no reconstruye destructores desde AST ni desde una representación escalar.
+
+## 8. Verificador de Scalar SSA
 
 La API pública es:
 
@@ -172,7 +194,11 @@ La API pública es:
 verified_ir::verify(&module) -> Result<(), Vec<Diagnostic>>
 \`\`\`
 
-El verificador es independiente de \`ast\`, \`typeck\`, \`checker\`, \`codegen\` y \`asm_codegen\`. No confía en anotaciones de tipo solo porque el frontend las haya generado: vuelve a comprobar la coherencia estructural y las invariantes de la IR.
+El verificador de Scalar SSA es independiente de \`ast\`, \`typeck\`, \`checker\`,
+\`codegen\` y \`asm_codegen\`. Vuelve a comprobar la coherencia estructural y tipada
+del módulo escalar; no verifica movimientos, préstamos, destrucción ni
+transferencias propietarias. Esas garantías corresponden a las representaciones
+de ownership y Resource descritas arriba.
 
 Comprueba:
 
@@ -181,13 +207,14 @@ Comprueba:
 - Tipos de resultados contra las reglas de cada instrucción.
 - Definiciones SSA, orden de uso y dominancia.
 - Firmas, aridad, tipos, modos y aliasing en llamadas.
-- Tipos Copy frente a propietarios.
-- Inicialización, movimiento, sobrescritura, destrucción y retorno de recursos.
-- Exclusividad, solapamiento, finalización y unión de préstamos.
-- Estados de ownership a través de ramas y bucles mediante punto fijo.
-- Limpieza obligatoria de recursos y préstamos en Return y Unreachable.
+- Que los locales y resultados admitidos pertenezcan al subconjunto escalar Copy.
 
 La verificación informa diagnósticos estructurados con función, bloque e instrucción. Un módulo que no pase el verificador no se debe entregar a ningún backend.
+
+El bundle solo solicita esta vista cuando sus recursos permiten usar el
+subconjunto escalar. La incapacidad de representar una operación se devuelve
+como `ScalarLoweringOutcome::Unsupported` y conserva la ruta Resource SSA; un
+fallo del verificador Scalar SSA permanece como error y se propaga.
 
 ## 9. Lowering desde el frontend y gate de compilación
 
@@ -204,7 +231,7 @@ Los hechos que se transfieren son:
 
 Las claves basadas en identidad de nodos AST son efímeras y solo sirven para enlazar hechos durante esa compilación. No forman parte de la IR pública ni se serializan.
 
-El lowering crea \`Module.frontend\`, una representación estructurada y tipada independiente del AST. Conserva expresiones, llamadas, declaraciones, asignaciones, retornos explícitos e implícitos, ramas, bucles, patrones, parámetros, atributos, genéricos, async y origen \`from\`.
+El lowering crea un \`FrontendModule\`, una representación estructurada y tipada independiente del AST. Conserva expresiones, llamadas, declaraciones, asignaciones, retornos explícitos e implícitos, ramas, bucles, patrones, parámetros, atributos, genéricos, async y origen \`from\`.
 
 La compilación ejecuta obligatoriamente:
 
@@ -215,20 +242,43 @@ typeck + contratos
      ↓
 ownership checker
      ↓
-ir_lowering::lower(Program, TypeFacts, OwnershipFacts)
+ir_lowering::lower_for_backend(...) -> LoweredFrontendModule
      ↓
-verified_ir::verify(Module)
+VerifiedBackendModule::lower_and_verify(lowered)
+     ├─ resource_ir::lower_and_verify(&frontend) -> ResourceSsaModule
+     ├─ ir_pipeline::attach_runtime_instances(...)
+     ├─ resource_ir::lower_to_low_level(&resources) -> ResourceLowLevelModule
+     └─ verified_backend::verify_resource_bundle + planes Drop + vista Scalar SSA
      ↓
 backend seleccionado (C / ASM / Rust / cabecera FFI)
 \`\`\`
 
 Si el lowering no puede conservar un tipo o modo, devuelve un diagnóstico. Si la IR no pasa el verificador, no se permite ejecutar ningún generador.
 
-**Límite importante de esta etapa:** el frontend materializa un CFG de ownership con una única secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`, préstamos identificados, proyecciones por campo y terminadores. El verificador reconstruye el CFG y procesa los eventos respetando el orden de las operaciones. La unión puede fusionar IDs distintos de una vista persistente solo cuando coinciden titular y modo en ambos caminos; conserva todos los orígenes e IDs alias y rechaza uniones ambiguas o incompletas. El lowering fuente aún no llena la IR low-level `Module.functions` para todo el programa. La ruta escalar de producción usa SSA low-level desacoplada del AST; los recursos usan Resource SSA enlazada y su representación low-level explícita, sin snapshot frontend retenido. C y ASM consumen el bundle verificado, con lowerings propios por subset y rechazos por operación.
+**Límite importante de esta etapa:** el frontend materializa un CFG de ownership con una única secuencia ordenada de `OwnershipInstruction::Event` y `OwnershipInstruction::Operation`, préstamos identificados, proyecciones por campo y terminadores. El verificador reconstruye el CFG y procesa los eventos respetando el orden de las operaciones. La unión puede fusionar IDs distintos de una vista persistente solo cuando coinciden titular y modo en ambos caminos; conserva todos los orígenes e IDs alias y rechaza uniones ambiguas o incompletas. El lowering fuente todavía no llena `ScalarLowLevelModule.functions` para todo el programa. La ruta escalar de producción usa SSA low-level desacoplada del AST; los recursos usan Resource SSA enlazada y su representación low-level explícita, sin snapshot frontend retenido. C y ASM consumen el bundle verificado, con lowerings propios por subset y rechazos por operación.
+
+La comparación del CFG almacenado en `FrontendModule` vuelve a ejecutar el
+builder canónico existente y compara su resultado. Detecta discrepancias entre
+el CFG persistido y esa bajada; no es una implementación de verificación
+independiente, una prueba formal ni evidencia de que el builder no tenga errores
+sistemáticos. Tampoco certifica el comportamiento de bibliotecas externas
+arbitrarias, que siguen siendo fronteras de confianza.
 
 ## 10. Pruebas v0
 
-Las pruebas unitarias del verificador low-level cubren aceptación de retornos escalares, tipos falsificados, valores no dominantes, llamadas no resueltas, transferencia \`own\`, fugas, movimiento/almacenamiento/Drop, doble Drop, mutación con préstamo activo, uniones de préstamos incompatibles, movimiento condicional, uso posterior a EndBorrow, aliasing mutable en llamadas, limpieza antes de Unreachable y política explícita de overflow.
+Las pruebas del verificador de Scalar SSA cubren aceptación de retornos
+escalares, tipos falsificados, valores no dominantes y política explícita de
+overflow. Las pruebas de ownership que antes construían una IR escalar con
+\`MoveOut\`, \`Borrow\`, \`EndBorrow\` y \`Drop\` se trasladaron a \`ir_lowering\`: parten
+de programas Vega y verifican Ownership CFG, OwnerModel y Resource SSA. Incluyen
+movimientos y uso posterior, préstamos incompatibles, liveness y finalización,
+aliasing mutable, transferencias entre funciones, cleanup en retornos,
+movimientos parciales/reinicialización y rechazo de modelos con Drop duplicado
+o ausente.
+
+La relación caso por caso entre los 17 tests originales y la cobertura actual,
+incluidas las pruebas suplementarias y sus límites de etapa, está documentada
+en [OWNERSHIP_RESOURCE_SSA_COVERAGE.md](OWNERSHIP_RESOURCE_SSA_COVERAGE.md).
 
 Las pruebas de \`ir_lowering\` ejecutan el lexer, parser, typeck, ownership checker, lowering y verificador reales sobre programas Vega que contienen llamadas, retorno escalar implícito, \`own String\`, intrínsecos \`read\` polimórficos y retornos implícitos a través de ramas \`if/else\`.
 
@@ -236,7 +286,7 @@ Estas pruebas comprueban el gate frontend y el verificador estructurado; no sust
 
 ## 11. Límites explícitos y siguientes extensiones
 
-La IR low-level SSA de `Module.functions` todavía no recibe el lowering completo de programas fuente. El frontend CFG y el OwnerModel sí representan proyecciones de campos/payloads, movimientos parciales y préstamos identificados; esas capacidades no deben confundirse con su materialización en la IR low-level común. Permanecen pendientes en esa IR y en su integración:
+La IR low-level SSA de `ScalarLowLevelModule.functions` todavía no recibe el lowering completo de programas fuente. El frontend CFG y el OwnerModel sí representan proyecciones de campos/payloads, movimientos parciales y préstamos identificados; esas capacidades no deben confundirse con su materialización en la IR low-level escalar. Permanecen pendientes en esa IR y en su integración:
 
 - Lowering de proyecciones de campos/payloads y movimiento parcial de structs/enums desde el frontend al CFG/SSA low-level.
 - Perfiles físicos completos para targets distintos de x86-64 Linux/System V y AArch64 Linux LP64; los perfiles de layout no implican soporte de codegen ni del runtime para ese target.
@@ -262,12 +312,12 @@ Los layouts y el glue de producción deben conectarse a la IR común, especializ
 
 Estado de integración:
 
-- `src/verified_ir.rs` contiene el modelo de instrucciones CFG/SSA, el modelo frontend tipado y el verificador independiente.
-- `src/ir_lowering.rs` traduce el AST y los hechos ya calculados de typeck/ownership a `Module.frontend`, y construye el CFG de ownership por función.
+- `src/verified_ir.rs` contiene el modelo de instrucciones CFG/SSA, el modelo frontend tipado y sus verificadores; no importa ni verifica Resource IR.
+- `src/ir_lowering.rs` traduce el AST y los hechos ya calculados de typeck/ownership únicamente a `FrontendModule`, y construye el CFG de ownership por función. Resource SSA, instancias runtime y Resource low-level se derivan en etapas explícitas posteriores.
 - `src/main.rs` exige lowering y verificación antes de cualquier generación C, ASM, Rust o cabecera FFI.
-- ASM consume SSA escalar low-level desacoplada para el subset Copy; su ruta Resource dispone de variantes explícitas de `InstructionKind` para String, Map/List y especializaciones con Struct/Option/Result cuando el clasificador, layout y Drop lo admiten. C consume esas variantes en sus propios subconjuntos. Resource SSA/low-level no conservan `ResourceSsaModule.source`; el bundle se verifica desde las representaciones adjuntas y metadata Resource. Cada backend sigue rechazando operaciones que no implemente. La correspondencia formal entre el frontend y Resource SSA sigue pendiente.
-- C no recibe el AST ni consulta semánticamente `Module.frontend` durante la emisión de producción: su emisor de recursos lee firmas, tipos, contratos y layouts del `ResourceSsaModule` enlazado. El subconjunto actual incluye `String`, `Result` en especializaciones concretas, `List` con elementos admitidos y especializaciones recursivas de Map con claves `Int`/`String` y valores `Int`, `Bool`, `String` o `List`/`Map` admitidos recursivamente, con operaciones y límites documentados en `docs/BACKENDS_C_ASM.md`. Rechaza FFI, claves sin Hash/Eq verificados, otras especializaciones y operaciones sin lowering C completo.
-- El lowering fuente materializa SSA escalar y Resource low-level para los subconjuntos que ya tienen representación y verificación. No convierte todavía toda la semántica del frontend (proyecciones, movimientos parciales, liveness de préstamos y especializaciones genéricas completas) a un bundle autocontenido; el soporte es parcial y por backend/target.
+- ASM consume SSA escalar low-level desacoplada para el subset Copy; su ruta Resource recibe `ResourceSsaModule` y `ResourceLowLevelModule`, cuyas instrucciones usan `ResourceInstructionKind`, para String, Map/List y especializaciones con Struct/Option/Result cuando el clasificador, layout y Drop lo admiten. C consume esas representaciones en sus propios subconjuntos. Resource SSA/low-level no conservan snapshots frontend; `resource_ir` valida Resource SSA y `verified_backend::verify_resource_bundle` valida su correspondencia con low-level antes de exponer el bundle. Los emisores directos también conservan el gate de correspondencia y no reconstruyen semántica desde el frontend ni desde el otro backend. Cada backend sigue rechazando operaciones que no implemente. La correspondencia formal entre el frontend y Resource SSA sigue pendiente.
+- C no recibe el AST durante la emisión de producción: su emisor de recursos lee firmas, tipos, contratos y layouts del `ResourceSsaModule` enlazado. El subconjunto actual incluye `String`, `Result` en especializaciones concretas, `List` con elementos admitidos y especializaciones recursivas de Map con claves `Int`/`String` y valores `Int`, `Bool`, `String` o `List`/`Map` admitidos recursivamente, con operaciones y límites documentados en `docs/BACKENDS_C_ASM.md`. Rechaza FFI, claves sin Hash/Eq verificados, otras especializaciones y operaciones sin lowering C completo.
+- El lowering fuente materializa SSA escalar y Resource low-level para los subconjuntos que ya tienen representación y verificación, mediante llamadas tipadas independientes. No convierte todavía toda la semántica del frontend (proyecciones, movimientos parciales, liveness de préstamos y especializaciones genéricas completas) a un bundle autocontenido; el soporte es parcial y por backend/target.
 
 Orden de trabajo posterior:
 

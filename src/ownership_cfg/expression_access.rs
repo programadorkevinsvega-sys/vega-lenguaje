@@ -1,11 +1,16 @@
+use super::{
+    persistent_borrow_kind, Builder, FrontendExpression, LoanId, LocalId, OwnershipEvent,
+    PersistentLoan, PlacePath, ValueId,
+};
+
 impl<'a> Builder<'a> {
-    fn emit_access(
+    pub(super) fn emit_access(
         &mut self,
         expression: &FrontendExpression,
         place: PlacePath,
         temporary_loans: &mut Vec<LoanId>,
     ) {
-        use crate::verified_ir::FrontendAccess;
+        use crate::frontend_model::FrontendAccess;
         match expression.access {
             FrontendAccess::Own if !expression.ty.is_copy() => {
                 self.emit(OwnershipEvent::Move { place });
@@ -34,13 +39,13 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn new_loan(&mut self) -> LoanId {
+    pub(super) fn new_loan(&mut self) -> LoanId {
         let id = LoanId(self.next_loan);
         self.next_loan += 1;
         id
     }
 
-    fn start_persistent_view(&mut self, holder: LocalId, value: ValueId) {
+    pub(super) fn start_persistent_view(&mut self, holder: LocalId, value: ValueId) {
         let Some(origin) = self.borrow_origin(value) else {
             self.errors.push(format!(
                 "no se puede demostrar el origen del préstamo que inicializa '{}'",
@@ -69,12 +74,12 @@ impl<'a> Builder<'a> {
         let loan = self.new_loan();
         self.holder_loan_ids.insert(holder, loan);
         match kind {
-            crate::verified_ir::BorrowKind::Shared => self.emit(OwnershipEvent::BorrowShared {
+            crate::frontend_model::BorrowKind::Shared => self.emit(OwnershipEvent::BorrowShared {
                 loan,
                 origin: origin.clone(),
                 holder: Some(holder),
             }),
-            crate::verified_ir::BorrowKind::Mutable => self.emit(OwnershipEvent::BorrowMut {
+            crate::frontend_model::BorrowKind::Mutable => self.emit(OwnershipEvent::BorrowMut {
                 loan,
                 origin: origin.clone(),
                 holder: Some(holder),

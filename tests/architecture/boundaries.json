@@ -1,0 +1,67 @@
+{
+  "root_layers": {
+    "asm_abi": "abi",
+    "asm_codegen": "backend-asm",
+    "asm_string_codegen": "backend-asm",
+    "ast": "frontend-syntax",
+    "checker": "frontend-semantic",
+    "codegen": "backend-c-scalar-compat",
+    "contracts": "frontend-semantic",
+    "drop_glue": "resource-lifecycle",
+    "dxax": "tooling",
+    "ffi_manifest": "ffi",
+    "ffi_toolchain": "ffi",
+    "frontend_model": "shared-model",
+    "ir": "scalar-ir",
+    "ir_lowering": "frontend-lowering",
+    "ir_pipeline": "compiler-pipeline",
+    "layout_contracts": "shared-model",
+    "lexer": "frontend-syntax",
+    "mcp_server": "tooling",
+    "monomorphize": "compiler-pipeline",
+    "multi_function_drop": "test-harness",
+    "owner_model": "ownership",
+    "ownership_cfg": "ownership",
+    "parser": "frontend-syntax",
+    "resource_c_codegen": "backend-c",
+    "resource_ir": "resource-ir",
+    "runtime_semantics": "shared-model",
+    "rust_codegen": "backend-rust",
+    "rust_manifest": "ffi",
+    "rust_toolchain": "ffi",
+    "typeck": "frontend-semantic",
+    "verified_backend": "backend-pipeline",
+    "verified_ir": "verified-ir",
+    "cli_asm_backend": "cli",
+    "cli_c_backend": "cli",
+    "cli_ffi_manifest": "cli",
+    "cli_options": "cli",
+    "cli_runner": "cli",
+    "cli_rust_backend": "cli",
+    "cli_source": "cli"
+  },
+  "forbidden_dependencies": [
+    {
+      "from": "verified-ir",
+      "to": "resource-ir",
+      "rule": "verified_ir_must_not_depend_on_resource_ir"
+    },
+    {
+      "from": "backend-c",
+      "to": "frontend-syntax",
+      "rule": "backend_must_consume_verified_semantics_not_ast_or_parser"
+    },
+    {
+      "from": "backend-asm",
+      "to": "frontend-syntax",
+      "rule": "backend_must_consume_verified_semantics_not_ast_or_parser"
+    }
+  ],
+  "forbidden_edges": [
+    {
+      "from": "asm_string_codegen",
+      "to": "asm_codegen",
+      "rule": "asm_resource_must_not_depend_on_scalar_backend"
+    }
+  ]
+}

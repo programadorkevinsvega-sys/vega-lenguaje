@@ -1,4 +1,10 @@
-fn start_loan(
+use std::collections::BTreeSet;
+
+use super::place_availability::ensure_place_available;
+use super::place_prefix::places_overlap;
+use super::{ActiveLoan, FlowState, FrontendFunction, LoanKind, LoanRequest};
+
+pub(super) fn start_loan(
     request: LoanRequest<'_>,
     function: &FrontendFunction,
     block: u32,

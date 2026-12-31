@@ -1,4 +1,6 @@
-fn expr_uses(expr: &Expr, out: &mut HashSet<String>) {
+use super::analysis_helpers::pattern_names;
+
+pub(super) fn expr_uses(expr: &Expr, out: &mut HashSet<String>) {
     match expr {
         Expr::Lit(_) => {}
         Expr::Name(name) => {
@@ -42,8 +44,10 @@ fn expr_uses(expr: &Expr, out: &mut HashSet<String>) {
     }
 }
 
-fn pattern_bound_names(pattern: &Pattern) -> HashSet<String> {
+pub(super) fn pattern_bound_names(pattern: &Pattern) -> HashSet<String> {
     let mut names = Vec::new();
     pattern_names(pattern, &mut names);
     names.into_iter().collect()
 }
+use crate::ast::{Expr, Pattern};
+use std::collections::HashSet;

@@ -6,10 +6,10 @@ mod expressions;
 mod program;
 mod statements;
 
-pub use declarations::{
+pub(crate) use declarations::{
     Attr, EnumDecl, ExternAbi, ExternDecl, ExternType, Field, FnDecl, GenericParam, ImplDecl, Mode,
     Param, StructDecl, TraitDecl, TypeRef, Variant, VariantField,
 };
-pub use expressions::{Arg, BinOp, Expr, Literal, UnOp};
-pub use program::{Item, Program};
-pub use statements::{Arm, Pattern, Stmt, StmtKind};
+pub(crate) use expressions::{Arg, BinOp, Expr, Literal, UnOp};
+pub(crate) use program::{Item, Program};
+pub(crate) use statements::{Arm, Pattern, Stmt, StmtKind};

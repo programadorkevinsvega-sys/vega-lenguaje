@@ -1,11 +1,12 @@
-fn err(function: &str, message: impl Into<String>) -> Error {
+use super::{is_nominal_owned_type, type_mangle, Error, HashMap, Type};
+pub(super) fn err(function: &str, message: impl Into<String>) -> Error {
     Error {
         function: function.into(),
         message: message.into(),
     }
 }
 
-fn ident(value: &str) -> String {
+pub(super) fn ident(value: &str) -> String {
     let mut output = String::new();
     for (index, ch) in value.chars().enumerate() {
         if ch.is_ascii_alphanumeric() || ch == '_' {
@@ -24,12 +25,12 @@ fn ident(value: &str) -> String {
     }
 }
 
-fn external_symbol(name: &str) -> String {
+pub(super) fn external_symbol(name: &str) -> String {
     let normalized = name.replace("::", "_").replace('.', "_");
     format!("vega_{}", ident(&normalized))
 }
 
-fn external_method_name(
+pub(super) fn external_method_name(
     external_calls: &[String],
     receiver: &Type,
     method: &str,
@@ -50,7 +51,7 @@ fn external_method_name(
         .cloned()
 }
 
-fn unify_external_type(
+pub(super) fn unify_external_type(
     pattern: &Type,
     actual: &Type,
     generic_params: &[String],
@@ -93,7 +94,7 @@ fn unify_external_type(
     }
 }
 
-fn external_generic_symbol(
+pub(super) fn external_generic_symbol(
     declarations: &[crate::resource_ir::ResourceExternalGeneric],
     name: &str,
     arguments: &[Type],
@@ -136,7 +137,7 @@ fn external_generic_symbol(
     Some(format!("{}__{}", external_symbol(name), suffix))
 }
 
-fn c_bytes(bytes: &[u8]) -> String {
+pub(super) fn c_bytes(bytes: &[u8]) -> String {
     let mut output = String::from("\"");
     for byte in bytes {
         output.push_str(&format!("\\{:03o}", byte));
@@ -145,7 +146,7 @@ fn c_bytes(bytes: &[u8]) -> String {
     output
 }
 
-fn owner_kind(kind: crate::owner_model::OwnerIdentityKind) -> u32 {
+pub(super) fn owner_kind(kind: crate::owner_model::OwnerIdentityKind) -> u32 {
     match kind {
         crate::owner_model::OwnerIdentityKind::Parameter => 0,
         crate::owner_model::OwnerIdentityKind::SsaValue => 1,

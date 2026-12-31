@@ -1,5 +1,12 @@
+use std::collections::BTreeSet;
+
+use super::{
+    Builder, FrontendStatement, LoanId, LocalId, OwnershipCfg, OwnershipEvent, OwnershipTerminator,
+    PlacePath,
+};
+
 impl<'a> Builder<'a> {
-    fn lower(mut self) -> Result<OwnershipCfg, Vec<String>> {
+    pub(super) fn lower(mut self) -> Result<OwnershipCfg, Vec<String>> {
         let body = self.function.body.clone();
         self.lower_statements(&body);
         if self.current.is_some() {
@@ -25,7 +32,11 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn lower_scope(&mut self, statements: &[FrontendStatement], extra_locals: &[LocalId]) {
+    pub(super) fn lower_scope(
+        &mut self,
+        statements: &[FrontendStatement],
+        extra_locals: &[LocalId],
+    ) {
         self.scopes.push(extra_locals.to_vec());
         self.lower_statements(statements);
         if self.current.is_some() {
@@ -38,7 +49,7 @@ impl<'a> Builder<'a> {
     /// Cierra los préstamos de iteradores de todos los bucles activos cuando
     /// un camino abandona la función. La ruta normal conserva cada préstamo
     /// hasta el bloque de salida de su bucle.
-    fn end_active_loop_loans(&mut self) {
+    pub(super) fn end_active_loop_loans(&mut self) {
         let mut seen = BTreeSet::new();
         let loans: Vec<LoanId> = self
             .loops
@@ -52,7 +63,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn cleanup_from(&mut self, depth: usize) {
+    pub(super) fn cleanup_from(&mut self, depth: usize) {
         let cleanup: Vec<LocalId> = self
             .scopes
             .iter()

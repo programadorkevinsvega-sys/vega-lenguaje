@@ -1,4 +1,17 @@
-use super::*;
+use super::c_move_symbol;
+use super::err;
+use super::ident;
+use super::is_list_i64;
+use super::layout_type_resource_type;
+use super::local_name;
+use super::option_payload_type;
+use super::result_types;
+use super::ssa_name;
+use super::type_mangle;
+use super::FunctionEmitter;
+use super::Result;
+use super::Type;
+use super::{ResourceInstruction, ResourceInstructionKind};
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_pattern_assignment(
@@ -6,7 +19,10 @@ impl<'a> FunctionEmitter<'a> {
         instruction: &ResourceInstruction,
     ) -> Result<()> {
         match instruction {
-            ResourceInstruction::BindPattern { source, local } => {
+            ResourceInstruction {
+                kind: ResourceInstructionKind::BindPattern { source, local },
+                ..
+            } => {
                 let [crate::ownership_cfg::Projection::VariantField { variant, index: 0 }] =
                     source.projections.as_slice()
                 else {
@@ -131,7 +147,10 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 Ok(())
             }
-            ResourceInstruction::AssignPlace { target, value } => {
+            ResourceInstruction {
+                kind: ResourceInstructionKind::AssignPlace { target, value },
+                ..
+            } => {
                 let target_expression = self.expression(*target)?.clone();
                 if matches!(
                     &target_expression.kind,
@@ -207,12 +226,16 @@ impl<'a> FunctionEmitter<'a> {
                 ));
                 Ok(())
             }
-            ResourceInstruction::ListMutate {
-                call,
-                container,
-                operation,
-                arguments,
-                inserted_id,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::ListMutate {
+                        call,
+                        container,
+                        operation,
+                        arguments,
+                        inserted_id,
+                    },
+                ..
             } => self.emit_list_mutation(*call, *container, *operation, arguments, *inserted_id),
             _ => unreachable!(),
         }

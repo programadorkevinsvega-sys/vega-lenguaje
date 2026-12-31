@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 
 use super::snapshot;
 
-pub fn symbols(program: &crate::ast::Program, _source: &std::path::Path) -> Value {
+pub(crate) fn symbols(program: &crate::ast::Program, _source: &std::path::Path) -> Value {
     use crate::ast::{FnDecl, Item, Mode};
     use sha2::{Digest, Sha256};
 

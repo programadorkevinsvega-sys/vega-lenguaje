@@ -1,5 +1,10 @@
+use super::analysis_helpers::{place_path, places_overlap, root_name};
+use super::{Access, ArgUse, Callee, Checker, Ctx, Env, Loan, LoanKind, OwnershipAccess, Ty};
+use crate::ast::{Arg, Expr, Mode};
+use std::collections::HashSet;
+
 impl Checker {
-    fn call(&mut self, callee: &Expr, args: &[Arg], env: &mut Env) {
+    pub(super) fn call(&mut self, callee: &Expr, args: &[Arg], env: &mut Env) {
         let resolved = self.resolve(callee, env);
         if matches!(resolved, Callee::Unknown) {
             let message = if matches!(callee, Expr::Name(n) if env.vars.contains_key(n)) {

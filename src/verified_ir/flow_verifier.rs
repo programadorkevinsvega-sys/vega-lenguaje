@@ -1,23 +1,19 @@
 fn initial_flow_state(context: &FunctionContext<'_>) -> FlowState {
     let mut locals = vec![LocalState::Uninitialized; context.function.locals.len()];
     for parameter in &context.function.params {
-        if let Some(local) = context.function.locals.get(parameter.local.0 as usize) {
-            let state = match parameter.mode {
-                ParamMode::Read if local.ty.is_resource() => LocalState::BorrowedRead,
-                ParamMode::Mut if local.ty.is_resource() => LocalState::BorrowedMut,
-                ParamMode::Read | ParamMode::Mut | ParamMode::Own => LocalState::Initialized,
-            };
-            locals[parameter.local.0 as usize] = state;
+        if context
+            .function
+            .locals
+            .get(parameter.local.0 as usize)
+            .is_some()
+        {
+            locals[parameter.local.0 as usize] = LocalState::Initialized;
         }
     }
-    FlowState {
-        locals,
-        loans: BTreeMap::new(),
-        incompatible_loan_merge: false,
-    }
+    FlowState { locals }
 }
 
-fn verify_flow(
+pub(super) fn verify_flow(
     context: &FunctionContext<'_>,
     reachable: &BTreeSet<BlockId>,
     diagnostics: &mut Vec<Diagnostic>,
@@ -96,65 +92,14 @@ fn verify_flow(
             continue;
         };
         let block = &context.function.blocks[index];
-        let output = transfer_block_checked(context, block, input, diagnostics);
-
-        if matches!(
-            block.terminator,
-            Terminator::Return(_) | Terminator::Unreachable
-        ) {
-            if !output.loans.is_empty() {
-                diagnostics.push(Diagnostic::at(
-                    context.function,
-                    block.id,
-                    None,
-                    "la función retorna con préstamos todavía activos",
-                ));
-            }
-            if output.incompatible_loan_merge {
-                diagnostics.push(Diagnostic::at(
-                    context.function,
-                    block.id,
-                    None,
-                    "el conjunto de préstamos activos difiere entre caminos que se unen",
-                ));
-            }
-            for (index, local) in context.function.locals.iter().enumerate() {
-                let local_id = LocalId(index as u32);
-                let mode = context.parameter_modes.get(&local_id);
-                let owns_local = mode.is_none() || mode == Some(&ParamMode::Own);
-                if owns_local && local.ty.is_resource() {
-                    match output.locals[index] {
-                        LocalState::Initialized => diagnostics.push(Diagnostic::at(
-                            context.function,
-                            block.id,
-                            None,
-                            format!(
-                                "el recurso '{}' llega al retorno sin MoveOut o Drop",
-                                local.name
-                            ),
-                        )),
-                        LocalState::MaybeInitialized => diagnostics.push(Diagnostic::at(
-                            context.function,
-                            block.id,
-                            None,
-                            format!(
-                                "el recurso '{}' puede llegar vivo al retorno en algún camino",
-                                local.name
-                            ),
-                        )),
-                        LocalState::Uninitialized
-                        | LocalState::Moved
-                        | LocalState::Dropped
-                        | LocalState::Unavailable
-                        | LocalState::BorrowedRead
-                        | LocalState::BorrowedMut => {}
-                    }
-                }
-            }
-        }
+        transfer_block_checked(context, block, input, diagnostics);
     }
 }
 
-include!("flow_transfer_verifier.rs");
+#[path = "flow_transfer_verifier.rs"]
+mod flow_transfer_verifier;
+use flow_transfer_verifier::{transfer_block, transfer_block_checked};
 
-
+use super::low_verifier_models::{FlowState, FunctionContext, LocalState};
+use super::BTreeSet;
+use super::{BlockId, Diagnostic};

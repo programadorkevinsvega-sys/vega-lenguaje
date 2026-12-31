@@ -1,4 +1,20 @@
-use super::*;
+use super::c_owned_drop;
+use super::c_owned_type;
+use super::err;
+use super::external_abi_type;
+use super::external_generic_symbol;
+use super::external_method_name;
+use super::external_symbol;
+use super::is_nominal_owned_type;
+use super::is_supported_result;
+use super::result_types;
+use super::type_mangle;
+use super::BTreeMap;
+use super::BTreeSet;
+use super::ParamMode;
+use super::ResourceSsaModule;
+use super::Result;
+use super::Type;
 
 pub(super) fn emit_result_helpers(resources: &ResourceSsaModule) -> Result<String> {
     let mut results = BTreeSet::new();

@@ -1,16 +1,28 @@
+use super::imports::{
+    fail, field, is_supported_list_type, is_supported_map_type, is_supported_struct_type,
+    list_runtime_name, map_runtime_name, owner_kind, BTreeSet, FunctionEmitter, LocalId,
+    ResourceInstruction, STRING_ACTIVE, STRING_HEAP, STRING_LEN, STRING_OWNER_FUNCTION,
+    STRING_OWNER_INDEX, STRING_OWNER_KIND, STRING_PTR,
+};
+use crate::resource_ir::ResourceInstructionKind;
+
 impl<'a> FunctionEmitter<'a> {
-    fn emit_allocation_collection_instruction(
+    pub(super) fn emit_allocation_collection_instruction(
         &mut self,
         instruction: &ResourceInstruction,
         pending_moves: &mut BTreeSet<LocalId>,
     ) -> Result<(), String> {
         match instruction {
-            ResourceInstruction::AllocateString {
-                allocation,
-                value,
-                owner_slot,
-                owner,
-                byte_len,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::AllocateString {
+                        allocation,
+                        value,
+                        owner_slot,
+                        owner,
+                        byte_len,
+                        ..
+                    },
                 ..
             } => {
                 let literal = self
@@ -48,11 +60,15 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!("movq $1, {}", field(destination, STRING_ACTIVE)));
                 self.allocated_literals.insert(*value);
             }
-            ResourceInstruction::Allocate {
-                value,
-                owner_slot,
-                kind: crate::resource_ir::ContainerKind::Map,
-                capacity,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::Allocate {
+                        value,
+                        owner_slot,
+                        kind: crate::resource_ir::ContainerKind::Map,
+                        capacity,
+                        ..
+                    },
                 ..
             } => {
                 let map_type = self.expression(*value)?.ty.clone();
@@ -76,11 +92,15 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!("call {runtime}_init"));
                 self.allocated_maps.insert(*value);
             }
-            ResourceInstruction::Allocate {
-                kind: crate::resource_ir::ContainerKind::List,
-                value,
-                owner_slot,
-                capacity,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::Allocate {
+                        kind: crate::resource_ir::ContainerKind::List,
+                        value,
+                        owner_slot,
+                        capacity,
+                        ..
+                    },
                 ..
             } => {
                 let list_type = self.expression(*value)?.ty.clone();
@@ -104,10 +124,14 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!("call {runtime}_init"));
                 self.allocated_lists.insert(*value);
             }
-            ResourceInstruction::ConstructStruct {
-                value,
-                arguments,
-                owner_slot,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::ConstructStruct {
+                        value,
+                        arguments,
+                        owner_slot,
+                        ..
+                    },
                 ..
             } => {
                 let ty = self.expression(*value)?.ty.clone();
@@ -119,51 +143,81 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 self.emit_struct_constructor(*value, &ty, arguments, *owner_slot, pending_moves)?;
             }
-            ResourceInstruction::ConstructResult {
-                value,
-                variant,
-                payload,
-                owner_slot,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::ConstructResult {
+                        value,
+                        variant,
+                        payload,
+                        owner_slot,
+                    },
+                ..
             } => {
                 self.emit_construct_result(*value, variant, *payload, *owner_slot, pending_moves)?
             }
-            ResourceInstruction::MapInsert {
-                container,
-                key,
-                value,
-                key_id,
-                value_id,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::MapInsert {
+                        container,
+                        key,
+                        value,
+                        key_id,
+                        value_id,
+                    },
+                ..
             } => {
                 self.emit_map_insert(*container, *key, *value, *key_id, *value_id, pending_moves)?
             }
-            ResourceInstruction::MapRead {
-                call,
-                container,
-                operation,
-                arguments,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::MapRead {
+                        call,
+                        container,
+                        operation,
+                        arguments,
+                    },
+                ..
             } => self.emit_map_read(*call, *container, *operation, arguments)?,
-            ResourceInstruction::ListRead {
-                call,
-                container,
-                operation,
-                arguments,
-                signature,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::ListRead {
+                        call,
+                        container,
+                        operation,
+                        arguments,
+                        signature,
+                    },
+                ..
             } => self.emit_list_read(*call, *container, *operation, arguments, signature)?,
-            ResourceInstruction::ListClone {
-                call,
-                source,
-                owner_slot,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::ListClone {
+                        call,
+                        source,
+                        owner_slot,
+                    },
+                ..
             } => self.emit_list_clone(*call, *source, *owner_slot)?,
-            ResourceInstruction::MapClone { .. } => {
-                return Err(fail(self.function, "MapClone no tiene lowering ASM"));
-            }
-            ResourceInstruction::MapMutate {
-                call,
-                container,
-                operation,
-                arguments,
-                inserted_key_id,
-                inserted_value_id,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::MapClone {
+                        call,
+                        source,
+                        owner_slot,
+                    },
+                ..
+            } => self.emit_map_clone(*call, *source, *owner_slot)?,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::MapMutate {
+                        call,
+                        container,
+                        operation,
+                        arguments,
+                        inserted_key_id,
+                        inserted_value_id,
+                    },
+                ..
             } => self.emit_map_mutate(
                 *call,
                 *container,
@@ -172,12 +226,16 @@ impl<'a> FunctionEmitter<'a> {
                 (*inserted_key_id, *inserted_value_id),
                 pending_moves,
             )?,
-            ResourceInstruction::ListMutate {
-                call,
-                container,
-                operation,
-                arguments,
-                inserted_id,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::ListMutate {
+                        call,
+                        container,
+                        operation,
+                        arguments,
+                        inserted_id,
+                    },
+                ..
             } => self.emit_list_mutate(
                 *call,
                 *container,
@@ -186,12 +244,21 @@ impl<'a> FunctionEmitter<'a> {
                 *inserted_id,
                 pending_moves,
             )?,
-            ResourceInstruction::ListInsert {
-                container,
-                element,
-                id,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::ListInsert {
+                        container,
+                        element,
+                        id,
+                    },
+                ..
             } => self.emit_list_insert(*container, *element, *id, pending_moves)?,
-            _ => return Err(fail(self.function, "instruction dispatch inconsistente para allocation_collection ASM")),
+            _ => {
+                return Err(fail(
+                    self.function,
+                    "instruction dispatch inconsistente para allocation_collection ASM",
+                ))
+            }
         }
         Ok(())
     }

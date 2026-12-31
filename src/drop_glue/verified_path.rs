@@ -1,4 +1,16 @@
-use super::*;
+use super::path_transfers::{
+    drop_path_places_overlap, infer_drop_path_move_destination, put_drop_value_at_path,
+    take_drop_value_at_path,
+};
+use super::plan_build::layout_type_from_ir_type;
+use super::plan_model::DropGluePlan;
+use super::runtime_api::{
+    execute_drop_glue, DropPathDestination, DropPathExit, DropPathResult, DropPathSlots,
+    DropPathTransfer, DropPathTransferRecord,
+};
+use super::runtime_model::{DropRuntime, DropValue};
+use crate::frontend_model::{FrontendFunction, LayoutType};
+use std::collections::BTreeMap;
 
 /// Ejecuta los eventos Drop de una ruta concreta del CFG ya verificado.
 /// path contiene los IDs de bloque realmente recorridos, comenzando por entry
@@ -8,7 +20,7 @@ use super::*;
 /// El harness ejecuta los eventos Drop y Move sobre valores instrumentados.
 /// No emite código de producción ni sustituye el intérprete/backend. Rechaza
 /// proyecciones dinámicas porque el CFG actual no codifica el índice concreto.
-pub fn execute_verified_drop_path(
+pub(crate) fn execute_verified_drop_path(
     function: &FrontendFunction,
     path: &[u32],
     slots: &mut DropPathSlots,
@@ -182,35 +194,4 @@ pub fn execute_verified_drop_path(
     }
 
     Err("la ruta Drop no alcanzó una salida terminal".into())
-}
-
-pub(crate) fn drop_path_place_of(
-    function: &FrontendFunction,
-    value: crate::verified_ir::ValueId,
-) -> Option<crate::ownership_cfg::PlacePath> {
-    use crate::ownership_cfg::{PlacePath, Projection};
-    use crate::verified_ir::FrontendExpressionKind;
-
-    let expression = function
-        .expressions
-        .get(value.0 as usize)
-        .filter(|expression| expression.id == value)?;
-    match &expression.kind {
-        FrontendExpressionKind::Local(local) => Some(PlacePath::root(*local)),
-        FrontendExpressionKind::Field { base, name } => {
-            let mut place = drop_path_place_of(function, *base)?;
-            place.projections.push(Projection::Field(name.clone()));
-            Some(place)
-        }
-        FrontendExpressionKind::Index { base, .. } => {
-            let mut place = drop_path_place_of(function, *base)?;
-            place.projections.push(Projection::DynamicIndex);
-            Some(place)
-        }
-        _ => function
-            .temporary_values
-            .iter()
-            .find(|(temporary, _)| *temporary == value)
-            .map(|(_, local)| PlacePath::root(*local)),
-    }
 }

@@ -1,6 +1,12 @@
+use super::imports::{
+    fail, field, BTreeSet, FunctionEmitter, LocalId, Type, ValueId, STRING_LEN, STRING_PTR,
+};
+
 impl<'a> FunctionEmitter<'a> {
-    fn emit_print_call(
-        &mut self, name: &str, arguments: &[ValueId],
+    pub(super) fn emit_print_call(
+        &mut self,
+        name: &str,
+        arguments: &[ValueId],
         pending_moves: &mut BTreeSet<LocalId>,
     ) -> Result<bool, String> {
         if name == "print" {

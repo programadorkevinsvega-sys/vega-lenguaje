@@ -1,4 +1,12 @@
-fn transfer_event(
+use super::loan_helpers::start_loan;
+use super::place_availability::ensure_place_available;
+use super::place_prefix::{is_prefix, places_overlap};
+use super::{
+    FlowState, FrontendFunction, LoanKind, LoanRequest, OwnershipEvent, ParamMode, PlacePath,
+    PlaceState,
+};
+
+pub(super) fn transfer_event(
     function: &FrontendFunction,
     block: u32,
     index: usize,

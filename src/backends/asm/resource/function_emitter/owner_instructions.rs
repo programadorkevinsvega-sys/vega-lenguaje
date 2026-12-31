@@ -1,5 +1,13 @@
+use super::imports::{
+    fail, field, frame_width, is_error_type, is_supported_list_type, is_supported_map_type,
+    is_supported_option_type, is_supported_result_type, is_supported_struct_type, layout_type,
+    BTreeSet, FunctionEmitter, LocalId, OwnershipTerminator, ParamMode, ResourceInstruction, Type,
+    ValueId, LIST_I64_ACTIVE, MAP_I64_ACTIVE, STRING_ACTIVE,
+};
+use crate::resource_ir::ResourceInstructionKind;
+
 impl<'a> FunctionEmitter<'a> {
-    fn emit_owner_instruction(
+    pub(super) fn emit_owner_instruction(
         &mut self,
         instruction: &ResourceInstruction,
         terminator: &OwnershipTerminator,
@@ -8,7 +16,10 @@ impl<'a> FunctionEmitter<'a> {
         instruction_index: usize,
     ) -> Result<(), String> {
         match instruction {
-            ResourceInstruction::MoveOwner { place } => {
+            ResourceInstruction {
+                kind: ResourceInstructionKind::MoveOwner { place },
+                ..
+            } => {
                 let ty = &self.local_type(place.local)?.1;
                 let projected_struct_field = !place.projections.is_empty()
                     && (is_supported_struct_type(ty, self.drop_plans)
@@ -38,10 +49,14 @@ impl<'a> FunctionEmitter<'a> {
                     pending_moves.insert(place.local);
                 }
             }
-            ResourceInstruction::DropOwner {
-                place,
-                ty,
-                conditional,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::DropOwner {
+                        place,
+                        ty,
+                        conditional,
+                    },
+                ..
             } => {
                 let (field_offset, field_ty) = if place.projections.is_empty() {
                     (0, ty.clone())
@@ -92,10 +107,14 @@ impl<'a> FunctionEmitter<'a> {
                     self.emit_option_drop(base, ty, block, instruction_index, *conditional)?;
                 }
             }
-            ResourceInstruction::AssignOwner {
-                local,
-                value,
-                replaces_owner,
+            ResourceInstruction {
+                kind:
+                    ResourceInstructionKind::AssignOwner {
+                        local,
+                        value,
+                        replaces_owner,
+                    },
+                ..
             } => {
                 let local_ty = self.local_type(*local)?.1.clone();
                 let value_ty = &self.expression(*value)?.ty;
@@ -136,11 +155,11 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 if is_supported_map_type(&local_ty) {
                     let destination = self.frame.local(*local)?;
-                    let source = self.map_storage(*value)?;
-                    if source == destination {
+                    if self.map_storage(*value)? == destination {
                         return Ok(());
                     }
                     self.emit_owned_expression(*value, pending_moves)?;
+                    let source = self.value_storage(*value)?;
                     if *replaces_owner {
                         self.emit_map_drop(destination, &local_ty, block, instruction_index, true);
                     } else {
@@ -240,8 +259,22 @@ impl<'a> FunctionEmitter<'a> {
                 let source = self.value_storage(*value)?;
                 self.move_record(source, destination);
             }
-            _ => return Err(fail(self.function, "instruction dispatch inconsistente para owner ASM")),
+            _ => {
+                return Err(fail(
+                    self.function,
+                    "instruction dispatch inconsistente para owner ASM",
+                ))
+            }
         }
         Ok(())
+    }
+
+    pub(super) fn returns_from_local(&self, value: ValueId, local: LocalId) -> bool {
+        if self.value_slots.get(&value) == Some(&local) {
+            return true;
+        }
+        self.expression(value).is_ok_and(|expression| {
+            matches!(expression.kind, crate::resource_ir::ResourceValueOperation::Local(source) if source == local)
+        })
     }
 }

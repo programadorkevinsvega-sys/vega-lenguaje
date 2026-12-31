@@ -1,4 +1,16 @@
-use super::*;
+use super::c_move_symbol;
+use super::c_owned_drop;
+use super::c_owned_type;
+use super::err;
+use super::is_error_type;
+use super::is_nominal_owned_type;
+use super::option_payload_type;
+use super::result_types;
+use super::type_mangle;
+use super::FunctionEmitter;
+use super::ParamMode;
+use super::Result;
+use super::Type;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_propagate_terminator(

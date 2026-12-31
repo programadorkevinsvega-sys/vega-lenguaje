@@ -1,5 +1,12 @@
+use super::imports::{
+    fail, field, frame_width, is_error_type, is_supported_list_type, is_supported_map_type,
+    is_supported_option_type, is_supported_result_type, is_supported_struct_type,
+    option_payload_type, result_payload_words, result_types, FunctionEmitter, OwnershipTerminator,
+    ParamMode, Type, STRING_LEN, STRING_PTR,
+};
+
 impl<'a> FunctionEmitter<'a> {
-    fn emit_propagate_terminator(
+    pub(super) fn emit_propagate_terminator(
         &mut self,
         terminator: &OwnershipTerminator,
     ) -> Result<(), String> {
@@ -81,7 +88,7 @@ impl<'a> FunctionEmitter<'a> {
                     self.line("movq $0, (%r10)");
                     self.line("leaq 8(%r10), %rdi");
                     let payload = source + 8;
-                    let target_register = &crate::asm_codegen::ARG_REGS[1];
+                    let target_register = &crate::asm_abi::ARG_REGS[1];
                     if *err_ty == Type::String && conversion.parameter_mode == ParamMode::Read {
                         self.line(format!("movq {}, %rsi", field(payload, STRING_PTR)));
                         self.line(format!("movq {}, %rdx", field(payload, STRING_LEN)));
@@ -126,7 +133,12 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 self.line(format!("jmp .Lvega_{}_return", self.function_index));
             }
-            _ => return Err(fail(self.function, "terminator dispatch inconsistente para Propagate ASM")),
+            _ => {
+                return Err(fail(
+                    self.function,
+                    "terminator dispatch inconsistente para Propagate ASM",
+                ))
+            }
         }
         Ok(())
     }

@@ -1,4 +1,15 @@
-use super::*;
+use super::c_has_active_state;
+use super::c_move_symbol;
+use super::err;
+use super::is_option_i64;
+use super::is_supported_option;
+use super::local_name;
+use super::ssa_name;
+use super::FunctionEmitter;
+use super::ParamMode;
+use super::Result;
+use super::Type;
+use super::ValueId;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_local_expression(

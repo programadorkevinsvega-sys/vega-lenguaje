@@ -5,16 +5,16 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResolvedRustToolchain {
-    pub rustc_command: String,
-    pub cargo_command: String,
-    pub release: String,
-    pub commit_hash: Option<String>,
-    pub host: String,
-    pub cargo_version: String,
+pub(crate) struct ResolvedRustToolchain {
+    pub(crate) rustc_command: String,
+    pub(crate) cargo_command: String,
+    pub(crate) release: String,
+    pub(crate) commit_hash: Option<String>,
+    pub(crate) host: String,
+    pub(crate) cargo_version: String,
 }
 
-pub fn resolve_rust_toolchain(
+pub(crate) fn resolve_rust_toolchain(
     rustc_override: Option<&str>,
     cargo_override: Option<&str>,
 ) -> Result<ResolvedRustToolchain, String> {

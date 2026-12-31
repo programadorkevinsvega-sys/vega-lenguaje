@@ -1,11 +1,16 @@
+use super::layout_model::VerifiedTypeLayouts;
+use super::layout_support::{builtin_arity, substitute};
+use super::plan_model::{DropFieldCall, DropGlueBody, DropGluePlan, DropVariantCall};
+use crate::frontend_model::{FrontendTypeLayoutKind, LayoutType};
+use std::collections::{BTreeMap, BTreeSet};
 impl DropGluePlan {
-    pub fn is_fully_executable(&self) -> bool {
+    pub(crate) fn is_fully_executable(&self) -> bool {
         self.functions
             .values()
             .all(|body| !matches!(body, DropGlueBody::DeferredAsyncFuture { .. }))
     }
 
-    pub fn build(
+    pub(crate) fn build(
         layouts: &VerifiedTypeLayouts,
         root: LayoutType,
     ) -> Result<Option<Self>, Vec<String>> {

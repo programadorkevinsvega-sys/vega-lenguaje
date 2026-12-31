@@ -1,5 +1,9 @@
+use super::analysis_helpers::{format_place, place_path};
+use super::{Access, Checker, Ctx, Env, PlacePath, Projection, State, Ty};
+use crate::ast::Expr;
+
 impl Checker {
-    fn place_available(&mut self, path: &PlacePath, env: &Env) -> bool {
+    pub(super) fn place_available(&mut self, path: &PlacePath, env: &Env) -> bool {
         let conflict = env.places.iter().find(|(candidate, state)| {
             **state != State::Live
                 && candidate.root == path.root
@@ -23,7 +27,7 @@ impl Checker {
         }
     }
 
-    fn place_ancestors_live(&mut self, path: &PlacePath, env: &Env) -> bool {
+    pub(super) fn place_ancestors_live(&mut self, path: &PlacePath, env: &Env) -> bool {
         let conflict = env.places.iter().find(|(candidate, state)| {
             **state != State::Live
                 && candidate.root == path.root
@@ -42,7 +46,7 @@ impl Checker {
         }
     }
 
-    fn move_place(&mut self, expr: &Expr, env: &mut Env) {
+    pub(super) fn move_place(&mut self, expr: &Expr, env: &mut Env) {
         let path = match place_path(expr) {
             Some(path) if !path.projections.is_empty() => path,
             _ => {
@@ -99,7 +103,7 @@ impl Checker {
         env.places.insert(path, State::Moved);
     }
 
-    fn eval_place_base(&mut self, expr: &Expr, env: &mut Env) {
+    pub(super) fn eval_place_base(&mut self, expr: &Expr, env: &mut Env) {
         match expr {
             Expr::Name(name) => self.use_name(name, Ctx::Read, env),
             Expr::Field { obj, .. } => self.eval_place_base(obj, env),
@@ -111,7 +115,7 @@ impl Checker {
         }
     }
 
-    fn use_name(&mut self, n: &str, ctx: Ctx, env: &mut Env) {
+    pub(super) fn use_name(&mut self, n: &str, ctx: Ctx, env: &mut Env) {
         let var = match env.vars.get(n) {
             Some(v) => v.clone(),
             None => return, // función, módulo o global

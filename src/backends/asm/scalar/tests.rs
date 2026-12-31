@@ -14,11 +14,12 @@ mod resource_maps;
 mod scalar_ssa;
 #[path = "tests/specialized_maps.rs"]
 mod specialized_maps;
+#[path = "tests/wrapping_parity.rs"]
+mod wrapping_parity;
 
 fn assert_owner_fixture_parity(source: &str, expected: &[u8], label: &str) {
     let module = lower_verified_source(source).expect("fixture frontend verificado");
-    let backend = crate::verified_backend::VerifiedBackendModule::lower_and_verify(module)
-        .expect("fixture Resource verificado");
+    let backend = verified_backend(module);
     let assembly = generate_from_verified_backend(&backend).expect("ASM nativo generado");
     let c_source = crate::codegen::generate_from_verified_backend(&backend)
         .expect("C generado desde Resource verificada");
@@ -69,7 +70,7 @@ fn assert_owner_fixture_parity(source: &str, expected: &[u8], label: &str) {
     std::fs::remove_dir_all(directory).expect("limpiar directorio temporal");
 }
 
-fn lower_verified_source(source: &str) -> Result<crate::verified_ir::Module, Vec<String>> {
+fn lower_verified_source(source: &str) -> Result<crate::verified_ir::FrontendModule, Vec<String>> {
     let tokens = Lexer::new(source)
         .tokenize()
         .map_err(|error| vec![error.to_string()])?;
@@ -88,18 +89,25 @@ fn lower_verified_source(source: &str) -> Result<crate::verified_ir::Module, Vec
             .map(|error| error.msg)
             .collect());
     }
-    let module =
+    let frontend =
         crate::ir_lowering::lower(&program, &type_facts, &ownership_facts).map_err(|errors| {
             errors
                 .into_iter()
                 .map(|error| error.message)
                 .collect::<Vec<_>>()
         })?;
-    crate::verified_ir::verify(&module).map_err(|errors| {
+    crate::verified_ir::verify_frontend(&frontend).map_err(|errors| {
         errors
             .into_iter()
             .map(|error| error.message)
             .collect::<Vec<_>>()
     })?;
-    Ok(module)
+    Ok(frontend)
+}
+
+fn verified_backend(
+    frontend: crate::verified_ir::FrontendModule,
+) -> crate::verified_backend::VerifiedBackendModule {
+    crate::verified_backend::VerifiedBackendModule::lower_and_verify_unchecked_frontend(frontend)
+        .expect("backend verificado")
 }

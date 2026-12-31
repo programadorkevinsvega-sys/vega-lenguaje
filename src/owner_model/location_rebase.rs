@@ -1,4 +1,6 @@
-fn is_descendant(candidate: &OwnerLocation, parent: &OwnerLocation) -> bool {
+use super::{FlowState, OwnerLocation, OwnerState};
+
+pub(super) fn is_descendant(candidate: &OwnerLocation, parent: &OwnerLocation) -> bool {
     match candidate {
         OwnerLocation::Field { base, .. }
         | OwnerLocation::VariantField { base, .. }
@@ -59,7 +61,7 @@ fn rebase_location(
     }
 }
 
-fn rebase_descendants(
+pub(super) fn rebase_descendants(
     state: &mut FlowState,
     from: &OwnerLocation,
     to: &OwnerLocation,
@@ -97,7 +99,11 @@ fn rebase_descendants(
     Ok(())
 }
 
-fn transfer_descendants(state: &mut FlowState, parent: &OwnerLocation, terminal: OwnerState) {
+pub(super) fn transfer_descendants(
+    state: &mut FlowState,
+    parent: &OwnerLocation,
+    terminal: OwnerState,
+) {
     let descendants: Vec<_> = state
         .locations
         .keys()

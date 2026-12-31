@@ -1,4 +1,10 @@
-use super::*;
+use super::err;
+use super::is_error_type;
+use super::result_types;
+use super::type_mangle;
+use super::FunctionEmitter;
+use super::Result;
+use super::Type;
 
 impl<'a> FunctionEmitter<'a> {
     pub(super) fn emit_return_terminator(

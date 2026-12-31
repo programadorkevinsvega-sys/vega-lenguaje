@@ -1,4 +1,10 @@
-fn emit_resources(resources: &ResourceSsaModule) -> Result<String> {
+use super::{
+    c_owned_type, emit_external_prototypes, emit_layout_drop_glue, emit_map_helpers,
+    emit_net_runtime_helpers, emit_opaque_layouts, emit_result_helpers, err, ident,
+    is_nominal_owned_type, local_name, specialized_layouts, support_error, BTreeSet,
+    FunctionEmitter, HashMap, ParamMode, ResourceSsaModule, Result, Type,
+};
+pub(super) fn emit_resources(resources: &ResourceSsaModule) -> Result<String> {
     if let Some(reason) = support_error(resources) {
         return Err(err(
             "<Resource SSA C>",

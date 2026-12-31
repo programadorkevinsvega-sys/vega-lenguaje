@@ -11,7 +11,7 @@ use super::{
 
 /// Deriva la interfaz C verificable a partir del AST, sin duplicar firmas en
 /// un segundo archivo JSON. La biblioteca se asocia a un único módulo extern.
-pub fn interface_from_program(
+pub(crate) fn interface_from_program(
     program: &Program,
     module: &str,
 ) -> Result<InterfaceDescriptor, String> {

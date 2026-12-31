@@ -1,5 +1,11 @@
+use crate::typeck::VarKind;
+use crate::verified_ir::ValueOwnership;
+use crate::verified_ir::{FrontendExpression, Type, ValueId};
+
+use super::FunctionLowerer;
+
 impl<'a> FunctionLowerer<'a> {
-    fn local_type_from_facts(&self, name: &str) -> Type {
+    pub(super) fn local_type_from_facts(&self, name: &str) -> Type {
         let key = (self.label.clone(), name.to_string());
         if let Some(ty) = self.type_facts.variable_types.get(&key) {
             let checked = self.checked_type(ty);
@@ -29,7 +35,7 @@ impl<'a> FunctionLowerer<'a> {
         }
     }
 
-    fn expression_ir(&self, id: ValueId) -> Option<&FrontendExpression> {
+    pub(super) fn expression_ir(&self, id: ValueId) -> Option<&FrontendExpression> {
         self.expressions.get(id.0 as usize)
     }
 }

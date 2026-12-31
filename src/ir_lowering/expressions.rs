@@ -1,5 +1,16 @@
+use crate::ast;
+use crate::ast::{Expr, Literal};
+use crate::checker::OwnershipAccess;
+use crate::verified_ir;
+use crate::verified_ir::{
+    FrontendBinaryOp, FrontendCallable, FrontendExpressionKind, Type, ValueId,
+};
+
+use super::FunctionLowerer;
+use super::{FrontendExpression, FrontendLocal, LocalId};
+
 impl<'a> FunctionLowerer<'a> {
-    fn lower_expression(
+    pub(super) fn lower_expression(
         &mut self,
         expression: &Expr,
         access_override: Option<OwnershipAccess>,

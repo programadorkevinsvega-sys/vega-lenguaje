@@ -1,39 +1,16 @@
-use super::*;
+use super::emit_resources;
+use super::err;
+use super::support_error;
+use super::ResourceSsaModule;
+use super::Result;
+use crate::resource_ir::ResourceLowLevelModule;
 
 #[cfg(test)]
-pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Result<String> {
-    // Keep the public emitter fail-closed as well: callers must not be able to
-    // bypass the capability check and obtain partially emitted C. This is an
-    // AST-free backend; unsupported declarations/instructions are never
-    // reconstructed from the source tree.
-    if let Some(reason) = support_error(resources) {
-        return Err(err(
-            "<Resource SSA C>",
-            format!("sin lowering C completo: {}", reason),
-        ));
-    }
-    // `verify(resources)` checks the IR's internal consistency, but it does not
-    // prove that this exact instance came from the frontend supplied here.
-    // Keep the public emitter fail-closed even when called outside
-    // `codegen::generate_verified_with_resources`.
-    let canonical = crate::resource_ir::lower_and_verify(frontend).map_err(|errors| {
-        err(
-            "<Resource SSA>",
-            errors
-                .into_iter()
-                .map(|error| format!("{}: {}", error.function, error.message))
-                .collect::<Vec<_>>()
-                .join("; "),
-        )
-    })?;
-    if &canonical != resources {
-        return Err(err(
-            "<Resource SSA>",
-            "Resource SSA no corresponde exactamente al frontend suministrado",
-        ));
-    }
-    let low_level = crate::resource_ir::lower_to_low_level(resources);
-    generate_verified(&low_level)
+pub(crate) fn generate(
+    resources: &ResourceSsaModule,
+    low_level: &ResourceLowLevelModule,
+) -> Result<String> {
+    generate_bound(resources, low_level)
 }
 
 /// Emit from the Resource SSA instance already bound to a private
@@ -41,17 +18,35 @@ pub fn generate(frontend: &FrontendModule, resources: &ResourceSsaModule) -> Res
 /// without lowering the frontend a second time to recreate OwnerIds.
 #[cfg(test)]
 pub(crate) fn generate_verified(
-    low_level: &crate::verified_ir::ResourceLowLevelModule,
+    resources: &ResourceSsaModule,
+    low_level: &ResourceLowLevelModule,
 ) -> Result<String> {
-    let resources = crate::resource_ir::from_low_level(low_level)
-        .map_err(|message| err("<Resource low-level C>", message))?;
-    if let Some(reason) = support_error(&resources) {
+    generate_bound(resources, low_level)
+}
+
+/// Emit from the canonical Resource SSA and the low-level representation
+/// already bound to it at the verified backend boundary.
+pub(crate) fn generate_bound(
+    resources: &ResourceSsaModule,
+    low_level: &ResourceLowLevelModule,
+) -> Result<String> {
+    crate::verified_backend::verify_resource_bundle(resources, low_level).map_err(|errors| {
+        err(
+            "<Resource low-level C>",
+            errors
+                .into_iter()
+                .map(|error| format!("{}: {}", error.function, error.message))
+                .collect::<Vec<_>>()
+                .join("; "),
+        )
+    })?;
+    if let Some(reason) = support_error(resources) {
         return Err(err(
             "<Resource SSA C>",
             format!("sin lowering C completo: {}", reason),
         ));
     }
-    crate::resource_ir::verify(&resources).map_err(|errors| {
+    crate::resource_ir::verify(resources).map_err(|errors| {
         err(
             "<Resource SSA>",
             errors
@@ -61,22 +56,5 @@ pub(crate) fn generate_verified(
                 .join("; "),
         )
     })?;
-    emit_resources(&resources)
-}
-
-/// Emit from the private low-level instance held by `VerifiedBackendModule`.
-/// Its constructor already verified the Resource/low-level binding, so this
-/// path intentionally does not consult the embedded provenance frontend again.
-pub(crate) fn generate_bound(
-    low_level: &crate::verified_ir::ResourceLowLevelModule,
-) -> Result<String> {
-    let resources = crate::resource_ir::from_low_level(low_level)
-        .map_err(|message| err("<Resource low-level C>", message))?;
-    if let Some(reason) = support_error(&resources) {
-        return Err(err(
-            "<Resource SSA C>",
-            format!("sin lowering C completo: {}", reason),
-        ));
-    }
-    emit_resources(&resources)
+    emit_resources(resources)
 }

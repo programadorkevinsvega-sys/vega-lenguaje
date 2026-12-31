@@ -1,4 +1,8 @@
-fn event_use_def(event: &OwnershipEvent) -> (BTreeSet<LocalId>, BTreeSet<LocalId>) {
+use std::collections::BTreeSet;
+
+use super::{LocalId, OwnershipEvent};
+
+pub(super) fn event_use_def(event: &OwnershipEvent) -> (BTreeSet<LocalId>, BTreeSet<LocalId>) {
     let mut uses = BTreeSet::new();
     let mut defs = BTreeSet::new();
     match event {

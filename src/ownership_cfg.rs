@@ -4,17 +4,25 @@
 //! conserva decisiones tipadas del frontend, pero el verificador vuelve a
 //! comprobar inicialización, movimiento, préstamos, uniones y limpieza.
 
-use crate::verified_ir::{
+use crate::frontend_model::{
     FrontendBorrowContract, FrontendExpression, FrontendExpressionKind, FrontendFunction,
     FrontendPattern, FrontendStatement, FrontendStatementKind, LocalId, ParamMode, Type, ValueId,
 };
 
 /// Public CFG data types, kept independent from construction and verification.
-pub(crate) mod model;
+pub(crate) use crate::frontend_model::ownership_cfg as model;
 pub(crate) use model::{
     LoanId, OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction, OwnershipOperation,
     OwnershipTerminator, PlacePath, Projection,
 };
+
+impl PlacePath {
+    pub(super) fn project(&self, projection: Projection) -> Self {
+        let mut place = self.clone();
+        place.projections.push(projection);
+        place
+    }
+}
 
 mod builder;
 use builder::{persistent_borrow_kind, Builder, LoopTargets, PersistentLoan};

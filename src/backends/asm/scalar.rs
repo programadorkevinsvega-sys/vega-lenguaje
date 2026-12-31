@@ -1,23 +1,6 @@
 //! Backend x86-64 System V/Linux. Emite GNU assembler AT&T directamente
 //! desde la IR tipada; nunca genera ni analiza código C.
-pub(crate) const ARG_REGS: [&str; 6] = ["%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"];
-
-pub(crate) fn symbol(name: &str) -> String {
-    if name == "main" {
-        return "main".into();
-    }
-    let suffix = name
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '_' {
-                ch
-            } else {
-                '_'
-            }
-        })
-        .collect::<String>();
-    format!("vega_{suffix}")
-}
+pub(crate) use crate::asm_abi::{symbol, ARG_REGS};
 
 fn offset(slot: usize) -> isize {
     -8 * (slot as isize + 1)

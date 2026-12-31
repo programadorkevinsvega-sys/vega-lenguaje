@@ -5,7 +5,7 @@ use super::layout_type_compute::compute_type_layout_inner;
 use super::target_layout_model::{
     ComputedLayoutKind, ComputedTypeLayout, ComputedVariantLayout, TargetDataLayout,
 };
-use crate::verified_ir::{DestructorContract, FrontendTypeLayoutKind, LayoutType};
+use crate::frontend_model::{DestructorContract, FrontendTypeLayoutKind, LayoutType};
 use std::collections::BTreeMap;
 pub(crate) fn compute_named_type_layout(
     layouts: &VerifiedTypeLayouts,

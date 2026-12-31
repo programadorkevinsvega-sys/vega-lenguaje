@@ -2,7 +2,7 @@ use super::layout_model::VerifiedTypeLayouts;
 use super::layout_support::substitute;
 use super::layout_type_compute::compute_type_layout_inner;
 use super::target_layout_model::{ComputedFieldLayout, TargetDataLayout};
-use crate::verified_ir::{LayoutField, LayoutType};
+use crate::frontend_model::{LayoutField, LayoutType};
 use std::collections::BTreeMap;
 pub(crate) fn align_up(value: u64, align: u64) -> Result<u64, String> {
     if align == 0 || !align.is_power_of_two() {

@@ -1,5 +1,5 @@
 use super::{ResourceCallable, ResourceValueOperation};
-use crate::verified_ir::ValueId;
+use crate::frontend_model::ValueId;
 
 impl ResourceValueOperation {
     pub(crate) fn operands(&self) -> Vec<ValueId> {

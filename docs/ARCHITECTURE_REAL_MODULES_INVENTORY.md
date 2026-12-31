@@ -11,10 +11,10 @@ sustituye.
 
 | Dato | Valor observado |
 |---|---|
-| Rama | `feature/architecture-real-modules` |
-| HEAD de referencia | `1f87fbb132cd887b365963cb0b66cbd91f393631` |
-| Medición del árbol de trabajo | `2026-12-29T19:36:10-05:00` |
-| Estado del árbol | HEAD no ha cambiado; hay cambios locales en `.gitignore`, `docs/ARCHITECTURE.md`, `src/checker.rs`, `src/checker/`, `src/owner_model.rs`, `src/owner_model/` y este inventario, además de `src/checker/tests.rs` y `src/owner_model/tests.rs` sin seguimiento. Se conservaron todos; el inventario describe el árbol de trabajo, no solo el commit. |
+| Rama | `feature/verified-resource-ssa-continuation` |
+| HEAD inicial de la continuación | `ed1fcbbb030167ef4efa85a699d529b80fee8142` |
+| Medición actual | Árbol de trabajo con la continuación arquitectónica aplicada |
+| Estado del árbol | El HEAD inicial permanece registrado; los módulos estructurales y el verificador de fronteras están en cambios locales hasta su commit. |
 
 El censo actual encontró **466 archivos `.rs` bajo `src/` y 2 bajo
 `tests/`**; 464 fuentes Rust bajo `src/` están rastreadas y las dos nuevas

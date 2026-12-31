@@ -4,7 +4,7 @@ use super::{
     FrontendBorrowContract, FrontendExpression, FrontendFunction, LoanId, LocalId, OwnershipCfg,
     PlacePath, ValueId,
 };
-use crate::verified_ir::Type;
+use crate::frontend_model::Type;
 
 #[derive(Clone, Debug)]
 pub(super) struct PersistentLoan {
@@ -17,7 +17,7 @@ pub(super) struct Builder<'a> {
     pub(super) function: &'a FrontendFunction,
     pub(super) functions: &'a [FrontendFunction],
     pub(super) borrow_contracts: &'a [FrontendBorrowContract],
-    pub(super) from_conversions: &'a [crate::verified_ir::FrontendFromConversion],
+    pub(super) from_conversions: &'a [crate::frontend_model::FrontendFromConversion],
     pub(super) cfg: OwnershipCfg,
     pub(super) current: Option<u32>,
     pub(super) scopes: Vec<Vec<LocalId>>,
@@ -41,12 +41,12 @@ pub(super) struct LoopTargets {
 
 pub(super) fn persistent_borrow_kind(
     expression: &FrontendExpression,
-) -> crate::verified_ir::BorrowKind {
+) -> crate::frontend_model::BorrowKind {
     match &expression.ty {
         Type::Ref { kind, .. } => *kind,
-        _ if expression.access == crate::verified_ir::FrontendAccess::Mut => {
-            crate::verified_ir::BorrowKind::Mutable
+        _ if expression.access == crate::frontend_model::FrontendAccess::Mut => {
+            crate::frontend_model::BorrowKind::Mutable
         }
-        _ => crate::verified_ir::BorrowKind::Shared,
+        _ => crate::frontend_model::BorrowKind::Shared,
     }
 }

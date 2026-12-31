@@ -1,4 +1,5 @@
 use super::LoweringState;
+use crate::frontend_model::{FrontendExpressionKind, Type};
 use crate::ownership_cfg::{
     OwnershipBlock, OwnershipEvent, OwnershipInstruction, OwnershipOperation, OwnershipTerminator,
 };
@@ -6,7 +7,6 @@ use crate::resource_ir::{
     expression, mutation_element_id, resource_owner, ElementRole, ResourceBlock,
     ResourceInstruction, ResourceInstructionKind,
 };
-use crate::verified_ir::{FrontendExpressionKind, Type};
 
 pub(super) fn lower_block(
     block: &OwnershipBlock,

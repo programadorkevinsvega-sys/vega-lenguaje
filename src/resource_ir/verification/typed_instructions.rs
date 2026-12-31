@@ -116,7 +116,7 @@ pub(super) fn verify_typed(
                     &binding.ty,
                     Type::Vega {
                         head,
-                        ownership: crate::verified_ir::ValueOwnership::Owned,
+                        ownership: crate::frontend_model::ValueOwnership::Owned,
                         args,
                     } if head == "Result" && args.len() == 2
                 ) && binding.owner.is_some()
@@ -161,7 +161,7 @@ pub(super) fn verify_typed(
                     &binding.ty,
                     Type::Vega {
                         head,
-                        ownership: crate::verified_ir::ValueOwnership::Owned,
+                        ownership: crate::frontend_model::ValueOwnership::Owned,
                         ..
                     } if head == name
                 ) && binding.owner.is_some()
@@ -188,7 +188,9 @@ pub(super) fn verify_typed(
                         && fields.iter().zip(arguments).all(|(field, argument)| {
                             expression_types
                                 .get(argument)
-                                .and_then(|ty| crate::drop_glue::layout_type_from_ir_type(ty).ok())
+                                .and_then(|ty| {
+                                    crate::layout_contracts::layout_type_from_ir_type(ty).ok()
+                                })
                                 .is_some_and(|actual| actual == *field)
                         })
                 });

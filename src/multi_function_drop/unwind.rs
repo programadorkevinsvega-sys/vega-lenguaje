@@ -2,9 +2,9 @@ use super::place_helpers::{drop_value_contains_owner, local_declaration, place_i
 use super::state::DropOwnerId;
 use super::state::{ExecutionContext, PendingCallTransfers, PendingValue};
 use crate::drop_glue::{
-    execute_drop_glue, layout_type_from_ir_type, take_drop_value_at_path, DropPathSlots,
-    DropRuntime, DropValue,
+    execute_drop_glue, take_drop_value_at_path, DropPathSlots, DropRuntime, DropValue,
 };
+use crate::layout_contracts::layout_type_from_ir_type;
 use crate::ownership_cfg::PlacePath;
 use crate::verified_ir::{FrontendFunction, LocalId, Type, ValueId};
 use std::collections::BTreeMap;

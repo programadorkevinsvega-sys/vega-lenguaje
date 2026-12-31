@@ -1,4 +1,4 @@
-use crate::verified_ir::{DestructorContract, LayoutType};
+use crate::frontend_model::{DestructorContract, LayoutType};
 use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DropGluePlan {

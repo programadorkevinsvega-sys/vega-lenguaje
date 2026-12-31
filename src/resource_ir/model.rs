@@ -1,5 +1,5 @@
+use crate::frontend_model::{LocalId, ParamMode, Type, ValueId};
 use crate::resource_ir::ResourceInstruction;
-use crate::verified_ir::{LocalId, ParamMode, Type, ValueId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct AllocationId(pub u64);
@@ -73,7 +73,7 @@ pub(crate) struct ResourceBlock {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ResourceSsaFunction {
     pub(crate) name: String,
-    pub(crate) params: Vec<crate::verified_ir::FrontendParameter>,
+    pub(crate) params: Vec<crate::frontend_model::FrontendParameter>,
     pub(crate) generic_params: Vec<String>,
     pub(crate) generic_bounds: Vec<(String, Vec<String>)>,
     pub(crate) attributes: Vec<(String, Vec<String>)>,
@@ -114,11 +114,11 @@ pub(crate) enum ResourceValueOperation {
     Local(LocalId),
     Symbol(String),
     Unary {
-        op: crate::verified_ir::UnaryOp,
+        op: crate::frontend_model::UnaryOp,
         operand: ValueId,
     },
     Binary {
-        op: crate::verified_ir::FrontendBinaryOp,
+        op: crate::frontend_model::FrontendBinaryOp,
         left: ValueId,
         right: ValueId,
     },
@@ -156,8 +156,8 @@ pub(crate) struct ResourceValue {
 }
 
 impl ResourceValue {
-    pub(crate) fn from_frontend(expression: &crate::verified_ir::FrontendExpression) -> Self {
-        use crate::verified_ir::{FrontendAccess, FrontendCallable, FrontendExpressionKind};
+    pub(crate) fn from_frontend(expression: &crate::frontend_model::FrontendExpression) -> Self {
+        use crate::frontend_model::{FrontendAccess, FrontendCallable, FrontendExpressionKind};
         let operation = match &expression.kind {
             FrontendExpressionKind::Bool(value) => ResourceValueOperation::Bool(*value),
             FrontendExpressionKind::I64(value) => ResourceValueOperation::I64(*value),
@@ -246,29 +246,11 @@ pub(crate) enum ResourceDeclarationKind {
 pub(crate) struct ResourceDeclaration {
     pub(crate) kind: ResourceDeclarationKind,
     pub(crate) name: String,
-    pub(crate) abi: Option<crate::verified_ir::FrontendAbi>,
+    pub(crate) abi: Option<crate::frontend_model::FrontendAbi>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ResourceTypeLayoutKind {
-    Struct {
-        fields: Vec<crate::verified_ir::LayoutField>,
-    },
-    Enum {
-        variants: Vec<crate::verified_ir::LayoutVariant>,
-    },
-    Opaque {
-        destructor: crate::verified_ir::DestructorContract,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ResourceTypeLayout {
-    pub(crate) name: String,
-    pub(crate) generic_params: Vec<crate::verified_ir::LayoutGenericParameter>,
-    pub(crate) derives_copy: bool,
-    pub(crate) kind: ResourceTypeLayoutKind,
-}
+pub(crate) type ResourceTypeLayoutKind = crate::frontend_model::FrontendTypeLayoutKind;
+pub(crate) type ResourceTypeLayout = crate::frontend_model::FrontendTypeLayout;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ResourceExternalGeneric {

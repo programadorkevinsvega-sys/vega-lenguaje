@@ -11,10 +11,8 @@ mod frontend_module_verifier;
 mod frontend_verifier_helpers;
 
 use super::frontend_and_flow_models::Diagnostic;
-use super::frontend_and_flow_models::{
-    FrontendExpressionKind, FrontendFunction, FrontendStatement, FrontendStatementKind,
-};
 use super::types_ids::{ParamMode, Type, ValueId, ValueOwnership};
+use super::{FrontendExpressionKind, FrontendFunction, FrontendStatement, FrontendStatementKind};
 use std::collections::BTreeSet;
 
 pub(crate) fn frontend_type_has_unknown(ty: &Type) -> bool {

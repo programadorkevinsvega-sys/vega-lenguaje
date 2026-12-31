@@ -9,7 +9,7 @@ use super::runtime_api::{
     DropPathTransfer, DropPathTransferRecord,
 };
 use super::runtime_model::{DropRuntime, DropValue};
-use crate::verified_ir::{FrontendFunction, LayoutType};
+use crate::frontend_model::{FrontendFunction, LayoutType};
 use std::collections::BTreeMap;
 
 /// Ejecuta los eventos Drop de una ruta concreta del CFG ya verificado.

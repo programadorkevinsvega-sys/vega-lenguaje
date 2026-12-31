@@ -54,7 +54,7 @@ pub(crate) fn build_runtime_instances(
             .chain(function.locals.iter().map(|local| &local.ty))
             .chain(function.expressions.iter().map(|expression| &expression.ty));
         for ty in types {
-            match crate::drop_glue::layout_type_from_ir_type(ty) {
+            match crate::layout_contracts::layout_type_from_ir_type(ty) {
                 Ok(crate::verified_ir::LayoutType::View) => {}
                 Ok(root) => {
                     roots.insert(root);
@@ -90,7 +90,7 @@ pub(crate) fn build_runtime_instances(
             .chain(function.expressions.iter().map(|expression| &expression.ty))
             .filter(|ty| ty.is_resource());
         for ty in owned_types {
-            match crate::drop_glue::layout_type_from_ir_type(ty) {
+            match crate::layout_contracts::layout_type_from_ir_type(ty) {
                 Ok(root) => {
                     if let Some(plan) = drop_plans.get(&root) {
                         // Aggregate layout-only plans exist for concrete

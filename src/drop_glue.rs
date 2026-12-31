@@ -10,14 +10,9 @@ mod c_probe;
 mod c_probe_helpers;
 #[cfg(test)]
 mod drop_execution;
-mod layout_compute_helpers;
-mod layout_map_compute;
-mod layout_model;
-mod layout_named_compute;
-mod layout_queries;
-mod layout_support;
-mod layout_type_compute;
-mod layout_verifier;
+pub(crate) use crate::layout_contracts::{
+    layout_model, layout_queries, layout_support, layout_verifier,
+};
 #[cfg(test)]
 mod path_place;
 #[cfg(test)]
@@ -30,7 +25,7 @@ mod plan_verifier;
 mod runtime_api;
 #[cfg(test)]
 mod runtime_model;
-mod target_layout_model;
+pub(crate) use crate::layout_contracts::target_layout_model;
 #[cfg(test)]
 mod verified_path;
 
@@ -55,7 +50,7 @@ pub(crate) use path_transfers::{
 pub(crate) use plan_build::build_module_drop_plans;
 pub(crate) use plan_build::{
     build_drop_glue_for_type, build_resource_module_drop_plans, compute_layout_for_ir_type,
-    layout_type_from_ir_type, verify_resource_type_layouts,
+    verify_resource_type_layouts,
 };
 pub(crate) use plan_model::{DropFieldCall, DropGlueBody, DropGluePlan};
 #[cfg(test)]

@@ -1,5 +1,5 @@
 use super::layout_model::VerifiedTypeLayouts;
-use crate::verified_ir::{FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField, LayoutType};
+use crate::frontend_model::{FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField, LayoutType};
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) fn verify_fields(
     owner: &str,

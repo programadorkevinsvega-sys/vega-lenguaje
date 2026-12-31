@@ -140,12 +140,12 @@ impl<'a> FunctionEmitter<'a> {
                         }
                         self.line(format!(
                             "movq {}, {}",
-                            crate::asm_codegen::ARG_REGS[register],
+                            crate::asm_abi::ARG_REGS[register],
                             field(base, STRING_PTR)
                         ));
                         self.line(format!(
                             "movq {}, {}",
-                            crate::asm_codegen::ARG_REGS[register + 1],
+                            crate::asm_abi::ARG_REGS[register + 1],
                             field(base, STRING_LEN)
                         ));
                         register += 2;
@@ -154,7 +154,7 @@ impl<'a> FunctionEmitter<'a> {
                         if register >= 6 {
                             return Err(fail(self.function, "ABI String excede seis registros"));
                         }
-                        self.move_from_pointer(crate::asm_codegen::ARG_REGS[register], base, true);
+                        self.move_from_pointer(crate::asm_abi::ARG_REGS[register], base, true);
                         register += 1;
                     }
                     ParamMode::Mut => {
@@ -165,7 +165,7 @@ impl<'a> FunctionEmitter<'a> {
                 if register >= 6 {
                     return Err(fail(self.function, "ABI Map excede seis registros"));
                 }
-                let source_register = crate::asm_codegen::ARG_REGS[register];
+                let source_register = crate::asm_abi::ARG_REGS[register];
                 match parameter.mode {
                     ParamMode::Read => {
                         self.copy_map_from_pointer(source_register, base);
@@ -182,7 +182,7 @@ impl<'a> FunctionEmitter<'a> {
                 if register >= 6 {
                     return Err(fail(self.function, "ABI List excede seis registros"));
                 }
-                let source_register = crate::asm_codegen::ARG_REGS[register];
+                let source_register = crate::asm_abi::ARG_REGS[register];
                 match parameter.mode {
                     ParamMode::Read => self.copy_list_from_pointer(source_register, base),
                     ParamMode::Own => self.move_list_from_pointer(source_register, base),
@@ -201,7 +201,7 @@ impl<'a> FunctionEmitter<'a> {
                 if parameter.mode == ParamMode::Own {
                     let ty = local.1.clone();
                     self.move_aggregate_from_pointer(
-                        crate::asm_codegen::ARG_REGS[register],
+                        crate::asm_abi::ARG_REGS[register],
                         base,
                         &ty,
                     )?;
@@ -211,7 +211,7 @@ impl<'a> FunctionEmitter<'a> {
                         self.line(format!(
                             "movq {}({}), %rax",
                             index * 8,
-                            crate::asm_codegen::ARG_REGS[register]
+                            crate::asm_abi::ARG_REGS[register]
                         ));
                         self.line(format!("movq %rax, {}", field(base, index)));
                     }
@@ -226,7 +226,7 @@ impl<'a> FunctionEmitter<'a> {
                         "Result ASM requiere parámetro own y un registro ABI",
                     ));
                 }
-                let source_register = crate::asm_codegen::ARG_REGS[register];
+                let source_register = crate::asm_abi::ARG_REGS[register];
                 let width = frame_width(&local.1, None, self.drop_plans);
                 self.line(format!("movq {}, %r10", source_register));
                 self.line("testq %r10, %r10");
@@ -244,7 +244,7 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 self.line(format!(
                     "movq {}, {}",
-                    crate::asm_codegen::ARG_REGS[register],
+                    crate::asm_abi::ARG_REGS[register],
                     field(base, 0)
                 ));
                 register += 1;

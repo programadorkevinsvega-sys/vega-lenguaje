@@ -92,12 +92,12 @@ impl<'a> FunctionEmitter<'a> {
                         self.line(format!(
                             "movq {}, {}",
                             field(source, STRING_PTR),
-                            crate::asm_codegen::ARG_REGS[register]
+                            crate::asm_abi::ARG_REGS[register]
                         ));
                         self.line(format!(
                             "movq {}, {}",
                             field(source, STRING_LEN),
-                            crate::asm_codegen::ARG_REGS[register + 1]
+                            crate::asm_abi::ARG_REGS[register + 1]
                         ));
                         register += 2;
                     }
@@ -114,7 +114,7 @@ impl<'a> FunctionEmitter<'a> {
                         self.line(format!(
                             "leaq {}(%rbp), {}",
                             self.value_storage(*argument)?,
-                            crate::asm_codegen::ARG_REGS[register]
+                            crate::asm_abi::ARG_REGS[register]
                         ));
                         register += 1;
                     }
@@ -145,7 +145,7 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!(
                     "leaq {}(%rbp), {}",
                     source,
-                    crate::asm_codegen::ARG_REGS[register]
+                    crate::asm_abi::ARG_REGS[register]
                 ));
                 register += 1;
             } else if is_supported_list_type(&local.1) {
@@ -174,7 +174,7 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!(
                     "leaq {}(%rbp), {}",
                     source,
-                    crate::asm_codegen::ARG_REGS[register]
+                    crate::asm_abi::ARG_REGS[register]
                 ));
                 register += 1;
             } else if is_supported_struct_type(&local.1, self.drop_plans) {
@@ -195,7 +195,7 @@ impl<'a> FunctionEmitter<'a> {
                     self.line(format!(
                         "leaq {}(%rbp), {}",
                         self.value_storage(*argument)?,
-                        crate::asm_codegen::ARG_REGS[register]
+                        crate::asm_abi::ARG_REGS[register]
                     ));
                 } else if parameter.mode == ParamMode::Read {
                     let source = match self.expression(*argument)?.kind {
@@ -222,7 +222,7 @@ impl<'a> FunctionEmitter<'a> {
                     self.line(format!(
                         "leaq {}(%rbp), {}",
                         source,
-                        crate::asm_codegen::ARG_REGS[register]
+                        crate::asm_abi::ARG_REGS[register]
                     ));
                 } else {
                     return Err(fail(self.function, "parámetro Struct mut no soportado"));
@@ -241,7 +241,7 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!(
                     "leaq {}(%rbp), {}",
                     self.value_storage(*argument)?,
-                    crate::asm_codegen::ARG_REGS[register]
+                    crate::asm_abi::ARG_REGS[register]
                 ));
                 register += 1;
             } else {
@@ -251,7 +251,7 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!(
                     "movq {}, {}",
                     field(self.value_storage(*argument)?, 0),
-                    crate::asm_codegen::ARG_REGS[register]
+                    crate::asm_abi::ARG_REGS[register]
                 ));
                 register += 1;
             }

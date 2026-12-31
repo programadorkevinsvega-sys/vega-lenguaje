@@ -7,12 +7,12 @@ use crate::drop_glue::{execute_verified_drop_path, verify_type_layouts, DropPath
 
 #[test]
 fn verified_cfg_move_installs_the_value_in_its_new_owner_and_drops_it_there() {
+    use crate::frontend_model::{
+        FrontendAccess, FrontendExpression, FrontendExpressionKind, FrontendLocal, Type, ValueId,
+    };
     use crate::ownership_cfg::{
         OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction, OwnershipOperation,
         OwnershipTerminator, PlacePath, Projection,
-    };
-    use crate::verified_ir::{
-        FrontendAccess, FrontendExpression, FrontendExpressionKind, FrontendLocal, Type, ValueId,
     };
 
     let layouts = vec![

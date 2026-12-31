@@ -5,7 +5,7 @@ use super::layout_support::{
     verify_no_inline_recursion,
 };
 use super::target_layout_model::TargetDataLayout;
-use crate::verified_ir::{
+use crate::frontend_model::{
     DestructorContract, FrontendTypeLayout, FrontendTypeLayoutKind, LayoutType,
 };
 use std::collections::{BTreeMap, BTreeSet};

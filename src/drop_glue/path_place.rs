@@ -1,5 +1,5 @@
+use crate::frontend_model::{FrontendExpressionKind, FrontendFunction, ValueId};
 use crate::ownership_cfg::{PlacePath, Projection};
-use crate::verified_ir::{FrontendExpressionKind, FrontendFunction, ValueId};
 
 pub(crate) fn drop_path_place_of(function: &FrontendFunction, value: ValueId) -> Option<PlacePath> {
     let expression = function

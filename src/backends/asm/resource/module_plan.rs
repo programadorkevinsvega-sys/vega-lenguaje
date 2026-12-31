@@ -31,7 +31,7 @@ pub(super) fn build_module_plan(
     let mut runtime_lists = BTreeSet::new();
     for function in &resources.functions {
         let resource_function = function;
-        let assembly_symbol = crate::asm_codegen::symbol(&function.name);
+        let assembly_symbol = crate::asm_abi::symbol(&function.name);
         if symbols
             .insert(function.name.clone(), assembly_symbol.clone())
             .is_some()

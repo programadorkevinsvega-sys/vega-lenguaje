@@ -1,7 +1,7 @@
 use super::drop_execution::execute_type;
 use super::plan_model::DropGluePlan;
 use super::runtime_model::{DropRuntime, DropValue};
-use crate::verified_ir::LocalId;
+use crate::frontend_model::LocalId;
 use std::collections::BTreeMap;
 pub(crate) fn execute_drop_glue(
     plan: &DropGluePlan,
@@ -36,11 +36,13 @@ pub(crate) enum DropPathDestination {
     Propagate,
     /// El valor pasa a un argumento `own` de una llamada.
     CallArgument {
-        call: crate::verified_ir::ValueId,
+        call: crate::frontend_model::ValueId,
         index: usize,
     },
     /// El valor pasa al receptor `own self` de una llamada.
-    CallReceiver { call: crate::verified_ir::ValueId },
+    CallReceiver {
+        call: crate::frontend_model::ValueId,
+    },
 }
 
 #[derive(Debug)]

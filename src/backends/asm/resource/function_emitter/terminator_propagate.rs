@@ -88,7 +88,7 @@ impl<'a> FunctionEmitter<'a> {
                     self.line("movq $0, (%r10)");
                     self.line("leaq 8(%r10), %rdi");
                     let payload = source + 8;
-                    let target_register = &crate::asm_codegen::ARG_REGS[1];
+                    let target_register = &crate::asm_abi::ARG_REGS[1];
                     if *err_ty == Type::String && conversion.parameter_mode == ParamMode::Read {
                         self.line(format!("movq {}, %rsi", field(payload, STRING_PTR)));
                         self.line(format!("movq {}, %rdx", field(payload, STRING_LEN)));

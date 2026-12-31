@@ -1,7 +1,9 @@
 use super::*;
 
 pub(super) fn module_metadata(source: &FrontendModule) -> ResourceModuleMetadata {
-    use crate::verified_ir::{FrontendDeclarationKind as Decl, FrontendTypeLayoutKind as Layout};
+    use crate::frontend_model::{
+        FrontendDeclarationKind as Decl, FrontendTypeLayoutKind as Layout,
+    };
     ResourceModuleMetadata {
         declarations: source
             .declarations

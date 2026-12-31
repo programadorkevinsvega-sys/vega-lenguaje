@@ -140,7 +140,7 @@ pub(super) fn verify_container(
                     ty,
                     Type::Vega {
                         head,
-                        ownership: crate::verified_ir::ValueOwnership::Owned,
+                        ownership: crate::frontend_model::ValueOwnership::Owned,
                         ..
                     } if head == "Map"
                 )

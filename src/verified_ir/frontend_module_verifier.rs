@@ -182,7 +182,7 @@ pub(in crate::verified_ir) fn verify_frontend_module(
                         let unresolved_parameter =
                             contains_unresolved_generic(ty, &function.generic_params);
                         if !unresolved_parameter {
-                            let layout_type = crate::drop_glue::layout_type_from_ir_type(ty);
+                            let layout_type = crate::layout_contracts::layout_type_from_ir_type(ty);
                             let has_native_rust_layout =
                                 layout_type.as_ref().is_ok_and(|layout_type| {
                                     crate::drop_glue::layout_contains_rust_native_abi(

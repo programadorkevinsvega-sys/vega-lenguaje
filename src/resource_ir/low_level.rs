@@ -1,12 +1,7 @@
 use super::*;
+use crate::frontend_model::BlockId;
 
-pub(crate) fn lower_to_low_level(
-    module: &ResourceSsaModule,
-) -> crate::verified_ir::ResourceLowLevelModule {
-    use crate::verified_ir::{
-        ResourceLowLevelBlock, ResourceLowLevelFunction, ResourceLowLevelModule,
-    };
-
+pub(crate) fn lower_to_low_level(module: &ResourceSsaModule) -> ResourceLowLevelModule {
     ResourceLowLevelModule {
         metadata: module.metadata.clone(),
         functions: module
@@ -25,12 +20,12 @@ pub(crate) fn lower_to_low_level(
                 locals: function.locals.clone(),
                 values: function.values.clone(),
                 temporary_values: function.temporary_values.clone(),
-                entry: crate::verified_ir::BlockId(function.entry),
+                entry: BlockId(function.entry),
                 blocks: function
                     .blocks
                     .iter()
                     .map(|block| ResourceLowLevelBlock {
-                        id: crate::verified_ir::BlockId(block.id),
+                        id: BlockId(block.id),
                         instructions: block.instructions.to_vec(),
                         terminator: block.terminator.clone(),
                     })
@@ -44,9 +39,7 @@ pub(crate) fn lower_to_low_level(
 /// resource CFG. Used by emitters so the checked low-level form is their
 /// operation source; any non-resource instruction is rejected.
 #[cfg(test)]
-pub(crate) fn from_low_level(
-    module: &crate::verified_ir::ResourceLowLevelModule,
-) -> Result<ResourceSsaModule, String> {
+pub(crate) fn from_low_level(module: &ResourceLowLevelModule) -> Result<ResourceSsaModule, String> {
     module
         .functions
         .iter()

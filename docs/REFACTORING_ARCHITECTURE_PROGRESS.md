@@ -8,7 +8,8 @@ that the overall mission is complete. The architectural map is
 
 ## Branch and baseline
 
-- Working branch: `feature/architecture-modularization`
+- Working branch: `feature/verified-resource-ssa-continuation`
+- Current HEAD: `ed1fcbbb030167ef4efa85a699d529b80fee8142`
 - Base commit: `cb1c8019a713a5f7cd3d67c972711f07e252c9ab`
   (`2026-12-29T03:40:31-05:00`; `main` after PR #12)
 - Initial working tree: clean.

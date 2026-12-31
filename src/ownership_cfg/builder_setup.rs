@@ -11,7 +11,7 @@ impl<'a> Builder<'a> {
         function: &'a FrontendFunction,
         functions: &'a [FrontendFunction],
         borrow_contracts: &'a [FrontendBorrowContract],
-        from_conversions: &'a [crate::verified_ir::FrontendFromConversion],
+        from_conversions: &'a [crate::frontend_model::FrontendFromConversion],
     ) -> Self {
         let mut builder = Self {
             function,
@@ -57,7 +57,7 @@ impl<'a> Builder<'a> {
     pub(super) fn error_conversion_for(
         &self,
         operand: ValueId,
-    ) -> Option<crate::verified_ir::FrontendFromConversion> {
+    ) -> Option<crate::frontend_model::FrontendFromConversion> {
         let source = match &self.expression(operand)?.ty {
             Type::Vega { head, args, .. } if head == "Result" => args.get(1)?,
             _ => return None,

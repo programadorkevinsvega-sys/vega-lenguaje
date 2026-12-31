@@ -14,29 +14,31 @@ fn verifier_requires_try_to_split_success_and_propagation_cleanup_paths() {
     let result_ty = Type::Vega {
         head: "Result".to_string(),
         args: vec![Type::I64, Type::Resource("Error".to_string())],
-        ownership: crate::verified_ir::ValueOwnership::Owned,
+        ownership: crate::frontend_model::ValueOwnership::Owned,
     };
-    function.locals.push(crate::verified_ir::FrontendLocal {
+    function.locals.push(crate::frontend_model::FrontendLocal {
         id: LocalId(3),
         name: "result".to_string(),
         ty: result_ty.clone(),
         mutable: false,
         parameter: Some(ParamMode::Own),
     });
-    function.params.push(crate::verified_ir::FrontendParameter {
-        local: LocalId(3),
-        mode: ParamMode::Own,
-    });
+    function
+        .params
+        .push(crate::frontend_model::FrontendParameter {
+            local: LocalId(3),
+            mode: ParamMode::Own,
+        });
     function.expressions.push(FrontendExpression {
         id: ValueId(2),
         ty: result_ty,
-        access: crate::verified_ir::FrontendAccess::Read,
+        access: crate::frontend_model::FrontendAccess::Read,
         kind: FrontendExpressionKind::Local(LocalId(3)),
     });
     function.expressions.push(FrontendExpression {
         id: ValueId(3),
         ty: Type::I64,
-        access: crate::verified_ir::FrontendAccess::Read,
+        access: crate::frontend_model::FrontendAccess::Read,
         kind: FrontendExpressionKind::Try(ValueId(2)),
     });
     function.body = vec![

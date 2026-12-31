@@ -4,7 +4,7 @@ use super::layout_type_compute::compute_type_layout_inner;
 use super::target_layout_model::{
     ComputedFieldLayout, ComputedLayoutKind, ComputedTypeLayout, TargetDataLayout,
 };
-use crate::verified_ir::LayoutType;
+use crate::frontend_model::LayoutType;
 pub(crate) fn compute_map_type_layout(
     layouts: &VerifiedTypeLayouts,
     ty: &LayoutType,

@@ -2,7 +2,7 @@ use super::super::layout_model::VerifiedTypeLayouts;
 use super::super::plan_model::{DropFieldCall, DropGlueBody, DropGluePlan};
 use super::support::instantiate_type;
 use super::walk::PlanVerifier;
-use crate::verified_ir::{FrontendTypeLayoutKind, LayoutType};
+use crate::frontend_model::{FrontendTypeLayoutKind, LayoutType};
 use std::collections::BTreeMap;
 
 /// Independently validates each reachable Drop body against verified layouts.

@@ -1,4 +1,4 @@
-use crate::verified_ir::FrontendTypeLayout;
+use crate::frontend_model::FrontendTypeLayout;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -5,6 +5,7 @@
 //! AST nodes and preserves the source ownership CFG block structure.
 
 mod low_level;
+mod low_level_model;
 mod lowering;
 mod model;
 mod resource_instruction;
@@ -19,13 +20,16 @@ mod tests;
 #[cfg(test)]
 pub(crate) use low_level::from_low_level;
 pub(crate) use low_level::lower_to_low_level;
+pub(crate) use low_level_model::{
+    ResourceLowLevelBlock, ResourceLowLevelFunction, ResourceLowLevelModule,
+};
 pub(crate) use lowering::lower;
 pub(crate) use model::*;
 use support::*;
 pub(crate) use verification::verify;
 
 pub(crate) fn lower_and_verify(
-    module: &crate::verified_ir::FrontendModule,
+    module: &crate::frontend_model::FrontendModule,
 ) -> Result<ResourceSsaModule, Vec<ResourceIrError>> {
     let lowered = lower(module)?;
     verify(&lowered)?;

@@ -9,8 +9,8 @@ use crate::drop_glue::{execute_drop_glue, execute_verified_drop_path, verify_typ
 
 #[test]
 fn verified_drop_path_rejects_an_edge_not_present_in_the_cfg() {
+    use crate::frontend_model::Type;
     use crate::ownership_cfg::{OwnershipBlock, OwnershipCfg, OwnershipTerminator};
-    use crate::verified_ir::Type;
 
     let cfg = OwnershipCfg {
         entry: 0,

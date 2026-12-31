@@ -108,13 +108,14 @@ pub(super) fn validate_resource_input(
                     if !ty.is_resource() {
                         continue;
                     }
-                    let root =
-                        crate::drop_glue::layout_type_from_ir_type(ty).map_err(|message| {
+                    let root = crate::layout_contracts::layout_type_from_ir_type(ty).map_err(
+                        |message| {
                             vec![CodegenError {
                                 func: function.name.clone(),
                                 msg: message,
                             }]
-                        })?;
+                        },
+                    )?;
                     let requires_drop =
                         crate::drop_glue::DropGluePlan::build(&verified_layouts, root.clone())
                             .map_err(|errors| {

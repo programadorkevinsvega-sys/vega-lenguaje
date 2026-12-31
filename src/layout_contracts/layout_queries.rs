@@ -1,7 +1,7 @@
 use super::layout_model::VerifiedTypeLayouts;
 use super::layout_type_compute::compute_type_layout_inner;
 use super::target_layout_model::{ComputedTypeLayout, TargetDataLayout};
-use crate::verified_ir::{DestructorContract, FrontendTypeLayoutKind, LayoutType};
+use crate::frontend_model::{DestructorContract, FrontendTypeLayoutKind, LayoutType};
 use std::collections::BTreeSet;
 pub(crate) fn compute_type_layout(
     layouts: &VerifiedTypeLayouts,

@@ -122,11 +122,11 @@ impl<'a> Builder<'a> {
                 callee, arguments, ..
             } => {
                 match callee {
-                    crate::verified_ir::FrontendCallable::Named(_) => {}
-                    crate::verified_ir::FrontendCallable::Value(value) => {
+                    crate::frontend_model::FrontendCallable::Named(_) => {}
+                    crate::frontend_model::FrontendCallable::Value(value) => {
                         self.eval_expression_inner(*value, temporary_loans, temporary_drops, None)
                     }
-                    crate::verified_ir::FrontendCallable::Method { receiver, .. } => self
+                    crate::frontend_model::FrontendCallable::Method { receiver, .. } => self
                         .eval_expression_inner(*receiver, temporary_loans, temporary_drops, None),
                 }
                 for argument in arguments {

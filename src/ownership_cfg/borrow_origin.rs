@@ -18,8 +18,8 @@ impl<'a> Builder<'a> {
                 callee, arguments, ..
             } => {
                 let target = match callee {
-                    crate::verified_ir::FrontendCallable::Named(name) => name.clone(),
-                    crate::verified_ir::FrontendCallable::Method { receiver, name } => {
+                    crate::frontend_model::FrontendCallable::Named(name) => name.clone(),
+                    crate::frontend_model::FrontendCallable::Method { receiver, name } => {
                         let head =
                             self.expression(*receiver)
                                 .and_then(|receiver| match &receiver.ty {
@@ -28,7 +28,7 @@ impl<'a> Builder<'a> {
                                 })?;
                         format!("{head}.{name}")
                     }
-                    crate::verified_ir::FrontendCallable::Value(_) => return None,
+                    crate::frontend_model::FrontendCallable::Value(_) => return None,
                 };
                 if let Some(target_function) = self
                     .functions
@@ -37,8 +37,9 @@ impl<'a> Builder<'a> {
                 {
                     let source = target_function.return_origin.as_deref()?;
                     if source == "self" {
-                        if let crate::verified_ir::FrontendCallable::Method { receiver, .. } =
-                            callee
+                        if let crate::frontend_model::FrontendCallable::Method {
+                            receiver, ..
+                        } = callee
                         {
                             return self
                                 .place_of(*receiver)
@@ -75,7 +76,8 @@ impl<'a> Builder<'a> {
                     .find(|contract| contract.callee == target)?;
                 let source = contract.return_origin.as_str();
                 if source == "self" {
-                    if let crate::verified_ir::FrontendCallable::Method { receiver, .. } = callee {
+                    if let crate::frontend_model::FrontendCallable::Method { receiver, .. } = callee
+                    {
                         return self
                             .place_of(*receiver)
                             .or_else(|| self.borrow_origin(*receiver));

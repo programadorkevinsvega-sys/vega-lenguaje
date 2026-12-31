@@ -1,5 +1,5 @@
 use super::*;
-use crate::verified_ir::{Type, ValueId};
+use crate::frontend_model::{Type, ValueId};
 
 #[test]
 fn collection_allocation_requires_a_canonical_owner_identity() {

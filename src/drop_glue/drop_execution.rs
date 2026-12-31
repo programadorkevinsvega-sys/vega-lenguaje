@@ -1,6 +1,6 @@
 use super::plan_model::DropGlueBody;
 use super::runtime_model::{ContainerKind, DropRuntime, DropValue};
-use crate::verified_ir::{DestructorContract, LayoutType};
+use crate::frontend_model::{DestructorContract, LayoutType};
 use std::collections::BTreeMap;
 pub(crate) fn execute_type(
     ty: &LayoutType,

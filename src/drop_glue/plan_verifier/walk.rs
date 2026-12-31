@@ -1,7 +1,7 @@
 use super::support::{builtin_arity_for_verification, instantiate_type};
 use crate::drop_glue::layout_model::VerifiedTypeLayouts;
 use crate::drop_glue::plan_model::{DropFieldCall, DropGlueBody, DropGluePlan, DropVariantCall};
-use crate::verified_ir::{FrontendTypeLayoutKind, LayoutType};
+use crate::frontend_model::{FrontendTypeLayoutKind, LayoutType};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct PlanVerifier<'a> {

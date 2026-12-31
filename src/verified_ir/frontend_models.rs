@@ -188,7 +188,7 @@ pub(crate) struct FrontendFunction {
     pub(crate) temporary_values: Vec<(ValueId, LocalId)>,
     pub(crate) body: Vec<FrontendStatement>,
     /// CFG de control y ownership generado desde el frontend estructurado.
-    pub(crate) ownership_cfg: crate::ownership_cfg::OwnershipCfg,
+    pub(crate) ownership_cfg: crate::frontend_model::ownership_cfg::OwnershipCfg,
     /// True only when the ownership checker returned a checked-function fact
     /// for this exact function/method label.
     pub(crate) ownership_checked: bool,
@@ -344,5 +344,4 @@ pub(crate) enum FrontendPattern {
         args: Vec<FrontendPattern>,
     },
 }
-use super::super::UnaryOp;
-use super::super::{LocalId, ParamMode, Type, ValueId};
+use crate::frontend_model::{LocalId, ParamMode, Type, UnaryOp, ValueId};

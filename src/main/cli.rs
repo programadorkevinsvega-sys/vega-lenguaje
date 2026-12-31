@@ -143,7 +143,7 @@ pub(crate) fn run() {
     }
     validate_general_modes(&options);
     if options.manifest_path.is_some() || options.seal_manifest_path.is_some() {
-        run_ffi_manifest(&options);
+        super::cli_ffi_manifest::run_ffi_manifest(&options);
         return;
     }
     validate_build_modes(&options);
@@ -257,5 +257,3 @@ fn validate_general_modes(options: &CliOptions) {
 fn validate_build_modes(options: &CliOptions) {
     if options.manifest_path.is_some() || options.seal_manifest_path.is_some() {}
 }
-
-include!("cli_ffi_manifest.rs");

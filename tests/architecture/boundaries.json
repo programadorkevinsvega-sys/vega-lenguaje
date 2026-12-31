@@ -1,0 +1,11 @@
+{
+  "backend_destination_prefixes": ["ast", "lexer", "parser", "typeck", "checker"],
+  "upper_layers": {
+    "ir_pipeline": ["cli_runner"],
+    "ownership_cfg": ["verified_ir", "resource_ir", "drop_glue", "backends"]
+  },
+  "forbidden_self_edges": [
+    "asm_codegen->asm_string_codegen",
+    "asm_string_codegen->asm_codegen"
+  ]
+}

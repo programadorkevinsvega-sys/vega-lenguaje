@@ -5,10 +5,10 @@ use crate::drop_glue::{
 };
 #[test]
 fn verified_cfg_drop_skips_a_partially_moved_field_and_drops_the_rest_once() {
+    use crate::frontend_model::{FrontendTypeLayout, FrontendTypeLayoutKind, Type};
     use crate::ownership_cfg::{
         OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction, OwnershipTerminator,
     };
-    use crate::verified_ir::{FrontendTypeLayout, FrontendTypeLayoutKind, Type};
 
     let layouts = vec![
         opaque("probe.Token", "vega_probe_Token_drop"),

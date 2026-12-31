@@ -7,11 +7,11 @@ use crate::drop_glue::{execute_verified_drop_path, verify_type_layouts, DropPath
 
 #[test]
 fn verified_drop_path_follows_nested_loop_continue_and_break_edges() {
+    use crate::frontend_model::{Type, ValueId};
     use crate::ownership_cfg::{
         OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction, OwnershipTerminator,
         PlacePath,
     };
-    use crate::verified_ir::{Type, ValueId};
 
     let layouts = vec![
         opaque("probe.Token", "vega_probe_Token_drop"),
@@ -135,11 +135,11 @@ fn verified_drop_path_follows_nested_loop_continue_and_break_edges() {
 
 #[test]
 fn verified_drop_path_cleans_before_explicit_unreachable_termination() {
+    use crate::frontend_model::Type;
     use crate::ownership_cfg::{
         OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction, OwnershipTerminator,
         PlacePath,
     };
-    use crate::verified_ir::Type;
 
     let layouts = vec![
         opaque("probe.Token", "vega_probe_Token_drop"),

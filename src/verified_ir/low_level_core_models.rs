@@ -11,25 +11,11 @@ pub(crate) struct Parameter {
     pub(crate) mode: ParamMode,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ValueDef {
-    pub(crate) id: ValueId,
-    /// Result types are explicit in the serialized IR and are checked against
-    /// the instruction semantics by the verifier.
-    pub(crate) ty: Type,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Constant {
     Bool(bool),
     I64(i64),
     F64Bits(u64),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum UnaryOp {
-    Negate,
-    Not,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,4 +84,5 @@ pub(crate) enum InstructionKind {
         value: ValueId,
     },
 }
-use super::super::{LocalId, ParamMode, Type, ValueId};
+use super::super::{LocalId, ParamMode, Type, UnaryOp, ValueId};
+use crate::frontend_model::ValueDef;

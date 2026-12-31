@@ -7,12 +7,12 @@
 mod async_lifecycle;
 #[cfg(test)]
 mod dynamic_container;
-mod monomorphization;
 #[cfg(test)]
 mod target_abi;
 #[cfg(test)]
 mod unwind;
 
+pub(crate) use crate::frontend_model::monomorphization::{ConcreteType, MonomorphizedInstance};
 #[cfg(test)]
 pub(crate) use async_lifecycle::{execute_async_cancellation, AsyncState, AsyncStateMachinePlan};
 #[cfg(test)]
@@ -20,7 +20,6 @@ pub(crate) use dynamic_container::{
     execute_container_drop, DynamicContainerId, DynamicContainerPlan, DynamicElementId,
     DynamicElementPlan, DynamicElementRole,
 };
-pub(crate) use monomorphization::{ConcreteType, MonomorphizedInstance};
 #[cfg(test)]
 pub(crate) use target_abi::{CallingConvention, TargetAbiProfile};
 #[cfg(test)]

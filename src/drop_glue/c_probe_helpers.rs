@@ -1,5 +1,5 @@
 use super::layout_model::VerifiedTypeLayouts;
-use crate::verified_ir::{FrontendTypeLayoutKind, LayoutType};
+use crate::frontend_model::{FrontendTypeLayoutKind, LayoutType};
 use std::collections::BTreeSet;
 pub(super) fn ident(name: &str) -> String {
     let mut out = String::new();

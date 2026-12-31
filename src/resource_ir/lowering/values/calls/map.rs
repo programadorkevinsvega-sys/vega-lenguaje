@@ -1,10 +1,10 @@
 use super::super::super::LoweringState;
 use super::MethodCall;
+use crate::frontend_model::ParamMode;
 use crate::resource_ir::{
     mutation_element_id, type_head, ElementRole, MapOperation, MapReadOperation,
     ResourceInstruction, ResourceInstructionKind,
 };
-use crate::verified_ir::ParamMode;
 
 pub(super) fn emit(
     _state: &LoweringState<'_>,

@@ -1,5 +1,5 @@
 use super::*;
-use crate::verified_ir::{ParamMode, Type, ValueId};
+use crate::frontend_model::{ParamMode, Type, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod container_instructions;
@@ -98,7 +98,7 @@ fn verify_module_metadata(module: &ResourceSsaModule, errors: &mut Vec<ResourceI
         });
     }
     if let Err(layout_errors) =
-        crate::drop_glue::verify_resource_type_layouts(&module.metadata.layouts)
+        crate::layout_contracts::verify_type_layouts(&module.metadata.layouts)
     {
         errors.extend(layout_errors.into_iter().map(|message| ResourceIrError {
             function: "<módulo>".into(),

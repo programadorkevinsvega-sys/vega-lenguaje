@@ -10,7 +10,7 @@ impl<'a> Builder<'a> {
         place: PlacePath,
         temporary_loans: &mut Vec<LoanId>,
     ) {
-        use crate::verified_ir::FrontendAccess;
+        use crate::frontend_model::FrontendAccess;
         match expression.access {
             FrontendAccess::Own if !expression.ty.is_copy() => {
                 self.emit(OwnershipEvent::Move { place });
@@ -74,12 +74,12 @@ impl<'a> Builder<'a> {
         let loan = self.new_loan();
         self.holder_loan_ids.insert(holder, loan);
         match kind {
-            crate::verified_ir::BorrowKind::Shared => self.emit(OwnershipEvent::BorrowShared {
+            crate::frontend_model::BorrowKind::Shared => self.emit(OwnershipEvent::BorrowShared {
                 loan,
                 origin: origin.clone(),
                 holder: Some(holder),
             }),
-            crate::verified_ir::BorrowKind::Mutable => self.emit(OwnershipEvent::BorrowMut {
+            crate::frontend_model::BorrowKind::Mutable => self.emit(OwnershipEvent::BorrowMut {
                 loan,
                 origin: origin.clone(),
                 holder: Some(holder),

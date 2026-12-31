@@ -1,0 +1,5 @@
+{
+  "backend_destination_prefixes": ["ast"],
+  "upper_layers": {},
+  "forbidden_self_edges": []
+}

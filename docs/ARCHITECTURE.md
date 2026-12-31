@@ -38,6 +38,23 @@ are moved; it does not by itself establish a new semantic layer.
 | Runtime | `runtime.rs` composes the legacy C runtime sections under `runtime/`; `runtime.h` is a compatibility umbrella over the ordered C runtime fragments under `runtime_c/`, which the scalar backend concatenates into generated programs. `runtime_semantics.rs` re-exports separate Rust dynamic-container, monomorphization, unwind, async-cancellation, and ABI-profile models. |
 | Tests | Rust unit tests are currently mostly colocated in source modules; end-to-end and security checks live under `tests/`, especially `tests/seguridad/`. |
 
+## Continuation boundaries
+
+- `frontend_model.rs` owns shared frontend/CFG/identity models. Verified IR,
+  Ownership CFG, Resource IR, and lowering consume those shared contracts rather
+  than duplicating model definitions.
+- `layout_contracts.rs` owns target-independent layout contracts and
+  verification. Drop glue builds plans over those verified layouts and does not
+  own the canonical layout model.
+- ASM scalar and ASM Resource share ABI symbols through
+  `backends/asm/abi.rs`; neither backend direction imports the other for ABI
+  constants.
+- `ir_pipeline.rs` is productive post-frontend coordination. It attaches
+  monomorphized runtime instances and invokes verification; it is not a test
+  harness.
+- `multi_function_drop.rs` is a test harness behind `cfg(test)`. It exercises
+  call-frame, unwind, and nested Drop behavior from the verified Drop modules.
+
 These are observed ownership groupings by file and existing documentation.
 The dependency graph has not yet been exhaustively measured, so this document
 does not claim that all cycles or excessive coupling have been eliminated.

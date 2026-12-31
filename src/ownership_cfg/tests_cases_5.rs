@@ -14,26 +14,26 @@ fn nested_variant_patterns_assume_each_variant_before_moving_payload() {
     let result_ty = Type::Vega {
         head: "Result".to_string(),
         args: vec![string_ty.clone(), string_ty.clone()],
-        ownership: crate::verified_ir::ValueOwnership::Owned,
+        ownership: crate::frontend_model::ValueOwnership::Owned,
     };
     let option_ty = Type::Vega {
         head: "Option".to_string(),
         args: vec![result_ty],
-        ownership: crate::verified_ir::ValueOwnership::Owned,
+        ownership: crate::frontend_model::ValueOwnership::Owned,
     };
-    function.params = vec![crate::verified_ir::FrontendParameter {
+    function.params = vec![crate::frontend_model::FrontendParameter {
         local: LocalId(0),
         mode: ParamMode::Own,
     }];
     function.locals = vec![
-        crate::verified_ir::FrontendLocal {
+        crate::frontend_model::FrontendLocal {
             id: LocalId(0),
             name: "nested".to_string(),
             ty: option_ty,
             mutable: true,
             parameter: Some(ParamMode::Own),
         },
-        crate::verified_ir::FrontendLocal {
+        crate::frontend_model::FrontendLocal {
             id: LocalId(1),
             name: "message".to_string(),
             ty: string_ty,
@@ -44,7 +44,7 @@ fn nested_variant_patterns_assume_each_variant_before_moving_payload() {
     function.expressions = vec![FrontendExpression {
         id: ValueId(0),
         ty: function.locals[0].ty.clone(),
-        access: crate::verified_ir::FrontendAccess::Read,
+        access: crate::frontend_model::FrontendAccess::Read,
         kind: FrontendExpressionKind::Local(LocalId(0)),
     }];
     function.body = vec![FrontendStatement {

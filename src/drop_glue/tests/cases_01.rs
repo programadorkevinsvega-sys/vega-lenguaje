@@ -56,10 +56,10 @@ fn execute_drop_glue_releases_real_list_storage_and_each_dynamic_id() {
 
 #[test]
 fn verified_cfg_join_drops_a_nested_owner_exactly_once_on_both_branch_paths() {
+    use crate::frontend_model::{FrontendTypeLayout, FrontendTypeLayoutKind, Type, ValueId};
     use crate::ownership_cfg::{
         OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction, OwnershipTerminator,
     };
-    use crate::verified_ir::{FrontendTypeLayout, FrontendTypeLayoutKind, Type, ValueId};
 
     let layouts = vec![
         opaque("probe.Token", "vega_probe_Token_drop"),

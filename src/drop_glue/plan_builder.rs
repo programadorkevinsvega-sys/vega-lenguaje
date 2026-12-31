@@ -1,7 +1,7 @@
 use super::layout_model::VerifiedTypeLayouts;
 use super::layout_support::{builtin_arity, substitute};
 use super::plan_model::{DropFieldCall, DropGlueBody, DropGluePlan, DropVariantCall};
-use crate::verified_ir::{FrontendTypeLayoutKind, LayoutType};
+use crate::frontend_model::{FrontendTypeLayoutKind, LayoutType};
 use std::collections::{BTreeMap, BTreeSet};
 impl DropGluePlan {
     pub(crate) fn is_fully_executable(&self) -> bool {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::verified_ir::{FrontendFunction, LocalId, Type, ValueId};
+use crate::frontend_model::{FrontendFunction, LocalId, Type, ValueId};
 
 pub(super) fn type_head(ty: &Type) -> Option<&str> {
     match ty {
@@ -18,10 +18,10 @@ pub(super) fn resource_owner(ty: &Type) -> bool {
 }
 
 pub(super) fn substitute_layout_parameters(
-    ty: &crate::verified_ir::LayoutType,
-    substitutions: &std::collections::BTreeMap<String, crate::verified_ir::LayoutType>,
-) -> Option<crate::verified_ir::LayoutType> {
-    use crate::verified_ir::LayoutType;
+    ty: &crate::frontend_model::LayoutType,
+    substitutions: &std::collections::BTreeMap<String, crate::frontend_model::LayoutType>,
+) -> Option<crate::frontend_model::LayoutType> {
+    use crate::frontend_model::LayoutType;
     match ty {
         LayoutType::Parameter(name) => substitutions.get(name).cloned(),
         LayoutType::Named { name, args } => Some(LayoutType::Named {
@@ -38,7 +38,7 @@ pub(super) fn substitute_layout_parameters(
 pub(super) fn concrete_struct_field_types(
     layout: &ResourceTypeLayout,
     ty: &Type,
-) -> Option<Vec<crate::verified_ir::LayoutType>> {
+) -> Option<Vec<crate::frontend_model::LayoutType>> {
     let ResourceTypeLayoutKind::Struct { fields } = &layout.kind else {
         return None;
     };
@@ -55,7 +55,7 @@ pub(super) fn concrete_struct_field_types(
         .map(|(parameter, argument)| {
             Some((
                 parameter.name.clone(),
-                crate::drop_glue::layout_type_from_ir_type(argument).ok()?,
+                crate::layout_contracts::layout_type_from_ir_type(argument).ok()?,
             ))
         })
         .collect::<Option<std::collections::BTreeMap<_, _>>>()?;
@@ -197,7 +197,7 @@ pub(super) fn mutation_element_id(
 pub(super) fn expression(
     function: &FrontendFunction,
     id: ValueId,
-) -> Result<&crate::verified_ir::FrontendExpression, String> {
+) -> Result<&crate::frontend_model::FrontendExpression, String> {
     function
         .expressions
         .get(id.0 as usize)

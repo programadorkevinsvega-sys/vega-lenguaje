@@ -2,7 +2,7 @@ use super::c_probe_helpers::{emit_type_definition, ident, type_name};
 use super::layout_model::VerifiedTypeLayouts;
 use super::plan_model::{DropGlueBody, DropGluePlan};
 use super::plan_verifier::verify_drop_glue_plan;
-use crate::verified_ir::{DestructorContract, FrontendTypeLayoutKind, LayoutType};
+use crate::frontend_model::{DestructorContract, FrontendTypeLayoutKind, LayoutType};
 use std::collections::BTreeSet;
 /// Emits a small native C probe from a verified Drop plan. This is an
 /// executable conformance harness, not a production backend: unsupported

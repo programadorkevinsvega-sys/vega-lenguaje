@@ -1,4 +1,4 @@
-use crate::verified_ir::{FrontendPattern, LocalId, Type, ValueId};
+use crate::frontend_model::{FrontendFromConversion, FrontendPattern, LocalId, Type, ValueId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct LoanId(pub u32);
@@ -15,12 +15,6 @@ impl PlacePath {
             local,
             projections: Vec::new(),
         }
-    }
-
-    pub(super) fn project(&self, projection: Projection) -> Self {
-        let mut place = self.clone();
-        place.projections.push(projection);
-        place
     }
 }
 
@@ -170,7 +164,7 @@ pub(crate) enum OwnershipTerminator {
         /// on the verified CFG edge prevents backends from rescanning frontend
         /// expressions to rediscover which value belongs to this terminator.
         result: ValueId,
-        error_conversion: Option<crate::verified_ir::FrontendFromConversion>,
+        error_conversion: Option<FrontendFromConversion>,
         success: u32,
         error: u32,
     },
@@ -181,7 +175,7 @@ pub(crate) enum OwnershipTerminator {
         /// Result value whose Err payload is transferred by this early return.
         /// This is paired with `Try::result` by CFG verification.
         result: ValueId,
-        error_conversion: Option<crate::verified_ir::FrontendFromConversion>,
+        error_conversion: Option<FrontendFromConversion>,
     },
     Unreachable,
 }

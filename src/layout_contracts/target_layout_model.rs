@@ -1,4 +1,4 @@
-use crate::verified_ir::LayoutType;
+use crate::frontend_model::LayoutType;
 /// Concrete target data model used by verified physical-layout calculation.
 /// A profile describes storage layout only; it does not imply that a code
 /// generator, calling convention or production runtime supports that target.

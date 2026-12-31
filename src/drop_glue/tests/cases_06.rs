@@ -7,12 +7,12 @@ use crate::drop_glue::{execute_verified_drop_path, verify_type_layouts, DropPath
 
 #[test]
 fn verified_drop_path_returns_owner_to_caller_for_single_destruction() {
+    use crate::frontend_model::{
+        FrontendAccess, FrontendExpression, FrontendExpressionKind, Type, ValueId,
+    };
     use crate::ownership_cfg::{
         OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction, OwnershipTerminator,
         PlacePath,
-    };
-    use crate::verified_ir::{
-        FrontendAccess, FrontendExpression, FrontendExpressionKind, Type, ValueId,
     };
 
     let layouts = vec![
@@ -115,13 +115,13 @@ fn verified_drop_path_returns_owner_to_caller_for_single_destruction() {
 
 #[test]
 fn verified_drop_path_hands_own_call_argument_to_callee_and_callee_drops_it() {
+    use crate::frontend_model::{
+        FrontendAccess, FrontendCallable, FrontendExpression, FrontendExpressionKind, ParamMode,
+        Type, ValueId,
+    };
     use crate::ownership_cfg::{
         OwnershipBlock, OwnershipCfg, OwnershipEvent, OwnershipInstruction, OwnershipTerminator,
         PlacePath,
-    };
-    use crate::verified_ir::{
-        FrontendAccess, FrontendCallable, FrontendExpression, FrontendExpressionKind, ParamMode,
-        Type, ValueId,
     };
 
     let layouts = vec![

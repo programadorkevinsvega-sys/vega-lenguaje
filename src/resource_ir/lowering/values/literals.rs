@@ -1,8 +1,8 @@
 use super::super::LoweringState;
+use crate::frontend_model::LocalId;
+use crate::frontend_model::{FrontendExpressionKind, Type, ValueId};
 use crate::resource_ir::{allocation_id, string_payload, ContainerKind, DynamicElementId};
 use crate::resource_ir::{ElementRole, ResourceInstruction, ResourceInstructionKind};
-use crate::verified_ir::LocalId;
-use crate::verified_ir::{FrontendExpressionKind, Type, ValueId};
 
 pub(super) fn emit_literal_value(
     state: &LoweringState<'_>,

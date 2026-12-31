@@ -1,4 +1,4 @@
-use crate::verified_ir::LayoutType;
+use crate::frontend_model::LayoutType;
 use std::collections::BTreeMap;
 
 pub(super) fn builtin_arity_for_verification(name: &str) -> Option<usize> {

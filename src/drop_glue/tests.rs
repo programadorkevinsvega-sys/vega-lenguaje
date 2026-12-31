@@ -2,8 +2,8 @@ use super::{
     AllocationId, ContainerKind, DropGluePlan, DropPathDestination, DropRuntime, DropValue,
     DynamicDropElement, DynamicElementId, RuntimeAllocation,
 };
-use crate::verified_ir::FrontendFunction;
-use crate::verified_ir::{
+use crate::frontend_model::FrontendFunction;
+use crate::frontend_model::{
     DestructorContract, FrontendTypeLayout, FrontendTypeLayoutKind, LayoutField,
     LayoutGenericParameter, LayoutType, LayoutVariant, LocalId,
 };
@@ -143,10 +143,10 @@ fn struct_value(entries: Vec<(&str, DropValue)>) -> DropValue {
 }
 
 fn drop_path_function(
-    resource_type: crate::verified_ir::Type,
+    resource_type: crate::frontend_model::Type,
     ownership_cfg: crate::ownership_cfg::OwnershipCfg,
 ) -> FrontendFunction {
-    use crate::verified_ir::{
+    use crate::frontend_model::{
         FrontendAccess, FrontendExpression, FrontendExpressionKind, FrontendLocal,
         FrontendParameter, FrontendStatement, ParamMode, Type, ValueId,
     };
@@ -192,7 +192,7 @@ fn drop_path_function(
         }],
         temporary_values: Vec::new(),
         body: vec![FrontendStatement {
-            kind: crate::verified_ir::FrontendStatementKind::Return(None),
+            kind: crate::frontend_model::FrontendStatementKind::Return(None),
         }],
         ownership_cfg,
         ownership_checked: true,

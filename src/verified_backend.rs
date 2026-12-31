@@ -1,8 +1,8 @@
 //! Canonical, verified input shared by production code generators.
 //!
-//! Construction validates the frontend without retaining it. The bundle keeps
-//! scalar SSA, Resource SSA, and Resource low-level representations separately
-//! typed; backends receive only the representation they consume.
+//! Production construction accepts only source-checked lowering output, then
+//! validates the frontend, Resource SSA, low-level pairing, and Drop plans
+//! without retaining the source frontend. Backends receive the verified bundle.
 
 use std::collections::BTreeMap;
 
@@ -49,9 +49,22 @@ pub(crate) struct VerifiedBackendModule {
 }
 
 impl VerifiedBackendModule {
-    /// Derive and verify every backend representation from one frontend module.
-    /// The frontend is consumed and is not retained by the backend bundle.
-    pub(crate) fn lower_and_verify(mut frontend: FrontendModule) -> Result<Self, Vec<String>> {
+    /// Derive and verify every backend representation from a source-checked
+    /// frontend module. The frontend is consumed and is not retained.
+    pub(crate) fn lower_and_verify(
+        lowered: crate::ir_lowering::LoweredFrontendModule,
+    ) -> Result<Self, Vec<String>> {
+        Self::verify_and_build(lowered.into_frontend())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lower_and_verify_unchecked_frontend(
+        frontend: FrontendModule,
+    ) -> Result<Self, Vec<String>> {
+        Self::verify_and_build(frontend)
+    }
+
+    fn verify_and_build(mut frontend: FrontendModule) -> Result<Self, Vec<String>> {
         verified_ir::verify_frontend(&frontend).map_err(|errors| {
             errors
                 .into_iter()
@@ -97,16 +110,28 @@ impl VerifiedBackendModule {
                 .collect::<Vec<_>>()
         })?;
 
-        let scalar_ssa = (drop_plans.is_empty()
+        let scalar_eligible = drop_plans.is_empty()
             && resources.metadata.declarations.is_empty()
             && resources.metadata.borrow_contracts.is_empty()
             && resources
                 .functions
                 .iter()
-                .all(|function| function.owner_model.definitions.is_empty()))
-        .then(|| verified_ir::lower_scalar_frontend(&frontend))
-        .and_then(Result::ok)
-        .filter(|module| verified_ir::verify(module).is_ok());
+                .all(|function| function.owner_model.definitions.is_empty());
+        let scalar_ssa = if scalar_eligible {
+            match verified_ir::lower_scalar_frontend_if_applicable(&frontend).map_err(|errors| {
+                errors
+                    .into_iter()
+                    .map(|error| {
+                        format!("{}: Scalar SSA inválida: {}", error.function, error.message)
+                    })
+                    .collect::<Vec<_>>()
+            })? {
+                verified_ir::ScalarLoweringOutcome::Available(module) => Some(module),
+                verified_ir::ScalarLoweringOutcome::Unsupported(_diagnostics) => None,
+            }
+        } else {
+            None
+        };
 
         Ok(Self {
             scalar_ssa,

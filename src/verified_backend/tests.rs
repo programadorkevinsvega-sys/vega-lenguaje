@@ -25,7 +25,8 @@ fn lower_source(text: &str) -> FrontendModule {
 }
 
 fn verified_backend(frontend: FrontendModule) -> VerifiedBackendModule {
-    VerifiedBackendModule::lower_and_verify(frontend).expect("entrada backend verificada")
+    VerifiedBackendModule::lower_and_verify_unchecked_frontend(frontend)
+        .expect("entrada backend verificada")
 }
 
 #[test]
@@ -44,6 +45,10 @@ fn common_backend_input_contains_verified_scalar_and_resource_views() {
 #[test]
 fn common_backend_input_keeps_owner_drop_plans_with_resource_ssa() {
     let lowered = lower_source("fn main():\n    value = \"owned\"\n    print(value)\n");
+    assert!(matches!(
+        verified_ir::lower_scalar_frontend_if_applicable(&lowered),
+        Ok(verified_ir::ScalarLoweringOutcome::Unsupported(_))
+    ));
     let backend = verified_backend(lowered);
 
     assert!(backend.scalar_ssa().is_none());

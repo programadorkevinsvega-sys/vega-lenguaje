@@ -1,4 +1,6 @@
 use crate::ast::Mode;
+#[cfg(test)]
+use crate::ast::Stmt;
 use crate::verified_ir;
 use crate::verified_ir::{FrontendFunction, FrontendParameter, Type};
 
@@ -47,7 +49,8 @@ impl<'a> FunctionLowerer<'a> {
             self.params.push(FrontendParameter { local, mode });
         }
 
-        let body = self.lower_statements_with_tail(&source_body, false, return_type != Type::Unit);
+        let implicit_return = return_type != Type::Unit;
+        let body = self.lower_statements_with_tail(&source_body, false, implicit_return);
         if !self.errors.is_empty() {
             return Err(self.errors);
         }
@@ -58,9 +61,9 @@ impl<'a> FunctionLowerer<'a> {
             )]);
         }
 
-        Ok(FrontendFunction {
-            name: self.label,
-            params: self.params,
+        let function = FrontendFunction {
+            name: self.label.clone(),
+            params: std::mem::take(&mut self.params),
             generic_params: self
                 .source
                 .generics
@@ -91,12 +94,24 @@ impl<'a> FunctionLowerer<'a> {
             is_async: self.source.is_async,
             return_type,
             return_origin,
-            locals: self.locals,
-            expressions: self.expressions,
-            temporary_values: self.temporary_values,
+            locals: std::mem::take(&mut self.locals),
+            expressions: std::mem::take(&mut self.expressions),
+            temporary_values: std::mem::take(&mut self.temporary_values),
             body,
             ownership_cfg: crate::ownership_cfg::OwnershipCfg::default(),
             ownership_checked: true,
-        })
+        };
+        self.verify_source_function(&function, &source_body, implicit_return)?;
+        Ok(function)
+    }
+
+    #[cfg(test)]
+    pub(super) fn verify_source_body(
+        &self,
+        function: &FrontendFunction,
+        source_body: &[Stmt],
+        implicit_return: bool,
+    ) -> Result<(), Vec<verified_ir::Diagnostic>> {
+        self.verify_source_function(function, source_body, implicit_return)
     }
 }

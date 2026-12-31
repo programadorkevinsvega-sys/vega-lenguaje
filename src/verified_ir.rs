@@ -38,7 +38,9 @@ pub(crate) use low_level_models::{
     BasicBlock, BinaryOp, BinarySemantics, Constant, Function, Instruction, InstructionKind,
     LocalDecl, OverflowMode, Parameter, ScalarLowLevelModule, Terminator,
 };
+#[cfg(test)]
 pub(crate) use scalar_lowering::lower_scalar_frontend;
+pub(crate) use scalar_lowering::{lower_scalar_frontend_if_applicable, ScalarLoweringOutcome};
 #[cfg(test)]
 pub(crate) use verification_entries::verify_frontend_with_target;
 pub(crate) use verification_entries::{verify, verify_frontend};

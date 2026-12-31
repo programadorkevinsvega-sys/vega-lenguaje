@@ -189,9 +189,11 @@ firmas siguientes son los puntos principales observados:
   `verify_with_target` y `lower_scalar_frontend`.
 - `resource_ir`: `lower_and_verify`, sus modelos de Resource SSA, operaciones,
   metadatos y verificador; conservar los IDs/OwnerIds enlazados.
-- `verified_backend`: `VerifiedBackendModule::lower_and_verify` y accesores de
-  `source`, `scalar_ssa`, `resources`, `resource_low_level` y `drop_plans`;
-  `verify_resource_bundle` valida la compatibilidad Resource SSA/low-level.
+- `verified_backend`: `VerifiedBackendModule::lower_and_verify` acepta el
+  `LoweredFrontendModule` de `ir_lowering::lower_for_backend`; los accesores
+  exponen `scalar_ssa`, `resources`, `resource_low_level` y `drop_plans`, sin
+  conservar el frontend. `verify_resource_bundle` valida la compatibilidad
+  Resource SSA/low-level.
 - `drop_glue`: layouts, `DropGluePlan`, ejecución/validación de paths y los
   constructores de planes consumidos por las rutas de backend.
 - C/ASM: preservar `generate_from_verified_backend` y el dispatcher hacia el
@@ -549,7 +551,7 @@ Las superficies públicas de coordinación que deben permanecer estables son:
 | AST, lexer, parser | `Program`, `Item`, nodos de expresión/statement, `Token`, `Lexer`, `Parser` y API `parse_program`. | Cursor/estado de parser, helpers de construcción AST y posiciones/indentación. |
 | Typeck/checker | `Type`, `TypeFacts`, `analyze*`, `CheckError`, `OwnershipAccess`, `OwnershipFacts`, `check_program*`. | Estado del checker, hechos por identidad Expr, `Env`, `Loan`, `FnSig`, `PlacePath`, análisis liveness. |
 | Ownership CFG/Owner Model | `LoanId`, `PlacePath`, eventos/operaciones/instrucciones/terminadores/CFG; `OwnerId`, estados, bindings, acciones, funciones y módulos; API lower/verify. | Estado de construcción, IDs, transferencias, joins y helpers de flujo compartidos por lowering/verifier. |
-| IR verificada/Resource/Bundle | modelos/IDs/layouts, `verify*`, `lower_scalar_frontend`, `lower_and_verify`, `VerifiedBackendModule::lower_and_verify` y sus accesores. | contratos de verificación, asignaciones OwnerId, links a Drop plans y conversión a low-level. |
+| IR verificada/Resource/Bundle | modelos/IDs/layouts, `verify*`, `lower_scalar_frontend`/`lower_scalar_frontend_if_applicable`, `lower_for_backend`, `lower_and_verify`, `VerifiedBackendModule::lower_and_verify` y sus accesores. | cotejo fuente/función, contratos de verificación, asignaciones OwnerId, links a Drop plans y conversión a low-level. |
 | Drop y runtime semantics | layouts, `DropGluePlan`, consultas/builders, ejecución/verificación de paths y modelos de lifecycle. | layout model, cálculo recursivo, Drop steps, estado de ejecución y teardown. |
 | C/ASM/Rust backends | API verified emitters, rechazo de capabilities, FFI header separado; ASM x86-64 Linux/System V; `rust_codegen::generate`/manifest/build. | `FunctionEmitter`, ownership state, ABI registers/stack slots, layouts y helpers de operación. |
 | DX/AX/CLI/MCP | productores JSON de CLI, capacidades, diagnósticos/símbolos; entrypoints y request handlers MCP. | schema IDs, serializers, CLI config y adapters de protocolo. |

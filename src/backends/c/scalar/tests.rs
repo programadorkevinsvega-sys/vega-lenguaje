@@ -15,7 +15,7 @@ fn genera(src: &str) -> Result<String, Vec<CodegenError>> {
 fn verified_backend(
     frontend: crate::verified_ir::FrontendModule,
 ) -> crate::verified_backend::VerifiedBackendModule {
-    crate::verified_backend::VerifiedBackendModule::lower_and_verify(frontend)
+    crate::verified_backend::VerifiedBackendModule::lower_and_verify_unchecked_frontend(frontend)
         .expect("backend verificado")
 }
 

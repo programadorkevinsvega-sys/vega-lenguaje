@@ -166,8 +166,8 @@ pub(crate) fn run(path: &str, options: &CliOptions) {
             legacy,
         );
     }
-    let frontend = match crate::ir_lowering::lower(&program, &facts, &ownership_facts) {
-        Ok(frontend) => frontend,
+    let lowered = match crate::ir_lowering::lower_for_backend(&program, &facts, &ownership_facts) {
+        Ok(lowered) => lowered,
         Err(errors) => {
             report_ir_failure(
                 options,
@@ -181,7 +181,7 @@ pub(crate) fn run(path: &str, options: &CliOptions) {
         }
     };
     let verified_backend =
-        match crate::verified_backend::VerifiedBackendModule::lower_and_verify(frontend) {
+        match crate::verified_backend::VerifiedBackendModule::lower_and_verify(lowered) {
             Ok(module) => module,
             Err(errors) => {
                 report_ir_failure(

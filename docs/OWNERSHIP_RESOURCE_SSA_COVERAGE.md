@@ -5,7 +5,8 @@ ownership mediante la IR escalar. Los tests nuevos usan la representación
 canónica disponible para cada propiedad; el término "equivalente" se refiere a
 la garantía observable, no a conservar la antigua estructura de prueba.
 
-`cargo test --all-targets` ejecutó 407 tests: 407 pasaron y ninguno falló.
+`cargo test --all-targets` ejecutó 445 tests: 445 pasaron y ninguno falló en la
+validación de esta revisión.
 Las filas indican el test actualmente ejecutado y la entrada/representación
 real. Cuando un test negativo no expone la etapa precisa que devuelve el error,
 la matriz lo señala en vez de atribuirle cobertura de una etapa posterior.
@@ -41,7 +42,7 @@ presentan como pruebas de una representación que no alcanzaron.
 
 | Test | Entrada y representación | Propiedad comprobada / resultado |
 | --- | --- | --- |
-| `backend_factory_derives_all_views_from_one_frontend_input` | Una fuente Vega; `VerifiedBackendModule::lower_and_verify` acepta un solo `FrontendModule` y deriva Scalar SSA, Resource SSA y Resource Low-Level. | Las vistas del bundle parten de una única entrada; la API no acepta módulos separados. Pasa. |
+| `backend_factory_derives_all_views_from_one_frontend_input` | Una fuente Vega; `lower_for_backend` produce el `LoweredFrontendModule` exigido por `VerifiedBackendModule::lower_and_verify`, que deriva las vistas Scalar/Resource. | La fuente y sus hechos tipados/de ownership se cotejan antes del bundle; Resource SSA y Resource Low-Level siguen verificándose como pareja. Pasa. |
 | `resource_verifier_rejects_low_level_from_another_frontend_compilation` | Dos programas Vega; Resource SSA de una compilación y Resource Low-Level de otra. | La verificación detecta procedencia incompatible. Pasa. |
 | `backend_bundle_does_not_retain_the_frontend_snapshot` | Fuente Vega con layout propietario; bundle autocontenido. | Comprueba metadata/layout y planes Drop, y emite C y ASM sin snapshot frontend. Pasa. |
 | `resource_low_level_verification_does_not_relower_the_frontend` y `verifier_rejects_resource_ssa_with_unmatched_low_level` | Resource SSA/Low-Level verificados o deliberadamente incompatibles. | Verifica sin frontend y rechaza una pareja no correspondiente; pasa. |

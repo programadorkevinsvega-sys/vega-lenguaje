@@ -2,10 +2,23 @@ use super::*;
 
 #[test]
 fn backend_factory_derives_all_views_from_one_frontend_input() {
-    let factory: fn(FrontendModule) -> Result<VerifiedBackendModule, Vec<String>> =
-        VerifiedBackendModule::lower_and_verify;
-    let backend = factory(lower_source("fn main():\n    print(1 + 2)\n"))
-        .expect("un frontend produce el bundle verificado completo");
+    let factory: fn(
+        crate::ir_lowering::LoweredFrontendModule,
+    ) -> Result<VerifiedBackendModule, Vec<String>> = VerifiedBackendModule::lower_and_verify;
+    let tokens = crate::lexer::Lexer::new("fn main():\n    print(1 + 2)\n")
+        .tokenize()
+        .expect("tokens");
+    let program = crate::parser::Parser::new(tokens)
+        .parse_program()
+        .expect("programa");
+    let (type_errors, types) = crate::typeck::analyze(&program);
+    assert!(type_errors.is_empty(), "{type_errors:#?}");
+    let (ownership_errors, ownership) =
+        crate::checker::check_program_with_facts(&program, types.clone());
+    assert!(ownership_errors.is_empty(), "{ownership_errors:#?}");
+    let lowered = crate::ir_lowering::lower_for_backend(&program, &types, &ownership)
+        .expect("frontend relacionado con la fuente");
+    let backend = factory(lowered).expect("un frontend produce el bundle verificado completo");
 
     assert!(backend.scalar_ssa().is_some());
     crate::resource_ir::verify(backend.resources()).expect("Resource SSA verificada");

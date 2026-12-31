@@ -1,6 +1,6 @@
 # IR intermedia verificada de Vega — especificación v0
 
-> Estado: el modelo/verificador low-level CFG/SSA está implementado en `src/verified_ir.rs`; las rutas escalares y Resource mantienen subconjuntos y dispatch específicos por backend. `ir_lowering::lower` produce `FrontendModule`. La única frontera de producción del bundle es `VerifiedBackendModule::lower_and_verify(frontend)`: valida el módulo frontend en `verified_ir`, deriva Resource SSA mediante `resource_ir`, coordina las instancias runtime, deriva Resource Low-Level y la vista escalar cuando aplica. `verified_ir` no depende de Resource IR. `verified_backend::verify_resource_bundle` valida Resource SSA y comprueba que el low-level coincide exactamente con su derivación canónica antes de que un emisor lo consuma. El bundle no conserva el frontend. Resource SSA y Resource Low-Level no retienen snapshots frontend; sus validaciones usan datos autocontenidos, OwnerModel, metadata y layouts. La derivación atómica garantiza procedencia común, no una demostración matemática de preservación semántica frontend→IR. Los backends rechazan por subset; esta representación no declara que toda operación tenga lowering nativo en cada backend. Rust usa su ruta Cargo/rustc.
+> Estado: el modelo/verificador low-level CFG/SSA está implementado en `src/verified_ir.rs`; las rutas escalares y Resource mantienen subconjuntos y dispatch específicos por backend. La ruta productiva usa `ir_lowering::lower_for_backend`, que coteja cada función con su AST y `TypeFacts`/`OwnershipFacts` y entrega un `LoweredFrontendModule` con campos privados. La única frontera productiva del bundle es `VerifiedBackendModule::lower_and_verify(lowered)`: valida el frontend en `verified_ir`, deriva Resource SSA, coordina instancias runtime, deriva Resource Low-Level y la vista escalar cuando aplica. `verified_ir` no depende de Resource IR. `verified_backend::verify_resource_bundle` valida Resource SSA y exige que el low-level coincida exactamente con su derivación canónica. El bundle no conserva el frontend. Esta relación fuente/función y las consistencias de IR tienen tests ejecutables; no demuestran una preservación matemática frontend→IR. Los backends rechazan por subset y Rust usa su ruta Cargo/rustc.
 
 La etapa posterior de demostración formal se define en [VERIFICACION_FORMAL.md](VERIFICACION_FORMAL.md). La formalización probará relaciones de preservación sobre esta IR y Resource SSA canónicas; no introduce una IR formal ejecutable paralela ni cambia sus límites actuales. Véase [SEMANTICA_FORMAL_VEGA.md](SEMANTICA_FORMAL_VEGA.md) y el gate de inicio en [ROADMAP_VERIFICACION_FORMAL.md](ROADMAP_VERIFICACION_FORMAL.md).
 
@@ -8,7 +8,7 @@ Las futuras operaciones paralelas/vectoriales y de acelerador deberán incorpora
 
 ## Límite actual de procedencia y desacoplamiento
 
-La procedencia frontend puede conservarse durante el pipeline para diagnóstico/auditoría, pero no forma parte de Resource SSA ni es fuente de decisiones semánticas del verificador o generador. `VerifiedBackendModule::lower_and_verify` es la frontera atómica: recibe un solo `FrontendModule`, deriva sus representaciones y planes Drop, verifica sus relaciones y conserva solo el bundle. No acepta Scalar SSA, Resource SSA ni Resource Low-Level como argumentos independientes. `ResourceSsaModule` verifica sus propios datos; `verified_backend::verify_resource_bundle` comprueba la pareja Resource SSA/low-level fuera de `verified_ir`, y los backends C/ASM verifican esta relación en sus APIs de emisión directa además de consumir el bundle de producción. Las pruebas deben seguir demostrando que validar y emitir no consulta el frontend y que alterar metadata, Resource SSA o low-level se rechaza.
+La procedencia frontend se usa durante lowering y validación, pero no forma parte de Resource SSA ni es fuente de decisiones semánticas del generador. `VerifiedBackendModule::lower_and_verify` recibe el resultado tipado de `ir_lowering::lower_for_backend`, deriva sus representaciones y planes Drop, vuelve a validarlas y conserva solo el bundle. No acepta Scalar SSA, Resource SSA ni Resource Low-Level como argumentos independientes. `ResourceSsaModule` verifica sus propios datos; `verified_backend::verify_resource_bundle` comprueba la pareja Resource SSA/low-level fuera de `verified_ir`, y los backends C/ASM vuelven a verificarla en sus APIs de emisión directa. La validación source→función ocurre antes de especialización; la preservación de monomorfización y la relación semántica completa a Resource SSA siguen pendientes. Las pruebas deben seguir demostrando que validar y emitir no consulta el frontend y que alterar metadata, Resource SSA o low-level se rechaza.
 
 El bundle atómico mantiene juntas declaraciones tipadas, firmas, layouts, contratos externos/borrow y planes Drop verificados. Esta correlación de procedencia no prueba por sí misma que el lowering preserve la semántica frontend; esa obligación permanece pendiente del gate P0 y de la verificación formal prevista.
 
@@ -211,6 +211,11 @@ Comprueba:
 
 La verificación informa diagnósticos estructurados con función, bloque e instrucción. Un módulo que no pase el verificador no se debe entregar a ningún backend.
 
+El bundle solo solicita esta vista cuando sus recursos permiten usar el
+subconjunto escalar. La incapacidad de representar una operación se devuelve
+como `ScalarLoweringOutcome::Unsupported` y conserva la ruta Resource SSA; un
+fallo del verificador Scalar SSA permanece como error y se propaga.
+
 ## 9. Lowering desde el frontend y gate de compilación
 
 El lowering de fuente está en \`src/ir_lowering.rs\` y recibe el \`Program\` inmutable, \`TypeFacts\` de typeck y \`OwnershipFacts\` del checker. No vuelve a inferir el tipo ni el modo de una expresión por el nombre de una función.
@@ -237,9 +242,9 @@ typeck + contratos
      ↓
 ownership checker
      ↓
-ir_lowering::lower(...) -> FrontendModule
+ir_lowering::lower_for_backend(...) -> LoweredFrontendModule
      ↓
-VerifiedBackendModule::lower_and_verify(frontend)
+VerifiedBackendModule::lower_and_verify(lowered)
      ├─ resource_ir::lower_and_verify(&frontend) -> ResourceSsaModule
      ├─ ir_pipeline::attach_runtime_instances(...)
      ├─ resource_ir::lower_to_low_level(&resources) -> ResourceLowLevelModule

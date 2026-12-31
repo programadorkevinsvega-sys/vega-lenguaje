@@ -108,6 +108,6 @@ fn lower_verified_source(source: &str) -> Result<crate::verified_ir::FrontendMod
 fn verified_backend(
     frontend: crate::verified_ir::FrontendModule,
 ) -> crate::verified_backend::VerifiedBackendModule {
-    crate::verified_backend::VerifiedBackendModule::lower_and_verify(frontend)
+    crate::verified_backend::VerifiedBackendModule::lower_and_verify_unchecked_frontend(frontend)
         .expect("backend verificado")
 }

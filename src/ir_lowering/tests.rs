@@ -129,3 +129,5 @@ mod cases_5;
 mod ownership_pipeline;
 #[path = "tests/ownership_pipeline_support.rs"]
 mod ownership_pipeline_support;
+#[path = "tests/preservation.rs"]
+mod preservation;

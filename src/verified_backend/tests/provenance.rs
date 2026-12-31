@@ -28,3 +28,16 @@ fn resource_verifier_rejects_low_level_from_another_frontend_compilation() {
         .iter()
         .any(|error| error.message.contains("no corresponden")));
 }
+
+#[test]
+fn resource_c_emitter_rejects_low_level_from_another_compilation() {
+    let first = verified_backend(lower_source("fn main():\n    print(1)\n"));
+    let second = verified_backend(lower_source("fn main():\n    print(2)\n"));
+
+    let error = crate::resource_c_codegen::generate_verified(
+        first.resources(),
+        second.resource_low_level(),
+    )
+    .expect_err("el emisor C no debe combinar Resource SSA y low-level ajenos");
+    assert!(error.message.contains("no corresponden"));
+}

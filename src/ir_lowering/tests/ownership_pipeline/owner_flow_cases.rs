@@ -1,5 +1,5 @@
 use super::super::ownership_pipeline_support::verified_resources;
-use crate::owner_model::OwnerAction;
+use crate::owner_model::{OwnerAction, OwnerLocation};
 use crate::ownership_cfg::{OwnershipTerminator, PlacePath};
 
 #[test]
@@ -151,4 +151,62 @@ fn source_pipeline_derives_result_payload_identity_from_the_active_parent() {
     };
     *source = crate::owner_model::OwnerLocation::Local(crate::verified_ir::LocalId(u32::MAX));
     assert!(crate::resource_ir::verify(&missing_parent).is_err());
+}
+
+#[test]
+fn owner_model_rejects_an_own_parameter_without_cleanup() {
+    let source = r#"
+fn consume(value: own String):
+    print(value)
+
+fn main():
+    consume("owned")
+"#;
+    let (frontend, resources) = verified_resources(source);
+    let parameter = frontend
+        .functions
+        .iter()
+        .find(|function| function.name == "consume")
+        .expect("consume")
+        .params[0]
+        .local;
+    let mut models = resources
+        .functions
+        .iter()
+        .map(|function| function.owner_model.clone())
+        .collect::<Vec<_>>();
+    let consume = models
+        .iter_mut()
+        .find(|function| function.name == "consume")
+        .expect("OwnerModel de consume");
+    let root = PlacePath::root(parameter);
+    let (block, action) = consume
+        .blocks
+        .iter_mut()
+        .find_map(|block| {
+            block
+                .actions
+                .iter()
+                .position(|action| match action {
+                    OwnerAction::Drop { place, .. } => place == &root,
+                    OwnerAction::DropLocation { location, .. } => {
+                        location == &OwnerLocation::Local(parameter)
+                    }
+                    _ => false,
+                })
+                .map(|action| (block, action))
+        })
+        .expect("Drop generado para el parámetro own");
+    block.actions.remove(action);
+
+    let errors = crate::owner_model::verify_module(&models)
+        .expect_err("el parámetro own debe destruirse o transferirse en cada salida");
+    assert!(
+        errors.iter().any(|error| {
+            error
+                .message
+                .contains("propietarios vivos sin Drop, transferencia o retorno")
+        }),
+        "{errors:?}"
+    );
 }

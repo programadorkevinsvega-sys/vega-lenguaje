@@ -1,211 +1,86 @@
-use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::{Path, PathBuf};
-use syn::{Item, ItemMod, ItemUse, UseTree};
+mod architecture_boundaries {
+    mod graph;
+    mod model;
+    mod parser;
+    mod rules;
 
-#[derive(Deserialize)]
-struct Manifest {
-    backend_destination_prefixes: Vec<String>,
-    upper_layers: BTreeMap<String, Vec<String>>,
-    forbidden_self_edges: Vec<String>,
-}
+    use model::{Manifest, ModuleGraph};
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::path::PathBuf;
 
-#[derive(Clone)]
-struct ModuleInfo {
-    imports: Vec<String>,
-}
-
-fn flatten_use(tree: &UseTree, prefix: &mut Vec<String>, out: &mut Vec<String>) {
-    match tree {
-        UseTree::Path(path) => {
-            prefix.push(path.ident.to_string());
-            flatten_use(&path.tree, prefix, out);
-            prefix.pop();
-        }
-        UseTree::Name(name) => {
-            prefix.push(name.ident.to_string());
-            out.push(prefix.join("::"));
-            prefix.pop();
-        }
-        UseTree::Rename(rename) => {
-            prefix.push(rename.ident.to_string());
-            out.push(prefix.join("::"));
-            prefix.pop();
-        }
-        UseTree::Glob(_) => out.push(format!("{}::*", prefix.join("::"))),
-        UseTree::Group(group) => {
-            for item in &group.items {
-                flatten_use(item, prefix, out);
+    fn run() -> Result<(), String> {
+        let mut args = std::env::args().skip(1);
+        let mut root = PathBuf::from("src");
+        let mut manifest_path = PathBuf::from("tests/architecture/boundaries.json");
+        while let Some(argument) = args.next() {
+            match argument.as_str() {
+                "--root" => root = args.next().ok_or("--root requiere una ruta")?.into(),
+                "--manifest" => {
+                    manifest_path = args.next().ok_or("--manifest requiere una ruta")?.into()
+                }
+                other => return Err(format!("argumento desconocido: {other}")),
             }
         }
-    }
-}
+        let manifest_text = fs::read_to_string(&manifest_path)
+            .map_err(|error| format!("no se pudo leer {}: {error}", manifest_path.display()))?;
+        let manifest: Manifest = serde_json::from_str(&manifest_text)
+            .map_err(|error| format!("manifiesto inválido: {error}"))?;
+        let entry = root.join("main.rs");
+        let parsed = parser::parse_file(&entry)?;
+        let mut graph = ModuleGraph::default();
+        parser::collect_items(
+            &parsed.items,
+            &entry,
+            &root,
+            "",
+            false,
+            &manifest.root_layers,
+            &mut graph,
+        )?;
+        graph::resolve_edges(&mut graph);
 
-fn collect_imports(file: &Path) -> Vec<String> {
-    let text = fs::read_to_string(file).unwrap_or_default();
-    let file_ast = match syn::parse_file(&text) {
-        Ok(ast) => ast,
-        Err(error) => {
-            eprintln!("{}: {}", file.display(), error);
-            std::process::exit(2);
+        let mut violations = Vec::new();
+        let roots = graph
+            .modules
+            .keys()
+            .filter(|module| !module.is_empty() && !module.contains("::"))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        for root_module in roots.difference(&manifest.root_layers.keys().cloned().collect()) {
+            violations.push(format!(
+                "{}: unclassified root module: {root_module} (rule module_requires_architecture_classification)",
+                graph.modules[root_module].file.display()
+            ));
         }
-    };
-    let mut out = Vec::new();
-    for item in file_ast.items {
-        if let Item::Use(ItemUse { tree, .. }) = item {
-            let mut prefix = Vec::new();
-            flatten_use(&tree, &mut prefix, &mut out);
-        }
-    }
-    out
-}
+        violations.extend(rules::check_rules(&graph, &manifest, false));
+        violations.extend(rules::check_rules(&graph, &manifest, true));
+        violations.extend(graph::find_boundary_cycles(&graph, false));
+        violations.extend(graph::find_boundary_cycles(&graph, true));
 
-fn mod_file(base: &Path, name: &str, module: &ItemMod) -> Option<PathBuf> {
-    let path_attr = module
-        .attrs
-        .iter()
-        .find(|attr| attr.path().is_ident("path"));
-    if let Some(attr) = path_attr {
-        if let Ok(literal) = attr.parse_args::<syn::LitStr>() {
-            return Some(base.join(literal.value()));
-        }
-    }
-    let stem = base.join(format!("{name}.rs"));
-    if stem.exists() {
-        return Some(stem);
-    }
-    let dir_stem = base.join(name).join("mod.rs");
-    dir_stem.exists().then_some(dir_stem)
-}
-
-fn walk_modules(file: &Path, base_name: &str, modules: &mut BTreeMap<String, ModuleInfo>) {
-    let text = fs::read_to_string(file).unwrap_or_default();
-    let ast = syn::parse_file(&text).unwrap();
-    modules.entry(base_name.to_string()).or_insert(ModuleInfo {
-        imports: collect_imports(file),
-    });
-    for item in ast.items {
-        if let Item::Mod(module) = item {
-            let name = module.ident.to_string();
-            let full_name = if base_name.is_empty() {
-                name.clone()
-            } else {
-                format!("{base_name}::{name}")
-            };
-            if let Some((_, items)) = module.content {
-                let mut imports = Vec::new();
-                for child in items {
-                    if let Item::Use(ItemUse { tree, .. }) = child {
-                        let mut prefix = Vec::new();
-                        flatten_use(&tree, &mut prefix, &mut imports);
-                    }
-                }
-                modules.insert(full_name.clone(), ModuleInfo { imports });
-            } else if let Some(child) =
-                mod_file(file.parent().unwrap_or(Path::new("")), &name, &module)
-            {
-                let text = fs::read_to_string(&child).unwrap_or_default();
-                if !text.is_empty() {
-                    walk_modules(&child, &full_name, modules);
-                }
+        if !violations.is_empty() {
+            for violation in violations {
+                eprintln!("ARCHITECTURE ERROR: {violation}");
             }
+            return Err("architectural validation failed".into());
+        }
+        let production_edges = graph.edges.iter().filter(|edge| !edge.test_only).count();
+        let test_edges = graph.edges.len() - production_edges;
+        println!(
+            "architecture: {} modules, {production_edges} production imports, {test_edges} test imports, graph verified",
+            graph.modules.len()
+        );
+        Ok(())
+    }
+
+    pub(super) fn run_and_report() {
+        if let Err(error) = run() {
+            eprintln!("{error}");
+            std::process::exit(1);
         }
     }
-}
-
-fn resolve_dest(import: &str, _source: &str) -> Option<String> {
-    let parts = import
-        .strip_prefix("crate::")
-        .or_else(|| import.strip_prefix("super::"))?;
-    Some(parts.split("::").next().unwrap_or(parts).to_string())
 }
 
 fn main() {
-    let mut args = std::env::args().skip(1);
-    let mut root = PathBuf::from("src");
-    let mut manifest = PathBuf::from("tests/architecture/boundaries.json");
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--root" => root = PathBuf::from(args.next().unwrap()),
-            "--manifest" => manifest = PathBuf::from(args.next().unwrap()),
-            _ => {}
-        }
-    }
-    let rules: Manifest = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-    let mut modules = BTreeMap::new();
-    let main = root.join("main.rs");
-    walk_modules(&main, "", &mut modules);
-    let mut violations = Vec::new();
-    let mut graph: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (source, info) in &modules {
-        for import in &info.imports {
-            if let Some(dest) = resolve_dest(import, source) {
-                graph
-                    .entry(source.clone())
-                    .or_default()
-                    .insert(dest.clone());
-                if source.starts_with("backends")
-                    && rules.backend_destination_prefixes.contains(&dest)
-                {
-                    violations.push(format!("{source} -> {dest}: backends_import_ast_or_parser"));
-                }
-                for (upper, forbidden_dest) in &rules.upper_layers {
-                    if source.starts_with(upper) && forbidden_dest.contains(&dest) {
-                        violations.push(format!(
-                            "{source} -> {dest}: dependency_towards_upper_or_builder"
-                        ));
-                    }
-                }
-            }
-        }
-    }
-    for edge in &rules.forbidden_self_edges {
-        let parts: Vec<_> = edge.split("->").collect();
-        if graph
-            .get(parts[0].trim())
-            .is_some_and(|dest| dest.contains(parts[1].trim()))
-        {
-            violations.push(format!(
-                "{} -> {}: forbidden_architectural_edge",
-                parts[0].trim(),
-                parts[1].trim()
-            ));
-        }
-        let mut visiting = BTreeSet::new();
-        let mut visited = BTreeSet::new();
-        fn cycle_dfs(
-            node: &str,
-            graph: &BTreeMap<String, BTreeSet<String>>,
-            visiting: &mut BTreeSet<String>,
-            visited: &mut BTreeSet<String>,
-            violations: &mut Vec<String>,
-        ) {
-            if visiting.contains(node) {
-                violations.push(format!("{node}: architectural_dependency_cycle"));
-                return;
-            }
-            if visited.contains(node) {
-                return;
-            }
-            visiting.insert(node.to_string());
-            if let Some(edges) = graph.get(node) {
-                for edge in edges {
-                    cycle_dfs(edge, graph, visiting, visited, violations);
-                }
-            }
-            visiting.remove(node);
-            visited.insert(node.to_string());
-        }
-        for node in graph.keys() {
-            cycle_dfs(node, &graph, &mut visiting, &mut visited, &mut violations);
-        }
-    }
-    for violation in &violations {
-        eprintln!("ARCHITECTURE ERROR: {violation}");
-    }
-    if !violations.is_empty() {
-        std::process::exit(1);
-    }
-    println!("architecture: {} modules, graph verified", modules.len());
+    architecture_boundaries::run_and_report();
 }

@@ -7,8 +7,8 @@ pub(crate) mod ownership_cfg;
 #[path = "verified_ir/types_ids.rs"]
 pub(crate) mod types_ids;
 
+pub(crate) use self::ownership_cfg::OwnershipTerminator;
 pub(crate) use frontend_types::*;
-pub(crate) use ownership_cfg::OwnershipTerminator;
 pub(crate) use types_ids::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

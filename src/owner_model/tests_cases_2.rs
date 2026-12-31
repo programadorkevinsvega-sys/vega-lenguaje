@@ -68,6 +68,9 @@ fn distinct_projection_keys_receive_distinct_collision_free_ids() {
     assert_ne!(left, right);
     assert_ne!(left, other);
     assert_eq!(left, repeated);
+    assert_eq!(left.index, 0);
+    assert_eq!(right.index, 1);
+    assert_eq!(other.index, 2);
     assert_eq!(identities.types.get(&left), Some(&Type::String));
 }
 

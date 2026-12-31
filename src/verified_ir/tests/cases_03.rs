@@ -31,3 +31,25 @@ fn requires_explicit_integer_overflow_policy() {
     );
     assert!(has_error(verified(function), "política de overflow"));
 }
+
+#[test]
+fn rejects_unknown_call_contract() {
+    let function = function(
+        "main",
+        vec![],
+        Type::Unit,
+        vec![],
+        vec![block(
+            0,
+            vec![instruction(
+                None,
+                InstructionKind::Call {
+                    callee: "foreign".into(),
+                    args: vec![],
+                },
+            )],
+            Terminator::Return(None),
+        )],
+    );
+    assert!(has_error(verified(function), "sin firma verificada"));
+}
